@@ -13,6 +13,7 @@ import java.io.FileInputStream
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 
 data class KanaTypoResult(
@@ -131,15 +132,26 @@ class KanaTypoCorrector private constructor(
     }
 
     /**
-     * Lock-free cooperative cancellation signal (~10 ns). Calling this when a newer keystroke
-     * arrives aborts any in-flight native Layer B inference between Transformer layers.
+     * Abort stale inference between layers. A release confirming the exact flick
+     * in progress can use its raw logits. Only that pass may finish on its original
+     * native revision. The worker forwards the new revision before releasing the lock.
      */
-    fun setCancelRevision(revision: Long) {
+    fun setCancelRevision(revision: Long, confirmedFlick: String? = null) {
         val effective = if (revision <= 0L) {
             cancelRevision.set(0L)
             0L
         } else {
             cancelRevision.accumulateAndGet(revision, ::maxOf)
+        }
+        val pass = prepared.get()
+        if (pass != null && revision == effective && revision > 0L) {
+            if (pass.input != confirmedFlick) {
+                prepared.compareAndSet(pass, null)
+            } else if (pass.logits == null && prepared.get() === pass) {
+                return
+            }
+        } else if (effective == 0L) {
+            discardPreparedPass()
         }
         runtime?.engine?.setCancelRevision(effective)
     }
@@ -171,6 +183,40 @@ class KanaTypoCorrector private constructor(
             guardrailReverted = topK.guardrailReverted,
             latencyMs = topK.latencyMs,
         )
+    }
+
+    // Only the raw model scores are independent of the final touch coordinates.
+    // Keep one gesture's scores on the worker and consume them at most once.
+    private class FirstPass(val input: String) {
+        @Volatile var logits: Array<FloatArray>? = null
+    }
+
+    private val prepared = AtomicReference<FirstPass?>()
+
+    internal fun discardPreparedPass() {
+        prepared.set(null)
+    }
+
+    internal suspend fun prepareFlickPass(input: String, revision: Long) = withContext(dispatcher) {
+        if (closed || !isActive || isRevisionCancelled(revision) || !runtimeLock.tryLock()) {
+            return@withContext
+        }
+        try {
+            val loaded = runtime ?: return@withContext
+            val chars = splitCodePoints(KanaInputNormalizer.normalize(input))
+            if (chars.size !in MIN_INPUT_CHARS..MAX_V4_INPUT_CHARS) return@withContext
+            val pass = FirstPass(input)
+            prepared.set(pass)
+            try {
+                if (!isActive || closed || isRevisionCancelled(revision)) return@withContext
+                pass.logits = inferLogitsOrNull(loaded, chars, revision)
+            } finally {
+                if (pass.logits == null || !isActive || closed) prepared.compareAndSet(pass, null)
+                loaded.engine.setCancelRevision(cancelRevision.get())
+            }
+        } finally {
+            unlockAndCloseIfClosed()
+        }
     }
 
     /**
@@ -205,7 +251,9 @@ class KanaTypoCorrector private constructor(
                 val loaded = ensureLoadedLocked()
                 val inputDigits = KanaInputNormalizer.digitSpansSignature(normalized)
 
-                val pass1Logits = inferLogitsOrNull(loaded, initialChars, expectedRevision)
+                val pass1Logits = prepared.getAndSet(null)?.takeIf {
+                    mode == KanaTypoMode.FLICK && it.input == rawReading
+                }?.logits ?: inferLogitsOrNull(loaded, initialChars, expectedRevision)
                     ?: return@withLock emptyTopKResult(mode, rawReading, normalized, startNs)
                 val pass1Out = KanaTypoDecoder.decodePass(
                     chars = initialChars,
@@ -509,6 +557,7 @@ class KanaTypoCorrector private constructor(
 
     override fun close() {
         closed = true
+        discardPreparedPass()
         if (runtimeLock.tryLock()) {
             val current = try {
                 val r = runtime

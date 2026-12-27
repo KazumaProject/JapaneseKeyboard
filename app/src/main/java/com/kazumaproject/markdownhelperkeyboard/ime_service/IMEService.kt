@@ -64,6 +64,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PerformanceHintManager
 import android.os.Process
 import android.os.ResultReceiver
 import android.os.SystemClock
@@ -1307,11 +1308,44 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ).apply { isDaemon = true }
     }.asCoroutineDispatcher()
 
+    // Owned by the inference worker. Android uses the measured cost to schedule
+    // subsequent passes. The target never controls when we publish or stop work.
+    @RequiresApi(31)
+    private class FlickInferenceHints(context: Context) {
+        // Aim to finish alongside the kana-kanji search, before its immediate preview.
+        private companion object {
+            const val TARGET_WORK_NS = 4_000_000L
+        }
+
+        private val session = runCatching {
+            context.getSystemService(PerformanceHintManager::class.java)
+                ?.createHintSession(intArrayOf(Process.myTid()), TARGET_WORK_NS)
+        }.getOrNull()
+
+        fun report(startNs: Long) {
+            val elapsed = System.nanoTime() - startNs
+            if (elapsed > 0L) runCatching { session?.reportActualWorkDuration(elapsed) }
+        }
+
+        fun close() {
+            runCatching { session?.close() }
+        }
+    }
+
+    private var flickInferenceHints: FlickInferenceHints? = null
+
     private val kanaTypoDispatcher = Executors.newSingleThreadExecutor { runnable ->
         Thread(
             {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
-                runnable.run()
+                try {
+                    runnable.run()
+                } finally {
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        flickInferenceHints?.close()
+                        flickInferenceHints = null
+                    }
+                }
             },
             "KanaTypoInference",
         ).apply { isDaemon = true }
@@ -1381,12 +1415,24 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val mode: CandidateQueryMode,
         val learnRepository: LearnRepository?,
         val deferred: Deferred<KanaKanjiQueryResult>,
+        val correction: FlickCorrectionPrefetch?,
+    ) {
+        fun cancel() {
+            deferred.cancel()
+            correction?.result?.cancel()
+        }
+    }
+
+    private class FlickCorrectionPrefetch(
+        val priors: List<SpatialCharPrior?>?,
+        val signature: String,
+        val result: Deferred<KanaTypoTopKResult?>,
     )
 
     private val prelaunchedCoreQuery = AtomicReference<PrelaunchedCoreQuery?>(null)
 
     private fun cancelPrelaunchedCoreQuery() {
-        prelaunchedCoreQuery.getAndSet(null)?.deferred?.cancel()
+        prelaunchedCoreQuery.getAndSet(null)?.cancel()
     }
     private val runtimeInputPreferenceKeys = setOf(
         AppPreference.LIVE_CONVERSION_CANDIDATE_YOMI_SIZE_KEY,
@@ -3925,9 +3971,45 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             is FlickTextPreviewEvent.Finished, is FlickTextPreviewEvent.Canceled -> if (cursorPreviewGesture == token) cursorPreviewGesture = null
             else -> Unit
         }
-        flickInputPreviewCoordinator.onEvent(event, currentFlickPreviewContext(source))
+        val context = currentFlickPreviewContext(source)
+        prepareFlickPass(event, context)
+        flickInputPreviewCoordinator.onEvent(event, context)
         floatingCursor?.updateSelection(cursorSelectionMode, !hasCursorPreedit())
     }
+
+    private var flickPassJob: Job? = null
+
+    private fun clearPreparedFlickPass() {
+        flickPassJob?.cancel()
+        flickPassJob = null
+        flickTypoCorrectorInstance?.discardPreparedPass()
+    }
+
+    private fun prepareFlickPass(event: FlickTextPreviewEvent, context: FlickPreviewContext) {
+        if (event is FlickTextPreviewEvent.CommitPending || event is FlickTextPreviewEvent.Finished) return
+        clearPreparedFlickPass()
+        if (event !is FlickTextPreviewEvent.Changed || !event.selection.isFlick ||
+            !context.surfaceEligible || !context.safeInputType || !context.hasInputConnection ||
+            !context.inputBehaviorUsesComposingText || context.isHenkan || context.selectMode ||
+            context.cursorMoveMode || context.composingTail.isNotEmpty() || suppressSuggestions ||
+            currentInputModeForSession != InputMode.ModeJapanese || suggestionClickNum > 0
+        ) return
+        val letter = event.selection.text?.singleOrNull() ?: return
+        val input = context.baseInput + letter
+        if (!canPrelaunchFlickCorrection(input)) return
+        val corrector = flickTypoCorrectorInstance ?: return
+        val revision = currentConversionCancelRevision()
+        flickPassJob = scope.launch(kanaTypoDispatcher) {
+            try {
+                corrector.prepareFlickPass(input, revision)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // On release the normal, revision-checked inference remains available.
+            }
+        }
+    }
+
     private var isOmissionSearchEnable: Boolean? = false
     private var delayTime: Int? = 1000
     private var isLearnDictionaryMode: Boolean? = false
@@ -9837,6 +9919,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInput() {
+        clearPreparedFlickPass()
         clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = false)
         clearClipboardPreviewSnapshotPending()
@@ -9885,6 +9968,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        clearPreparedFlickPass()
         val hadActiveComposing = hasAnyActiveEditorComposing()
         clearClipboardPreviewSnapshotPending()
         lastAppliedUpdatingLayoutKey = null
@@ -29249,6 +29333,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun cancelKanaTypoTask() {
+        clearPreparedFlickPass()
         kanaTypoRequestId.incrementAndGet()
         kanaTypoJob?.cancel()
         kanaTypoJob = null
@@ -31556,7 +31641,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         latestPropagatedCancelRevision.get(),
     )
 
-    private fun propagateCancelRevision(cancelRevision: Long) {
+    private fun propagateCancelRevision(cancelRevision: Long) =
+        propagateCancelRevision(cancelRevision, confirmedFlick = null)
+
+    private fun propagateCancelRevision(cancelRevision: Long, confirmedFlick: String?) {
         if (cancelRevision != 0L) {
             var prev = latestPropagatedCancelRevision.get()
             while (prev < cancelRevision && !latestPropagatedCancelRevision.compareAndSet(prev, cancelRevision)) {
@@ -31566,7 +31654,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cancelPrelaunchedCoreQuery()
         // Lock-free cooperative cancellation into C++ Backward A*, Layer B, and Nazuna (~10 ns each)
         kanaKanjiConversionSession?.setCancelRevision(cancelRevision)
-        flickTypoCorrectorInstance?.setCancelRevision(cancelRevision)
+        flickTypoCorrectorInstance?.setCancelRevision(cancelRevision, confirmedFlick)
         candidateRerankerInstance?.setCancelRevision(cancelRevision)
     }
 
@@ -31622,7 +31710,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             pendingReadingRowRequiresLiveConversion = !canRetainRow
             FlickLatencyTelemetry.lastRequestInput = input
             FlickLatencyTelemetry.lastRequestPublishedNs = req.publishedAtNanos
-            propagateCancelRevision(req.cancelRevision)
+            val confirmedFlick = input.takeIf {
+                flickPassJob != null && flag == CandidateShowFlag.Updating && canPrelaunchFlickCorrection(it)
+            }
+            propagateCancelRevision(req.cancelRevision, confirmedFlick)
             maybePrelaunchCoreQuery(req, input, flag)
         }
     }
@@ -31680,8 +31771,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 mode = mode,
                 learnRepository = learnRepo,
                 deferred = deferred,
+                correction = if (
+                    (mode == CandidateQueryMode.NO_TAB_DEFAULT || mode == CandidateQueryMode.PREDICTION) &&
+                    canPrelaunchFlickCorrection(input)
+                ) {
+                    scope.prefetchLayerBTopKIfEligible(input, req.cancelRevision)
+                } else null,
             )
-        )?.deferred?.cancel()
+        )?.cancel()
     }
 
     private suspend fun awaitPrelaunchedOrQueryKanaKanjiCore(
@@ -39683,10 +39780,31 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             result.normalizedInput.length in ShortWordDakutenRescue.MIN_LENGTH..ShortWordDakutenRescue.MAX_LENGTH)
     }
 
+    private fun canPrelaunchFlickCorrection(input: String): Boolean =
+        currentInputModeForSession == InputMode.ModeJapanese &&
+            isLiveConversionEnable == true && isFlickOnlyMode == true &&
+            zenzEnableStatePreference != true && zenzRerankPreference != true &&
+            _zenzLiveSlotState.value == null && !currentInputType.isPassword() &&
+            currentInputType !in numberTypes && flickCorrectionMayReorder(input) &&
+            shouldStartLiveConversion(input)
+
+    private fun CoroutineScope.liveCorrectionPrefetch(
+        input: String,
+        expectedRevision: Long,
+    ): Deferred<KanaTypoTopKResult?>? {
+        val early = prelaunchedCoreQuery.get()?.takeIf {
+            it.cancelRevision == expectedRevision && it.input == input
+        }?.correction
+        val selected = prefetchLayerBTopKIfEligible(input, expectedRevision, early)
+        if (early !== selected) early?.result?.cancel()
+        return selected?.result
+    }
+
     private fun CoroutineScope.prefetchLayerBTopKIfEligible(
         insertString: String,
         expectedRevision: Long,
-    ): Deferred<KanaTypoTopKResult?>? {
+        early: FlickCorrectionPrefetch? = null,
+    ): FlickCorrectionPrefetch? {
         if (
             currentInputModeForSession != InputMode.ModeJapanese ||
             currentInputType in passwordTypes ||
@@ -39715,7 +39833,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (getCachedKanaTypoCorrections(KanaTypoMode.FLICK, insertString, sig) != null) {
             return null
         }
-        return async(kanaTypoDispatcher) {
+        // Touch probabilities are more precise than the cache signature. Recheck
+        // the full priors as well as preferences and dictionary revisions.
+        val live = canPrelaunchFlickCorrection(insertString)
+        if (live && early != null && early.signature == sig && early.priors == priors &&
+            !early.result.isCancelled
+        ) return early
+        val result = async(kanaTypoDispatcher) {
+            if (live && Build.VERSION.SDK_INT >= 31 && flickInferenceHints == null) {
+                flickInferenceHints = FlickInferenceHints(this@IMEService)
+            }
+            val startNs = System.nanoTime()
             try {
                 getOrCreateKanaTypoCorrector(KanaTypoMode.FLICK)?.correctTopK(
                     rawReading = insertString,
@@ -39729,8 +39857,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 throw e
             } catch (_: Throwable) {
                 null
+            } finally {
+                if (live && Build.VERSION.SDK_INT >= 31) flickInferenceHints?.report(startNs)
             }
         }
+        return FlickCorrectionPrefetch(priors, sig, result)
     }
 
     private suspend fun setCandidates(
@@ -39747,7 +39878,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) {
             emitZenzLiveRequest(insertString, token)
         }
-        val prefetchedLayerBTopK = prefetchLayerBTopKIfEligible(insertString, expectedRevision)
+        val prefetchedLayerBTopK = liveCorrectionPrefetch(insertString, expectedRevision)
         try {
         val pendingSoftwareMultiBunsetsuSplit =
             bunsetsuSeparation == true &&
@@ -39913,7 +40044,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         // Overlap Layer B neural typo inference (1-5ms on dedicated KanaTypoInference thread)
         // with Layer A conversion so Layer B neural latency is hidden behind Layer A.
-        val prefetchedLayerBTopK = prefetchLayerBTopKIfEligible(insertString, expectedRevision)
+        val prefetchedLayerBTopK = liveCorrectionPrefetch(insertString, expectedRevision)
         try {
         val pendingSoftwareMultiBunsetsuSplit =
             bunsetsuSeparation == true &&

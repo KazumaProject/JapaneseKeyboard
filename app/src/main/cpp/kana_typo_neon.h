@@ -24,7 +24,8 @@ struct QuantizedLinear {
     uint32_t out_features = 0;
     std::vector<float> scales;   // [out_features]
     std::vector<float> bias;     // [out_features]
-    std::vector<int8_t> weights; // [out_features * in_features]
+    std::vector<int8_t> weights; // Row major, or [out/8][in/4][8][4] for lane SDOT.
+    bool packed8 = false;
 };
 
 struct LayerNormParams {

@@ -45,6 +45,29 @@ inline bool hasArmDotProd() {
 #endif
 }
 
+#if KTV4_CAN_RUNTIME_DOTPROD
+// Each lane holds four consecutive input weights for one output. Two
+// adjacent vectors cover eight outputs. Keep only one copy after loading.
+void packLinearWeights(QuantizedLinear& lin) {
+    const uint32_t in = lin.in_features;
+    const uint32_t out = lin.out_features;
+    if (!hasArmDotProd() || !in || !out || in % 16 != 0 || out % 8 != 0) return;
+    std::vector<int8_t> packed(lin.weights.size());
+    int8_t* dst = packed.data();
+    for (uint32_t o = 0; o < out; o += 8) {
+        const int8_t* rows = lin.weights.data() + static_cast<size_t>(o) * in;
+        for (uint32_t i = 0; i < in; i += 4) {
+            for (uint32_t r = 0; r < 8; ++r) {
+                std::memcpy(dst, rows + static_cast<size_t>(r) * in + i, 4);
+                dst += 4;
+            }
+        }
+    }
+    lin.weights.swap(packed);
+    lin.packed8 = true;
+}
+#endif
+
 class BinaryReader {
 public:
     BinaryReader(const uint8_t* data, size_t size)
@@ -71,9 +94,14 @@ public:
     bool readQuantizedLinear(QuantizedLinear& lin, uint32_t in_dim, uint32_t out_dim) {
         lin.in_features = in_dim;
         lin.out_features = out_dim;
-        return readVec(lin.scales, out_dim) &&
-               readVec(lin.bias, out_dim) &&
-               readVec(lin.weights, static_cast<size_t>(out_dim) * in_dim);
+        if (!readVec(lin.scales, out_dim) ||
+            !readVec(lin.bias, out_dim) ||
+            !readVec(lin.weights, static_cast<size_t>(out_dim) * in_dim)) return false;
+        lin.packed8 = false;
+#if KTV4_CAN_RUNTIME_DOTPROD
+        packLinearWeights(lin);
+#endif
+        return true;
     }
 
 private:
@@ -158,6 +186,74 @@ inline void quantizeMatrixSymInt8(
 }
 
 #if KTV4_CAN_RUNTIME_DOTPROD
+template<int Lane, int Tokens>
+__attribute__((target("dotprod"), always_inline))
+inline void dotPackedLane(const int8_t* w, const int8x16_t (&x)[Tokens],
+                          int32x4_t (&lo)[Tokens], int32x4_t (&hi)[Tokens]) {
+    const int8x16_t w0 = vld1q_s8(w + Lane * 32);
+    const int8x16_t w1 = vld1q_s8(w + Lane * 32 + 16);
+#pragma unroll
+    for (int t = 0; t < Tokens; ++t) {
+        lo[t] = vdotq_laneq_s32(lo[t], w0, x[t], Lane);
+        hi[t] = vdotq_laneq_s32(hi[t], w1, x[t], Lane);
+    }
+}
+
+// The eight-token tile holds 16 accumulators and loads each input vector
+// once per eight outputs. Handle the tail using only the remaining tokens.
+template<int Tokens>
+__attribute__((target("dotprod"), always_inline))
+inline void linearPackedTile(const QuantizedLinear& lin, const int8_t* x,
+                             const float* x_scales, uint32_t o, float* y) {
+    const uint32_t in = lin.in_features;
+    const int8_t* w = lin.weights.data() + static_cast<size_t>(o) * in;
+    int32x4_t lo[Tokens] = {}, hi[Tokens] = {};
+    for (uint32_t i = 0; i < in; i += 16, w += 128) {
+        int8x16_t vx[Tokens];
+#pragma unroll
+        for (int t = 0; t < Tokens; ++t) {
+            vx[t] = vld1q_s8(x + static_cast<size_t>(t) * in + i);
+        }
+        dotPackedLane<0>(w, vx, lo, hi);
+        dotPackedLane<1>(w, vx, lo, hi);
+        dotPackedLane<2>(w, vx, lo, hi);
+        dotPackedLane<3>(w, vx, lo, hi);
+    }
+    const float32x4_t ws0 = vld1q_f32(lin.scales.data() + o);
+    const float32x4_t ws1 = vld1q_f32(lin.scales.data() + o + 4);
+    const float32x4_t b0 = vld1q_f32(lin.bias.data() + o);
+    const float32x4_t b1 = vld1q_f32(lin.bias.data() + o + 4);
+#pragma unroll
+    for (int t = 0; t < Tokens; ++t) {
+        float* out = y + static_cast<size_t>(t) * lin.out_features + o;
+        vst1q_f32(out, vfmaq_f32(b0, vcvtq_f32_s32(lo[t]), vmulq_n_f32(ws0, x_scales[t])));
+        vst1q_f32(out + 4, vfmaq_f32(b1, vcvtq_f32_s32(hi[t]), vmulq_n_f32(ws1, x_scales[t])));
+    }
+}
+
+__attribute__((target("dotprod")))
+void quantizedLinearPacked(const QuantizedLinear& lin, const int8_t* __restrict x,
+                           const float* __restrict x_scales, uint32_t seq_len,
+                           float* __restrict y) {
+    const size_t in = lin.in_features;
+    const size_t out = lin.out_features;
+    for (uint32_t o = 0; o < out; o += 8) {
+        uint32_t t = 0;
+        for (; t + 8 <= seq_len; t += 8) {
+            linearPackedTile<8>(lin, x + t * in, x_scales + t, o, y + t * out);
+        }
+        switch (seq_len - t) {
+            case 1: linearPackedTile<1>(lin, x + t * in, x_scales + t, o, y + t * out); break;
+            case 2: linearPackedTile<2>(lin, x + t * in, x_scales + t, o, y + t * out); break;
+            case 3: linearPackedTile<3>(lin, x + t * in, x_scales + t, o, y + t * out); break;
+            case 4: linearPackedTile<4>(lin, x + t * in, x_scales + t, o, y + t * out); break;
+            case 5: linearPackedTile<5>(lin, x + t * in, x_scales + t, o, y + t * out); break;
+            case 6: linearPackedTile<6>(lin, x + t * in, x_scales + t, o, y + t * out); break;
+            case 7: linearPackedTile<7>(lin, x + t * in, x_scales + t, o, y + t * out); break;
+        }
+    }
+}
+
 __attribute__((target("dotprod")))
 void quantizedLinearMatMulDotProd(
     const QuantizedLinear& lin,
@@ -436,6 +532,10 @@ inline void quantizedLinearFromPreQuantized(
     float* __restrict y
 ) {
 #if KTV4_CAN_RUNTIME_DOTPROD
+    if (lin.packed8) {
+        quantizedLinearPacked(lin, x_q, x_scales, seq_len, y);
+        return;
+    }
     if (hasArmDotProd()) {
         quantizedLinearMatMulDotProd(lin, x_q, x_scales, seq_len, y);
         return;
@@ -764,13 +864,42 @@ bool KanaTypoV4Engine::infer(
         quantizedLinearFromPreQuantized(lp.v_proj, x_q, x_scales, seq_len, v);
 
         // 2. Multi-head Self-Attention (no padding tokens in single dynamic sequence)
-        std::memset(ctx, 0, static_cast<size_t>(td) * sizeof(float));
+#if KTV4_USE_NEON
+        if (hd != 32)
+#endif
+        {
+            std::memset(ctx, 0, static_cast<size_t>(td) * sizeof(float));
+        }
         for (uint32_t head = 0; head < nh; ++head) {
             const uint32_t h_off = head * hd;
             for (uint32_t tq = 0; tq < seq_len; ++tq) {
                 const float* q_ptr = q + static_cast<size_t>(tq) * d + h_off;
                 float max_score = -1e30f;
-                for (uint32_t tk = 0; tk < seq_len; ++tk) {
+                uint32_t key = 0;
+#if KTV4_USE_NEON
+                if (hd == 32) {
+                    // Evaluate four independent keys using the same query, in the original
+                    // per-key FMA order. Pairwise adds match vaddvq_f32 for each row.
+                    for (; key + 4 <= seq_len; key += 4) {
+                        float32x4_t dots[4] = {};
+                        const float* keys = k + static_cast<size_t>(key) * d + h_off;
+#pragma unroll
+                        for (int i = 0; i < 32; i += 4) {
+                            const float32x4_t query = vld1q_f32(q_ptr + i);
+#pragma unroll
+                            for (int j = 0; j < 4; ++j) {
+                                dots[j] = vfmaq_f32(dots[j], query, vld1q_f32(keys + j * d + i));
+                            }
+                        }
+                        const float32x4_t scores = vmulq_n_f32(
+                            vpaddq_f32(vpaddq_f32(dots[0], dots[1]), vpaddq_f32(dots[2], dots[3])),
+                            attn_scale);
+                        vst1q_f32(attn_scores + key, scores);
+                        max_score = std::max(max_score, vmaxvq_f32(scores));
+                    }
+                }
+#endif
+                for (uint32_t tk = key; tk < seq_len; ++tk) {
                     const float* k_ptr = k + static_cast<size_t>(tk) * d + h_off;
                     float dot = 0.0f;
 #if KTV4_USE_NEON
@@ -803,6 +932,26 @@ bool KanaTypoV4Engine::infer(
                 const float inv_sum = 1.0f / exp_sum;
 
                 float* ctx_ptr = ctx + static_cast<size_t>(tq) * d + h_off;
+#if KTV4_USE_NEON
+                if (hd == 32) {
+                    // Preserve the key order in each independent group of four.
+                    float32x4_t acc[8] = {};
+#if defined(__clang__)
+#pragma clang loop vectorize(disable) interleave(disable) unroll(disable)
+#endif
+                    for (uint32_t tk = 0; tk < seq_len; ++tk) {
+                        const float32x4_t vw = vdupq_n_f32(attn_scores[tk] * inv_sum);
+                        const float* vp = v + static_cast<size_t>(tk) * d + h_off;
+#pragma unroll
+                        for (int j = 0; j < 8; ++j) {
+                            acc[j] = vfmaq_f32(acc[j], vw, vld1q_f32(vp + 4 * j));
+                        }
+                    }
+#pragma unroll
+                    for (int j = 0; j < 8; ++j) vst1q_f32(ctx_ptr + 4 * j, acc[j]);
+                    continue;
+                }
+#endif
                 for (uint32_t tk = 0; tk < seq_len; ++tk) {
                     const float w = attn_scores[tk] * inv_sum;
                     const float* v_ptr = v + static_cast<size_t>(tk) * d + h_off;

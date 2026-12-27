@@ -64,9 +64,12 @@ object KanaTypoDecoder {
         val effectiveBaseTau = if (isPass2) config.pass2BaseTau else config.baseTau
         val effectiveMaxKeep = if (isPass2) config.pass2MaxKeepProb else config.primaryMaxKeepProb
 
+        // Softmax values are consumed within one row. Keep the scratch local to this pass.
+        var exps = DoubleArray(logits[0].size)
         for (pos in 0..chars.size) {
             val rowIndex = if (isV4BosFormat) pos else if (pos == 0) 0 else pos + 1
             val row = logits[rowIndex]
+            if (row.size > exps.size) exps = DoubleArray(row.size)
             val prior = if (pos > 0) spatialPriors?.getOrNull(pos - 1) else null
             val needFullProbs = prior != null && prior.alternatives.isNotEmpty() && !isPass2
             val (keepProb, topNonKeep, fullProbs) = softmaxKeepAndTopNonKeep(
@@ -75,6 +78,7 @@ object KanaTypoDecoder {
                 isClsPosition = pos == 0,
                 isLastCharPosition = pos == chars.size,
                 returnFullProbs = needFullProbs,
+                exps = exps,
             )
 
             val isAsciiQwerty = mode == KanaTypoMode.QWERTY &&
@@ -711,6 +715,7 @@ object KanaTypoDecoder {
         isClsPosition: Boolean,
         isLastCharPosition: Boolean = false,
         returnFullProbs: Boolean = false,
+        exps: DoubleArray,
     ): Triple<Float, List<TagCandidate>, FloatArray?> {
         var maxLogit = Float.NEGATIVE_INFINITY
         for (i in row.indices) {
@@ -719,7 +724,6 @@ object KanaTypoDecoder {
         }
 
         var sumExp = 0.0
-        val exps = DoubleArray(row.size)
         for (i in row.indices) {
             val e = exp((row[i] - maxLogit).toDouble())
             exps[i] = e
@@ -739,6 +743,9 @@ object KanaTypoDecoder {
 
         for (i in 1 until row.size) {
             if (i >= idToTag.size) break
+            // A common positive denominator and strict ordering mean that a smaller
+            // numerator can never displace the current third choice, even on a Float tie.
+            if (fullProbs == null && id3 >= 0 && exps[i] <= exps[id3]) continue
             val prob = (exps[i] / sumExp).toFloat()
             if (fullProbs != null) {
                 fullProbs[i] = prob

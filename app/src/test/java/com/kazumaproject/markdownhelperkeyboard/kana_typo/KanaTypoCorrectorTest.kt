@@ -188,6 +188,36 @@ class KanaTypoCorrectorTest {
     }
 
     @Test
+    fun preparedFlickScoresPreserveBothPassesAndCannotReplaceAnotherReading() = runBlocking {
+        val reading = "きょうのゆうはんはかれーをつくます"
+        val other = "ありがとうございます"
+        suspend fun resolve(input: String, revision: Long = 0L) = corrector.correctTopK(
+            rawReading = input, maxPass2Candidates = 1, maxReturnedCandidates = 3,
+            expectedRevision = revision,
+        ).copy(latencyMs = 0L)
+
+        val expected = resolve(reading)
+        assertTrue(expected.hasCorrections)
+        val unchanged = resolve(other)
+        try {
+            corrector.setCancelRevision(1L)
+            corrector.prepareFlickPass(reading, 1L)
+            corrector.setCancelRevision(2L, confirmedFlick = reading)
+            assertEquals(0, resolve(reading, 1L).passesExecuted)
+            assertEquals(expected, resolve(reading, 2L))
+
+            corrector.prepareFlickPass(reading, 2L)
+            corrector.setCancelRevision(3L, confirmedFlick = other)
+            assertEquals(unchanged, resolve(other, 3L))
+            corrector.prepareFlickPass(other, 3L)
+            corrector.discardPreparedPass()
+            assertEquals(expected, resolve(reading, 3L))
+        } finally {
+            corrector.setCancelRevision(0L)
+        }
+    }
+
+    @Test
     fun skipsTooShortAndTooLongInputsSafely() = runBlocking {
         val shortRes = corrector.correctTopK("あい", KanaTypoMode.FLICK)
         assertFalse(shortRes.hasCorrections)

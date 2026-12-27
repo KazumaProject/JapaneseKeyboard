@@ -881,6 +881,31 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
+    fun flickInferenceOnlyStartsEarlyForEligibleLiveInput() {
+        val (service, _) = createHarness(EditText(context), TenKeyQWERTYMode.Default)
+        val corrector = mock(KanaTypoCorrector::class.java)
+        doReturn(true).`when`(corrector).isInitialized
+        ReflectionHelpers.setField(service, "flickTypoCorrectorInstance", corrector)
+        ReflectionHelpers.setField(service, "enableTypoCorrectionJapaneseFlickKeyboardPreference", true)
+        fun eligible() = ReflectionHelpers.callInstanceMethod<Boolean>(
+            service, "canPrelaunchFlickCorrection", ClassParameter.from(String::class.java, "きょう"),
+        )
+        assertEquals(CandidateRerankerProvider.isSupported, eligible())
+        for (field in listOf("isLiveConversionEnable", "isFlickOnlyMode", "enableTypoCorrectionJapaneseFlickKeyboardPreference")) {
+            ReflectionHelpers.setField(service, field, false)
+            assertFalse(eligible())
+            ReflectionHelpers.setField(service, field, true)
+        }
+        for (field in listOf("zenzEnableStatePreference", "zenzRerankPreference")) {
+            ReflectionHelpers.setField(service, field, true)
+            assertFalse(eligible())
+            ReflectionHelpers.setField(service, field, false)
+        }
+        ReflectionHelpers.setField(service, "liveConversionStartLength", 4)
+        assertFalse(eligible())
+    }
+
+    @Test
     fun unchangedLiveTextKeepsNewReadingSegmentsAndBothCandidateListsWithoutRewritingTheEditor() {
         val mainView = mock(MainLayoutBinding::class.java)
         val edit = EditText(context)
