@@ -165,6 +165,26 @@ class AutoSizeButton @JvmOverloads constructor(
         setTextSize(TypedValue.COMPLEX_UNIT_PX, currentTextSizePx)
     }
 
+    internal fun resolveFlickGuideTextSizePx(
+        availableWidth: Int,
+        availableHeight: Int
+    ): Float {
+        if (availableWidth <= 0 || availableHeight <= 0) return 0f
+        val explicitSizeSp = flickGuideTextSizeSp
+        return if (explicitSizeSp != null) {
+            val requestedPx = spToPx(explicitSizeSp.coerceIn(6f, 16f))
+            val maxSafePx = min(availableWidth * 0.8f, availableHeight * 0.48f)
+            min(requestedPx, maxSafePx)
+        } else {
+            val minContentSize = min(availableWidth, availableHeight).toFloat()
+            val defaultGuideTextSizeSp = (defaultTextSize * 0.58f).coerceIn(8f, 13f)
+            min(
+                spToPx(defaultGuideTextSizeSp),
+                minContentSize * 0.22f
+            )
+        }
+    }
+
     private fun drawFlickGuides(canvas: Canvas) {
         val labels = flickGuideLabels ?: return
         if (!labels.hasVisibleGuides() && !shouldDrawCenterTap(labels)) return
@@ -173,13 +193,7 @@ class AutoSizeButton @JvmOverloads constructor(
         val availableHeight = height - paddingTop - paddingBottom
         if (availableWidth <= 0 || availableHeight <= 0) return
 
-        val minContentSize = min(availableWidth, availableHeight).toFloat()
-        val configuredGuideTextSizeSp =
-            flickGuideTextSizeSp ?: (defaultTextSize * 0.58f).coerceIn(8f, 13f)
-        val guideTextSize = min(
-            spToPx(configuredGuideTextSizeSp.coerceIn(6f, 16f)),
-            minContentSize * 0.22f
-        )
+        val guideTextSize = resolveFlickGuideTextSizePx(availableWidth, availableHeight)
         if (guideTextSize <= 0f) return
 
         guidePaint.color = flickGuideTextColor
@@ -190,29 +204,73 @@ class AutoSizeButton @JvmOverloads constructor(
         centerGuidePaint.textSize = textSize
         centerGuidePaint.typeface = typeface
 
-        val centerX = width / 2f
-        val centerY = height / 2f
+        val centerX = paddingLeft + availableWidth / 2f
+        val centerY = paddingTop + availableHeight / 2f
         val guideFm = guidePaint.fontMetrics
-        val topBaseline = paddingTop + dpToPx(3) - guideFm.ascent
-        val bottomBaseline = height - paddingBottom - dpToPx(3) - guideFm.descent
+        val verticalEdgePadding = minOf(dpToPx(3).toFloat(), availableHeight * 0.06f)
+        val horizontalEdgePadding = minOf(dpToPx(2).toFloat(), availableWidth * 0.06f)
+        val topBaseline = paddingTop + verticalEdgePadding - guideFm.ascent
+        val bottomBaseline = height - paddingBottom - verticalEdgePadding - guideFm.descent
         val sideBaseline = centerY - (guideFm.ascent + guideFm.descent) / 2f
-        val sideInset = maxOf(dpToPx(10).toFloat(), availableWidth * 0.16f)
-        val cornerInsetX = maxOf(dpToPx(8).toFloat(), availableWidth * 0.22f)
 
-        drawGuideText(canvas, labels.upLeft, paddingLeft + cornerInsetX, topBaseline)
+        drawGuideText(
+            canvas,
+            labels.upLeft,
+            paddingLeft + horizontalGuideInset(labels.upLeft, availableWidth, 0.22f, horizontalEdgePadding),
+            topBaseline
+        )
         drawGuideText(canvas, labels.up, centerX, topBaseline)
-        drawGuideText(canvas, labels.upRight, width - paddingRight - cornerInsetX, topBaseline)
-        drawGuideText(canvas, labels.right, width - paddingRight - sideInset, sideBaseline)
-        drawGuideText(canvas, labels.downRight, width - paddingRight - cornerInsetX, bottomBaseline)
+        drawGuideText(
+            canvas,
+            labels.upRight,
+            width - paddingRight - horizontalGuideInset(labels.upRight, availableWidth, 0.22f, horizontalEdgePadding),
+            topBaseline
+        )
+        drawGuideText(
+            canvas,
+            labels.right,
+            width - paddingRight - horizontalGuideInset(labels.right, availableWidth, 0.16f, horizontalEdgePadding),
+            sideBaseline
+        )
+        drawGuideText(
+            canvas,
+            labels.downRight,
+            width - paddingRight - horizontalGuideInset(labels.downRight, availableWidth, 0.22f, horizontalEdgePadding),
+            bottomBaseline
+        )
         drawGuideText(canvas, labels.down, centerX, bottomBaseline)
-        drawGuideText(canvas, labels.downLeft, paddingLeft + cornerInsetX, bottomBaseline)
-        drawGuideText(canvas, labels.left, paddingLeft + sideInset, sideBaseline)
+        drawGuideText(
+            canvas,
+            labels.downLeft,
+            paddingLeft + horizontalGuideInset(labels.downLeft, availableWidth, 0.22f, horizontalEdgePadding),
+            bottomBaseline
+        )
+        drawGuideText(
+            canvas,
+            labels.left,
+            paddingLeft + horizontalGuideInset(labels.left, availableWidth, 0.16f, horizontalEdgePadding),
+            sideBaseline
+        )
 
         if (shouldDrawCenterTap(labels)) {
             val centerFm = centerGuidePaint.fontMetrics
             val centerBaseline = centerY - (centerFm.ascent + centerFm.descent) / 2f
             canvas.drawText(labels.tap, centerX, centerBaseline, centerGuidePaint)
         }
+    }
+
+    private fun horizontalGuideInset(
+        text: String,
+        availableWidth: Int,
+        preferredRatio: Float,
+        edgePadding: Float
+    ): Float {
+        if (text.isEmpty()) return 0f
+        val halfTextWidth = guidePaint.measureText(text) / 2f
+        val preferredCenter = availableWidth * preferredRatio
+        val minCenterInsideKey = edgePadding + halfTextWidth
+        return maxOf(preferredCenter, minCenterInsideKey)
+            .coerceAtMost(availableWidth / 2f)
     }
 
     private fun drawGuideText(canvas: Canvas, text: String, x: Float, baselineY: Float) {

@@ -1403,6 +1403,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.SUMIRE_ENGLISH_SHIFT_MODE_KEY,
         AppPreference.HIDE_CANDIDATE_PASSWORD_KEY,
         AppPreference.CUSTOM_KEYMAP_GUIDE_KEY,
+        AppPreference.FLICK_GUIDE_TEXT_SIZE_SP_KEY,
+        AppPreference.FLICK_GUIDE_MAX_CHARACTERS_KEY,
+        AppPreference.FLICK_KEY_WIDTH_SCALE_PERCENT_KEY,
+        AppPreference.FLICK_KEY_HEIGHT_SCALE_PERCENT_KEY,
+        AppPreference.FLICK_KEY_ICON_SCALE_PERCENT_KEY,
+        AppPreference.FLICK_KEY_TEXT_SIZE_SP_KEY,
+        AppPreference.FLICK_SPECIAL_KEY_TEXT_SIZE_SP_KEY,
         AppPreference.CUSTOM_KEYBOARD_INPUT_IN_EMPTY_AREAS_KEY,
         AppPreference.CUSTOM_DIRECT_INPUT_REPLACE_COMPOSING_KEY,
         AppPreference.LONG_PRESS_TIMEOUT_KEY,
@@ -1521,7 +1528,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (key == null || key.startsWith(com.kazumaproject.markdownhelperkeyboard.sumire_popup.SumirePopupRepository.PREFIX)) {
                 runOnMainThread { refreshSumireLayouts(hiraganaOnly = true) }
             }
-            if (key == null || key in runtimeInputPreferenceKeys) {
+            if (key == null || key in runtimeInputPreferenceKeys || appPreference.isSumireLetterSizeKey(key)) {
                 runOnMainThread {
                     syncRuntimeInputPreferences()
                 }
@@ -7025,6 +7032,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             number = appPreference.sumire_keymap_guide_number
         )
         customKeymapGuidePreference = appPreference.flick_keymap_guide_layout ?: false
+        flickGuideTextSizeSpPreference = appPreference.flick_guide_text_size_sp_preference ?: 9
+        flickGuideMaxCharactersPreference = appPreference.flick_guide_max_characters_preference ?: 1
         runtimeGestureSettingsSource.update(
             flickSensitivity = sensitivity,
             flickThresholdShape = thresholdShape,
@@ -7080,8 +7089,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         buildList {
             mainLayoutBinding?.customLayoutDefaultOrNull?.let(::add)
             floatingKeyboardBinding?.customLayoutFloating?.let(::add)
+            savedSingleFloatingBinding?.customLayoutFloating?.let(::add)
             splitInputs.values.forEach { add(it.binding.customLayoutFloating) }
-        }.distinct().forEach(::applyCurrentFlickGuidePreference)
+        }.distinct().forEach(::applyCurrentFlickGuideAndSizingPreferences)
         syncKeyPopupVisibility()
         syncQwertyEnglishJapaneseKeyLabelsPreference()
         applyIndependentMultiTouchPreference()
@@ -12963,7 +12973,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 currentCustomQwertyPopupViewStyleSet(),
             )
             applyFreeFlickOptions(this)
-            applyCurrentFlickGuidePreference(this)
+            applyCurrentFlickGuideAndSizingPreferences(this)
             if (qwertyMode.value == TenKeyQWERTYMode.Sumire) {
                 applySumirePopupVisibility(this)
             }
@@ -13022,13 +13032,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun applyMainCustomLayoutSessionConfig(customLayout: FlickKeyboardView) {
-        applyCurrentFlickGuidePreference(customLayout)
-        customLayout.setFlickGuideTextSizeSp(
-            (flickGuideTextSizeSpPreference ?: 9).coerceIn(6, 16).toFloat()
-        )
-        customLayout.setFlickGuideMaxCodePoints(
-            (flickGuideMaxCharactersPreference ?: 1).coerceIn(1, 4)
-        )
+        applyCurrentFlickGuideAndSizingPreferences(customLayout)
         customLayout.setTfbiPopupPresentationMode(appPreference.flick_tfbi_popup_presentation)
         customLayout.setTfbiFlickStartPositionMode(appPreference.flick_tfbi_flick_start_position)
         customLayout.applyPopupViewStyleSet(currentFlickPopupViewStyleSet())
@@ -16422,7 +16426,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             appPreference.flick_key_text_size_sp ?: 16f,
             appPreference.flick_special_key_text_size_sp ?: 12f
         )
-        flickView.setFlickGuideTextSizeSp((flickGuideTextSizeSpPreference ?: 9).coerceIn(6, 16).toFloat())
+        val resolvedGuideTextSizeSp =
+            (appPreference.flick_guide_text_size_sp_preference ?: flickGuideTextSizeSpPreference ?: 9)
+                .coerceIn(6, 16)
+        flickGuideTextSizeSpPreference = resolvedGuideTextSizeSp
+        val resolvedGuideMaxCharacters =
+            (appPreference.flick_guide_max_characters_preference ?: flickGuideMaxCharactersPreference ?: 1)
+                .coerceIn(1, 4)
+        flickGuideMaxCharactersPreference = resolvedGuideMaxCharacters
+        flickView.setFlickGuideTextSizeSp(resolvedGuideTextSizeSp.toFloat())
+        flickView.setFlickGuideMaxCodePoints(resolvedGuideMaxCharacters)
         if (isUserDefinedCustomLayout) {
             applyFlickGuidePreference(
                 flickView,
@@ -16456,6 +16469,33 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         getFloatingKeyboardSurface()
             ?.customLayout
             ?.let { syncCustomKeyboardTogglePresentation(it) }
+    }
+
+    private fun applyCurrentFlickGuideAndSizingPreferences(flickView: FlickKeyboardView) {
+        val splitInput = splitInputForView(flickView)
+        val effectiveMode = splitInput?.presentedMode ?: qwertyMode.value
+        val inputMode = splitInput?.customMode ?: customKeyboardMode
+        applyCurrentFlickGuidePreference(flickView)
+        flickView.setFlickGuideMaxCodePoints(
+            (appPreference.flick_guide_max_characters_preference ?: flickGuideMaxCharactersPreference ?: 1)
+                .coerceIn(1, 4)
+        )
+        if (effectiveMode == TenKeyQWERTYMode.Sumire) {
+            applySumireModeSizing(flickView, inputMode)
+        } else {
+            flickView.applyKeySizing(
+                appPreference.flick_key_width_scale_percent ?: 160,
+                appPreference.flick_key_height_scale_percent ?: 160,
+                appPreference.flick_key_icon_scale_percent ?: 80,
+                appPreference.flick_key_text_size_sp ?: 16f,
+                appPreference.flick_special_key_text_size_sp ?: 12f,
+            )
+            flickView.setFlickGuideTextSizeSp(
+                (appPreference.flick_guide_text_size_sp_preference ?: flickGuideTextSizeSpPreference ?: 9)
+                    .coerceIn(6, 16)
+                    .toFloat()
+            )
+        }
     }
 
     private fun applyCurrentFlickGuidePreference(flickView: FlickKeyboardView) {
@@ -22095,23 +22135,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 ?: appPreference.circularFlickDirectionCount
         )
 
-        flickView.applyKeySizing(
-            keyWidthScalePercent = appPreference.flick_key_width_scale_percent ?: 160,
-            keyHeightScalePercent = appPreference.flick_key_height_scale_percent ?: 160,
-            iconScalePercent = appPreference.flick_key_icon_scale_percent ?: 80,
-            textSizeSp = appPreference.flick_key_text_size_sp ?: 16.0f,
-            specialKeyTextSizeSp = appPreference.flick_special_key_text_size_sp ?: 12f
-        )
         flickView.applyPopupViewStyleSet(currentFlickPopupViewStyleSet())
         flickView.setQwertyPopupSettings(appPreference.custom_keyboard_show_key_preview, currentCustomQwertyPopupViewStyleSet())
-        applyCurrentFlickGuidePreference(flickView)
-        flickView.setFlickGuideTextSizeSp(
-            (flickGuideTextSizeSpPreference ?: 9).coerceIn(6, 16).toFloat()
-        )
-        flickView.setFlickGuideMaxCodePoints(
-            (flickGuideMaxCharactersPreference ?: 1).coerceIn(1, 4)
-        )
-        if (qwertyMode.value == TenKeyQWERTYMode.Sumire) applySumireModeSizing(flickView)
+        applyCurrentFlickGuideAndSizingPreferences(flickView)
         flickView.setSoftwareModifierState(softwareModifiers.ctrl, softwareModifiers.alt)
         flickView.setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
 

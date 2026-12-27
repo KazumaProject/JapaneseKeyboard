@@ -663,7 +663,13 @@ class FlickKeyboardView @JvmOverloads constructor(
         val coerced = sizeSp.coerceIn(6f, 16f)
         if (flickGuideTextSizeSp == coerced) return
         flickGuideTextSizeSp = coerced
-        rebuildCurrentKeyboard()
+        if (keyInfos.isNotEmpty()) {
+            keyInfos.forEach { info ->
+                (info.view as? AutoSizeButton)?.setFlickGuideTextSizeSp(coerced)
+            }
+        } else {
+            rebuildCurrentKeyboard()
+        }
     }
 
     fun setFlickGuideMaxCodePoints(maxCodePoints: Int) {
@@ -1771,6 +1777,11 @@ class FlickKeyboardView @JvmOverloads constructor(
                 isFocusable = false
                 isAllCaps = false
                 elevation = 0f
+                minWidth = 0
+                minHeight = 0
+                minimumWidth = 0
+                minimumHeight = 0
+                setPadding(0, 0, 0, 0)
 
                 applyButtonText(this, keyData)
                 isPressed = keyData.isHiLighted
