@@ -4995,6 +4995,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         var previousMode: TenKeyQWERTYMode? = null,
         var numberReturn: RestartInputModeQwertyReturnSource = RestartInputModeQwertyReturnSource.None,
         var numberFromTenkey: Boolean = false,
+        var twoStateNumberReturnTarget: TwoStateNumberReturnTarget = TwoStateNumberReturnTarget.Japanese,
         var hardShift: Boolean = false,
         var softwareQwertyShift: Boolean = false,
         var softwareQwertyCapsLock: Boolean = false,
@@ -5054,6 +5055,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             previousMode = previousTenKeyQWERTYMode
             numberReturn = qwertySwitchNumberKeyReturnSource
             numberFromTenkey = qwertyNumberOpenedFromTenkeyTwoStateNumberKey
+            twoStateNumberReturnTarget = tenkeyTwoStateQwertyNumberReturnTarget
             syncSplitSymbols(this)
         }
         scheduleSplitPresentation()
@@ -5104,6 +5106,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         previousTenKeyQWERTYMode = state.previousMode
         qwertySwitchNumberKeyReturnSource = state.numberReturn
         qwertyNumberOpenedFromTenkeyTwoStateNumberKey = state.numberFromTenkey
+        tenkeyTwoStateQwertyNumberReturnTarget = state.twoStateNumberReturnTarget
         if (state.selection.type == KeyboardType.CUSTOM) {
             currentCustomKeyboardStableId = state.selection.customStableId
             currentCustomKeyboardPosition = customLayouts.indexOfFirst { it.stableId == state.selection.customStableId }
