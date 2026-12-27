@@ -23,7 +23,7 @@ class CustomRomajiScreenConverter(
         text = text,
         isShiftOrCapsActive = isShiftOrCapsActive,
         existingInput = existingInput,
-        ruleKeys = rules.keys,
+        rules = rules,
         multiCharRulePrefixes = multiCharRulePrefixes,
         maxCarryLength = maxOf(maxKeyLength - 1, 1),
         maxKeyLength = maxKeyLength,

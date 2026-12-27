@@ -606,6 +606,29 @@ class CustomKeyboardRomajiSymbolRegressionTest {
     }
 
     @Test
+    fun overlappingUppercaseRulesDoNotPartiallyConvertAnUnmappedSnippet() {
+        val service = createService(isDefaultMap = false)
+        val rules = mapOf("A" to ("や" to 1), "AP" to ("あ" to 2), "PI" to ("ぴ" to 2))
+        ReflectionHelpers.setField(service, "customRomajiScreenConverter", CustomRomajiScreenConverter(rules))
+
+        // A + PI is possible only by skipping the converter's longest match AP, which leaves I unmapped.
+        service.applyCustomLayoutRomajiInput("API", "API", isMultiChar = true)
+        assertEquals("API", inputFlow(service).value)
+
+        // The same longest match followed by another valid key must still convert.
+        service.applyCustomLayoutRomajiInput("APPI", "APPI", isMultiChar = true)
+        assertEquals("APIあぴ", inputFlow(service).value)
+
+        // With a pending 'c', cAP wins over the otherwise valid standalone A + PI.
+        val prefixed = rules - "AP" + ("cAP" to ("きゃ" to 3))
+        ReflectionHelpers.setField(service, "customRomajiScreenConverter", CustomRomajiScreenConverter(prefixed))
+        inputFlow(service).value = ""
+        service.applyCustomLayoutRomajiInput("c", "c", isMultiChar = false)
+        service.applyCustomLayoutRomajiInput("API", "API", isMultiChar = true)
+        assertEquals("cAPI", inputFlow(service).value)
+    }
+
+    @Test
     fun customUppercaseRomajiMap_convertsFlickLongPressAxStandaloneAndAfterCWhilePreservingTailAndShift() {
         val service = createService(isDefaultMap = false)
         val customRules = defaultHalfWidthRules + mapOf(

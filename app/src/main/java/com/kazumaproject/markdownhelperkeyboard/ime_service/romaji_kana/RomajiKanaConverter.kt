@@ -399,7 +399,7 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
         text = text,
         isShiftOrCapsActive = isShiftOrCapsActive,
         existingInput = existingInput,
-        ruleKeys = halfWidthRomajiToKana.keys,
+        rules = halfWidthRomajiToKana,
         multiCharRulePrefixes = customLayoutMultiCharPrefixes,
         maxCarryLength = maxOf(maxKeyLength - 1, 1),
         maxKeyLength = maxKeyLength,
@@ -715,89 +715,53 @@ private fun Char.isKanaOrPunctuation(): Boolean =
     this in 'ぁ'..'ゖ' || this in 'ァ'..'ヺ' || this in "ー、。！？…・"
 
 /**
- * Checks whether [segment] (optionally prefixed with [prefixLength] pending characters from
- * `existingInput`) can be completely segmented into active romaji rules, kana/Japanese
- * punctuation, automatic sokuon/n transitions, and an optional trailing incomplete rule prefix.
- * When [prefixLength] > 0, the first token must cross the prefix boundary so the pending suffix
- * actually combines with the beginning of the new multi-char key (e.g. `"c"` + `"Ax"` -> `"cA"` + `"x"`).
+ * Follow the converter's automatic rules, longest match and consumption order. A shorter
+ * alternative may cover the entire chord even though conversion would leave an unmapped letter.
+ * Unmatched characters already present before [prefixLength] are not part of the new key.
  */
 private fun canSegmentAsCustomRomajiChord(
     segment: String,
     prefixLength: Int,
-    ruleKeys: Set<String>,
+    rules: Map<String, Pair<String, Int>>,
     multiCharRulePrefixes: Set<String>,
     maxKeyLength: Int,
     allowAutoSokuon: Boolean,
     sokuonConsonants: String,
     allowAutoN: Boolean,
 ): Boolean {
-    val totalLength = segment.length
-    if (totalLength <= prefixLength || maxKeyLength <= 0) return false
-
-    val reached = BooleanArray(totalLength + 1)
-    val matchedAnyRule = BooleanArray(totalLength + 1)
-    reached[0] = true
-
-    for (pos in 0 until totalLength) {
-        if (!reached[pos]) continue
-        val hasRule = matchedAnyRule[pos]
-        val minEnd = if (pos == 0 && prefixLength > 0) prefixLength + 1 else pos + 1
-
-        val upperLen = minOf(maxKeyLength, totalLength - pos)
-        for (len in 1..upperLen) {
-            val end = pos + len
-            if (end < minEnd) continue
-            val token = segment.substring(pos, end)
-            if (token in ruleKeys) {
-                reached[end] = true
-                matchedAnyRule[end] = true
-            }
+    var pos = 0
+    var matchedRule = false
+    while (pos < segment.length) {
+        val current = segment[pos].normalizeFullWidthLowercaseAscii()
+        val next = segment.getOrNull(pos + 1)?.normalizeFullWidthLowercaseAscii()
+        val sokuon = allowAutoSokuon && current == next && current in sokuonConsonants
+        val autoN = allowAutoN && current == 'n' && next != null &&
+            next in 'a'..'z' && next !in "aiueoyn"
+        if (sokuon || autoN) {
+            if (pos >= prefixLength) matchedRule = true
+            pos++
+            continue
         }
 
-        if (pos < prefixLength) continue
-
-        val ch = segment[pos]
-        val next = segment.getOrNull(pos + 1)
-
-        if (ch.isKanaOrPunctuation()) {
-            reached[pos + 1] = true
-            if (hasRule) matchedAnyRule[pos + 1] = true
+        val remaining = segment.length - pos
+        var consumed = 0
+        for (length in minOf(maxKeyLength, remaining) downTo 1) {
+            val rule = rules[segment.substring(pos, pos + length)] ?: continue
+            if (pos + length > prefixLength) matchedRule = true
+            consumed = rule.second.coerceIn(1, remaining)
+            break
         }
-
-        val currentAscii = ch.normalizeFullWidthLowercaseAscii()
-        val nextAscii = next?.normalizeFullWidthLowercaseAscii()
-
-        if (allowAutoSokuon && nextAscii != null && currentAscii == nextAscii &&
-            currentAscii in sokuonConsonants
-        ) {
-            reached[pos + 1] = true
-            matchedAnyRule[pos + 1] = true
+        if (consumed > 0) {
+            pos += consumed
+            continue
         }
-
-        if (allowAutoN && currentAscii == 'n' && nextAscii != null &&
-            nextAscii in 'a'..'z' && nextAscii !in "aiueoyn"
-        ) {
-            reached[pos + 1] = true
-            matchedAnyRule[pos + 1] = true
+        if (remaining < maxKeyLength && segment.substring(pos) in multiCharRulePrefixes) return true
+        if (pos >= prefixLength && !segment[pos].isKanaOrPunctuation()) {
+            return allowAutoN && matchedRule && remaining == 1 && current == 'n'
         }
+        pos++
     }
-
-    if (reached[totalLength] && matchedAnyRule[totalLength]) return true
-
-    // Allow a trailing incomplete multi-char rule prefix (or pending auto-'n' after a matched rule).
-    if (prefixLength > 0 && totalLength < maxKeyLength && segment in multiCharRulePrefixes) {
-        return true
-    }
-    val maxTailLength = maxOf(maxKeyLength - 1, 1)
-    val minTailPos = maxOf(prefixLength, totalLength - maxTailLength)
-    for (pos in minTailPos until totalLength) {
-        if (!reached[pos]) continue
-        val tail = segment.substring(pos)
-        if (tail in multiCharRulePrefixes) return true
-        if (allowAutoN && matchedAnyRule[pos] && (tail == "n" || tail == "ｎ")) return true
-    }
-
-    return false
+    return matchedRule
 }
 
 /**
@@ -812,7 +776,7 @@ internal fun shouldConvertCustomMultiCharInRomajiMode(
     text: String,
     isShiftOrCapsActive: Boolean,
     existingInput: String,
-    ruleKeys: Set<String>,
+    rules: Map<String, Pair<String, Int>>,
     multiCharRulePrefixes: Set<String>,
     maxCarryLength: Int,
     maxKeyLength: Int = maxCarryLength + 1,
@@ -822,6 +786,7 @@ internal fun shouldConvertCustomMultiCharInRomajiMode(
     normalizeFullWidthLowercase: Boolean = true,
 ): Boolean {
     if (isShiftOrCapsActive || text.isEmpty()) return false
+    val ruleKeys = rules.keys
     val lookup = buildString(text.length) {
         for (ch in text) append(ch.normalizeFullWidthLowercaseAscii())
     }
@@ -899,6 +864,9 @@ internal fun shouldConvertCustomMultiCharInRomajiMode(
     // rules like "A" + "x" -> "やっ" or pending "c" + "Ax" -> "きゃっ"), while keeping whitespace
     // and default ASCII punctuation literals (-, ~, ., ,, [, ]) untouched.
     if (candidateText.none { it.isWhitespace() || it.isISOControl() || it in DEFAULT_CUSTOM_ROMAJI_PUNCTUATION }) {
+        // convertAppend only reprocesses the longest pending suffix. Trying a shorter suffix
+        // or the standalone chord after a partial conversion would accept the wrong match.
+        var prefix = ""
         for (length in minOf(existingInput.length, maxCarryLength) downTo 1) {
             val rawSuffix = existingInput.takeLast(length)
             val suffix = if (normalizeFullWidthLowercase) {
@@ -906,36 +874,21 @@ internal fun shouldConvertCustomMultiCharInRomajiMode(
             } else {
                 rawSuffix
             }
-            if (suffix !in multiCharRulePrefixes) continue
-            if (
-                canSegmentAsCustomRomajiChord(
-                    segment = suffix + candidateText,
-                    prefixLength = suffix.length,
-                    ruleKeys = ruleKeys,
-                    multiCharRulePrefixes = multiCharRulePrefixes,
-                    maxKeyLength = maxKeyLength,
-                    allowAutoSokuon = allowAutoSokuon,
-                    sokuonConsonants = sokuonConsonants,
-                    allowAutoN = allowAutoN,
-                )
-            ) {
-                return true
+            if (suffix in multiCharRulePrefixes) {
+                prefix = suffix
+                break
             }
         }
-        if (
-            canSegmentAsCustomRomajiChord(
-                segment = candidateText,
-                prefixLength = 0,
-                ruleKeys = ruleKeys,
-                multiCharRulePrefixes = multiCharRulePrefixes,
-                maxKeyLength = maxKeyLength,
-                allowAutoSokuon = allowAutoSokuon,
-                sokuonConsonants = sokuonConsonants,
-                allowAutoN = allowAutoN,
-            )
-        ) {
-            return true
-        }
+        return canSegmentAsCustomRomajiChord(
+            segment = prefix + candidateText,
+            prefixLength = prefix.length,
+            rules = rules,
+            multiCharRulePrefixes = multiCharRulePrefixes,
+            maxKeyLength = maxKeyLength,
+            allowAutoSokuon = allowAutoSokuon,
+            sokuonConsonants = sokuonConsonants,
+            allowAutoN = allowAutoN,
+        )
     }
 
     return false
