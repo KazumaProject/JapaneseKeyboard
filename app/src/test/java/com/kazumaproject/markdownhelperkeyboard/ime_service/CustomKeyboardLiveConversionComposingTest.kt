@@ -32,6 +32,7 @@ import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator
+import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRequestToken
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRequestTracker
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
 import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter
@@ -720,14 +721,19 @@ class CustomKeyboardLiveConversionComposingTest {
         }
     }
 
+    private fun beginCandidateRequest(service: IMEService, reading: String): CandidateRequestToken {
+        val tracker = ReflectionHelpers.getField<CandidateRequestTracker>(service, "candidateRequestTracker")
+        val revision = ReflectionHelpers.getField<EditorMutationRevision>(service, "editorMutationRevision")
+        return tracker.begin(reading, CandidateQueryMode.NO_TAB_DEFAULT, ConversionBackend.LEGACY, revision.current())
+    }
+
     private fun pendingRanking(
         service: IMEService,
         reading: String,
         candidates: List<Candidate>,
+        token: CandidateRequestToken = beginCandidateRequest(service, reading),
     ): () -> Unit {
-        val tracker = ReflectionHelpers.getField<CandidateRequestTracker>(service, "candidateRequestTracker")
-        val revision = ReflectionHelpers.getField<EditorMutationRevision>(service, "editorMutationRevision")
-        val token = tracker.begin(reading, CandidateQueryMode.NO_TAB_DEFAULT, ConversionBackend.LEGACY, revision.current())
+        require(token.input == reading)
         val expectedRevision = refreshCoordinator(service).requests.value.cancelRevision
         return {
             ReflectionHelpers.callInstanceMethod<Unit>(
@@ -740,11 +746,16 @@ class CustomKeyboardLiveConversionComposingTest {
         }
     }
 
-    private fun enableNazuna(service: IMEService) {
-        assumeTrue(CandidateRerankerProvider.isSupported)
+    private fun forEachNazunaSetting(test: (Boolean) -> Unit) {
+        test(false)
+        if (CandidateRerankerProvider.isSupported) test(true)
+    }
+
+    private fun configureNazuna(service: IMEService, enabled: Boolean = true) {
+        if (enabled) assumeTrue(CandidateRerankerProvider.isSupported)
         ReflectionHelpers.setField(service, "isInputViewActive", true)
         val preferences = service.appPreference
-        doReturn(true).`when`(preferences).enable_joint_ime_reranker_preference
+        doReturn(enabled).`when`(preferences).enable_joint_ime_reranker_preference
     }
 
     private fun confirm(service: IMEService) {
@@ -756,121 +767,101 @@ class CustomKeyboardLiveConversionComposingTest {
         )
     }
 
-    private fun beginRanking(service: IMEService): (List<Candidate>) -> Boolean {
-        val tracker = ReflectionHelpers.getField<CandidateRequestTracker>(service, "candidateRequestTracker")
-        val revision = ReflectionHelpers.getField<EditorMutationRevision>(service, "editorMutationRevision")
-        val token = tracker.begin(
-            inputFlow(service).value, CandidateQueryMode.NO_TAB_DEFAULT, ConversionBackend.LEGACY, revision.current(),
-        )
-        val request = ReflectionHelpers.getField<Any>(service, "liveEnterRequest")
-        ReflectionHelpers.setField(request, "token", token)
-        return { candidates ->
-            ReflectionHelpers.callInstanceMethod(
-                service, "acceptLiveEnterResult",
-                ClassParameter.from(token.javaClass, token),
-                ClassParameter.from(List::class.java, candidates),
-            )
-        }
-    }
-
     @Test
-    fun enterBeforeCollectionCommitsOnlyFinalRankingAndReplaysKeysInOrder() {
+    fun enterBeforeRankingCommitsTheFullReadingAndAcceptsFollowingKeysImmediately() = forEachNazunaSetting { nazuna ->
         val main = mock(MainLayoutBinding::class.java)
         val edit = EditText(context)
         val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
-        enableNazuna(service)
+        configureNazuna(service, nazuna)
         processInput(service, main, "てす")
         applyLiveCandidate(service, "てす", "です")
         processInput(service, main, "てすと")
         confirm(service)
-        assertEquals("です", edit.text.toString())
-        assertTrue(connection.commits.isEmpty())
-        val finish = beginRanking(service)
-        val processed = mutableListOf<String>()
-        for (reading in listOf("て", "てす")) {
-            val action: () -> Unit = {
-                processed.add(inputFlow(service).value)
-                processInput(service, main, reading)
-            }
-            assertTrue(ReflectionHelpers.callInstanceMethod<Boolean>(
+        assertEquals("てすと", edit.text.toString())
+        assertEquals("", inputFlow(service).value)
+        assertEquals(-1, BaseInputConnection.getComposingSpanStart(edit.text))
+
+        for (reading in listOf("あ", "わ", "たあ")) {
+            val action: () -> Unit = { processInput(service, main, reading) }
+            assertFalse(ReflectionHelpers.callInstanceMethod<Boolean>(
                 service, "deferCursorInput", ClassParameter.from(Function0::class.java, action),
             ))
+            action()
+            confirm(service)
         }
-        assertTrue(processed.isEmpty())
-        val candidates = listOf(Candidate("テスト", 1, 3u, 100))
-        assertTrue(finish(candidates))
-        assertFalse(finish(candidates))
         assertEquals(listOf("です"), connection.setComposingTexts)
-        assertEquals(listOf("テスト"), connection.commits)
-        assertEquals("テスト", edit.text.toString())
-        assertEquals(-1, BaseInputConnection.getComposingSpanStart(edit.text))
-        assertEquals(listOf("", "て"), processed)
-        assertEquals("てす", inputFlow(service).value)
+        assertEquals(listOf("てすと", "あ", "わ", "たあ"), connection.commits)
+        assertEquals("てすとあわたあ", edit.text.toString())
     }
 
     @Test
-    fun enterDuringRankingIgnoresPreliminaryOrderAndUsesOnlyCurrentResult() {
+    fun enterDuringRankingCommitsReadingAndRejectsLateResults() {
         val main = mock(MainLayoutBinding::class.java)
-        val (service, connection) = createHarness(EditText(context))
-        enableNazuna(service)
+        val edit = EditText(context)
+        val (service, connection) = createHarness(edit)
+        configureNazuna(service)
         processInput(service, main, "てすと")
-        val old = beginRanking(service)
-        processInput(service, main, "てす")
-        processInput(service, main, "てすと")
-        pendingRanking(service, "てすと", listOf(Candidate("てすと", 1, 3u, 100))).invoke()
-        val finish = beginRanking(service)
+        val candidates = listOf(Candidate("テスト", 1, 3u, 100))
+        val token = beginCandidateRequest(service, "てすと")
+        val late = pendingRanking(service, "てすと", candidates, token)
+        fun canApplyResult() = ReflectionHelpers.callInstanceMethod<Boolean>(
+            service, "shouldApplyCandidateResult",
+            ClassParameter.from(String::class.java, token.input),
+            ClassParameter.from(CandidateRequestToken::class.java, token),
+        )
+        assertTrue(canApplyResult())
         confirm(service)
-        assertFalse(old(listOf(Candidate("てすと", 1, 3u, 100))))
-        assertTrue(connection.commits.isEmpty())
-        assertTrue(finish(listOf(Candidate("テスト", 1, 3u, 100))))
+        assertEquals(listOf("てすと"), connection.commits)
+        processInput(service, main, "てすと")
+        assertFalse(canApplyResult())
+        late()
+        processInput(service, main, "てすとに")
         assertTrue(connection.setComposingTexts.isEmpty())
-        assertEquals(listOf("テスト"), connection.commits)
+        assertEquals("てすと", edit.text.toString())
+        assertEquals("てすとに", inputFlow(service).value)
     }
 
     @Test
-    fun enterAfterRankingSkipsTheToggleDelayAndRejectsPartialCandidates() {
+    fun enterConfirmsTheVisibleTextBeforeAndAfterLiveConversion() = forEachNazunaSetting { nazuna ->
         val main = mock(MainLayoutBinding::class.java)
-        for ((length, expected) in listOf(3 to "テスト", 2 to "てすと")) {
+        for (converted in listOf(false, true)) {
             val edit = EditText(context)
             val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default, flickOnly = false)
-            enableNazuna(service)
+            configureNazuna(service, nazuna)
             processInput(service, main, "てすと")
-            assertFalse(beginRanking(service)(listOf(Candidate("テスト", 1, length.toUByte(), 100))))
+            if (converted) applyLiveCandidate(service, "てすと", "テスト")
+            val expected = if (converted) "テスト" else "てすと"
+            assertEquals(expected, edit.text.toString())
+            val writes = connection.setComposingTexts.toList()
             confirm(service)
+            assertEquals(writes, connection.setComposingTexts)
             assertEquals(expected, edit.text.toString())
             assertEquals(-1, BaseInputConnection.getComposingSpanStart(edit.text))
-            assertEquals(if (length == 3) listOf(expected) else emptyList(), connection.commits)
-            assertEquals(listOf("てすと"), connection.setComposingTexts)
+            assertTrue(connection.commits.isEmpty())
         }
     }
 
     @Test
-    fun failedRankingCommitsReadingOnceAndStaleEditorReceivesNothing() {
+    fun failedRankingAfterEnterDoesNotRewriteTheCommittedReading() {
         val main = mock(MainLayoutBinding::class.java)
-        for (stale in listOf(false, true)) {
-            val (service, connection) = createHarness(EditText(context))
-            enableNazuna(service)
-            processInput(service, main, "てすと")
-            val finish = beginRanking(service)
-            confirm(service)
-            if (stale) {
-                ReflectionHelpers.getField<EditorMutationRevision>(service, "editorMutationRevision").advance()
-                assertFalse(finish(listOf(Candidate("テスト", 1, 3u, 100))))
-                assertTrue(connection.commits.isEmpty())
-            } else {
-                val request = refreshCoordinator(service).requests.value
-                ReflectionHelpers.callInstanceMethod<Unit>(
-                    service, "restoreRawComposingTextAfterCandidateFailure",
-                    ClassParameter.from(request.javaClass, request),
-                )
-                assertEquals(listOf("てすと"), connection.commits)
-            }
-            assertTrue(connection.setComposingTexts.isEmpty())
-        }
+        val edit = EditText(context)
+        val (service, connection) = createHarness(edit)
+        configureNazuna(service)
+        processInput(service, main, "てすと")
+        val request = refreshCoordinator(service).requests.value
+        confirm(service)
+        assertEquals(listOf("てすと"), connection.commits)
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service, "restoreRawComposingTextAfterCandidateFailure",
+            ClassParameter.from(request.javaClass, request),
+        )
+        assertTrue(connection.setComposingTexts.isEmpty())
+        assertEquals("てすと", edit.text.toString())
+        assertEquals(-1, BaseInputConnection.getComposingSpanStart(edit.text))
     }
 
     @Test
-    fun japaneseSoftwareKeyboardsCommitTheFullReadingOnlyAfterRanking() {
+    fun japaneseSoftwareKeyboardsCommitTheFullReadingWithoutWaitingForRanking() = forEachNazunaSetting { nazuna ->
         val main = mock(MainLayoutBinding::class.java)
         for (keyboard in listOf(
             TenKeyQWERTYMode.Sumire, TenKeyQWERTYMode.Gojuon, TenKeyQWERTYMode.Morse,
@@ -878,27 +869,38 @@ class CustomKeyboardLiveConversionComposingTest {
             TenKeyQWERTYMode.AdaptiveTenKey, TenKeyQWERTYMode.AdaptiveQwerty,
         )) {
             val (service, connection) = createHarness(EditText(context), keyboard)
-            enableNazuna(service)
+            configureNazuna(service, nazuna)
             processInput(service, main, "てすと")
-            val finish = beginRanking(service)
             confirm(service)
-            assertTrue(keyboard.javaClass.simpleName, connection.commits.isEmpty())
-            assertTrue(keyboard.javaClass.simpleName, finish(listOf(Candidate("テスト", 1, 3u, 100))))
-            assertEquals(keyboard.javaClass.simpleName, listOf("テスト"), connection.commits)
+            assertEquals(keyboard.javaClass.simpleName, listOf("てすと"), connection.commits)
             assertTrue(keyboard.javaClass.simpleName, connection.setComposingTexts.isEmpty())
         }
     }
 
     @Test
-    fun lateFinishEchoCannotEraseTheFirstConvertedCharacterOfTheNextReading() {
+    fun liveCommitTracksTheEndOfTheDisplayedTextAcrossEngines() = forEachNazunaSetting { nazuna ->
+        val edit = EditText(context)
+        val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
+        configureNazuna(service, nazuna)
+        processInput(service, mock(MainLayoutBinding::class.java), "きょう")
+        applyLiveCandidate(service, "きょう", "今日")
+        confirm(service)
+
+        assertEquals("今日", edit.text.toString())
+        assertTrue(connection.commits.isEmpty())
+        assertEquals(-1, BaseInputConnection.getComposingSpanStart(edit.text))
+        assertTrue(ReflectionHelpers.getField<Boolean>(service, "staleCommitRequiresMatchingCaret"))
+        assertEquals(edit.selectionStart, ReflectionHelpers.getField<Int>(service, "staleCommitMinPostComposingStart"))
+    }
+
+    @Test
+    fun lateFinishEchoCannotEraseTheFirstConvertedCharacterOfTheNextReading() = forEachNazunaSetting { nazuna ->
         for (echo in listOf(true, false)) {
             val edit = EditText(context)
             val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
             val main = mock(MainLayoutBinding::class.java)
-            enableNazuna(service)
+            configureNazuna(service, nazuna)
             processInput(service, main, "てすと")
-            val candidates = listOf(Candidate("テスト", 1, 3u, 100))
-            assertFalse(beginRanking(service)(candidates))
             applyLiveCandidate(service, "てすと", "テスト")
             confirm(service)
             assertTrue(connection.commits.isEmpty())
@@ -1010,12 +1012,11 @@ class CustomKeyboardLiveConversionComposingTest {
             Candidate(suffix, CANDIDATE_TYPE_PREDICTION, (reading.length + 2).toUByte(), 90),
         )) {
             val (service, connection) = createHarness(EditText(context), TenKeyQWERTYMode.Default)
-            enableNazuna(service)
+            configureNazuna(service)
             processInput(service, main, reading)
-            val finish = beginRanking(service)
+            pendingRanking(service, reading, listOf(prediction, exact)).invoke()
             confirm(service)
-            assertTrue(finish(listOf(prediction, exact)))
-            assertEquals(listOf(exact.string), connection.commits)
+            assertEquals(listOf(reading), connection.commits)
             assertTrue(connection.setComposingTexts.isEmpty())
         }
     }
@@ -1029,18 +1030,16 @@ class CustomKeyboardLiveConversionComposingTest {
         )
         for (enter in listOf(false, true)) {
             val (service, connection) = createHarness(EditText(context), TenKeyQWERTYMode.Default)
-            enableNazuna(service)
+            configureNazuna(service)
             ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
             processInput(service, main, "みせにいき")
             applyLiveCandidate(service, "みせにいき", "店に行き")
             processInput(service, main, "みせにいきま")
+            pendingRanking(service, "みせにいきま", predictions).invoke()
             if (enter) {
-                val finish = beginRanking(service)
                 confirm(service)
-                assertTrue(finish(predictions))
-                assertEquals(listOf("店に行きま"), connection.commits)
+                assertEquals(listOf("みせにいきま"), connection.commits)
             } else {
-                pendingRanking(service, "みせにいきま", predictions).invoke()
                 processInput(service, main, "みせにいきまし") {
                     assertEquals(listOf("店に行き", "店に行きま"), connection.setComposingTexts)
                     assertEquals(predictions, (stripContent(service) as CandidateStripContent.Candidates).candidates)
@@ -1053,7 +1052,7 @@ class CustomKeyboardLiveConversionComposingTest {
     fun interruptedRankingKeepsPredictionsSelectableWithoutInsertingTheirSuffix() {
         val main = mock(MainLayoutBinding::class.java)
         val (service, connection) = createHarness(EditText(context), TenKeyQWERTYMode.Default)
-        enableNazuna(service)
+        configureNazuna(service)
         ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
         val candidates = listOf(
             Candidate("行きました", 1, 3u, 100, correctionMask = ConversionCorrection.TAIL_PREDICTION),
@@ -1069,10 +1068,10 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
-    fun liveOffConfirmsTheVisibleReadingImmediatelyWithNazunaEnabled() {
+    fun liveOffConfirmsTheVisibleReadingImmediately() = forEachNazunaSetting { nazuna ->
         val edit = EditText(context)
         val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default, liveConversion = false)
-        enableNazuna(service)
+        configureNazuna(service, nazuna)
         processInput(service, mock(MainLayoutBinding::class.java), "てすと")
         confirm(service)
         assertEquals("てすと", edit.text.toString())
@@ -1124,10 +1123,10 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
-    fun interruptedKanaExtensionDoesNotUndoAConvertedWordOrOverrideTheNextRanking() {
+    fun interruptedKanaExtensionKeepsConvertedWordUntilEnterCommitsTheFullReading() {
         val main = mock(MainLayoutBinding::class.java)
         val (service, connection) = createHarness(EditText(context), TenKeyQWERTYMode.Default)
-        enableNazuna(service)
+        configureNazuna(service)
         ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
         val start = "わたしはきのうあ"
         processInput(service, main, start)
@@ -1148,17 +1147,15 @@ class CustomKeyboardLiveConversionComposingTest {
         val last = next + "し"
         processInput(service, main, last)
         assertEquals("私は昨日あたら", connection.setComposingTexts.last())
-        val finish = beginRanking(service)
         confirm(service)
-        assertTrue(finish(listOf(Candidate("私は機能新し", 1, last.length.toUByte(), 100))))
-        assertEquals(listOf("私は機能新し"), connection.commits)
+        assertEquals(listOf(last), connection.commits)
     }
 
     @Test
     fun interruptedKanaExtensionMustStillAllowAWordToCompleteAcrossThePreviousBoundary() {
         val main = mock(MainLayoutBinding::class.java)
         val (service, connection) = createHarness(EditText(context), TenKeyQWERTYMode.Default)
-        enableNazuna(service)
+        configureNazuna(service)
         ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
         val start = "わたしはきのうあたらし"
         processInput(service, main, start)

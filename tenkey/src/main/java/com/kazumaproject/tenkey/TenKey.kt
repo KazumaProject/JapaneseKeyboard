@@ -772,19 +772,22 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             bubbleViewCenter.skinId = keyboardSkinId
             popTextCenter = centerBinding.popupText
         }
-        disablePopupWindowAnimations()
+        configureGuideWindows()
         applyPopupTextSize()
         applyPopupColors()
         applyPopupKeyboardFont()
     }
 
-    private fun disablePopupWindowAnimations() {
-        popupWindowActive.disableAnimations()
-        popupWindowLeft.disableAnimations()
-        popupWindowTop.disableAnimations()
-        popupWindowRight.disableAnimations()
-        popupWindowBottom.disableAnimations()
-        popupWindowCenter.disableAnimations()
+    private fun configureGuideWindows() {
+        // A guide can still cover the next key while Android removes its window.
+        // All touches belong to the keyboard, including the next finger down.
+        for (popup in arrayOf(
+            popupWindowActive, popupWindowLeft, popupWindowTop,
+            popupWindowRight, popupWindowBottom, popupWindowCenter,
+        )) {
+            popup.isTouchable = false
+            popup.disableAnimations()
+        }
     }
 
     private fun setCustomPopupViewTheme(inflater: LayoutInflater) {
@@ -864,7 +867,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         popTextCenter = centerBinding.popupText
         bubbleViewCenter.setBubbleColor(customSpecialKeyColor)
         popTextCenter.setTextColor(customSpecialKeyTextColor)
-        disablePopupWindowAnimations()
+        configureGuideWindows()
         applyPopupTextSize()
         applyPopupColors()
         applyPopupKeyboardFont()
