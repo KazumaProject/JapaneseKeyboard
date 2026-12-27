@@ -94,7 +94,7 @@ jobs:
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.ConversionRangeAndTailStateRegressionTest" \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.LongTextCursorJumpAndOrphanedComposingTest" \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.PhysicalKeyboardCandidateSessionTest" \
-            --no-daemon
+            --no-daemon --max-workers=1
 
       - name: Upload unit test reports on failure
         if: failure()
