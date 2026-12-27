@@ -30791,7 +30791,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (shouldDeferComposingForLiveConversion(request.input)) {
             applyRawComposingFallback(request.input)
         }
-        if (candidateRefreshCoordinator.isCurrent(request)) showPendingToolbar(request)
+        if (!candidateRefreshCoordinator.isCurrent(request)) return
+        if (stringInTail.get().isNotEmpty() && suggestionAdapter?.showingRetainedCandidates == true) {
+            // With a remaining tail the toolbar is ineligible once pendingReadingRow is cleared.
+            // Render the failure state now so the previous segment does not stay on screen.
+            refreshCandidateStripContent(candidatesShown = true)
+        } else {
+            showPendingToolbar(request)
+        }
     }
 
     private fun applyRawComposingFallback(input: String) {

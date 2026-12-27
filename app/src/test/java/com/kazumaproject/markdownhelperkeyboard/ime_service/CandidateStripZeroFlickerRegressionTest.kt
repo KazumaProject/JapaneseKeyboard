@@ -612,6 +612,36 @@ class CandidateStripZeroFlickerRegressionTest {
     }
 
     @Test
+    fun failedRefreshAfterPartialCommitWithTailReleasesReadOnlyRow() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val harness = createHarness(activity = controller.get(), liveConversion = false)
+            val (_, candidates) = seedBunsetsuSession(harness, tailText = "ですね")
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                harness.service,
+                "setCandidateClick",
+                ClassParameter.from(Candidate::class.java, candidates.first()),
+                ClassParameter.from(String::class.java, inputFlow(harness.service).value),
+                ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+                ClassParameter.from(Int::class.javaPrimitiveType, 0),
+                ClassParameter.from(List::class.java, candidates),
+            )
+            layoutHost(harness.container)
+            assertTrue(harness.adapter.showingRetainedCandidates)
+            val request = coordinator(harness.service).requests.value
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                harness.service,
+                "restoreRawComposingTextAfterCandidateFailure",
+                ClassParameter.from(request.javaClass, request),
+            )
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+            assertEquals("いいてんき", inputFlow(harness.service).value)
+            assertEquals("ですね", tailRef(harness.service).get())
+            assertFalse(harness.adapter.showingRetainedCandidates)
+            assertTrue(harness.adapter.suggestions.isEmpty())
+        }
+    }
+
+    @Test
     fun bunsetsuCursorMoveEnterCommitWithTailAndCancelRetainRowWithoutFlashing() {
         Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
             val harness = createHarness(activity = controller.get(), liveConversion = false)
