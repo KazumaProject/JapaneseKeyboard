@@ -60,10 +60,21 @@ class RomajiKanaConverterCustomLayoutTest {
     fun convertCustomLayout_keepsStandardHalfWidthAndFullWidthRomajiConversion() {
         val cases = listOf(
             "konnnichiha" to "こんにちは",
+            "konbanwa" to "こんばんわ",
+            "anko" to "あんこ",
+            "kanta" to "かんた",
             "chotto" to "ちょっと",
             "yappari" to "やっぱり",
             "gakkou" to "がっこう",
             "kanntann" to "かんたん",
+            "hello" to "へっぉ",
+            "xxa" to "っぁ",
+            "yya" to "っや",
+            "nyya" to "んっや",
+            "kan." to "かん。",
+            "kan," to "かん、",
+            "kan!" to "かん!",
+            "kan1" to "かん1",
             "z." to "…",
             "z-" to "〜",
             "z/" to "・",
@@ -77,6 +88,7 @@ class RomajiKanaConverterCustomLayoutTest {
             "nn" to "ん",
             // Full-width lowercase Latin letters still convert to kana
             "ｋｏｎｎｎｉｃｈｉｈａ" to "こんにちは",
+            "ａｎｋｏ" to "あんこ",
             "ｃｈｏｔｔｏ" to "ちょっと",
             "ｇｒｅａｔ" to "ｇれあｔ",
             // Single trailing 'n' must stay pending (regression for d8652c56b)
@@ -95,14 +107,23 @@ class RomajiKanaConverterCustomLayoutTest {
     fun convertCustomLayoutAppend_incrementalTypingMatchesExpectedKana() {
         val incrementalCases = listOf(
             "konnnichiha" to "こんにちは",
+            "anko" to "あんこ",
+            "kanta" to "かんた",
+            "konbanwa" to "こんばんわ",
+            "kan." to "かん。",
+            "kan," to "かん、",
+            "hello" to "へっぉ",
+            "xxa" to "っぁ",
+            "yya" to "っや",
+            "nyya" to "んっや",
             "chotto" to "ちょっと",
             "yappari" to "やっぱり",
             "d'yu" to "でゅ",
             "xtsu" to "っ",
-            "z." to "…",
             "nn" to "ん",
             "ｔａ" to "た",
             "ｔｔａ" to "った",
+            "ａｎｋｏ" to "あんこ",
         )
         for ((label, converter) in bothConverters) {
             for ((input, expected) in incrementalCases) {
@@ -148,8 +169,32 @@ class RomajiKanaConverterCustomLayoutTest {
         assertEquals("？あ", converter.convertCustomLayoutAppend("？", "a"))
         assertEquals("ｰ か", converter.convertCustomLayoutAppend("ｰ k", "a"))
 
-        // Pending "n" followed by symbol preserves both without corrupting symbol
-        assertEquals("n…", converter.convertCustomLayoutAppend("n", "…"))
+        // Pending "n" followed by punctuation/symbol commits "ん" without corrupting symbol
+        assertEquals("ん…", converter.convertCustomLayoutAppend("n", "…"))
+        assertEquals("かん。", converter.convertCustomLayoutAppend("かn", "."))
+        assertEquals("かん、", converter.convertCustomLayoutAppend("かn", ","))
+        assertEquals("あNこ", converter.convertCustomLayoutAppend("あN", "ko"))
+
+        // Explicit custom rule starting with 'n' (e.g. "n'") retains priority over auto-n
+        val nQuoteConverter = RomajiKanaConverter(defaultHalfWidthRules + ("n'" to ("ん" to 2)))
+        assertEquals("んあ", nQuoteConverter.convertCustomLayout("n'a"))
+        assertEquals("んあ", nQuoteConverter.convertCustomLayoutAppend(nQuoteConverter.convertCustomLayoutAppend("n", "'"), "a"))
+    }
+
+    @Test
+    fun hiraganaToRomaji_prefersStandardKanaMappingAndHandlesAsciiSokuon() {
+        for ((label, converter) in bothConverters) {
+            fun rev(input: String): String =
+                com.kazumaproject.markdownhelperkeyboard.converter.candidate.buildRomajiCandidates(
+                    readingLength = input.length,
+                    romaji = converter.hiraganaToRomaji(input),
+                )[1].string
+            assertEquals("$label: karaoke", "karaoke", rev("からおけ"))
+            assertEquals("$label: fuji", "fuji", rev("ふじ"))
+            assertEquals("$label: jira", "jira", rev("じら"))
+            assertEquals("$label: ascii sokuon half-width", "appxe", rev("あっpぇ"))
+            assertEquals("$label: ascii sokuon full-width", "appxe", rev("あっｐぇ"))
+        }
     }
 
     @Test
@@ -542,8 +587,9 @@ class RomajiKanaConverterCustomLayoutTest {
             buildList {
                 add(key)
                 add(wideKey)
-                if (key.first() in "kstcpbdfghjmqrvwz") {
+                if (key.first() in "kstcpbdfghljmqrvwxyz") {
                     add(key.first() + key)
+                    add("n$key")
                 }
             }
         }

@@ -278,6 +278,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateCon
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ExactInputCandidatePromotionPolicy
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.QWERTY_GLIDE_CANDIDATE_TYPE
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ZenzCandidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.RomajiEnglishCandidatePolicy
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.buildRomajiCandidates
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.toUserTemplateCandidates
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.EnglishEngine
@@ -415,6 +416,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_layout_edit
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_layout_edit.NormalKeyboardLayoutEditSurface
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.SymbolKeyboardState
+import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.ComposingRomajiTracker
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.CustomRomajiLiterals
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.CustomRomajiScreenConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.PhysicalRomajiPunctuationMapper
@@ -896,6 +898,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             else -> return
         }
         if (after != before) {
+            composingRomajiTracker.recordFlush(before, after, stringInTail.get())
             _inputString.value = after
             setComposingText(after + stringInTail.get(), 1)
         }
@@ -3544,11 +3547,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val voiceInputEditObserver = AtomicReference<(() -> Unit)?>(null)
     private val backingInputString = MutableStateFlow("")
     private val customRomajiLiterals = CustomRomajiLiterals()
+    private val composingRomajiTracker = ComposingRomajiTracker()
+    private var pendingLiteralRomajiAppend: Triple<String, String, String>? = null
 
     private fun beforeInputStringChange(next: String) {
         val current = backingInputString.value
+        val currentTail = stringInTail.get()
         // The tail can be cleared or shortened even when the focused input is unchanged.
-        customRomajiLiterals.onEdit(current, next, stringInTail.get().length)
+        customRomajiLiterals.onEdit(current, next, currentTail.length)
+        val pendingAppend = pendingLiteralRomajiAppend
+        if (pendingAppend != null &&
+            pendingAppend.first == current &&
+            pendingAppend.second == next
+        ) {
+            pendingLiteralRomajiAppend = null
+            composingRomajiTracker.recordTransition(
+                beforeInput = current,
+                afterInput = next,
+                rawAppended = pendingAppend.third,
+                tail = currentTail,
+            )
+        } else {
+            composingRomajiTracker.onEdit(current, next, currentTail)
+        }
         if (current != next) {
             voiceInputEditObserver.get()?.invoke()
             if (pendingLiveRanking != null) finishInterruptedLiveRanking(current, next)
@@ -3633,6 +3654,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val wasTailOnlyPreedit = inputString.value.isEmpty() && stringInTail.get().isNotEmpty()
         preservePreEditOnNextSelectionUpdate = null
         romajiConverter?.clear()
+        pendingLiteralRomajiAppend = null
+        composingRomajiTracker.clear()
+        clearFunctionKeyConversionSource()
         latestBunsetsuConversionSnapshot = null
         latestChunkLatticeSnapshot = null
         bunsetsuPositionList = emptyList()
@@ -3789,7 +3813,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var physicalCandidateCompositionSession: PhysicalCandidateCompositionSession? = null
     private var physicalCandidateCompositionGeneration: Long = 0L
     private var pendingPhysicalCandidatePreviewGeneration: Long? = null
-    private var functionKeyConversionSource: String? = null
+    private data class FunctionKeyConversionSource(val input: String, val rawRomaji: String?)
+    private var functionKeyConversionSource: FunctionKeyConversionSource? = null
     private var suppressedSelectionCleanupCount = 0
     private var pendingOrphanFinishEcho: Pair<Int, Int>? = null
     private var preservePreEditOnNextSelectionUpdate: String? = null
@@ -4795,6 +4820,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             override val previewText: String,
             val beforeLiterals: BitSet? = null,
             val afterLiterals: BitSet? = null,
+            val beforeRomajiSpans: List<ComposingRomajiTracker.Span>? = null,
+            val afterRomajiSpans: List<ComposingRomajiTracker.Span>? = null,
         ) : EditHistoryEntry
 
         data class ReplaceCommittedText(
@@ -4918,7 +4945,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val initialTail: String,
         val initialLiterals: BitSet?,
         val deletesCommittedText: Boolean,
-        val deletedText: StringBuilder = StringBuilder()
+        val deletedText: StringBuilder = StringBuilder(),
+        val initialRomajiSpans: List<ComposingRomajiTracker.Span>? = null,
     )
 
     // 設定値を保持するためのデータクラス
@@ -10503,6 +10531,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         vibrationTimingStr = null
         romajiConverter = null
         customRomajiScreenConverter = null
+        pendingLiteralRomajiAppend = null
+        composingRomajiTracker.clear()
         romajiMapSnapshotsById = emptyMap()
         romajiEnginesByMapId = emptyMap()
         sumireInputKeyType = null
@@ -14127,13 +14157,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         functionKeyConversionSource = null
     }
 
-    private fun getFunctionKeyConversionSource(insertString: String): String {
-        val currentSource = functionKeyConversionSource
-        if (currentSource != null) {
-            return currentSource
-        }
-        functionKeyConversionSource = insertString
-        return insertString
+    private fun getFunctionKeyConversionSource(insertString: String): FunctionKeyConversionSource {
+        // The first F6–F10 rewrite invalidates the live spans. Keep the original spelling
+        // together with its reading until the function key sequence ends.
+        return functionKeyConversionSource ?: FunctionKeyConversionSource(
+            input = insertString,
+            rawRomaji = composingRomajiTracker.rawRomajiFor(insertString),
+        ).also { functionKeyConversionSource = it }
     }
 
     private fun handlePhysicalKeyboardShortcut(
@@ -14356,7 +14386,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             currentHighlightIndex = RecyclerView.NO_POSITION
         }
 
-        val sourceString = getFunctionKeyConversionSource(effectiveInsertString)
+        val source = getFunctionKeyConversionSource(effectiveInsertString)
+        val sourceString = source.input
 
         Timber.d("onKeyDown: F-Key $keyCode Pressed $sourceString")
 
@@ -14390,7 +14421,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (sourceString.isAllEnglishLetters()) {
                     sourceString.lowercase().toZenkakuAlphabet()
                 } else {
-                    romajiConverter?.hiraganaToRomaji(sourceString.toHiragana())
+                    (source.rawRomaji
+                        ?: romajiConverter?.hiraganaToRomaji(sourceString.toHiragana()))
                         ?.toZenkakuAlphabet() ?: sourceString
                 }
             }
@@ -14399,7 +14431,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (sourceString.isAllEnglishLetters()) {
                     sourceString.lowercase().toHankakuAlphabet()
                 } else {
-                    romajiConverter?.hiraganaToRomaji(sourceString.toHiragana())
+                    (source.rawRomaji
+                        ?: romajiConverter?.hiraganaToRomaji(sourceString.toHiragana()))
                         ?.toHankakuAlphabet() ?: sourceString
                 }
             }
@@ -14640,6 +14673,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     beginHenkan()
                     Timber.d("KEYCODE_SPACE is pressed: $normalizedInsertString $stringInTail")
                     if (normalizedInsertString != insertString) {
+                        composingRomajiTracker.recordFlush(
+                            insertString,
+                            normalizedInsertString,
+                            stringInTail.get(),
+                        )
                         updateSuggestionsForFloatingCandidate(emptyList())
                         currentHighlightIndex = RecyclerView.NO_POSITION
                     }
@@ -14901,6 +14939,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     var startedNewComposing = false
                     newInput?.let { text ->
                         if (!dispatchDirectTextIfNeeded(text)) {
+                            if (physicalKeyboardInputMode != PhysicalKeyboardInputMode.KANA) {
+                                composingRomajiTracker.recordTransition(
+                                    beforeInput = "",
+                                    afterInput = text,
+                                    rawAppended = rawPhysicalRomajiChar(keyCode, e),
+                                    tail = stringInTail.get(),
+                                )
+                            }
                             _inputString.update { text }
                             applyRawComposingFallback(text)
                             startedNewComposing = true
@@ -14969,6 +15015,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     var startedNewComposing = false
                     newInput?.let { text ->
                         if (!dispatchDirectTextIfNeeded(text)) {
+                            if (physicalKeyboardInputMode != PhysicalKeyboardInputMode.KANA) {
+                                composingRomajiTracker.recordTransition(
+                                    beforeInput = "",
+                                    afterInput = text,
+                                    rawAppended = rawPhysicalRomajiChar(keyCode, e),
+                                    tail = stringInTail.get(),
+                                )
+                            }
                             _inputString.update { text }
                             applyRawComposingFallback(text)
                             startedNewComposing = true
@@ -15005,6 +15059,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     var startedNewComposing = false
                     newInput?.let { text ->
                         if (!dispatchDirectTextIfNeeded(text)) {
+                            if (physicalKeyboardInputMode != PhysicalKeyboardInputMode.KANA) {
+                                composingRomajiTracker.recordTransition(
+                                    beforeInput = "",
+                                    afterInput = text,
+                                    rawAppended = rawPhysicalRomajiChar(keyCode, e),
+                                    tail = stringInTail.get(),
+                                )
+                            }
                             _inputString.update { text }
                             applyRawComposingFallback(text)
                             startedNewComposing = true
@@ -15040,14 +15102,26 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             clearEditHistoryIfPresent()
             Timber.d("onKeyDown: $letterConverted")
             if (dispatchDirectTextIfNeeded(letterConverted.first)) return true
+            val rawPhysicalChar = rawPhysicalRomajiChar(keyCode, e)
             if (effectiveInsertString.isNotEmpty()) {
                 sb.append(
                     effectiveInsertString.dropLast((letterConverted.second))
                 ).append(letterConverted.first)
-                _inputString.update {
-                    sb.toString()
-                }
+                val nextInput = sb.toString()
+                composingRomajiTracker.recordTransition(
+                    beforeInput = effectiveInsertString,
+                    afterInput = nextInput,
+                    rawAppended = rawPhysicalChar,
+                    tail = stringInTail.get(),
+                )
+                _inputString.update { nextInput }
             } else {
+                composingRomajiTracker.recordTransition(
+                    beforeInput = "",
+                    afterInput = letterConverted.first,
+                    rawAppended = rawPhysicalChar,
+                    tail = stringInTail.get(),
+                )
                 _inputString.update {
                     letterConverted.first
                 }
@@ -15055,6 +15129,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return true
         }
         return false
+    }
+
+    private fun rawPhysicalRomajiChar(keyCode: Int, event: KeyEvent): String {
+        val unicode = event.getUnicodeChar(event.metaState)
+        if (unicode == 0) return ""
+        val resolved = if (keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z) {
+            unicode
+        } else {
+            PhysicalRomajiPunctuationMapper.map(keyCode, unicode, event.isShiftPressed)
+        }
+        return resolved.toChar().toString()
     }
 
     private fun hasPhysicalTextShortcutModifier(event: KeyEvent): Boolean {
@@ -18241,7 +18326,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val before = inputString.value
         val after = if (isDefaultRomajiHenkanMap) romajiConverter?.flushCustomLayout(before) ?: before
             else customRomajiScreenConverter?.flush(before) ?: before
-        if (before != after) { _inputString.value = after; setComposingText(after + stringInTail.get(), 1) }
+        if (before != after) {
+            composingRomajiTracker.recordFlush(before, after, stringInTail.get())
+            _inputString.value = after
+            setComposingText(after + stringInTail.get(), 1)
+        }
         morseRomajiComposition = false
     }
 
@@ -18291,11 +18380,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 setCurrentInputModeForSession(InputMode.ModeJapanese)
                 morseRomajiComposition = true
                 val existingInput = inputString.value
-                _inputString.value = if (isDefaultRomajiHenkanMap) {
+                val nextInput = if (isDefaultRomajiHenkanMap) {
                     converter.convertCustomLayoutAppend(existingInput, output.text)
                 } else {
                     customRomajiScreenConverter?.convertAppend(existingInput, output.text)
                         ?: (existingInput + output.text)
+                }
+                preeditState.transition(nextInput = nextInput) {
+                    composingRomajiTracker.recordTransition(
+                        beforeInput = existingInput,
+                        afterInput = nextInput,
+                        rawAppended = output.text,
+                        tail = stringInTail.get(),
+                    )
                 }
             }
             is MorseOutput.LiteralText -> {
@@ -23644,6 +23741,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     KeyAction.SwitchRomajiEnglish -> {
                         finishActiveBunsetsuSessionForModeSwitch()
                         romajiConverter?.clear()
+                        composingRomajiTracker.clear()
                         if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
                             finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
                         }
@@ -24112,6 +24210,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     KeyAction.SwitchRomajiEnglish -> {
                         finishActiveBunsetsuSessionForModeSwitch()
                         romajiConverter?.clear()
+                        composingRomajiTracker.clear()
                         if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
                             finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
                         }
@@ -24854,6 +24953,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val literal = input + shiftedText
             preeditState.transition(nextInput = literal) {
                 customRomajiLiterals.insert(input.length, literal.length, stringInTail.get().length)
+                composingRomajiTracker.recordTransition(
+                    beforeInput = input,
+                    afterInput = literal,
+                    rawAppended = shiftedText,
+                    tail = stringInTail.get(),
+                )
             }
             return
         }
@@ -24864,7 +24969,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             engine.customScreenConverter?.convertAppend(pending, inputToConvert)
         } ?: (pending + inputToConvert)
         val nextInput = if (literalEnd == 0) converted else input.take(literalEnd) + converted
-        preeditState.transition(nextInput = nextInput)
+        preeditState.transition(nextInput = nextInput) {
+            composingRomajiTracker.recordTransition(
+                beforeInput = input,
+                afterInput = nextInput,
+                rawAppended = inputToConvert,
+                tail = stringInTail.get(),
+            )
+        }
     }
 
     private fun handleCustomKeyboardText(
@@ -31783,7 +31895,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 candidateSegmentsByString = result.candidateSegmentsByString,
             )
         } else candidates
-        return result.copy(candidates = orderedCandidates)
+        val withTrackedEnglish = injectTrackedRomajiEnglishCandidates(
+            input = input,
+            candidates = orderedCandidates,
+        )
+        return result.copy(candidates = withTrackedEnglish)
     }
 
     internal suspend fun loadCandidatesForBunsetsuSegment(
@@ -35950,8 +36066,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                                 sb.append(inputForAppend)
                                                     .append(charToAppend)
                                                 romajiConverter?.let { converter ->
-                                                    _inputString.update {
-                                                        convertScreenQwerty(converter, sb.toString())
+                                                    val nextInput = convertScreenQwerty(converter, sb.toString())
+                                                    preeditState.transition(nextInput = nextInput) {
+                                                        composingRomajiTracker.recordTransition(
+                                                            beforeInput = inputForAppend,
+                                                            afterInput = nextInput,
+                                                            rawAppended = c.toString(),
+                                                            tail = stringInTail.get(),
+                                                        )
                                                     }
                                                 }
                                             }
@@ -35966,8 +36088,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                                 sb.append(inputForAppend)
                                                     .append(charToAppend)
                                                 romajiConverter?.let { converter ->
-                                                    _inputString.update {
-                                                        convertScreenQwerty(converter, sb.toString())
+                                                    val nextInput = convertScreenQwerty(converter, sb.toString())
+                                                    preeditState.transition(nextInput = nextInput) {
+                                                        composingRomajiTracker.recordTransition(
+                                                            beforeInput = inputForAppend,
+                                                            afterInput = nextInput,
+                                                            rawAppended = c.toString(),
+                                                            tail = stringInTail.get(),
+                                                        )
                                                     }
                                                 }
                                             }
@@ -35975,7 +36103,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     } else {
                                         if (isRomajiShiftPressed) {
                                             Timber.d("QWERTY romaji shift pressed: $tap")
-                                            handleTap(tap, inputForAppend, sb, mainView)
+                                            if (tap != null) {
+                                                pendingLiteralRomajiAppend = Triple(
+                                                    inputForAppend,
+                                                    inputForAppend + tap,
+                                                    tap.toString(),
+                                                )
+                                            }
+                                            try {
+                                                handleTap(tap, inputForAppend, sb, mainView)
+                                            } finally {
+                                                pendingLiteralRomajiAppend = null
+                                            }
                                         } else {
                                             tap?.let { c ->
                                                 val charToAppend = if (isDefaultRomajiHenkanMap) {
@@ -35987,8 +36126,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                                 sb.append(inputForAppend)
                                                     .append(charToAppend)
                                                 romajiConverter?.let { converter ->
-                                                    _inputString.update {
-                                                        convertScreenQwerty(converter, sb.toString())
+                                                    val nextInput = convertScreenQwerty(converter, sb.toString())
+                                                    preeditState.transition(nextInput = nextInput) {
+                                                        composingRomajiTracker.recordTransition(
+                                                            beforeInput = inputForAppend,
+                                                            afterInput = nextInput,
+                                                            rawAppended = c.toString(),
+                                                            tail = stringInTail.get(),
+                                                        )
                                                     }
                                                 }
                                             }
@@ -36006,10 +36151,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                                     c
                                                 }
                                             Timber.d("QWERTY romaji 2: $charToAppend")
-                                            _inputString.update {
-                                                convertScreenQwerty(
-                                                    converter,
-                                                    charToAppend.toString()
+                                            val nextInput = convertScreenQwerty(
+                                                converter,
+                                                charToAppend.toString()
+                                            )
+                                            preeditState.transition(nextInput = nextInput) {
+                                                composingRomajiTracker.recordTransition(
+                                                    beforeInput = "",
+                                                    afterInput = nextInput,
+                                                    rawAppended = c.toString(),
+                                                    tail = stringInTail.get(),
                                                 )
                                             }
                                         }
@@ -37162,7 +37313,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         afterInput: String,
         afterTail: String,
         beforeLiterals: BitSet?,
-        previewText: String = removedSuffixFromComposition(beforeInput, afterInput)
+        previewText: String = removedSuffixFromComposition(beforeInput, afterInput),
+        beforeRomajiSpans: List<ComposingRomajiTracker.Span>? = null,
     ): EditHistoryEntry.CompositionChange? {
         if (beforeInput == afterInput && beforeTail == afterTail) return null
         val normalizedPreview = previewText.ifEmpty {
@@ -37176,6 +37328,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             previewText = normalizedPreview,
             beforeLiterals = beforeLiterals,
             afterLiterals = customRomajiLiterals.snapshot(),
+            beforeRomajiSpans = beforeRomajiSpans,
+            afterRomajiSpans = composingRomajiTracker.snapshot(),
         )
     }
 
@@ -37192,7 +37346,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     @JvmOverloads
-    private fun restoreCompositionState(input: String, tail: String, literals: BitSet? = null) {
+    private fun restoreCompositionState(
+        input: String,
+        tail: String,
+        literals: BitSet? = null,
+        romajiSpans: List<ComposingRomajiTracker.Span>? = null,
+    ) {
         clearZeroQueryAllState(refresh = false)
         val previousInput = inputString.value
         val previousTail = stringInTail.get()
@@ -37201,6 +37360,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             preeditState.transition(nextInput = input, nextTail = tail) {
                 resetHistoryInteractionFlags()
                 customRomajiLiterals.restore(literals, input.length + tail.length)
+                composingRomajiTracker.restore(romajiSpans)
             }
             if (input.isEmpty() && tail.isEmpty()) {
                 setComposingText("", 0)
@@ -37298,7 +37458,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (inputString.value != entry.afterInput || stringInTail.get() != entry.afterTail) {
                     false
                 } else {
-                    restoreCompositionState(entry.beforeInput, entry.beforeTail, entry.beforeLiterals)
+                    restoreCompositionState(
+                        entry.beforeInput,
+                        entry.beforeTail,
+                        entry.beforeLiterals,
+                        entry.beforeRomajiSpans,
+                    )
                     true
                 }
             }
@@ -37369,7 +37534,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (inputString.value != entry.beforeInput || stringInTail.get() != entry.beforeTail) {
                     false
                 } else {
-                    restoreCompositionState(entry.afterInput, entry.afterTail, entry.afterLiterals)
+                    restoreCompositionState(
+                        entry.afterInput,
+                        entry.afterTail,
+                        entry.afterLiterals,
+                        entry.afterRomajiSpans,
+                    )
                     true
                 }
             }
@@ -40278,7 +40448,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             contextRerankedCandidates
         }
-        return if (currentQwertyRomajiModeForSession) {
+        val withDualHitGlide = if (currentQwertyRomajiModeForSession) {
             romajiGlideSegmentTracker.injectDualHitEnglishCandidates(
                 input = input,
                 candidates = ordered,
@@ -40286,6 +40456,63 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             ordered
         }
+        return injectTrackedRomajiEnglishCandidates(
+            input = input,
+            candidates = withDualHitGlide,
+        )
+    }
+
+    private suspend fun injectTrackedRomajiEnglishCandidates(
+        input: String,
+        candidates: List<Candidate>,
+    ): List<Candidate> {
+        if (currentInputModeForSession != InputMode.ModeJapanese ||
+            input.isEmpty() ||
+            RomajiEnglishCandidatePolicy.isAllLatinLetters(input)
+        ) {
+            return candidates
+        }
+        val rawRomaji = composingRomajiTracker.rawRomajiFor(input) ?: return candidates
+        val dictionaryMatches = if (
+            ::englishEngine.isInitialized &&
+            RomajiEnglishCandidatePolicy.shouldQueryEnglishDictionary(rawRomaji)
+        ) {
+            if (englishEngine.isDictionaryWarm(includeGrammar = false)) {
+                try {
+                    englishEngine.lookupExactDictionaryWords(rawRomaji, allowLoad = false)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            } else {
+                val loaded = withContext(Dispatchers.IO) {
+                    try {
+                        englishEngine.lookupExactDictionaryWords(rawRomaji, allowLoad = true)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                }
+                if (currentInputModeForSession != InputMode.ModeJapanese ||
+                    composingRomajiTracker.rawRomajiFor(input) != rawRomaji
+                ) {
+                    return candidates
+                }
+                loaded
+            }
+        } else {
+            emptyList()
+        }
+        val ngWords = if (isNgWordEnable == true) ngWordsList.value else emptyList()
+        return RomajiEnglishCandidatePolicy.injectEnglishCandidates(
+            input = input,
+            rawRomaji = rawRomaji,
+            dictionaryMatches = dictionaryMatches,
+            candidates = candidates,
+            isBlocked = { word -> NgWordMatcher.matchesAny(input, word, ngWords) },
+        )
     }
 
     private fun resolveActiveBigramPrevToken(
@@ -40886,12 +41113,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun getRomajiCandidates(insertString: String): List<Candidate> {
-        val converter = if (qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode) {
-            resolveActiveCustomLayoutRomajiEngine().reverseLookupConverter ?: romajiConverter
+        val trackedRaw = composingRomajiTracker.rawRomajiFor(insertString)
+        val romaji = if (!trackedRaw.isNullOrEmpty()) {
+            trackedRaw
         } else {
-            romajiConverter
-        } ?: return emptyList()
-        val romaji = converter.hiraganaToRomaji(insertString)
+            val converter = if (qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode) {
+                resolveActiveCustomLayoutRomajiEngine().reverseLookupConverter ?: romajiConverter
+            } else {
+                romajiConverter
+            } ?: return emptyList()
+            converter.hiraganaToRomaji(insertString)
+        }
         return buildRomajiCandidates(
             readingLength = insertString.length,
             romaji = romaji
@@ -40914,12 +41146,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val beforeTail = stringInTail.get()
             val recordUndo = isConfiguredDeleteUndoAvailable()
             val beforeLiterals = if (recordUndo) customRomajiLiterals.snapshot() else null
+            val beforeRomajiSpans = if (recordUndo) composingRomajiTracker.snapshot() else null
             clearPreeditAndConversionState()
             setComposingText("", 0)
             finishComposingText()
             if (recordUndo) {
                 createCompositionHistoryEntry(
-                    insertString, beforeTail, inputString.value, stringInTail.get(), beforeLiterals
+                    insertString,
+                    beforeTail,
+                    inputString.value,
+                    stringInTail.get(),
+                    beforeLiterals,
+                    beforeRomajiSpans = beforeRomajiSpans,
                 )?.let(::pushEditHistoryEntry)
             }
         } else {
@@ -41046,7 +41284,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             initialInput = inputString.value,
             initialTail = stringInTail.get(),
             initialLiterals = customRomajiLiterals.snapshot(),
-            deletesCommittedText = inputString.value.isEmpty()
+            deletesCommittedText = inputString.value.isEmpty(),
+            initialRomajiSpans = composingRomajiTracker.snapshot(),
         )
         val historyGroup = ++nextBackspaceHistoryGroup
         var compositionRecorded = false
@@ -41054,7 +41293,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val batch = activeDeleteHistoryBatch ?: return
             if (compositionRecorded || batch.deletesCommittedText || !isConfiguredDeleteUndoAvailable()) return
             createCompositionHistoryEntry(
-                batch.initialInput, batch.initialTail, inputString.value, stringInTail.get(), batch.initialLiterals
+                batch.initialInput,
+                batch.initialTail,
+                inputString.value,
+                stringInTail.get(),
+                batch.initialLiterals,
+                beforeRomajiSpans = batch.initialRomajiSpans,
             )?.let(::pushEditHistoryEntry)
             compositionRecorded = true
         }
@@ -41297,11 +41541,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     val beforeTail = stringInTail.get()
                     val recordUndo = isConfiguredDeleteUndoAvailable()
                     val beforeLiterals = if (recordUndo) customRomajiLiterals.snapshot() else null
+                    val beforeRomajiSpans = if (recordUndo) composingRomajiTracker.snapshot() else null
                     deleteStringCommon(insertString)
                     resetFlagsDeleteKey()
                     if (recordUndo) {
                         createCompositionHistoryEntry(
-                            insertString, beforeTail, inputString.value, stringInTail.get(), beforeLiterals
+                            insertString,
+                            beforeTail,
+                            inputString.value,
+                            stringInTail.get(),
+                            beforeLiterals,
+                            beforeRomajiSpans = beforeRomajiSpans,
                         )?.let(::pushEditHistoryEntry)
                     }
                 }
@@ -41554,7 +41804,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         } else if (!useDefaultRomajiMap) {
                             val converter = activeCustomScreenConverter
                             val connection = currentInputConnection
-                            if (insertStringEndWithN != insertString) customScreenCandidateResult.value = null
+                            if (insertStringEndWithN != insertString) {
+                                customScreenCandidateResult.value = null
+                                composingRomajiTracker.recordFlush(
+                                    insertString,
+                                    insertStringEndWithN,
+                                    stringInTail.get(),
+                                )
+                            }
                             _inputString.value = insertStringEndWithN
                             setComposingText(insertStringEndWithN + stringInTail.get(), 1)
                             val request = candidateRefreshRequests.value
@@ -41592,6 +41849,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             if (!isCustomRomajiSurface) {
                                 romajiConverter?.clear()
                             }
+                            composingRomajiTracker.recordFlush(
+                                insertString,
+                                insertStringEndWithN,
+                                stringInTail.get(),
+                            )
                             _inputString.update { insertStringEndWithN }
                             launchDeferredSpaceConversion(
                                 mainView = mainView,
@@ -42471,6 +42733,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         tailPromotedDuringCommit = false
         deferredLiveComposingInput = null
         val beforeLiterals = customRomajiLiterals.snapshot()
+        val beforeRomajiSpans = composingRomajiTracker.snapshot()
         preeditState.transition(nextInput = beforeInput, nextTail = afterTail)
         if (beforeInput.isEmpty() && afterTail.isEmpty()) {
             if (!hadUnwrittenPendingTail) {
@@ -42525,6 +42788,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             afterTail = afterTail,
             beforeLiterals = beforeLiterals,
             previewText = deletedText,
+            beforeRomajiSpans = beforeRomajiSpans,
         )?.let(::pushEditHistoryEntry)
     }
 
