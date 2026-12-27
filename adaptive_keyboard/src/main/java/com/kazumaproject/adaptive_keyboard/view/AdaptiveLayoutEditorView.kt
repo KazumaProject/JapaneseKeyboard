@@ -20,6 +20,7 @@ import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyboardRenderer
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveRenderTheme
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
 import com.kazumaproject.core.domain.state.InputMode
+import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
@@ -150,9 +151,16 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                         resources.displayMetrics.density
                     var bestSwap: String? = null
                     var bestDist = swapThresholdPx
+                    val split = profile.layoutKind == AdaptiveLayoutKind.TENKEY && !keyAppearance.useThreeStateKeyboard
                     for (other in profile.keys) {
                         if (other.id == selectedKeyId) continue
-                        val d = hypot((other.x - nx) * width, (other.y - ny) * height)
+                        // Either side of a swap can be the number/symbol pair. Measure
+                        // from the span between its visible centers, then swap the anchor.
+                        val dx = abs(other.x - nx)
+                        val gap = if (split && (selectedKeyId == AdaptivePresets.KEY_ID_SYM || other.id == AdaptivePresets.KEY_ID_SYM)) {
+                            (dx - AdaptivePresets.TWO_STATE_KEY_OFFSET_X).coerceAtLeast(0f)
+                        } else dx
+                        val d = hypot(gap * width, (other.y - ny) * height)
                         if (d < bestDist) {
                             bestDist = d
                             bestSwap = other.id

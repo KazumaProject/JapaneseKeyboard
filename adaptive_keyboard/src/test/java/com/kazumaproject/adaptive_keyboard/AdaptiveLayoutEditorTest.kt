@@ -77,6 +77,38 @@ class AdaptiveLayoutEditorTest {
     }
 
     @Test
+    @Config(qualifiers = "w640dp-h360dp-land-mdpi")
+    fun droppingEitherHalfOfTheTwoStateKeyOnMaOrViceVersaSwapsTheSharedAnchor() {
+        val tenKey = AdaptiveLayoutKind.TENKEY
+        val profile = AdaptivePresets.builtInProfiles(tenKey).single { it.id == "builtin_tenkey_standard" }
+        val editor = AdaptiveLayoutEditorView(RuntimeEnvironment.getApplication())
+        editor.layout(0, 0, width, height)
+        editor.keyAppearance = AdaptiveKeyAppearance(useThreeStateKeyboard = false)
+        val keys = editor.keyAppearance.previewKeys(profile).associateBy { it.id }
+        val ma = keys.getValue("ma")
+        val anchor = requireNotNull(profile.keyById(AdaptivePresets.KEY_ID_SYM))
+        for (half in listOf(keys.getValue(AdaptivePresets.KEY_ID_NUMBER), keys.getValue(AdaptivePresets.KEY_ID_SYM))) {
+            for ((from, to) in listOf(half to ma, ma to half)) {
+                editor.bind(profile, AdaptiveSettings.defaultFor(tenKey))
+                var saved = ""
+                editor.onProfileChanged = { saved = AdaptiveProfileCodec.encodeProfile(it) }
+                editor.touch(MotionEvent.ACTION_DOWN, from)
+                editor.touch(MotionEvent.ACTION_MOVE, to)
+                editor.touch(MotionEvent.ACTION_UP, to)
+                val swapped = requireNotNull(AdaptiveProfileCodec.decodeProfile(saved))
+                val message = "${from.id} to ${to.id}"
+                assertEquals(message, ma.x, requireNotNull(swapped.keyById(anchor.id)).x, 0.0001f)
+                assertEquals(message, anchor.x, requireNotNull(swapped.keyById(ma.id)).x, 0.0001f)
+                val displayed = editor.keyAppearance.previewKeys(swapped)
+                for (key in displayed) {
+                    val hit = AdaptiveHitTest.resolve(key.x * width, key.y * height, displayed, width, height, tenKey)
+                    assertEquals(message, key.id, hit?.key?.id)
+                }
+            }
+        }
+    }
+
+    @Test
     fun swappedLabelsMatchTouchTargetsAfterReload() {
         val k = original.keyById("k")!!
         val swapped = dragAndReload(k)

@@ -52,6 +52,7 @@ object AdaptivePresets {
     const val KEY_ID_MODE = "mode"
     const val KEY_ID_SYM = "sym"
     const val KEY_ID_NUMBER = "number"
+    internal const val TWO_STATE_KEY_OFFSET_X = 0.05f // quarter of a 12-key column
     const val KEY_ID_DAKUTEN = "mod"
     const val KEY_ID_PUNC = "punc"
     const val KEY_ID_TOUTEN = "touten"
@@ -206,7 +207,7 @@ object AdaptivePresets {
         val index = keys.indexOfFirst { it.id == KEY_ID_SYM }
         if (index < 0) return keys
         val symbol = keys[index]
-        val offset = 0.05f // quarter of a 12-key column
+        val offset = TWO_STATE_KEY_OFFSET_X
         val center = symbol.x.coerceIn(offset, 1f - offset)
         return keys.toMutableList().apply {
             set(index, symbol.copy(baseX = symbol.baseX + offset, x = center + offset))
