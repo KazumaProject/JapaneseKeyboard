@@ -199,21 +199,27 @@ class AdaptivePreferences(context: Context) {
         AdaptiveProfileCodec.encodeProfiles(allProfiles(kind))
 
     fun importProfilesJson(kind: AdaptiveLayoutKind, json: String): Int {
+        val builtInIds = AdaptivePresets.builtInProfiles(kind, isJapanese).map { it.id }.toSet()
         val decoded = AdaptiveProfileCodec.decodeProfiles(json)
             .filter { it.layoutKind == kind }
-            .take(MAX_CUSTOM_PROFILES)
+            .distinctBy { it.id }
         if (decoded.isEmpty()) return 0
-        var count = 0
-        for (p in decoded) {
-            val imported = p.copy(
-                id = if (p.builtIn) "imported_${UUID.randomUUID().toString().take(8)}" else p.id,
-                builtIn = false,
-                updatedAtEpochMs = System.currentTimeMillis(),
-            ).sanitized()
-            saveProfile(imported)
-            count++
+
+        // Export includes the built-ins. Restore them in their own slots so that a
+        // full backup still has room for all custom layouts and keeps active IDs.
+        val now = System.currentTimeMillis()
+        val imported = decoded.map {
+            it.copy(builtIn = it.id in builtInIds, updatedAtEpochMs = now)
         }
-        return count
+        val merged = (imported + storedOverrides(kind)).distinctBy { it.id }
+        // A restore must not evict unrelated local layouts, including the active one.
+        if (merged.count { it.id !in builtInIds } > MAX_CUSTOM_PROFILES) {
+            return IMPORT_CAPACITY_EXCEEDED
+        }
+        val jsonToSave = AdaptiveProfileCodec.encodeProfiles(merged)
+        if (jsonToSave.length > AdaptiveProfileCodec.MAX_JSON_LENGTH) return 0
+        prefs.edit().putString(profilesKey(kind), jsonToSave).apply()
+        return imported.size
     }
 
     private fun storedOverrides(kind: AdaptiveLayoutKind): List<AdaptiveProfile> {
@@ -228,6 +234,7 @@ class AdaptivePreferences(context: Context) {
 
     companion object {
         const val MAX_CUSTOM_PROFILES = 12
+        const val IMPORT_CAPACITY_EXCEEDED = -1
 
         fun currentOrientationSurface(context: Context): AdaptiveSurfaceKey =
             if (context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {

@@ -3,6 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.adaptive
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfileCodec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveVisualStyle
 import com.kazumaproject.core.domain.state.InputMode
@@ -85,6 +86,44 @@ class AdaptiveKeyboardIntegrationTest {
                 currentQwertyRomajiModeForSession = true,
             ),
         )
+    }
+
+    @Test
+    fun exportImportRetainsEditedPresetsAndAllCustomProfilesAtCapacity() {
+        val prefs = AdaptivePreferences(ApplicationProvider.getApplicationContext())
+        val kind = AdaptiveLayoutKind.QWERTY
+        prefs.resetAllLearningData(kind)
+        val edited = prefs.allProfiles(kind).first().copy(locked = true)
+        prefs.saveProfile(edited)
+        repeat(AdaptivePreferences.MAX_CUSTOM_PROFILES) { prefs.createCustomProfile(kind, "Custom $it") }
+        val expected = prefs.allProfiles(kind).associate { it.id to it.locked }
+        val json = prefs.exportProfilesJson(kind)
+
+        prefs.resetAllLearningData(kind)
+        val count = prefs.importProfilesJson(kind, json)
+
+        assertEquals(expected.size, count)
+        assertEquals(expected, prefs.allProfiles(kind).associate { it.id to it.locked })
+    }
+
+    @Test
+    fun importAtCapacityUpdatesMatchingIdsAndRejectsOverflowWithoutChangingLocalLayouts() {
+        val prefs = AdaptivePreferences(ApplicationProvider.getApplicationContext())
+        val kind = AdaptiveLayoutKind.QWERTY
+        prefs.resetAllLearningData(kind)
+        val local = List(AdaptivePreferences.MAX_CUSTOM_PROFILES) { prefs.createCustomProfile(kind, "Custom $it") }
+        val active = local.first()
+        prefs.setActiveProfileId(kind, AdaptiveSurfaceKey.PORTRAIT, active.id)
+        val update = active.copy(locked = true)
+        val overflow = AdaptiveProfileCodec.encodeProfiles(listOf(update, active.copy(id = "new_layout")))
+        val before = prefs.allProfiles(kind)
+
+        assertEquals(AdaptivePreferences.IMPORT_CAPACITY_EXCEEDED, prefs.importProfilesJson(kind, overflow))
+        assertEquals(before, prefs.allProfiles(kind))
+        assertEquals(active.id, prefs.activeProfile(kind, AdaptiveSurfaceKey.PORTRAIT).id)
+        assertEquals(1, prefs.importProfilesJson(kind, AdaptiveProfileCodec.encodeProfile(update)))
+        assertTrue(prefs.activeProfile(kind, AdaptiveSurfaceKey.PORTRAIT).locked)
+        assertEquals(before.map { it.id }.toSet(), prefs.allProfiles(kind).map { it.id }.toSet())
     }
 
     @Test

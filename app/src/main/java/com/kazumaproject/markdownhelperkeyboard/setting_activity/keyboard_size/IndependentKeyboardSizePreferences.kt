@@ -46,7 +46,7 @@ class IndependentKeyboardSizePreferences(private val preferences: SharedPreferen
 
     companion object {
         const val KEY_PREFIX = "independent_keyboard_size_"
-        private const val MIGRATED_KEY = "independent_keyboard_size_v2_migrated"
+        private const val MIGRATED_KEY = "independent_keyboard_size_v3_migrated"
 
         private fun prefix(target: IndependentKeyboardSizeTarget, landscape: Boolean) =
             "$KEY_PREFIX${target.name.lowercase()}_${if (landscape) "landscape" else "portrait"}"

@@ -2229,6 +2229,7 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_settings_reset_all_summary">Restore default profiles and clear habit metrics for this layout</string>
     <string name="fit_toast_exported_json">Copied profile JSON to clipboard</string>
     <string name="fit_toast_imported_count">Imported %1$d profile(s)</string>
+    <string name="fit_toast_import_capacity">Import would exceed the limit of %1$d custom layouts. No profiles were changed.</string>
     <string name="fit_toast_import_invalid">No valid profile JSON found</string>
     <string name="fit_toast_reset_done">Reset learning data and layout</string>
     <string name="fit_calibration_mode_natural">Natural Text (Recommended)</string>

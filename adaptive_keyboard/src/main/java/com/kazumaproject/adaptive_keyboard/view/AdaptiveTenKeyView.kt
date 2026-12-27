@@ -157,13 +157,24 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
         enableUnbufferedDispatchForDown(event)
 
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
-                    cancelActiveTouch(KeyTouchCancelReason.PointerInterrupted)
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                        cancelActiveTouch(KeyTouchCancelReason.PointerInterrupted)
+                    }
+                } else if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                    // Finish the first flick at its own current coordinates before tracking
+                    // the new finger. Keep mode switches and long-press actions exclusive.
+                    val key = activeHit?.key ?: return true
+                    if (key.id !in AdaptivePresets.tenkeyFlickMap(inputMode)) return true
+                    val previousIndex = event.findPointerIndex(activePointerId)
+                    if (previousIndex < 0) return true
+                    commitActiveGesture(event.getX(previousIndex), event.getY(previousIndex))
                 }
-                val ptrId = event.getPointerId(0)
-                val x = event.x
-                val y = event.y
+                val index = event.actionIndex
+                val ptrId = event.getPointerId(index)
+                val x = event.getX(index)
+                val y = event.getY(index)
                 val boost = NextCharWeightBooster.computeBoostPx(
                     layoutKind = AdaptiveLayoutKind.TENKEY,
                     enabled = settings.nextCharBoostEnabled,

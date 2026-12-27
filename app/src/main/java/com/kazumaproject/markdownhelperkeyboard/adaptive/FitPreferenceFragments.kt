@@ -117,10 +117,11 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
             .setView(input)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val count = AdaptivePreferences(ctx).importProfilesJson(layoutKind, input.text.toString())
-                val msg = if (count > 0) {
-                    getString(R.string.fit_toast_imported_count, count)
-                } else {
-                    getString(R.string.fit_toast_import_invalid)
+                val msg = when (count) {
+                    AdaptivePreferences.IMPORT_CAPACITY_EXCEEDED ->
+                        getString(R.string.fit_toast_import_capacity, AdaptivePreferences.MAX_CUSTOM_PROFILES)
+                    0 -> getString(R.string.fit_toast_import_invalid)
+                    else -> getString(R.string.fit_toast_imported_count, count)
                 }
                 Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
                 refreshProfileSummary()

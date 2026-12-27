@@ -71,8 +71,10 @@ object AdaptiveProfileCodec {
                     id = base.id,
                     label = base.label,
                     role = base.role,
-                    baseX = base.baseX,
-                    baseY = base.baseY,
+                    // A drag or swap sets a new reference position. Missing coordinates
+                    // deserialize as zero, so only accept valid normalized anchors.
+                    baseX = saved.baseX.takeIf { it in 0.03f..0.97f } ?: base.baseX,
+                    baseY = saved.baseY.takeIf { it in 0.05f..0.95f } ?: base.baseY,
                     halfSegX = base.halfSegX,
                     halfSegY = base.halfSegY,
                     flickVectors = safeFlickVecs,

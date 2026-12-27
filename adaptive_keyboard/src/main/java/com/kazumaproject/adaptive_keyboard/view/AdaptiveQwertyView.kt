@@ -112,13 +112,22 @@ class AdaptiveQwertyView @JvmOverloads constructor(
         enableUnbufferedDispatchForDown(event)
 
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
-                    cancelActiveTouch(KeyTouchCancelReason.PointerInterrupted)
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                        cancelActiveTouch(KeyTouchCancelReason.PointerInterrupted)
+                    }
+                } else if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                    // Roll over printable keys and Shift in press order. A held layout switch
+                    // or other function key retains control until its own finger lifts.
+                    val key = activeHit?.key ?: return true
+                    if (key.role != AdaptiveKeyRole.CHAR && key.id != AdaptivePresets.KEY_ID_SHIFT) return true
+                    commitActiveKey()
                 }
-                val ptrId = event.getPointerId(0)
-                val x = event.x
-                val y = event.y
+                val index = event.actionIndex
+                val ptrId = event.getPointerId(index)
+                val x = event.getX(index)
+                val y = event.getY(index)
                 val boost = NextCharWeightBooster.computeBoostPx(
                     layoutKind = AdaptiveLayoutKind.QWERTY,
                     enabled = settings.nextCharBoostEnabled,

@@ -2227,6 +2227,7 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_settings_reset_all_summary">この配列のカスタム配置と指の癖データを初期状態に戻します</string>
     <string name="fit_toast_exported_json">プロファイル JSON をクリップボードにコピーしました</string>
     <string name="fit_toast_imported_count">%1$d件のプロファイルを読み込みました</string>
+    <string name="fit_toast_import_capacity">カスタム配置が上限の%1$d件を超えるため、読み込みませんでした。既存の配置は変更されていません。</string>
     <string name="fit_toast_import_invalid">有効なプロファイル JSON が見つかりませんでした</string>
     <string name="fit_toast_reset_done">学習データと配置を初期化しました</string>
     <string name="fit_calibration_mode_natural">自然文 (おすすめ)</string>

@@ -167,23 +167,17 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                 dragging = false
 
                 if (wasDragging) {
-                    if (targetSwap != null) {
-                        val b = profile.keyById(targetSwap)
-                        if (b != null) {
-                            val bx = b.x
-                            val by = b.y
-                            val swapped = profile.keys.map { k ->
-                                when (k.id) {
-                                    selectedKeyId -> k.copy(x = bx, y = by).sanitized()
-                                    targetSwap -> k.copy(x = origNormX, y = origNormY).sanitized()
-                                    else -> k
-                                }
-                            }
-                            profile = profile.copy(keys = swapped, updatedAtEpochMs = System.currentTimeMillis())
+                    // Manual edits redefine the reference position for both rendering and
+                    // bounded adaptation. Keep the original anchors untouched until release.
+                    val target = targetSwap?.let(profile::keyById)
+                    val moved = profile.keys.map { key ->
+                        when (key.id) {
+                            selectedKeyId -> key.placedAt(target?.x ?: key.x, target?.y ?: key.y)
+                            targetSwap -> key.placedAt(origNormX, origNormY)
+                            else -> key
                         }
-                    } else {
-                        profile = profile.copy(updatedAtEpochMs = System.currentTimeMillis())
                     }
+                    profile = profile.copy(keys = moved, updatedAtEpochMs = System.currentTimeMillis())
                     onProfileChanged?.invoke(profile)
                     profile.keyById(selectedKeyId)?.let { onKeySelected?.invoke(it) }
                 }
@@ -211,6 +205,9 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
         }
         return super.onTouchEvent(event)
     }
+
+    private fun AdaptiveKeySpec.placedAt(x: Float, y: Float) =
+        copy(baseX = x, baseY = y, x = x, y = y).sanitized()
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
