@@ -2608,7 +2608,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun consumePendingZeroQueryAfterCommit(expectSelectionEcho: Boolean) {
-        val key = pendingZeroQueryKeyAfterCommit ?: return
+        val key = pendingZeroQueryKeyAfterCommit ?: run {
+            if (retainingStripForZeroQueryLookup) {
+                finishZeroQueryRetentionGraceWithoutResults()
+            }
+            return
+        }
         val pendingContext = pendingZeroQueryContext
         val chainedWordOnly = pendingZeroQueryChainedWordOnly
         val chainedPunctuationOnly = pendingZeroQueryPunctuationOnly
@@ -2643,7 +2648,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             predictionConfig.englishPredictionEnabled
         val includeParticlesAndPunctuation = zeroQueryIncludeParticlesAndPunctuation
         val revision = editorMutationRevision.current()
-        val connection = currentInputConnection ?: return
+        val connection = currentInputConnection ?: run {
+            clearZeroQueryShownState(refresh = true)
+            return
+        }
         val connectionRef = java.lang.ref.WeakReference(connection)
         val connIdentity = System.identityHashCode(connection)
         val nowMs = System.currentTimeMillis()
@@ -2771,7 +2779,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         newSelStart: Int,
         newSelEnd: Int,
     ) {
+        if (inCandidateCommit) return
+        val wasRetainingZeroQueryGrace = retainingStripForZeroQueryLookup
         if (!zeroQueryVisible && zeroQueryCandidates.isEmpty() &&
+            !wasRetainingZeroQueryGrace &&
             pendingZeroQueryKeyAfterCommit == null &&
             (lastZeroQueryContext == null || inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) &&
             activeZeroQueryContext == null && zeroQuerySelectionUpdateSuppressCount == 0 && zeroQueryLookupJob == null
@@ -2806,7 +2817,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             stringInTail.get().isNotEmpty() ||
             cursorMoved
         ) {
-            clearZeroQueryAllState(refresh = false)
+            clearZeroQueryAllState(refresh = wasRetainingZeroQueryGrace)
         }
     }
 
@@ -9810,6 +9821,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         pendingReadingRow = null
         pendingReadingRowRequiresLiveConversion = true
         retainCandidateRowOnNextRefresh = false
+        applyingLiveConversionComposingWrite = false
         activeCommitBatchEditDepth = 0
         clearZeroQueryRetentionGrace()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -9916,6 +9928,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         pendingReadingRow = null
         pendingReadingRowRequiresLiveConversion = true
         retainCandidateRowOnNextRefresh = false
+        applyingLiveConversionComposingWrite = false
         activeCommitBatchEditDepth = 0
         clearZeroQueryRetentionGrace()
         anchorPos = -1
@@ -28092,26 +28105,32 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             zenzLiveSnapshotDisplayInput = insertString
         }
 
-        val pendingSoftwareMultiSplit = skipPublishIfMultiBunsetsuAutoSplit &&
-            !isPhysicalFloatingCandidatePathActive() &&
-            bunsetsuSeparation == true &&
-            !shouldUseBunsetsuCursorMoveSession() &&
-            !shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString) &&
-            bunsetusMultipleDetect &&
-            stringInTail.get().isEmpty()
-        val pendingPhysicalMultiSplit = skipPublishIfMultiBunsetsuAutoSplit &&
-            isPhysicalFloatingCandidatePathActive() &&
-            bunsetsuSeparation == true &&
-            !shouldUseBunsetsuCursorMoveSession() &&
-            !shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString) &&
-            isHenkan.get() &&
-            bunsetusMultipleDetect &&
-            stringInTail.get().isEmpty()
-        val willAutoSplitMultiBunsetsu = (pendingSoftwareMultiSplit || pendingPhysicalMultiSplit) &&
-            sanitizeSplitPositions(
-                insertString,
-                resolveBunsetsuSplitPositionsForInput(insertString, ignoreStripStaleness = true),
-            ).isNotEmpty()
+        val willAutoSplitMultiBunsetsu = if (skipPublishIfMultiBunsetsuAutoSplit) {
+            withContext(Dispatchers.Main.immediate) {
+                if (!shouldApplyCandidateResult(insertString, token) ||
+                    bunsetsuSeparation != true ||
+                    shouldUseBunsetsuCursorMoveSession() ||
+                    shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString) ||
+                    !bunsetusMultipleDetect ||
+                    stringInTail.get().isNotEmpty()
+                ) {
+                    false
+                } else if (isPhysicalFloatingCandidatePathActive()) {
+                    val snapshot = latestBunsetsuConversionSnapshot?.takeIf { it.input == insertString }
+                    isHenkan.get() &&
+                        snapshot != null &&
+                        sanitizeSplitPositions(insertString, snapshot.initialSplitPositions).isNotEmpty()
+                } else {
+                    mainLayoutBinding != null &&
+                        sanitizeSplitPositions(
+                            insertString,
+                            resolveBunsetsuSplitPositionsForInput(insertString, ignoreStripStaleness = true),
+                        ).isNotEmpty()
+                }
+            }
+        } else {
+            false
+        }
 
         if (!willAutoSplitMultiBunsetsu) {
             if (physicalKeyboardEnable.replayCache.isNotEmpty() && physicalKeyboardEnable.replayCache.first()) {
@@ -37565,6 +37584,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         pendingReadingRow = null
         pendingReadingRowRequiresLiveConversion = true
         retainCandidateRowOnNextRefresh = false
+        applyingLiveConversionComposingWrite = false
         activeCommitBatchEditDepth = 0
         clearZeroQueryRetentionGrace()
         bunsetsuPositionList = emptyList()

@@ -1189,11 +1189,13 @@ class CandidateStripZeroFlickerRegressionTest {
                 )
             }
             assertNotNull(displayed)
+            shadowOf(Looper.getMainLooper()).idle()
             assertFalse(
                 "Unsplit full-tail candidate must NOT be published before multi-bunsetsu auto-split",
                 publishedSnapshotTexts.contains("いい天気ですね"),
             )
             assertTrue("Row stays retained read-only until split head candidates arrive", harness.adapter.showingRetainedCandidates)
+            assertTrue("Suggestions remain revoked until split head candidates arrive", harness.adapter.suggestions.isEmpty())
 
             // Software multi-bunsetsu continuation still splits immediately even though strip input was not updated.
             val continued = suspendCoroutineUninterceptedOrReturn<Boolean> { continuation ->
@@ -1415,6 +1417,142 @@ class CandidateStripZeroFlickerRegressionTest {
             assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, harness.adapter.getItemViewType(0))
 
             harness.adapter.unregisterAdapterDataObserver(recorder)
+        }
+    }
+
+    @Test
+    fun consumePendingZeroQueryEarlyReturnsAndSelectionJumpImmediatelyReleaseGrace() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val harness = createHarness(
+                activity = controller.get(),
+                liveConversion = false,
+                shortcutIntegrated = true,
+            )
+            ReflectionHelpers.setField(harness.service, "zeroQuerySuggestionPreference", true)
+            ReflectionHelpers.setField(harness.service, "zeroQueryDisplayAsNormalCandidate", true)
+            val mainHandler = ReflectionHelpers.getField<Handler>(harness.service, "mainHandler")
+            val fallbackRunnable = ReflectionHelpers.getField<Runnable>(harness.service, "zeroQueryRetentionFallbackRunnable")
+
+            // 1. consumePendingZeroQueryAfterCommit with null pending key releases grace immediately (without waiting 48ms).
+            inputFlow(harness.service).value = "きょう"
+            val candidates = publishCandidates(harness.service, "きょう", "今日", "京")
+            layoutHost(harness.container)
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                harness.service,
+                "commitCandidateWithZeroQuery",
+                ClassParameter.from(String::class.java, "今日"),
+                ClassParameter.from(String::class.java, "きょう"),
+                ClassParameter.from(Candidate::class.java, candidates[0]),
+            )
+            ReflectionHelpers.callInstanceMethod<Unit>(harness.service, "resetFlagsSuggestionClick")
+            ReflectionHelpers.setField(harness.service, "pendingZeroQueryKeyAfterCommit", null)
+            assertTrue(ReflectionHelpers.getField<Boolean>(harness.service, "retainingStripForZeroQueryLookup"))
+
+            ReflectionHelpers.callInstanceMethod<Unit>(harness.service, "consumePendingZeroQueryAfterCommit")
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse("Null pending key must release grace immediately", ReflectionHelpers.getField<Boolean>(harness.service, "retainingStripForZeroQueryLookup"))
+            assertFalse("Null pending key must remove fallback callback", mainHandler.hasCallbacks(fallbackRunnable))
+            assertFalse(harness.adapter.showingRetainedCandidates)
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, harness.adapter.getItemViewType(0))
+
+            // 2. consumePendingZeroQueryAfterCommit with null InputConnection releases grace immediately.
+            inputFlow(harness.service).value = "きょう"
+            publishCandidates(harness.service, "きょう", "今日", "京")
+            layoutHost(harness.container)
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                harness.service,
+                "commitCandidateWithZeroQuery",
+                ClassParameter.from(String::class.java, "今日"),
+                ClassParameter.from(String::class.java, "きょう"),
+                ClassParameter.from(Candidate::class.java, candidates[0]),
+            )
+            ReflectionHelpers.callInstanceMethod<Unit>(harness.service, "resetFlagsSuggestionClick")
+            doReturn(null).`when`(harness.service).getCurrentInputConnection()
+            assertTrue(ReflectionHelpers.getField<Boolean>(harness.service, "retainingStripForZeroQueryLookup"))
+
+            ReflectionHelpers.callInstanceMethod<Unit>(harness.service, "consumePendingZeroQueryAfterCommit")
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse("Null InputConnection must release grace immediately", ReflectionHelpers.getField<Boolean>(harness.service, "retainingStripForZeroQueryLookup"))
+            assertFalse(mainHandler.hasCallbacks(fallbackRunnable))
+            assertFalse(harness.adapter.showingRetainedCandidates)
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, harness.adapter.getItemViewType(0))
+
+            // 3. Unrelated editor selection move during grace releases grace immediately even when pending key is null.
+            doReturn(harness.connection).`when`(harness.service).getCurrentInputConnection()
+            inputFlow(harness.service).value = "きょう"
+            publishCandidates(harness.service, "きょう", "今日", "京")
+            layoutHost(harness.container)
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                harness.service,
+                "commitCandidateWithZeroQuery",
+                ClassParameter.from(String::class.java, "今日"),
+                ClassParameter.from(String::class.java, "きょう"),
+                ClassParameter.from(Candidate::class.java, candidates[0]),
+            )
+            ReflectionHelpers.callInstanceMethod<Unit>(harness.service, "resetFlagsSuggestionClick")
+            ReflectionHelpers.setField(harness.service, "pendingZeroQueryKeyAfterCommit", null)
+            ReflectionHelpers.setField(harness.service, "zeroQuerySelectionUpdateSuppressCount", 0)
+            assertTrue(ReflectionHelpers.getField<Boolean>(harness.service, "retainingStripForZeroQueryLookup"))
+
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                harness.service,
+                "handleZeroQueryOnUpdateSelection",
+                ClassParameter.from(Int::class.javaPrimitiveType, 2),
+                ClassParameter.from(Int::class.javaPrimitiveType, 2),
+                ClassParameter.from(Int::class.javaPrimitiveType, 0),
+                ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            )
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse("Editor selection jump must release grace immediately", ReflectionHelpers.getField<Boolean>(harness.service, "retainingStripForZeroQueryLookup"))
+            assertFalse(mainHandler.hasCallbacks(fallbackRunnable))
+            assertFalse(harness.adapter.showingRetainedCandidates)
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, harness.adapter.getItemViewType(0))
+        }
+    }
+
+    @Test
+    fun physicalMultiBunsetsuWithoutMatchingSnapshotStillPublishesCandidates() = runBlocking {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val harness = createHarness(activity = controller.get(), liveConversion = false)
+            ReflectionHelpers.setField(harness.service, "bunsetsuCursorMove", false)
+            ReflectionHelpers.setField(harness.service, "bunsetsuSeparation", true)
+            ReflectionHelpers.setField(harness.service, "bunsetusMultipleDetect", true)
+            ReflectionHelpers.getField<MutableSharedFlow<Boolean>>(harness.service, "_physicalKeyboardEnable").tryEmit(true)
+            isHenkanRef(harness.service).set(true)
+            inputFlow(harness.service).value = "いいてんきですね"
+            // Stale bunsetsuPositionList without a matching latestBunsetsuConversionSnapshot must NOT skip physical publish.
+            ReflectionHelpers.setField(harness.service, "bunsetsuPositionList", listOf(5))
+            ReflectionHelpers.setField(harness.service, "latestBunsetsuConversionSnapshot", null)
+
+            val fullCandidates = listOf(candidate("いい天気ですね", readingLength = 8))
+            @Suppress("UNCHECKED_CAST")
+            val displayed = suspendCoroutineUninterceptedOrReturn<List<Candidate>?> { continuation ->
+                IMEService::class.java.getDeclaredMethod(
+                    "updateDisplayedCandidates",
+                    String::class.java,
+                    List::class.java,
+                    CandidateRequestToken::class.java,
+                    kotlinx.coroutines.Deferred::class.java,
+                    Long::class.javaPrimitiveType!!,
+                    Boolean::class.javaPrimitiveType!!,
+                    Continuation::class.java,
+                ).apply { isAccessible = true }.invoke(
+                    harness.service,
+                    "いいてんきですね",
+                    fullCandidates,
+                    null,
+                    null,
+                    0L,
+                    true,
+                    continuation,
+                )
+            }
+            assertNotNull(displayed)
+            assertEquals(
+                "Physical floating candidates must be published when no matching bunsetsu snapshot exists",
+                "いいてんきですね",
+                ReflectionHelpers.getField<String?>(harness.service, "currentFloatingSuggestionsInput"),
+            )
         }
     }
 
