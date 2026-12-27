@@ -642,7 +642,12 @@ class SuggestionAdapter internal constructor(
     internal fun mirrorSplitRowFrom(source: SuggestionAdapter) {
         val content = if (source.currentContent is CandidateStripContent.CustomLayoutPicker)
             CandidateStripContent.Empty else source.currentContent
-        submitContent(content, InlineSuggestionStripState(), keepRowWhileTyping = source.showingRetainedCandidates)
+        submitContent(
+            content,
+            InlineSuggestionStripState(),
+            keepRowWhileTyping = source.showingRetainedCandidates && !source.retainedForPendingZeroQuery,
+            retainRowForPendingZeroQuery = source.retainedForPendingZeroQuery,
+        )
     }
 
     fun setOnItemClickListener(onItemClick: (Candidate, Int) -> Unit) {
@@ -733,6 +738,7 @@ class SuggestionAdapter internal constructor(
         }
         lastSubmittedDisplayItems = emptyList()
         currentContent = CandidateStripContent.Empty
+        retainedForPendingZeroQuery = false
         clipboardBitmap = null
         onItemClickListener = null
         onItemLongClickListener = null
@@ -751,6 +757,12 @@ class SuggestionAdapter internal constructor(
         adapterScope.cancel()
     }
 
+    private fun rebuildDisplayItemsIfNotRetained() {
+        if (!showingRetainedCandidates) {
+            rebuildDisplayItems()
+        }
+    }
+
     /**
      * ★新しい関数: シークレットモードのアイコンを設定します。
      * Drawableがnullでなければアイコンを表示し、nullなら非表示にします。
@@ -762,38 +774,38 @@ class SuggestionAdapter internal constructor(
         if (incognitoIconDrawable === drawable) return
         this.incognitoIconDrawable = drawable
         if (rebuild) {
-            rebuildDisplayItems()
+            rebuildDisplayItemsIfNotRetained()
         }
     }
 
     fun setUndoEnabled(enabled: Boolean) {
         if (isUndoEnabled == enabled) return
         isUndoEnabled = enabled
-        rebuildDisplayItems()
+        rebuildDisplayItemsIfNotRetained()
     }
 
     fun setPasteEnabled(enabled: Boolean) {
         if (isPasteEnabled == enabled) return
         isPasteEnabled = enabled
-        rebuildDisplayItems()
+        rebuildDisplayItemsIfNotRetained()
     }
 
     fun setRedoEnabled(enabled: Boolean) {
         if (isRedoEnabled == enabled) return
         isRedoEnabled = enabled
-        rebuildDisplayItems()
+        rebuildDisplayItemsIfNotRetained()
     }
 
     fun setReconvertEnabled(enabled: Boolean) {
         if (isReconvertEnabled == enabled) return
         isReconvertEnabled = enabled
-        rebuildDisplayItems()
+        rebuildDisplayItemsIfNotRetained()
     }
 
     fun setClipboardDescriptionTextVisibility(visibility: Boolean) {
         if (isClipboardDescriptionShow == visibility) return
         isClipboardDescriptionShow = visibility
-        rebuildDisplayItems()
+        rebuildDisplayItemsIfNotRetained()
     }
 
     /**
@@ -804,7 +816,7 @@ class SuggestionAdapter internal constructor(
         if (clipboardText == text && clipboardBitmap == null) return
         clipboardText = text
         clipboardBitmap = null // ★追加: テキスト設定時に画像はクリア
-        rebuildDisplayItems()
+        rebuildDisplayItemsIfNotRetained()
     }
 
     /**
@@ -815,7 +827,7 @@ class SuggestionAdapter internal constructor(
         if (clipboardBitmap == bitmap && clipboardText.isEmpty()) return
         clipboardBitmap = bitmap
         clipboardText = "" // 画像設定時にテキストはクリア
-        rebuildDisplayItems()
+        rebuildDisplayItemsIfNotRetained()
     }
 
     fun isShowingClipboardPreviewForEmptyState(): Boolean {
@@ -833,7 +845,7 @@ class SuggestionAdapter internal constructor(
         if (items.isEmpty()) {
             integratedShortcutEntryExpanded = false
         }
-        rebuildDisplayItems()
+        rebuildDisplayItemsIfNotRetained()
     }
 
     fun setIntegratedShortcutItemsVisibility(visible: Boolean) {
@@ -843,7 +855,7 @@ class SuggestionAdapter internal constructor(
         if (visible) {
             integratedShortcutEntryExpanded = false
         }
-        rebuildDisplayItems()
+        rebuildDisplayItemsIfNotRetained()
     }
 
     fun setIntegratedShortcutEntryVisibility(visible: Boolean) {
@@ -853,7 +865,7 @@ class SuggestionAdapter internal constructor(
         if (!visible) {
             integratedShortcutEntryExpanded = false
         }
-        rebuildDisplayItems()
+        rebuildDisplayItemsIfNotRetained()
     }
 
     fun setIntegratedShortcutEntryExpanded(expanded: Boolean) {
@@ -901,13 +913,13 @@ class SuggestionAdapter internal constructor(
     fun setUndoPreviewText(text: String) {
         if (undoText == text) return
         undoText = text
-        rebuildDisplayItems()
+        rebuildDisplayItemsIfNotRetained()
     }
 
     fun setRedoPreviewText(text: String) {
         if (redoText == text) return
         redoText = text
-        rebuildDisplayItems()
+        rebuildDisplayItemsIfNotRetained()
     }
 
     fun updateState(mode: TenKeyQWERTYMode, layouts: List<CustomKeyboardLayout>) {
@@ -922,7 +934,7 @@ class SuggestionAdapter internal constructor(
     fun updateCustomTabVisibility(visibility: Boolean) {
         if (showCustomTab == visibility) return
         showCustomTab = visibility
-        rebuildDisplayItems()
+        rebuildDisplayItemsIfNotRetained()
     }
 
     private var candidateSuggestions: List<Candidate> = emptyList()
@@ -1056,11 +1068,13 @@ class SuggestionAdapter internal constructor(
         }
 
     private var highlightedPosition: Int = RecyclerView.NO_POSITION
+    internal var retainedForPendingZeroQuery: Boolean = false
+        private set
 
     init {
         val initialItems = buildDisplayItems()
         lastSubmittedDisplayItems = initialItems
-        differ.submitList(initialItems)
+        syncDisplayItems = initialItems
     }
 
     fun submitContent(content: CandidateStripContent) {
@@ -1074,6 +1088,7 @@ class SuggestionAdapter internal constructor(
         coalesceToolbarTransitions: Boolean = false,
         liveComposingText: String? = null,
         keepRowWhileTyping: Boolean = false,
+        retainRowForPendingZeroQuery: Boolean = false,
     ) {
         val layoutModeChanged =
             CandidateStripLayoutPolicy.shouldUseLinearHorizontalLayout(currentContent) !=
@@ -1096,6 +1111,7 @@ class SuggestionAdapter internal constructor(
             coalesceToolbarTransitions = coalesceToolbarTransitions,
             liveComposingText = liveComposingText,
             keepRowWhileTyping = keepRowWhileTyping,
+            retainRowForPendingZeroQuery = retainRowForPendingZeroQuery,
             onCommitted = if (
                 layoutModeChanged ||
                 candidateSuggestions != nextCandidates ||
@@ -1116,6 +1132,7 @@ class SuggestionAdapter internal constructor(
         coalesceToolbarTransitions: Boolean = false,
         liveComposingText: String? = null,
         keepRowWhileTyping: Boolean = false,
+        retainRowForPendingZeroQuery: Boolean = false,
         onCommitted: (() -> Unit)?,
     ) {
         traceDebugSection("SuggestionAdapter.submitContent") {
@@ -1126,13 +1143,23 @@ class SuggestionAdapter internal constructor(
                 if (showingRetainedCandidates) {
                     val keepExisting = !commitInitialCandidates &&
                         !isInlineSuggestionStripShown() &&
-                        if (keepRowWhileTyping) {
-                            canRetainCandidateStrip() && canKeepRow(liveComposingText, keepRowWhileTyping = true)
-                        } else {
-                            coalesceToolbarTransitions && canBatchStripUpdates() &&
-                                canKeepRow(liveComposingText, keepRowWhileTyping = false)
+                        when {
+                            retainRowForPendingZeroQuery &&
+                                (content is CandidateStripContent.EmptyState || content is CandidateStripContent.Empty) ->
+                                canRetainCandidateStrip() && hasSubmittedRetainableRow()
+
+                            keepRowWhileTyping && content is CandidateStripContent.AwaitingCandidates ->
+                                canRetainCandidateStrip() && canKeepRow(liveComposingText, keepRowWhileTyping = true)
+
+                            !retainRowForPendingZeroQuery && content is CandidateStripContent.AwaitingCandidates ->
+                                coalesceToolbarTransitions && canBatchStripUpdates() &&
+                                    canKeepRow(liveComposingText, keepRowWhileTyping = false)
+
+                            else -> false
                         }
                     if (keepExisting) {
+                        retainedForPendingZeroQuery = retainRowForPendingZeroQuery &&
+                            content !is CandidateStripContent.AwaitingCandidates
                         invalidateStripPresses()
                     } else {
                         onComposingTextWritten()
@@ -1146,29 +1173,46 @@ class SuggestionAdapter internal constructor(
                 previousInlineViews.isEmpty() && inlineSuggestionState.views.isEmpty() &&
                 canBatchStripUpdates()
             val coalesce = canBatch && isPlainToolbarTransition(currentContent, content)
+            val retainingForZeroQuery = retainRowForPendingZeroQuery &&
+                (content is CandidateStripContent.EmptyState || content is CandidateStripContent.Empty)
             // Autofill keeps its views while the user has switched back to normal candidates.
             val canRetainRow = !commitInitialCandidates &&
                 !isInlineSuggestionStripShown() && !inlineSuggestionState.showInlineSuggestions &&
-                if (keepRowWhileTyping) canRetainCandidateStrip() else canBatch
+                if (keepRowWhileTyping || retainingForZeroQuery) canRetainCandidateStrip() else canBatch
             val previousToggle = when (val previous = currentContent) {
                 is CandidateStripContent.Candidates -> previous.inlineSuggestionToggle
+                is CandidateStripContent.ZeroQuerySuggestions -> previous.inlineSuggestionToggle
                 is CandidateStripContent.AwaitingCandidates ->
                     if (showingRetainedCandidates) previous.inlineSuggestionToggle else null
+                is CandidateStripContent.EmptyState ->
+                    if (retainedForPendingZeroQuery) previous.inlineSuggestionToggle else null
                 else -> null
             }
-            val hadCandidateRow = currentContent is CandidateStripContent.Candidates || showingRetainedCandidates
-            val inlineToggleCompatible = if (keepRowWhileTyping) {
-                content is CandidateStripContent.AwaitingCandidates &&
+            val hadCandidateRow = currentContent is CandidateStripContent.Candidates ||
+                showingRetainedCandidates ||
+                ((keepRowWhileTyping || retainingForZeroQuery) &&
+                    currentContent is CandidateStripContent.ZeroQuerySuggestions)
+            val contentToggle = when (content) {
+                is CandidateStripContent.AwaitingCandidates -> content.inlineSuggestionToggle
+                is CandidateStripContent.EmptyState -> content.inlineSuggestionToggle
+                else -> null
+            }
+            val inlineToggleCompatible = when {
+                retainingForZeroQuery -> hadCandidateRow && contentToggle == previousToggle
+                keepRowWhileTyping -> content is CandidateStripContent.AwaitingCandidates &&
                     hadCandidateRow &&
                     content.inlineSuggestionToggle == previousToggle
-            } else {
-                content is CandidateStripContent.AwaitingCandidates &&
+                else -> content is CandidateStripContent.AwaitingCandidates &&
                     content.inlineSuggestionToggle == null
             }
             // Only retain the rendered items. The list used for actions is cleared below.
             val keepRow = canRetainRow && hadCandidateRow &&
                 inlineToggleCompatible &&
-                canKeepRow(liveComposingText, keepRowWhileTyping)
+                if (retainingForZeroQuery) {
+                    hasSubmittedRetainableRow()
+                } else {
+                    canKeepRow(liveComposingText, keepRowWhileTyping)
+                }
             if (coalesce || keepRow || showingRetainedCandidates || pendingStripCommit != null) {
                 invalidateStripPresses()
             } else if (currentContent is CandidateStripContent.AwaitingCandidates ||
@@ -1179,6 +1223,7 @@ class SuggestionAdapter internal constructor(
             // revoke every action on it, including Space and accessibility clicks.
             currentContent = content
             inlineSuggestionStripState = inlineSuggestionState
+            retainedForPendingZeroQuery = keepRow && retainingForZeroQuery
             if (previousInlineViews.isNotEmpty()) {
                 val activeInlineViews = inlineSuggestionState.views
                 for (oldView in previousInlineViews) {
@@ -1200,31 +1245,40 @@ class SuggestionAdapter internal constructor(
             (it as? SuggestionDisplayItem.CandidateItem)?.candidate?.string
         }
 
+    private fun hasSubmittedRetainableRow(): Boolean =
+        lastSubmittedDisplayItems.any {
+            it is SuggestionDisplayItem.CandidateItem ||
+                it is SuggestionDisplayItem.ZeroQueryNormalCandidateItem ||
+                it is SuggestionDisplayItem.ZeroQueryCandidateItem
+        }
+
     private fun canRetainCandidateStrip(): Boolean =
         syncDisplayItems != null &&
             attachedRecyclerViews.keys.any { it.isAttachedToWindow && it.isShown }
 
     private fun canKeepRow(liveText: String?, keepRowWhileTyping: Boolean): Boolean {
-        val first = submittedFirstCandidate() ?: return false
         if (keepRowWhileTyping) {
-            return canRetainCandidateStrip()
+            return hasSubmittedRetainableRow() && canRetainCandidateStrip()
         }
+        val first = submittedFirstCandidate() ?: return false
         if (liveText.isNullOrEmpty() || liveText != first) return false
         val strip = attachedRecyclerViews.keys.singleOrNull() ?: return false
         return !strip.canScrollTowardStart()
     }
 
     internal val showingRetainedCandidates: Boolean
-        get() = currentContent is CandidateStripContent.AwaitingCandidates && submittedFirstCandidate() != null
+        get() = (currentContent is CandidateStripContent.AwaitingCandidates ||
+            retainedForPendingZeroQuery) && hasSubmittedRetainableRow()
 
     // A new editor write supersedes the visible row even if conversion has no
     // result yet. A real list submitted in this frame replaces the toolbar as usual.
     internal fun onComposingTextWritten() {
         if (!showingRetainedCandidates) return
+        retainedForPendingZeroQuery = false
         rebuildDisplayItems({ onListUpdated?.invoke() }, coalesce = canBatchStripUpdates())
     }
 
-    private fun invalidateStripPresses() {
+    internal fun invalidateStripPresses() {
         stripTransition++
         // Reused holders keep their View's long-press timer, even when no further
         // MotionEvent reaches the strip before the timeout.
@@ -1283,6 +1337,7 @@ class SuggestionAdapter internal constructor(
         coalesce: Boolean = false,
     ) {
         if (released) return
+        retainedForPendingZeroQuery = false
 
         measureDebugSection("SuggestionAdapter.rebuildDisplayItems") {
             val newItems = buildDisplayItems()
@@ -1383,20 +1438,10 @@ class SuggestionAdapter internal constructor(
     private fun shouldCommitSynchronously(
         content: CandidateStripContent,
         items: List<SuggestionDisplayItem>,
-    ): Boolean {
-        if (inlineSuggestionStripState.showInlineSuggestions &&
+    ): Boolean = !(
+        inlineSuggestionStripState.showInlineSuggestions &&
             inlineSuggestionStripState.views.isNotEmpty()
-        ) {
-            return false
-        }
-        if (items.isNotEmpty() && items.all { it is SuggestionDisplayItem.CandidateItem }) {
-            return true
-        }
-        return (content is CandidateStripContent.Candidates && items.isNotEmpty()) ||
-            content is CandidateStripContent.AwaitingCandidates ||
-            content is CandidateStripContent.EmptyState ||
-            content is CandidateStripContent.ExpandedShortcutEntry
-    }
+    )
 
     private fun dispatchSyncDisplayItemUpdates(
         oldItems: List<SuggestionDisplayItem>,
@@ -1424,12 +1469,17 @@ class SuggestionAdapter internal constructor(
         }
 
         // Keep unchanged trailing shortcuts when leading actions appear or disappear.
-        // Shifted candidates need a fresh bind because their styling depends on position.
+        // Shifted positional candidates/actions need a fresh bind because their styling depends on position.
         var oldEnd = oldItems.size
         var newEnd = newItems.size
         while (oldEnd > prefix && newEnd > prefix) {
             val oldItem = oldItems[oldEnd - 1]
-            if (oldItem is SuggestionDisplayItem.CandidateItem || oldItem != newItems[newEnd - 1]) break
+            if (oldItem is SuggestionDisplayItem.CandidateItem ||
+                oldItem is SuggestionDisplayItem.ZeroQueryCandidateItem ||
+                oldItem is SuggestionDisplayItem.ZeroQueryNormalCandidateItem ||
+                oldItem is SuggestionDisplayItem.SelectionActionItem ||
+                oldItem != newItems[newEnd - 1]
+            ) break
             oldEnd--
             newEnd--
         }
@@ -3042,7 +3092,7 @@ class SuggestionAdapter internal constructor(
             isHighlighted = false,
         )
         holder.itemView.setOnClickListener {
-            if (lastSubmittedDisplayItems.none { it == item }) return@setOnClickListener
+            if (showingRetainedCandidates || lastSubmittedDisplayItems.none { it == item }) return@setOnClickListener
             onZeroQueryCandidateClickListener?.invoke(item.candidate)
         }
         holder.itemView.setOnLongClickListener {
@@ -3192,7 +3242,7 @@ class SuggestionAdapter internal constructor(
         holder.itemView.contentDescription = description
         holder.itemView.isPressed = false
         holder.itemView.setOnClickListener {
-            if (item !in lastSubmittedDisplayItems) return@setOnClickListener
+            if (showingRetainedCandidates || item !in lastSubmittedDisplayItems) return@setOnClickListener
             onZeroQueryCloseClickListener?.invoke()
         }
         holder.itemView.setOnLongClickListener {
@@ -3211,6 +3261,9 @@ class SuggestionAdapter internal constructor(
         }
         holder.itemView.isPressed = false
         holder.itemView.setOnClickListener {
+            if (showingRetainedCandidates || SuggestionDisplayItem.ZeroQueryCloseItem !in lastSubmittedDisplayItems) {
+                return@setOnClickListener
+            }
             onZeroQueryCloseClickListener?.invoke()
         }
         holder.itemView.setOnLongClickListener {
@@ -3233,6 +3286,7 @@ class SuggestionAdapter internal constructor(
         }
         holder.itemView.isPressed = false
         holder.itemView.setOnClickListener {
+            if (showingRetainedCandidates || item !in lastSubmittedDisplayItems) return@setOnClickListener
             onZeroQueryCandidateClickListener?.invoke(item.candidate)
         }
         holder.itemView.setOnLongClickListener {
