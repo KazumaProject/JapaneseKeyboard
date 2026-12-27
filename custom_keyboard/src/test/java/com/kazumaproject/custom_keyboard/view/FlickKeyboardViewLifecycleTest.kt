@@ -315,10 +315,12 @@ class FlickKeyboardViewLifecycleTest {
                     idle(100)
                     assertTrue("independent=$independent type=$type assigned=$assigned", events.isEmpty())
                     assertEquals(listOf(assigned), holds)
+                    assertTrue(key.isPressed)
                     touch(MotionEvent.ACTION_MOVE, key, dy = -200f)
                     touch(MotionEvent.ACTION_UP, key, dy = -200f)
                     assertTrue(events.isEmpty())
                     assertEquals(listOf(assigned), holdReleases)
+                    assertFalse(key.isPressed)
                     assertNull(field<Any?>(keyboard, "longPressOwnerKeyData"))
                     assertTrue(field<Map<*, *>>(keyboard, "motionTargets").isEmpty())
 
@@ -326,8 +328,10 @@ class FlickKeyboardViewLifecycleTest {
                     holds.clear(); holdReleases.clear(); holdCancels.clear()
                     touch(MotionEvent.ACTION_DOWN, key)
                     idle(100)
+                    assertTrue(key.isPressed)
                     touch(MotionEvent.ACTION_CANCEL, key)
                     assertTrue(holdCancels.contains(assigned))
+                    assertFalse(key.isPressed)
                     assertNull(field<Any?>(keyboard, "longPressOwnerKeyData"))
                     assertTrue(field<Map<*, *>>(keyboard, "motionTargets").isEmpty())
 
@@ -337,6 +341,7 @@ class FlickKeyboardViewLifecycleTest {
                     idle(100)
                     keyboard.visibility = View.GONE
                     assertTrue(holdCancels.contains(assigned))
+                    assertFalse(key.isPressed)
                     assertNull(field<Any?>(keyboard, "longPressOwnerKeyData"))
                     assertTrue(field<Map<*, *>>(keyboard, "motionTargets").isEmpty())
                     keyboard.visibility = View.VISIBLE
@@ -347,10 +352,22 @@ class FlickKeyboardViewLifecycleTest {
                     idle(100)
                     host.removeView(keyboard)
                     assertTrue(holdCancels.contains(assigned))
+                    assertFalse(key.isPressed)
                     assertNull(field<Any?>(keyboard, "longPressOwnerKeyData"))
                     assertTrue(field<Map<*, *>>(keyboard, "motionTargets").isEmpty())
                     host.addView(keyboard)
                     measure()
+
+                    // 5) Hold -> setCursorMode(true): cancels active repeat cleanly even in non-independent mode.
+                    holds.clear(); holdReleases.clear(); holdCancels.clear()
+                    touch(MotionEvent.ACTION_DOWN, key)
+                    idle(100)
+                    keyboard.setCursorMode(true)
+                    assertTrue(holdCancels.contains(assigned))
+                    assertFalse(key.isPressed)
+                    assertNull(field<Any?>(keyboard, "longPressOwnerKeyData"))
+                    keyboard.setCursorMode(false)
+                    touch(MotionEvent.ACTION_UP, key)
                 }
             }
         }

@@ -705,7 +705,14 @@ class FlickKeyboardView @JvmOverloads constructor(
 
     fun setCursorMode(enabled: Boolean) {
         isCursorMode = enabled
-        if (enabled) motionTargets.values.forEach(::cancelAssignedLongPress)
+        if (enabled) {
+            motionTargets.values.forEach { target ->
+                cancelAssignedLongPress(target)
+                if (target.activeAssignedLongPress != null) {
+                    finishActiveAssignedLongPress(target, canceled = true)
+                }
+            }
+        }
         if (enabled && independentMultiTouchForCurrentGesture) {
             val ownerView = dynamicKeyMap.values.firstOrNull { it.keyData == longPressOwnerKeyData }?.view
             val owner = motionTargets.entries.firstOrNull { it.value.view === ownerView } ?: motionTargets.entries.firstOrNull()
@@ -3541,10 +3548,9 @@ class FlickKeyboardView @JvmOverloads constructor(
             }
 
             cancelPointerTarget(target, downTime)
-            target.view.isPressed = false
-            restorePersistentKeyHighlights()
             independentTextPreviews.remove(keyData)
             if (isRepeatableAssignedLongPressAction(action)) {
+                target.view.isPressed = true
                 cancelTextPreview()
                 doubleTapActionDispatcher.interrupt()
                 target.activeAssignedLongPress = ActiveAssignedLongPress(keyData, action)
@@ -3553,6 +3559,8 @@ class FlickKeyboardView @JvmOverloads constructor(
                 restoreIndependentTextPreview()
                 return@Runnable
             }
+            target.view.isPressed = false
+            restorePersistentKeyHighlights()
             val previousLongPressOwner = longPressOwnerKeyData
             longPressOwnerKeyData = keyData
             try {
@@ -3580,6 +3588,8 @@ class FlickKeyboardView @JvmOverloads constructor(
     private fun finishActiveAssignedLongPress(target: MotionTarget, canceled: Boolean) {
         val active = target.activeAssignedLongPress ?: return
         target.activeAssignedLongPress = null
+        target.view.isPressed = false
+        restorePersistentKeyHighlights()
         if (longPressOwnerKeyData === active.keyData) {
             longPressOwnerKeyData = null
         }
