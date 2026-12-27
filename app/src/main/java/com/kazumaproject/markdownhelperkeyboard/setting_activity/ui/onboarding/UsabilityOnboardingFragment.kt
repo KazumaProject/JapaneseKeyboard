@@ -1599,6 +1599,10 @@ class UsabilityOnboardingFragment : Fragment() {
         liveCard.addView(liveBox)
         container.addView(liveCard, verticalCardParams(topDp = 0))
 
+        val bunsetsuCard = createOutlinedCard(highlighted = false)
+        layoutInflater.inflate(R.layout.view_bunsetsu_cursor_guide, bunsetsuCard, true)
+        container.addView(bunsetsuCard, verticalCardParams(topDp = 10))
+
         container.addView(
             createSwitchCard(
                 title = getString(R.string.onboarding_zero_query_title),

@@ -1037,7 +1037,17 @@
     <string name="conversion_separation_title">Split with Convert key</string>
     <string name="conversion_separation_summary">Split the composing text into segments and select the first one.</string>
     <string name="conversion_bunsetsu_cursor_move_title">Move Segments with Cursor Keys</string>
-    <string name="conversion_bunsetsu_cursor_move_summary">While segment conversion is active, move the focused segment with the left and right cursor keys.</string>
+    <string name="conversion_bunsetsu_cursor_move_summary">Use the left and right keys to select the previous or next segment. Tap Convert to cycle through candidates for that segment.</string>
+    <string name="bunsetsu_guide_title">Try “Move Segments with Cursor Keys”</string>
+    <string name="bunsetsu_guide_intro">After splitting はしをわたる with Convert, 橋を is selected. Tap the arrows to compare the two modes.</string>
+    <string name="bunsetsu_guide_off"><b>Off</b>\u2003Change candidate</string>
+    <string name="bunsetsu_guide_on"><b>On</b>\u2003Select segment</string>
+    <string name="bunsetsu_guide_left">Previous</string>
+    <string name="bunsetsu_guide_right">Next</string>
+    <string name="bunsetsu_guide_selection">%1$s, %2$s selected</string>
+    <string name="bunsetsu_guide_first" translatable="false">橋を</string>
+    <string name="bunsetsu_guide_next" translatable="false">箸を</string>
+    <string name="bunsetsu_guide_second" translatable="false">わたる</string>
     <string name="conversion_keep_composing_text_title">Keep composing text until confirmed</string>
     <string name="conversion_keep_composing_text_summary_off">Update the composing text in the input field as you cycle candidates (default). Even when enabled, existing features such as live conversion, clause splitting, and physical keyboard conversion take priority.</string>
     <string name="conversion_keep_composing_text_summary_on">Move only the candidate highlight on convert and keep the input field text unchanged until confirmed (iPhone style). Existing features such as live conversion, clause splitting, and physical keyboard conversion take priority when enabled.</string>

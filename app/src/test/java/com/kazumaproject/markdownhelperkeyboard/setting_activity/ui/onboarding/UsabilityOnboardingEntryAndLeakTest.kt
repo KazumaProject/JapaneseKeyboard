@@ -24,6 +24,7 @@ import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.custom_keyboard.data.KeyAction
 import com.kazumaproject.custom_keyboard.data.KeyType
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.databinding.ViewBunsetsuCursorGuideBinding
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideStore
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideValidator
@@ -32,6 +33,7 @@ import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPr
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.navigation.SettingsNavigationStore
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.enable_keyboard_setting.EnableKeyboardFragment
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.BunsetsuCursorGuideView
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingDestinations
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingSearchIndex
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingsLoadDiagnostics
@@ -440,6 +442,38 @@ class UsabilityOnboardingEntryAndLeakTest {
         )
 
         controller.destroy()
+    }
+
+    @Test
+    fun conversionGuideComparesCandidatesAndSegmentsWithoutChangingSettings() {
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val fragment = attachWizard(controller.get())
+            fragment.awaitJob("initJob")
+            val root = fragment.requireView()
+            val pills = root.findViewById<ViewGroup>(R.id.onboarding_step_pills)
+            pills.getChildAt(OnboardingStep.CONVERSION.ordinal).performClick()
+            val guide = ViewBunsetsuCursorGuideBinding.bind(
+                root.allViews.filterIsInstance<BunsetsuCursorGuideView>().single(),
+            )
+            val off = guide.examples.getChildAt(0)
+            val on = guide.examples.getChildAt(1)
+            val main = shadowOf(Looper.getMainLooper())
+            assertTrue(guide.next.performClick())
+            main.idleFor(5, TimeUnit.SECONDS)
+            // Manual input must take precedence over the automatic return to the first segment.
+            assertTrue("箸を" in collectTexts(off))
+            assertTrue("橋を" in collectTexts(on))
+            assertTrue(on.contentDescription.contains("わたる"))
+            assertTrue(guide.previous.performClick())
+            main.idleFor(1, TimeUnit.SECONDS)
+            // The preference list can dispatch visibility again when a row is laid out.
+            guide.root.onVisibilityAggregated(true)
+            main.idleFor(2, TimeUnit.SECONDS)
+            assertTrue("橋を" in collectTexts(off))
+            assertTrue(on.contentDescription.contains("橋を"))
+            assertFalse(AppPreference.bunsetsu_separation_preference)
+            assertFalse(AppPreference.bunsetsu_cursor_move_preference)
+        }
     }
 
     @Test
