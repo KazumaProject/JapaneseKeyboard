@@ -293,6 +293,12 @@ class AdaptiveQwertyView @JvmOverloads constructor(
         invalidate()
     }
 
+    override fun releaseResources() {
+        qwertyKeyListener = null
+        touchCancelListener = null
+        super.releaseResources()
+    }
+
     override fun cancelActiveTouch(reason: KeyTouchCancelReason) {
         mainHandler.removeCallbacks(longPressRunnable)
         val prevHit = activeHit

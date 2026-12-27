@@ -80,6 +80,21 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
             }
         }
 
+    /**
+     * Suspends all online/correction learning and clears buffered strokes (used for password,
+     * incognito/private, and trial fields so sensitive input is never adapted or persisted).
+     */
+    var learningSuspended: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                if (value) {
+                    supervisedUpdater.clear()
+                    lastTypedCharForBoost = null
+                }
+            }
+        }
+
     var lastTypedCharForBoost: Char? = null
     var onVibrate: (() -> Boolean)? = null
     var onProfileUpdated: ((AdaptiveProfile) -> Unit)? = null
@@ -200,6 +215,10 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
      * supervise boundary/flick updates and buffered raw strokes are immediately discarded.
      */
     fun onReadingCommitted(rawReading: String, intendedReading: String) {
+        if (learningSuspended) {
+            supervisedUpdater.clear()
+            return
+        }
         val outcome = supervisedUpdater.onReadingCommitted(
             profile = profile,
             settings = settings,
@@ -218,6 +237,10 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
      * Called when Backspace deletes an uncommitted character; drops the last buffered stroke.
      */
     fun onExternalBackspace() {
+        if (learningSuspended) {
+            supervisedUpdater.clear()
+            return
+        }
         val next = supervisedUpdater.onBackspace(profile, settings)
         if (next !== profile) {
             profile = next
@@ -231,6 +254,7 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
     }
 
     protected fun recordPendingStroke(stroke: PendingAdaptiveStroke, directFlush: Boolean = false) {
+        if (learningSuspended) return
         if (directFlush) {
             val next = supervisedUpdater.flushDirectStroke(profile, settings, stroke)
             if (next !== profile) {
@@ -384,16 +408,25 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
 
     fun isSensorRegisteredForTesting(): Boolean = sensorRegistered
     fun isBitmapAllocatedForTesting(): Boolean = renderer.isBitmapAllocatedForTesting()
+    fun hasPendingStrokesForTesting(): Boolean = supervisedUpdater.pendingSize() > 0
+    fun hasActiveCallbacksForTesting(): Boolean =
+        onVibrate != null || onProfileUpdated != null || onProfileSwitched != null || spatialTouchListener != null
 
-    fun releaseResources() {
+    open fun releaseResources() {
         cancelActiveTouch(KeyTouchCancelReason.DetachedFromWindow)
         cancelMorphAnimation()
         inflateAnimator?.cancel()
         inflateAnimator = null
         inflateProgress = 1f
         mainHandler.removeCallbacksAndMessages(null)
+        supervisedUpdater.clear()
+        lastTypedCharForBoost = null
         unregisterRollSensor()
         renderer.release()
+        onVibrate = null
+        onProfileUpdated = null
+        onProfileSwitched = null
+        spatialTouchListener = null
     }
 
     override fun onAttachedToWindow() {

@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Bundle
 import android.widget.EditText
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.core.os.bundleOf
 import androidx.preference.Preference
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -21,6 +22,7 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
 
     protected abstract val layoutKind: AdaptiveLayoutKind
     protected abstract val keyPrefix: String
+    private var activeDialog: AlertDialog? = null
 
     override fun onPreferencesReady(savedInstanceState: Bundle?, rootKey: String?) {
         refreshProfileSummary()
@@ -67,6 +69,12 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
         }
     }
 
+    override fun onDestroyView() {
+        activeDialog?.dismiss()
+        activeDialog = null
+        super.onDestroyView()
+    }
+
     private fun refreshProfileSummary() {
         val ctx = context ?: return
         val prefs = AdaptivePreferences(ctx)
@@ -81,7 +89,8 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
         val active = prefs.activeProfile(layoutKind, AdaptiveSurfaceKey.PORTRAIT)
         val names = profiles.map { it.name }.toTypedArray()
         val checked = profiles.indexOfFirst { it.id == active.id }.coerceAtLeast(0)
-        MaterialAlertDialogBuilder(ctx)
+        activeDialog?.dismiss()
+        activeDialog = MaterialAlertDialogBuilder(ctx)
             .setTitle(R.string.fit_settings_active_profile)
             .setSingleChoiceItems(names, checked) { dialog, which ->
                 val chosen = profiles.getOrNull(which) ?: return@setSingleChoiceItems
@@ -90,6 +99,7 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
                 dialog.dismiss()
             }
             .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener { activeDialog = null }
             .show()
     }
 
@@ -100,7 +110,8 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
             minLines = 3
             maxLines = 6
         }
-        MaterialAlertDialogBuilder(ctx)
+        activeDialog?.dismiss()
+        activeDialog = MaterialAlertDialogBuilder(ctx)
             .setTitle(R.string.fit_settings_import_json)
             .setView(input)
             .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -110,12 +121,14 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
                 refreshProfileSummary()
             }
             .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener { activeDialog = null }
             .show()
     }
 
     private fun showResetAllDialog() {
         val ctx = context ?: return
-        MaterialAlertDialogBuilder(ctx)
+        activeDialog?.dismiss()
+        activeDialog = MaterialAlertDialogBuilder(ctx)
             .setTitle(R.string.fit_settings_reset_all)
             .setMessage(R.string.fit_settings_reset_all_summary)
             .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -124,6 +137,7 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
                 refreshProfileSummary()
             }
             .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener { activeDialog = null }
             .show()
     }
 

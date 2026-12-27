@@ -111,6 +111,38 @@ class CorrectionSupervisedUpdater(
             rawReading.length == intendedReading.length &&
             rawReading != intendedReading
 
+        // In QWERTY Romaji mode, rawReading is kana (e.g. "ありがとう") while buffered strokes are
+        // ASCII Latin keys ('a','r','i','g','a','t','o','u'). Learn directly from committed strokes
+        // instead of failing 1:1 kana character alignment.
+        val isQwertyRomajiCommit = profile.layoutKind == AdaptiveLayoutKind.QWERTY &&
+            strokes.all { it.committedChar.lowercaseChar() in 'a'..'z' } &&
+            rawReading.any { it !in '\u0000'..'\u007F' }
+
+        if (isQwertyRomajiCommit) {
+            if (settings.autoAdaptEnabled) {
+                for (stroke in strokes) {
+                    currentProfile = OnlineHabitAdapter.applyObservation(
+                        profile = currentProfile,
+                        settings = settings,
+                        observation = HabitObservation(
+                            keyId = stroke.keyId,
+                            normX = stroke.normX,
+                            normY = stroke.normY,
+                            flickDirection = null,
+                            flickNormDx = 0f,
+                            flickNormDy = 0f,
+                            guardPrevented = stroke.guardPrevented,
+                        ),
+                        learningMultiplier = 1.0f,
+                        isCorrectionSupervised = false,
+                        nowEpochMs = nowMs,
+                    )
+                    onlineCount++
+                }
+            }
+            return CommitLearningOutcome(currentProfile, onlineCount, correctionCount)
+        }
+
         // Align pending strokes right-to-left against rawReading (tolerating dakuten toggles).
         val alignedStrokes = alignStrokesToReading(strokes, rawReading)
 

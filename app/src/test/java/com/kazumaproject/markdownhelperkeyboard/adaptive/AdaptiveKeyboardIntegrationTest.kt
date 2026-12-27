@@ -129,5 +129,13 @@ class AdaptiveKeyboardIntegrationTest {
         val json = prefs.exportProfilesJson(AdaptiveLayoutKind.TENKEY)
         val importedCount = prefs.importProfilesJson(AdaptiveLayoutKind.TENKEY, json)
         assertTrue(importedCount >= 4)
+
+        // Learned geometry must survive while stale legacy-key-set profiles are safely filtered
+        val learned = tkProfiles[0].copy(
+            habitSummary = tkProfiles[0].habitSummary.copy(totalSamples = 42),
+        )
+        prefs.saveProfile(learned)
+        val reloaded = prefs.allProfiles(AdaptiveLayoutKind.TENKEY).first { it.id == learned.id }
+        assertEquals(42, reloaded.habitSummary.totalSamples)
     }
 }

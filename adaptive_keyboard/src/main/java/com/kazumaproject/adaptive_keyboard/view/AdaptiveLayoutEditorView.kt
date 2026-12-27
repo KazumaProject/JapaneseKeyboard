@@ -93,6 +93,7 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
         if (width <= 0 || height <= 0) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
                 val hit = AdaptiveHitTest.resolve(
                     px = event.x,
                     py = event.y,
@@ -154,7 +155,8 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                 return true
             }
 
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_UP -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
                 if (activePointerId == MotionEvent.INVALID_POINTER_ID) return false
                 activePointerId = MotionEvent.INVALID_POINTER_ID
                 val targetSwap = swapTargetId
@@ -182,6 +184,23 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                     }
                     onProfileChanged?.invoke(profile)
                     profile.keyById(selectedKeyId)?.let { onKeySelected?.invoke(it) }
+                }
+                renderer.invalidateCache()
+                invalidate()
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                if (activePointerId == MotionEvent.INVALID_POINTER_ID) return false
+                activePointerId = MotionEvent.INVALID_POINTER_ID
+                swapTargetId = null
+                if (dragging) {
+                    dragging = false
+                    val reverted = profile.keys.map { k ->
+                        if (k.id == selectedKeyId) k.copy(x = origNormX, y = origNormY).sanitized() else k
+                    }
+                    profile = profile.copy(keys = reverted)
                 }
                 renderer.invalidateCache()
                 invalidate()

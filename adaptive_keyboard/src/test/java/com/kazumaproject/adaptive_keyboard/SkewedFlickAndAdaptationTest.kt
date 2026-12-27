@@ -236,4 +236,57 @@ class SkewedFlickAndAdaptationTest {
         // Malformed JSON should safely return empty list without throwing
         assertTrue(AdaptiveProfileCodec.decodeProfiles("{broken_json").isEmpty())
     }
+
+    @Test
+    fun qwertyRomajiCommitLearnsFromBufferedAsciiStrokes() {
+        val profile = AdaptivePresets.createPresetProfile(
+            kind = AdaptiveLayoutKind.QWERTY,
+            gripTag = AdaptiveGripTag.STANDARD,
+            id = "test_qwerty_romaji_learn",
+            name = "Test",
+        )
+        val settings = AdaptiveSettings.defaultFor(AdaptiveLayoutKind.QWERTY).copy(
+            autoAdaptEnabled = true,
+            learnRatePercent = 6,
+        )
+        val updater = CorrectionSupervisedUpdater()
+        val aKey = profile.keyById("a")!!
+        val iKey = profile.keyById("i")!!
+        updater.recordStroke(
+            PendingAdaptiveStroke(
+                keyId = "a",
+                committedChar = 'a',
+                normX = aKey.x + 0.02f,
+                normY = aKey.y,
+                flickDirection = null,
+                flickNormDx = 0f,
+                flickNormDy = 0f,
+                guardPrevented = false,
+            ),
+        )
+        updater.recordStroke(
+            PendingAdaptiveStroke(
+                keyId = "i",
+                committedChar = 'i',
+                normX = iKey.x - 0.02f,
+                normY = iKey.y,
+                flickDirection = null,
+                flickNormDx = 0f,
+                flickNormDy = 0f,
+                guardPrevented = false,
+            ),
+        )
+        // Raw reading is Japanese kana ("あい") while strokes are Latin keys ('a', 'i')
+        val outcome = updater.onReadingCommitted(
+            profile = profile,
+            settings = settings,
+            rawReading = "あい",
+            intendedReading = "あい",
+        )
+        assertEquals(2, outcome.appliedOnlineCount)
+        assertEquals(2, outcome.updatedProfile.habitSummary.totalSamples)
+        assertTrue("Key 'a' x should adapt rightward", outcome.updatedProfile.keyById("a")!!.x > aKey.x)
+        assertTrue("Key 'i' x should adapt leftward", outcome.updatedProfile.keyById("i")!!.x < iKey.x)
+        assertEquals(0, updater.pendingSize())
+    }
 }

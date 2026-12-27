@@ -349,6 +349,15 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
         invalidate()
     }
 
+    override fun releaseResources() {
+        flickListener = null
+        longPressListener = null
+        keyTouchCancelListener = null
+        currentInputModeListener = null
+        previewEmitter.listener = null
+        super.releaseResources()
+    }
+
     override fun cancelActiveTouch(reason: KeyTouchCancelReason) {
         mainHandler.removeCallbacks(longPressRunnable)
         val prevHit = activeHit

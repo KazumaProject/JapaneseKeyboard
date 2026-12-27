@@ -227,6 +227,7 @@ class FitLayoutEditorFragment : Fragment() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(theme.textColor)
             setOnCheckedChangeListener { _, checked ->
+                if (updatingSliders) return@setOnCheckedChangeListener
                 val cur = editorView?.currentProfile() ?: return@setOnCheckedChangeListener
                 val updated = cur.copy(locked = checked)
                 prefs.saveProfile(updated)
@@ -273,7 +274,9 @@ class FitLayoutEditorFragment : Fragment() {
         val prefs = AdaptivePreferences(ctx)
         val theme = AdaptiveSkinBridge.resolve(ctx)
         editorView?.bind(profile, prefs.settings(layoutKind), theme)
+        updatingSliders = true
         lockCheck?.isChecked = profile.locked
+        updatingSliders = false
         rebuildProfileButtons(profile.id)
     }
 

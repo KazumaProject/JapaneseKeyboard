@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.adaptive
 
 import android.content.Context
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.preference.PreferenceManager
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveGripTag
@@ -10,6 +11,7 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfileCodec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSettings
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveVisualStyle
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -19,9 +21,22 @@ import java.util.UUID
 class AdaptivePreferences(context: Context) {
 
     private val appContext = context.applicationContext
+    private val contextLocaleLang: String? =
+        context.resources.configuration.locales.takeIf { !it.isEmpty }?.get(0)?.language
     private val prefs = PreferenceManager.getDefaultSharedPreferences(appContext)
     private val isJapanese: Boolean
-        get() = appContext.resources.configuration.locales[0].language == "ja"
+        get() {
+            val appLocales = runCatching { AppCompatDelegate.getApplicationLocales() }.getOrNull()
+            if (appLocales != null && !appLocales.isEmpty) {
+                return appLocales[0]?.language == "ja"
+            }
+            if (!contextLocaleLang.isNullOrBlank()) {
+                return contextLocaleLang == "ja"
+            }
+            val resLang = appContext.resources.configuration.locales
+                .takeIf { !it.isEmpty }?.get(0)?.language
+            return (resLang ?: Locale.getDefault().language) == "ja"
+        }
 
     private fun prefix(kind: AdaptiveLayoutKind): String = when (kind) {
         AdaptiveLayoutKind.TENKEY -> "fit_tenkey"
@@ -86,7 +101,12 @@ class AdaptivePreferences(context: Context) {
         val storedById = stored.associateBy { it.id }
 
         val mergedBuiltIns = builtIns.map { base ->
-            storedById[base.id]?.copy(builtIn = true, layoutKind = kind)?.sanitized() ?: base
+            // Refresh built-in display name from current locale while preserving learned geometry/stats.
+            storedById[base.id]?.copy(
+                name = base.name,
+                builtIn = true,
+                layoutKind = kind,
+            )?.sanitized() ?: base
         }
         val builtInIds = builtIns.map { it.id }.toSet()
         val customs = stored.filter { it.id !in builtInIds && it.layoutKind == kind }

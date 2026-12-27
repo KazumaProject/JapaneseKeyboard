@@ -205,4 +205,78 @@ class AdaptiveViewLifecycleAndLeakTest {
 
         container.removeAllViews()
     }
+
+    @Test
+    fun learningSuspendedBlocksUpdatesAndReleaseResourcesClearsCallbacks() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = FrameLayout(activity)
+        activity.setContentView(container)
+
+        val tenkey = AdaptiveTenKeyView(activity)
+        val tkProfiles = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.TENKEY)
+        tenkey.applyState(tkProfiles.first(), tkProfiles, AdaptiveSettings.defaultFor(AdaptiveLayoutKind.TENKEY))
+        var persistedCount = 0
+        tenkey.onProfileUpdated = { persistedCount++ }
+        tenkey.onVibrate = { true }
+        tenkey.setOnSpatialTouchListener { }
+        container.addView(tenkey, FrameLayout.LayoutParams(400, 260))
+        tenkey.measure(
+            View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(260, View.MeasureSpec.EXACTLY),
+        )
+        tenkey.layout(0, 0, 400, 260)
+
+        // Tap a character key while learning is active -> stroke buffered
+        val aKey = tkProfiles.first().keyById("a")!!
+        val ax = aKey.x * 400f
+        val ay = aKey.y * 260f
+        val now = android.os.SystemClock.uptimeMillis()
+        tenkey.onTouchEvent(android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, ax, ay, 0))
+        tenkey.onTouchEvent(android.view.MotionEvent.obtain(now, now + 30, android.view.MotionEvent.ACTION_UP, ax, ay, 0))
+        assertTrue("Stroke should be buffered before commit", tenkey.hasPendingStrokesForTesting())
+
+        // Entering a password / incognito field must clear pending strokes and block learning
+        tenkey.learningSuspended = true
+        assertFalse("Pending strokes must clear immediately when suspended", tenkey.hasPendingStrokesForTesting())
+        tenkey.onTouchEvent(android.view.MotionEvent.obtain(now + 50, now + 50, android.view.MotionEvent.ACTION_DOWN, ax, ay, 0))
+        tenkey.onTouchEvent(android.view.MotionEvent.obtain(now + 50, now + 80, android.view.MotionEvent.ACTION_UP, ax, ay, 0))
+        assertFalse("No strokes may buffer while learningSuspended=true", tenkey.hasPendingStrokesForTesting())
+        tenkey.onReadingCommitted("あ", "あ")
+        assertTrue("onProfileUpdated must never fire while suspended", persistedCount == 0)
+
+        // releaseResources must clear all callback closures so IMEService/ViewBinding are never retained
+        assertTrue(tenkey.hasActiveCallbacksForTesting())
+        tenkey.releaseResources()
+        assertFalse("releaseResources must clear all callbacks", tenkey.hasActiveCallbacksForTesting())
+
+        // ACTION_CANCEL during editor drag must revert position without calling onProfileChanged
+        val editor = AdaptiveLayoutEditorView(activity)
+        val initial = tkProfiles.first()
+        editor.bind(initial, AdaptiveSettings.defaultFor(AdaptiveLayoutKind.TENKEY))
+        var editorSaved = 0
+        editor.onProfileChanged = { editorSaved++ }
+        container.addView(editor, FrameLayout.LayoutParams(400, 260))
+        editor.measure(
+            View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(260, View.MeasureSpec.EXACTLY),
+        )
+        editor.layout(0, 0, 400, 260)
+        val naKey = initial.keyById("na")!!
+        val origX = naKey.x
+        val origY = naKey.y
+        editor.onTouchEvent(android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, origX * 400f, origY * 260f, 0))
+        editor.onTouchEvent(android.view.MotionEvent.obtain(now, now + 20, android.view.MotionEvent.ACTION_MOVE, (origX + 0.15f) * 400f, (origY + 0.10f) * 260f, 0))
+        editor.onTouchEvent(android.view.MotionEvent.obtain(now, now + 40, android.view.MotionEvent.ACTION_CANCEL, (origX + 0.15f) * 400f, (origY + 0.10f) * 260f, 0))
+        val afterCancel = editor.currentProfile().keyById("na")!!
+        org.junit.Assert.assertEquals(origX, afterCancel.x, 0.0001f)
+        org.junit.Assert.assertEquals(origY, afterCancel.y, 0.0001f)
+        org.junit.Assert.assertEquals(0, editorSaved)
+
+        // CalibrationView visibility hide + detach cleanup
+        val calib = AdaptiveCalibrationView(activity)
+        calib.startSession(AdaptiveLayoutKind.TENKEY, CalibrationMode.QUICK)
+        container.addView(calib, FrameLayout.LayoutParams(400, 240))
+        calib.visibility = View.GONE
+        container.removeAllViews()
+    }
 }

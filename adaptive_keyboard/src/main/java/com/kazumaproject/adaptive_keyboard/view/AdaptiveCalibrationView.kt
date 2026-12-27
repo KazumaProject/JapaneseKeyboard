@@ -131,6 +131,7 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
                 activePointerId = event.getPointerId(0)
                 downX = event.x.coerceIn(0f, width.toFloat())
                 downY = event.y.coerceIn(0f, height.toFloat())
@@ -153,6 +154,7 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_UP -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
                 if (event.getPointerId(event.actionIndex) != activePointerId) return true
                 val upX = event.getX(event.actionIndex).coerceIn(0f, width.toFloat())
                 val upY = event.getY(event.actionIndex).coerceIn(0f, height.toFloat())
@@ -190,6 +192,7 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
                 activePointerId = MotionEvent.INVALID_POINTER_ID
                 invalidate()
                 return true
@@ -417,8 +420,21 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
         if (stepIndex < steps.size) startPulseIfNeeded()
     }
 
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility != VISIBLE) {
+            stopPulse()
+            rippleStartMs = 0L
+            activePointerId = MotionEvent.INVALID_POINTER_ID
+        } else if (stepIndex < steps.size) {
+            startPulseIfNeeded()
+        }
+    }
+
     override fun onDetachedFromWindow() {
         stopPulse()
+        rippleStartMs = 0L
+        activePointerId = MotionEvent.INVALID_POINTER_ID
         super.onDetachedFromWindow()
     }
 }
