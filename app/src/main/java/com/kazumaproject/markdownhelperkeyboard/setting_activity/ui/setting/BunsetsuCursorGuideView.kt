@@ -35,6 +35,7 @@ class BunsetsuCursorGuideView(context: Context, attrs: AttributeSet) : LinearLay
     private val candidates = Example(R.string.bunsetsu_guide_off)
     private val segments = Example(R.string.bunsetsu_guide_on)
     private var progress = 0f
+    private var manualTarget: Float? = null
     private var animation: Animator? = null
     private var demoPending = true
 
@@ -76,7 +77,8 @@ class BunsetsuCursorGuideView(context: Context, attrs: AttributeSet) : LinearLay
         if (!isVisible) {
             animation?.cancel()
             animation = null
-            render(if (progress >= 0.5f) 1f else 0f)
+            // A settings change can reattach the card mid-animation. Honor the key the user tapped.
+            render(manualTarget ?: if (progress >= 0.5f) 1f else 0f)
         } else {
             // Preference binding can enable every child, including the inactive key.
             updateKeys()
@@ -99,6 +101,7 @@ class BunsetsuCursorGuideView(context: Context, attrs: AttributeSet) : LinearLay
         viewTreeObserver.removeOnPreDrawListener(startDemo)
         animation?.cancel()
         val target = if (forward) 1f else 0f
+        manualTarget = target
         if (animationsEnabled()) animation = keyPress(progress, target).apply { start() }
         else render(target)
     }

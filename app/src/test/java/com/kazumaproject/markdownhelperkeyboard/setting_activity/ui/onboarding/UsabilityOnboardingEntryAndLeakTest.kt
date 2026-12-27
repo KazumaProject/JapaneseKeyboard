@@ -502,6 +502,19 @@ class UsabilityOnboardingEntryAndLeakTest {
             assertTrue("箸を" in collectTexts(guide().examples))
             assertTrue(guide().previous.isEnabled)
             assertFalse(guide().next.isEnabled)
+
+            // A rebuild can detach the card before the first frame of a manual key press.
+            assertTrue(guide().previous.performClick())
+            guide().root.onVisibilityAggregated(false)
+            fragment.clickOption(R.string.onboarding_zero_query_title)
+            guide().root.onVisibilityAggregated(true)
+            main.idleFor(1, TimeUnit.SECONDS)
+            val examples = guide().examples
+            val off = collectTexts(examples.getChildAt(0))
+            assertTrue("Expected 橋を after tapping left, got $off", "橋を" in off)
+            assertTrue(examples.getChildAt(1).contentDescription.contains("橋を"))
+            assertFalse(guide().previous.isEnabled)
+            assertTrue(guide().next.isEnabled)
         }
     }
 
