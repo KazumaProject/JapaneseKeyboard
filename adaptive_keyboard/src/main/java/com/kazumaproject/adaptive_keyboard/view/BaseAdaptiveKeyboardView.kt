@@ -23,9 +23,13 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSettings
+import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyAppearance
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyboardRenderer
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveRenderTheme
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
+import com.kazumaproject.core.domain.flick.DelegatingRuntimeGestureSettingsSource
+import com.kazumaproject.core.domain.flick.MutableRuntimeGestureSettingsSource
+import com.kazumaproject.core.domain.flick.RuntimeGestureSettingsSource
 import com.kazumaproject.core.domain.listener.KeyTouchCancelReason
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.domain.spatial.SpatialKeyTouch
@@ -49,7 +53,24 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
     protected val layoutKind: AdaptiveLayoutKind,
 ) : View(context, attrs), KeyboardFontAware {
 
-    protected val renderer = AdaptiveKeyboardRenderer()
+    protected val renderer = AdaptiveKeyboardRenderer(context)
+    protected val gestureSettings = DelegatingRuntimeGestureSettingsSource(MutableRuntimeGestureSettingsSource())
+
+    fun bindRuntimeGestureSettings(source: RuntimeGestureSettingsSource?) {
+        gestureSettings.bind(source)
+    }
+
+    var keyAppearance = AdaptiveKeyAppearance()
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    var showKeyPreview = true
+    val fitFlickGuide: Boolean get() = settings.showFlickGuide
+    protected val showFlickGuide: Boolean get() = fitFlickGuide || keyAppearance.showFlickGuide
+
     protected val supervisedUpdater = CorrectionSupervisedUpdater()
     protected val gripDetector = GripAutoDetector()
     protected val mainHandler = Handler(Looper.getMainLooper())
@@ -328,7 +349,7 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
         }
     }
 
-    protected fun activeProfileKeys(): List<AdaptiveKeySpec> = profile.keys
+    protected open fun activeProfileKeys(): List<AdaptiveKeySpec> = profile.keys
 
     protected fun activeDisplayKeys(): List<AdaptiveKeySpec> {
         val baseList = activeProfileKeys()
@@ -365,14 +386,15 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
             density = resources.displayMetrics.density,
             keys = keys,
             layoutKind = layoutKind,
-            settings = settings,
+            settings = if (showFlickGuide == settings.showFlickGuide) settings else settings.copy(showFlickGuide = true),
             theme = renderTheme,
+            appearance = keyAppearance,
             labelResolver = ::resolveKeyLabel,
             subLabelsResolver = ::resolveKeySubLabels,
             pressedKeyId = pressedKeyId,
             inflateProgress = inflateProgress,
             isInteractingFast = isAnimating,
-            popupChar = activePopupChar,
+            popupChar = if (showKeyPreview) activePopupChar else null,
             popupAnchorX = activePopupX,
             popupAnchorY = activePopupY,
         )
@@ -448,6 +470,7 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
         lastTypedCharForBoost = null
         unregisterRollSensor()
         renderer.release()
+        gestureSettings.bind(null)
         onVibrate = null
         onProfileUpdated = null
         onProfileSwitched = null

@@ -15,6 +15,7 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveHabitReportView
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
@@ -75,6 +76,12 @@ class FitHabitReportFragment : Fragment() {
         content.addView(privacyNote)
 
         val heatmap = AdaptiveHabitReportView(ctx).apply {
+            keyAppearance = when (layoutKind) {
+                AdaptiveLayoutKind.TENKEY -> KeyboardKeyPresentation.adaptiveTenkeyAppearance(
+                    fitGuide = settings.showFlickGuide,
+                )
+                AdaptiveLayoutKind.QWERTY -> KeyboardKeyPresentation.adaptiveQwertyAppearance()
+            }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(236f),
@@ -89,7 +96,10 @@ class FitHabitReportFragment : Fragment() {
             .filter { it.sizeWeight > 1.03f }
             .sortedByDescending { it.sizeWeight }
             .take(3)
-            .joinToString(" / ") { "${it.label} +${((it.sizeWeight - 1f) * 100f).roundToInt()}%" }
+            .joinToString(" / ") {
+                val label = heatmap.keyAppearance.previewLabel(ctx, layoutKind, it)
+                "$label +${((it.sizeWeight - 1f) * 100f).roundToInt()}%"
+            }
             .ifEmpty { getString(R.string.fit_report_no_expansion) }
 
         val metrics = listOf(

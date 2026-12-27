@@ -15,6 +15,7 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSettings
+import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyAppearance
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyboardRenderer
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveRenderTheme
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
@@ -33,7 +34,12 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : View(context, attrs) {
 
-    private val renderer = AdaptiveKeyboardRenderer()
+    private val renderer = AdaptiveKeyboardRenderer(context)
+    var keyAppearance = AdaptiveKeyAppearance()
+        set(value) {
+            field = value
+            invalidate()
+        }
     private val badgeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val badgeRect = RectF()
@@ -55,6 +61,7 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
     private var startY: Float = 0f
     private var origNormX: Float = 0f
     private var origNormY: Float = 0f
+    private var splitKeyOffsetX = 0f
     private var dragging: Boolean = false
     private var swapTargetId: String? = null
 
@@ -99,23 +106,29 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                 val hit = AdaptiveHitTest.resolve(
                     px = event.x,
                     py = event.y,
-                    keys = profile.keys,
+                    keys = keyAppearance.previewKeys(profile),
                     widthPx = width,
                     heightPx = height,
                     layoutKind = profile.layoutKind,
                     functionKeyGuardEnabled = false,
                 ) ?: return false
 
+                // Either half of the two-state side key moves its shared, persisted anchor.
+                val anchor = if (hit.key.id == AdaptivePresets.KEY_ID_NUMBER) {
+                    profile.keyById(AdaptivePresets.KEY_ID_SYM)
+                } else profile.keyById(hit.key.id)
+                if (anchor == null) return false
                 activePointerId = event.getPointerId(0)
-                selectedKeyId = hit.key.id
+                selectedKeyId = anchor.id
                 startX = event.x
                 startY = event.y
-                origNormX = hit.key.x
-                origNormY = hit.key.y
+                origNormX = anchor.x
+                origNormY = anchor.y
+                splitKeyOffsetX = hit.key.x - anchor.x
                 dragging = false
                 swapTargetId = null
 
-                onKeySelected?.invoke(hit.key)
+                onKeySelected?.invoke(anchor)
                 renderer.invalidateCache()
                 invalidate()
                 return true
@@ -130,7 +143,7 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                     dragging = true
                 }
                 if (dragging) {
-                    val nx = (x / width.toFloat()).coerceIn(0.05f, 0.95f)
+                    val nx = (x / width.toFloat() - splitKeyOffsetX).coerceIn(0.05f, 0.95f)
                     val ny = (y / height.toFloat()).coerceIn(0.07f, 0.93f)
 
                     val swapThresholdPx = (if (profile.layoutKind == AdaptiveLayoutKind.TENKEY) 28f else 20f) *
@@ -219,11 +232,12 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
             widthPx = width,
             heightPx = height,
             density = density,
-            keys = profile.keys,
+            keys = keyAppearance.previewKeys(profile),
             layoutKind = profile.layoutKind,
             settings = settings,
             theme = theme,
-            labelResolver = { it.label },
+            appearance = keyAppearance,
+            labelResolver = { keyAppearance.previewLabel(context, profile.layoutKind, it) },
             subLabelsResolver = { key ->
                 val entry = AdaptivePresets.tenkeyFlickMap(InputMode.ModeJapanese)[key.id] ?: return@drawKeyboard null
                 buildMap {

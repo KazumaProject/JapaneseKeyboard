@@ -1,13 +1,18 @@
 package com.kazumaproject.markdownhelperkeyboard.adaptive
 
 import android.content.Context
+import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfileCodec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveVisualStyle
+import com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView
+import com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
+import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.markdownhelperkeyboard.converter.session.CandidateQueryMode
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateCorrectionPolicy
 import com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.QwertyEnglishDirectInputPolicy
@@ -15,9 +20,12 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_layout_edit
 import com.kazumaproject.markdownhelperkeyboard.ime_service.resolveKeyboardDisplay
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.isTenKeyFamily
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,6 +35,91 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AdaptiveKeyboardIntegrationTest {
+
+    private fun withFreshPreferences(test: (Context) -> Unit) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+        prefs.edit().clear().commit()
+        AppPreference.init(context)
+        try {
+            test(context)
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
+
+    @Test
+    fun fitTenkeySwitchesCenterGuideAndSmallKeySizesWithInputMode() = withFreshPreferences { context ->
+        fun save(mode: KeyboardInputMode, center: Float, guide: Float, small: Float?) {
+            AppPreference.setModeKeySize("tenkey", mode, false, center)
+            AppPreference.setModeKeySize("tenkey", mode, true, guide)
+            AppPreference.setTenkeySmallKeySize(mode, small)
+        }
+        save(KeyboardInputMode.HIRAGANA, 25f, 9f, 17f)
+        save(KeyboardInputMode.ENGLISH, 19f, 11f, 21f)
+        save(KeyboardInputMode.SYMBOLS, 23f, 13f, null)
+        AppPreference.tenkey_keymap_guide_layout = true
+        AppPreference.tenkey_keymap_guide_english = false
+        AppPreference.tenkey_keymap_guide_number = true
+        val view = AdaptiveTenKeyView(context)
+        KeyboardKeyPresentation.adaptiveTenkey(view)
+
+        fun verify(mode: InputMode, center: Float, guide: Float, small: Float, guidesEnabled: Boolean) {
+            view.inputMode = mode
+            val appearance = view.keyAppearance
+            assertEquals(mode, appearance.inputMode)
+            assertEquals(center, requireNotNull(appearance.keyTextSizeSp), 0f)
+            assertEquals(guide, requireNotNull(appearance.guideTextSizeSp), 0f)
+            assertEquals(small, requireNotNull(appearance.smallKeyTextSizeSp), 0f)
+            assertEquals(guidesEnabled, appearance.showFlickGuide)
+        }
+        verify(InputMode.ModeJapanese, 25f, 9f, 17f, true)
+        verify(InputMode.ModeEnglish, 19f, 11f, 21f, false)
+        // Without its own size override, the bracket key follows the number key size.
+        verify(InputMode.ModeNumber, 23f, 13f, 23f, true)
+        verify(InputMode.ModeJapanese, 25f, 9f, 17f, true)
+    }
+
+    @Test
+    fun fitTenkeyReappliesStateAndSideKeyPreferencesToTheSameView() = withFreshPreferences { context ->
+        val view = AdaptiveTenKeyView(context)
+        AppPreference.tenkey_use_three_state_keyboard_preference = false
+        AppPreference.tenkey_number_symbol_key_gap_preference = 7
+        AppPreference.tenkey_symbol_switch_key_scale_percent = 135
+        AppPreference.tenkey_show_language_button_preference = false
+        KeyboardKeyPresentation.adaptiveTenkey(view)
+        assertFalse(view.keyAppearance.useThreeStateKeyboard)
+        assertEquals(7, view.keyAppearance.numberSymbolKeyGapDp)
+        assertEquals(135, view.keyAppearance.tenKeyScales.symbolKeyPercent)
+        assertEquals("123", view.resolveKeyLabelForTesting(AdaptivePresets.KEY_ID_NUMBER))
+        assertEquals("小ﾞﾟ", view.resolveKeyLabelForTesting(AdaptivePresets.KEY_ID_DAKUTEN))
+
+        AppPreference.tenkey_use_three_state_keyboard_preference = true
+        AppPreference.tenkey_show_language_button_preference = true
+        KeyboardKeyPresentation.adaptiveTenkey(view)
+        assertTrue(view.keyAppearance.useThreeStateKeyboard)
+        assertNull(view.resolveKeyLabelForTesting(AdaptivePresets.KEY_ID_NUMBER))
+        assertEquals("🌐", view.resolveKeyLabelForTesting(AdaptivePresets.KEY_ID_DAKUTEN))
+    }
+
+    @Test
+    fun fitQwertyUsesQwertyLetterGuideSpecialAndIconSizesInBothModes() = withFreshPreferences { context ->
+        AppPreference.qwerty_key_text_size = 22f
+        AppPreference.qwerty_symbol_keymap_text_size = 10f
+        AppPreference.qwerty_special_key_text_size = 15f
+        AppPreference.qwerty_special_key_icon_size = 26f
+        val view = AdaptiveQwertyView(context)
+        for (romaji in listOf(true, false)) {
+            view.romajiMode = romaji
+            KeyboardKeyPresentation.adaptiveQwerty(view)
+            val appearance = view.keyAppearance
+            assertEquals(if (romaji) InputMode.ModeJapanese else InputMode.ModeEnglish, appearance.inputMode)
+            assertEquals(22f, requireNotNull(appearance.keyTextSizeSp), 0f)
+            assertEquals(10f, requireNotNull(appearance.guideTextSizeSp), 0f)
+            assertEquals(15f, appearance.specialKeyTextSizeSp, 0f)
+            assertEquals(26f, appearance.specialIconSizeDp, 0f)
+        }
+    }
 
     @Test
     fun keyboardTypesAndPoliciesWireTenkeyAndQwertySeparately() {

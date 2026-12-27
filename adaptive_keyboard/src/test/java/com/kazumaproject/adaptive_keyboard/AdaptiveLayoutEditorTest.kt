@@ -12,6 +12,7 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfileCodec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSettings
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveVisualStyle
+import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyAppearance
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveLayoutEditorView
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView
 import org.junit.Assert.assertEquals
@@ -50,6 +51,29 @@ class AdaptiveLayoutEditorTest {
         editor.touch(MotionEvent.ACTION_MOVE, destination)
         editor.touch(MotionEvent.ACTION_UP, destination)
         return AdaptiveProfileCodec.decodeProfiles(saved).single()
+    }
+
+    @Test
+    fun bothHalvesOfTheTwoStateSideKeyMoveTheSameAnchor() {
+        val tenKey = AdaptiveLayoutKind.TENKEY
+        val profile = AdaptivePresets.builtInProfiles(tenKey).first().copy(keys = AdaptivePresets.createTenkeyBase())
+        val editor = AdaptiveLayoutEditorView(RuntimeEnvironment.getApplication())
+        editor.layout(0, 0, width, height)
+        editor.keyAppearance = AdaptiveKeyAppearance(useThreeStateKeyboard = false)
+        val symbol = requireNotNull(profile.keyById(AdaptivePresets.KEY_ID_SYM))
+        val buttons = editor.keyAppearance.previewKeys(profile)
+        for (id in listOf(AdaptivePresets.KEY_ID_NUMBER, AdaptivePresets.KEY_ID_SYM)) {
+            editor.bind(profile, AdaptiveSettings.defaultFor(tenKey))
+            val key = buttons.single { it.id == id }
+            val destination = key.copy(x = key.x + 0.04f)
+            editor.touch(MotionEvent.ACTION_DOWN, key)
+            assertEquals(symbol.id, editor.selectedKeyId)
+            editor.touch(MotionEvent.ACTION_MOVE, destination)
+            editor.touch(MotionEvent.ACTION_UP, destination)
+            val edited = editor.currentProfile()
+            assertEquals(profile.keys.map { it.id }, edited.keys.map { it.id })
+            assertEquals(symbol.x + 0.04f, requireNotNull(edited.keyById(symbol.id)).x, 0.0001f)
+        }
     }
 
     @Test

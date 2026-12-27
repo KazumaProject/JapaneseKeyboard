@@ -24,6 +24,7 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveLayoutEditorView
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import dagger.hilt.android.AndroidEntryPoint
 import kotlin.math.roundToInt
@@ -96,6 +97,12 @@ class FitLayoutEditorFragment : Fragment() {
 
         // Editor Canvas
         val editor = AdaptiveLayoutEditorView(ctx).apply {
+            keyAppearance = when (layoutKind) {
+                AdaptiveLayoutKind.TENKEY -> KeyboardKeyPresentation.adaptiveTenkeyAppearance(
+                    fitGuide = prefs.settings(layoutKind).showFlickGuide,
+                )
+                AdaptiveLayoutKind.QWERTY -> KeyboardKeyPresentation.adaptiveQwertyAppearance()
+            }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(if (layoutKind == AdaptiveLayoutKind.TENKEY) 256f else 232f),
@@ -315,7 +322,8 @@ class FitLayoutEditorFragment : Fragment() {
     private fun syncControlsFromKey(key: AdaptiveKeySpec) {
         if (!isAdded) return
         updatingSliders = true
-        selectedKeyTitle?.text = getString(R.string.fit_editor_selected_key, key.label)
+        val label = editorView?.keyAppearance?.previewLabel(requireContext(), layoutKind, key) ?: key.label
+        selectedKeyTitle?.text = getString(R.string.fit_editor_selected_key, label)
         val sizePct = (key.sizeWeight * 100f).roundToInt().coerceIn(65, 145)
         sizeLabel?.text = getString(R.string.fit_editor_size_label, sizePct)
         sizeSeek?.progress = sizePct - 65

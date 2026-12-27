@@ -2188,7 +2188,7 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_settings_category_visual">Appearance &amp; Style</string>
     <string name="fit_settings_category_data">Habit Report &amp; Data</string>
     <string name="fit_settings_start_calibration">Start Key Calibration</string>
-    <string name="fit_settings_start_calibration_summary">Calibrate with guided natural sentences, quick anchors, or full per-key capture</string>
+    <string name="fit_settings_start_calibration_summary">All three modes calibrate every key, including the function keys.</string>
     <string name="fit_settings_open_editor">Adjust Layout Manually</string>
     <string name="fit_settings_open_editor_summary">Drag keys to move, drop on another key to swap, and tune size or angle</string>
     <string name="fit_settings_open_report">Finger Habit Report</string>
@@ -2233,9 +2233,9 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_toast_import_invalid">No valid profile JSON found</string>
     <string name="fit_toast_reset_done">Reset learning data and layout</string>
     <string name="fit_calibration_mode_natural">Natural Text (Recommended)</string>
-    <string name="fit_calibration_mode_quick_tenkey">Quick (6 keys)</string>
-    <string name="fit_calibration_mode_quick_qwerty">Quick (7 points)</string>
-    <string name="fit_calibration_mode_precise_tenkey">Precise (All 52)</string>
+    <string name="fit_calibration_mode_quick_tenkey">Quick (taps)</string>
+    <string name="fit_calibration_mode_quick_qwerty">Quick (taps)</string>
+    <string name="fit_calibration_mode_precise_tenkey">Precise (with flicks)</string>
     <string name="fit_calibration_mode_precise_qwerty">Precise (All keys)</string>
     <string name="fit_calibration_header_tenkey">Fit (12-Key) Calibration Guide</string>
     <string name="fit_calibration_header_qwerty">Fit (QWERTY) Calibration Guide</string>

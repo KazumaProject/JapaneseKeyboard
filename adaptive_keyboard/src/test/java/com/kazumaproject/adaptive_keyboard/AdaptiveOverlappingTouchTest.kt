@@ -8,11 +8,13 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
+import com.kazumaproject.core.domain.flick.MutableRuntimeGestureSettingsSource
 import com.kazumaproject.core.domain.key.Key
 import com.kazumaproject.core.domain.listener.FlickListener
 import com.kazumaproject.core.domain.listener.QWERTYKeyListener
 import com.kazumaproject.core.domain.qwerty.QWERTYKey
 import com.kazumaproject.core.domain.state.GestureType
+import com.kazumaproject.core.domain.state.InputMode
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,6 +68,74 @@ class AdaptiveOverlappingTouchTest {
                 if (tap != null) text.append(tap)
             }
         })
+    }
+
+    @Test
+    fun qwertyDeleteFlicksDoNotAlsoSendDeleteTaps() {
+        val delete = qwertyProfile.keyById(AdaptivePresets.KEY_ID_DELETE)!!
+        val actions = mutableListOf<String>()
+        with(qwerty()) {
+            setDeleteLeftFlickEnabled(true)
+            setDeleteUpFlickEnabled(true)
+            setDeleteDownFlickEnabled(true)
+            setOnDeleteLeftFlickListener { actions += "left" }
+            setOnDeleteUpFlickListener { actions += "up" }
+            setOnDeleteDownFlickListener { actions += "down" }
+            for ((dx, dy) in listOf(-0.14f to 0f, 0f to -0.25f, 0f to 0.25f)) {
+                touch(MotionEvent.ACTION_DOWN, 4 to delete)
+                val end = 4 to delete.copy(x = delete.x + dx, y = delete.y + dy)
+                touch(MotionEvent.ACTION_MOVE, end)
+                touch(MotionEvent.ACTION_UP, end)
+            }
+        }
+        assertEquals(listOf("left", "up", "down"), actions)
+        assertEquals(emptyList<QWERTYKey>(), released)
+    }
+
+    @Test
+    fun qwertySpaceFlickHonorsEachModeEvenWithoutMoveEvents() {
+        val space = qwertyProfile.keyById(AdaptivePresets.KEY_ID_SPACE)!!
+        val modes = mutableListOf<Boolean>()
+        with(qwerty()) {
+            setOnSpaceUpFlickListener { modes += romajiMode }
+            for (romajiEnabled in listOf(true, false)) {
+                setSpaceUpFlickEnabled(romajiEnabled)
+                setEnglishSpaceUpFlickEnabled(!romajiEnabled)
+                for (romaji in listOf(true, false)) {
+                    romajiMode = romaji
+                    touch(MotionEvent.ACTION_DOWN, 4 to space)
+                    touch(MotionEvent.ACTION_UP, 4 to space.copy(y = space.y - 0.25f))
+                }
+            }
+        }
+        assertEquals(listOf(true, false), modes)
+        assertEquals(List(2) { QWERTYKey.QWERTYKeySpace }, released)
+    }
+
+    @Test
+    fun qwertyIndependentDeleteFlickCanBeCanceledAndDisabled() {
+        val delete = qwertyProfile.keyById(AdaptivePresets.KEY_ID_DELETE)!!
+        val left = 4 to delete.copy(x = delete.x - 0.14f)
+        var flicks = 0
+        with(qwerty()) {
+            bindRuntimeGestureSettings(MutableRuntimeGestureSettingsSource().apply {
+                update(independentMultiTouchEnabled = true)
+            })
+            setDeleteLeftFlickEnabled(true)
+            setOnDeleteLeftFlickListener { flicks++ }
+            touch(MotionEvent.ACTION_DOWN, 4 to delete)
+            touch(MotionEvent.ACTION_MOVE, left)
+            touch(MotionEvent.ACTION_CANCEL, left)
+            assertEquals(0, flicks)
+            touch(MotionEvent.ACTION_DOWN, 4 to delete)
+            touch(MotionEvent.ACTION_UP, left)
+            assertEquals(1, flicks)
+            setDeleteLeftFlickEnabled(false)
+            touch(MotionEvent.ACTION_DOWN, 4 to delete)
+            touch(MotionEvent.ACTION_UP, left)
+        }
+        assertEquals(1, flicks)
+        assertEquals(listOf(QWERTYKey.QWERTYKeyDelete), released)
     }
 
     @Test
@@ -144,5 +214,71 @@ class AdaptiveOverlappingTouchTest {
             touch(MotionEvent.ACTION_UP, a)
         }
         assertEquals(listOf(QWERTYKey.QWERTYKeySwitchDefaultLayout), released)
+    }
+
+    @Test
+    fun tenkeyModeKeyCyclesOrReturnsToTheLanguageThatOpenedNumbers() {
+        val profile = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.TENKEY).first()
+        val sideKeys = AdaptivePresets.tenkeyLayout(profile.keys, useThreeStateKeyboard = false)
+        val mode = sideKeys.single { it.id == AdaptivePresets.KEY_ID_MODE }
+        val numbers = sideKeys.single { it.id == AdaptivePresets.KEY_ID_NUMBER }
+        with(AdaptiveTenKeyView(RuntimeEnvironment.getApplication())) {
+            layout(0, 0, 600, 320)
+            fun tap(key: AdaptiveKeySpec, expected: InputMode) {
+                touch(MotionEvent.ACTION_DOWN, 0 to key)
+                touch(MotionEvent.ACTION_UP, 0 to key)
+                assertEquals(expected, inputMode)
+            }
+            tap(mode, InputMode.ModeEnglish)
+            tap(mode, InputMode.ModeNumber)
+            tap(mode, InputMode.ModeJapanese)
+            keyAppearance = keyAppearance.copy(useThreeStateKeyboard = false)
+            tap(numbers, InputMode.ModeNumber)
+            tap(mode, InputMode.ModeJapanese)
+            tap(mode, InputMode.ModeEnglish)
+            tap(numbers, InputMode.ModeNumber)
+            tap(mode, InputMode.ModeEnglish)
+            tap(mode, InputMode.ModeJapanese)
+            var openedQwerty = 0
+            onQwertyNumberRequested = { openedQwerty++ }
+            tap(numbers, InputMode.ModeJapanese)
+            assertEquals(1, openedQwerty)
+        }
+    }
+
+    @Test
+    fun tenkeySpecialFlicksReachTheImeWithTheirDirection() {
+        val profile = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.TENKEY).first()
+        val gestures = mutableListOf<Pair<Key, GestureType>>()
+        with(AdaptiveTenKeyView(RuntimeEnvironment.getApplication())) {
+            layout(0, 0, 600, 320)
+            setOnFlickListener(object : FlickListener {
+                override fun onFlick(gestureType: GestureType, key: Key, char: Char?) {
+                    if (gestureType != GestureType.Down) gestures += key to gestureType
+                }
+            })
+            fun flick(id: String, dx: Float, dy: Float) {
+                val origin = profile.keyById(id)!!
+                val end = origin.copy(x = origin.x + dx, y = origin.y + dy)
+                touch(MotionEvent.ACTION_DOWN, 0 to origin)
+                touch(MotionEvent.ACTION_MOVE, 0 to end)
+                touch(MotionEvent.ACTION_UP, 0 to end)
+            }
+            flick(AdaptivePresets.KEY_ID_DELETE, -0.15f, 0f)
+            flick(AdaptivePresets.KEY_ID_SPACE, -0.15f, 0f)
+            flick(AdaptivePresets.KEY_ID_CURSOR_LEFT, 0f, -0.25f)
+            flick(AdaptivePresets.KEY_ID_CURSOR_RIGHT, 0f, 0.25f)
+            flick(AdaptivePresets.KEY_ID_DAKUTEN, 0.15f, 0f)
+        }
+        assertEquals(
+            listOf(
+                Key.SideKeyDelete to GestureType.FlickLeft,
+                Key.SideKeySpace to GestureType.FlickLeft,
+                Key.SideKeyCursorLeft to GestureType.FlickTop,
+                Key.SideKeyCursorRight to GestureType.FlickBottom,
+                Key.KeyDakutenSmall to GestureType.FlickRight,
+            ),
+            gestures,
+        )
     }
 }

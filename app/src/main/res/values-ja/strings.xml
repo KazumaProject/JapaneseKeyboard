@@ -2186,7 +2186,7 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_settings_category_visual">表示スタイルと見た目</string>
     <string name="fit_settings_category_data">指の癖カルテとデータ管理</string>
     <string name="fit_settings_start_calibration">キーの位置合わせを開始</string>
-    <string name="fit_settings_start_calibration_summary">ガイド付きで自然文・クイック・精密の位置合わせを行えます</string>
+    <string name="fit_settings_start_calibration_summary">自然文・クイック・精密のいずれでも全キーの位置を合わせます</string>
     <string name="fit_settings_open_editor">配置を手動で調整</string>
     <string name="fit_settings_open_editor_summary">ドラッグ移動・重ねて入れ替え・キーごとの大きさや傾きを調整</string>
     <string name="fit_settings_open_report">指の癖カルテを見る</string>
@@ -2231,9 +2231,9 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_toast_import_invalid">有効なプロファイル JSON が見つかりませんでした</string>
     <string name="fit_toast_reset_done">学習データと配置を初期化しました</string>
     <string name="fit_calibration_mode_natural">自然文 (おすすめ)</string>
-    <string name="fit_calibration_mode_quick_tenkey">クイック (6キー)</string>
-    <string name="fit_calibration_mode_quick_qwerty">クイック (7点)</string>
-    <string name="fit_calibration_mode_precise_tenkey">精密 (全52入力)</string>
+    <string name="fit_calibration_mode_quick_tenkey">クイック (タップ)</string>
+    <string name="fit_calibration_mode_quick_qwerty">クイック (タップ)</string>
+    <string name="fit_calibration_mode_precise_tenkey">精密 (フリック込み)</string>
     <string name="fit_calibration_mode_precise_qwerty">精密 (全キー)</string>
     <string name="fit_calibration_header_tenkey">フィット（12キー）位置合わせガイド</string>
     <string name="fit_calibration_header_qwerty">フィット（QWERTY）位置合わせガイド</string>

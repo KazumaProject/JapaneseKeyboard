@@ -248,7 +248,7 @@ internal class KeyboardPreviewView(
             else -> KeyboardInputMode.HIRAGANA
         }
         val englishProxy = inputMode == InputMode.ModeEnglish && when (target.type) {
-            KeyboardType.TENKEY, KeyboardType.GOJUON -> TenkeyEnglishQwertySwitchResolver.shouldSwitchEnglishToQwerty(
+            KeyboardType.TENKEY, KeyboardType.ADAPTIVE_TENKEY, KeyboardType.GOJUON -> TenkeyEnglishQwertySwitchResolver.shouldSwitchEnglishToQwerty(
                 ctx.resources.getBoolean(com.kazumaproject.core.R.bool.isTablet), AppPreference.tablet_tenkey_qwerty_switch_english_layout,
                 AppPreference.tenkey_qwerty_switch_number_layout == true)
             KeyboardType.SUMIRE -> AppPreference.sumire_english_qwerty_preference || (if (target.inputMode != null) target.presentation == com.kazumaproject.markdownhelperkeyboard.ime_service.RestartInputModePreference.SUMIRE_QWERTY_PROXY
@@ -353,6 +353,8 @@ internal class KeyboardPreviewView(
                     allProfiles = adaptivePrefs.allProfiles(kind),
                     newSettings = adaptivePrefs.settings(kind),
                 )
+                this.inputMode = inputMode
+                KeyboardKeyPresentation.adaptiveTenkey(this)
                 val custom = style.mode == "custom"
                 applySkin(
                     skinId = style.skin,
@@ -370,7 +372,8 @@ internal class KeyboardPreviewView(
                 else com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey.PORTRAIT
                 val kind = com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind.QWERTY
                 val adaptiveSettings = adaptivePrefs.settings(kind)
-                romajiMode = adaptiveSettings.qwertyDefaultRomaji
+                romajiMode = target.inputMode?.let { it == InputMode.ModeJapanese } ?: adaptiveSettings.qwertyDefaultRomaji
+                KeyboardKeyPresentation.adaptiveQwerty(this)
                 applyState(
                     activeProfile = adaptivePrefs.activeProfile(kind, surface),
                     allProfiles = adaptivePrefs.allProfiles(kind),

@@ -12,9 +12,12 @@ import com.kazumaproject.adaptive_keyboard.geometry.AdaptiveHitTest
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.geometry.SkewedFlickClassifier
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection
-import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeyRole
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
+import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyAppearance
+import com.kazumaproject.core.domain.flick.FlickDirection
+import com.kazumaproject.core.domain.flick.FlickGestureMath
+import com.kazumaproject.core.domain.flick.RuntimeGestureSettings
 import com.kazumaproject.core.domain.flick.FlickTextPreviewEmitter
 import com.kazumaproject.core.domain.flick.FlickTextPreviewListener
 import com.kazumaproject.core.domain.flick.FlickTextSelection
@@ -25,10 +28,12 @@ import com.kazumaproject.core.domain.listener.KeyTouchCancelReason
 import com.kazumaproject.core.domain.listener.LongPressListener
 import com.kazumaproject.core.domain.state.GestureType
 import com.kazumaproject.core.domain.state.InputMode
+import com.kazumaproject.core.domain.state.toTwoStateNumberReturnTargetOrNull
 import com.kazumaproject.core.ui.extensions.enableUnbufferedDispatchForDown
+import com.kazumaproject.core.ui.geometry.KeyboardGeometryMath
 
 /**
- * Adaptive 12-key (19-key) Japanese flick keyboard View.
+ * Adaptive 12-key Japanese flick keyboard View.
  * Implements the same listener contract as `TenKey` so all IME conversion, live conversion,
  * spatial typo correction, cursor control, and candidate bar logic work seamlessly.
  */
@@ -38,23 +43,38 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : BaseAdaptiveKeyboardView(context, attrs, AdaptiveLayoutKind.TENKEY) {
 
-    var inputMode: InputMode = InputMode.ModeJapanese
+    private var modeAppearances: Map<InputMode, AdaptiveKeyAppearance> = emptyMap()
+
+    fun setModeAppearances(appearances: Map<InputMode, AdaptiveKeyAppearance>) {
+        modeAppearances = appearances
+        keyAppearance = appearances.getValue(inputMode).copy(numberReturnTarget = keyAppearance.numberReturnTarget)
+    }
+
+    var inputMode: InputMode
+        get() = keyAppearance.inputMode
         set(value) {
-            if (field != value) {
-                field = value
-                renderer.invalidateCache()
-                invalidate()
-            }
+            if (value == inputMode) return
+            keyAppearance = (modeAppearances[value] ?: keyAppearance).copy(
+                inputMode = value,
+                numberReturnTarget = inputMode.toTwoStateNumberReturnTargetOrNull()
+                    ?: keyAppearance.numberReturnTarget,
+            )
         }
 
-    var showImeSwitchIcon: Boolean = true
+    override fun activeProfileKeys(): List<AdaptiveKeySpec> =
+        AdaptivePresets.tenkeyLayout(profile.keys, keyAppearance.useThreeStateKeyboard)
+
+    var onQwertyNumberRequested: (() -> Unit)? = null
+    var englishShiftLabel: String? = null
         set(value) {
-            if (field != value) {
-                field = value
-                renderer.invalidateCache()
-                invalidate()
-            }
+            if (value == field) return
+            field = value
+            invalidate()
         }
+
+    var showImeSwitchIcon: Boolean
+        get() = keyAppearance.showImeSwitchIcon
+        set(value) { keyAppearance = keyAppearance.copy(showImeSwitchIcon = value) }
 
     var currentInputModeListener: ((InputMode) -> Unit)? = null
     private var flickListener: FlickListener? = null
@@ -63,7 +83,8 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
     private val previewEmitter = FlickTextPreviewEmitter()
 
     private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat().coerceAtLeast(10f)
-    private val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong().coerceIn(280L, 600L)
+    private var activeGesture = RuntimeGestureSettings()
+    private var specialThresholdPx = 0f
 
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
     private var downX: Float = 0f
@@ -110,45 +131,33 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
             }
         }
         if (key.id == AdaptivePresets.KEY_ID_ENTER) {
-            return if (hasComposingText && inputMode == InputMode.ModeJapanese) "確定" else "↵"
+            return if (hasComposingText) "確定" else "↵"
         }
         if (key.id == AdaptivePresets.KEY_ID_DAKUTEN) {
             return when (inputMode) {
-                InputMode.ModeNumber -> "()[]"
-                InputMode.ModeEnglish -> if (!hasComposingText && showImeSwitchIcon) "🌐" else "a/A"
+                InputMode.ModeNumber -> if (showFlickGuide) "(" else "()[]"
+                InputMode.ModeEnglish -> englishShiftLabel ?: if (!hasComposingText && showImeSwitchIcon) "🌐" else "a/A"
                 InputMode.ModeJapanese -> if (!hasComposingText && showImeSwitchIcon) "🌐" else "小ﾞﾟ"
             }
         }
-        if (key.id == AdaptivePresets.KEY_ID_MODE) {
-            return when (inputMode) {
-                InputMode.ModeJapanese -> "あa1"
-                InputMode.ModeEnglish -> "a1あ"
-                InputMode.ModeNumber -> "1あa"
-            }
-        }
-        val map = AdaptivePresets.tenkeyFlickMap(inputMode)
-        val entry = map[key.id]
-        if (entry != null) {
-            return when (inputMode) {
-                InputMode.ModeJapanese -> key.label
-                InputMode.ModeEnglish -> buildString {
-                    append(entry.tap)
-                    entry.left?.let(::append)
-                    entry.top?.let(::append)
-                }
-                InputMode.ModeNumber -> entry.tap.toString()
-            }
-        }
-        return key.label
+        val entry = AdaptivePresets.tenkeyFlickMap(inputMode)[key.id] ?: return key.label
+        if (showFlickGuide || inputMode == InputMode.ModeNumber) return displayChar(entry.tap).toString()
+        if (inputMode == InputMode.ModeJapanese) return key.label
+        return listOfNotNull(entry.tap, entry.left, entry.top, entry.right, entry.bottom)
+            .joinToString("").let { if (englishShiftLabel == "⇧") it else it.uppercase() }
     }
+
+    private fun displayChar(char: Char): Char =
+        if (inputMode == InputMode.ModeEnglish && (englishShiftLabel == "⬆" || englishShiftLabel == "⇪")) char.uppercaseChar()
+        else char
 
     override fun resolveKeySubLabels(key: AdaptiveKeySpec): Map<AdaptiveFlickDirection, Char>? {
         val entry = AdaptivePresets.tenkeyFlickMap(inputMode)[key.id] ?: return null
         val out = LinkedHashMap<AdaptiveFlickDirection, Char>(4)
-        entry.left?.let { out[AdaptiveFlickDirection.LEFT] = it }
-        entry.top?.let { out[AdaptiveFlickDirection.TOP] = it }
-        entry.right?.let { out[AdaptiveFlickDirection.RIGHT] = it }
-        entry.bottom?.let { out[AdaptiveFlickDirection.BOTTOM] = it }
+        entry.left?.let { out[AdaptiveFlickDirection.LEFT] = displayChar(it) }
+        entry.top?.let { out[AdaptiveFlickDirection.TOP] = displayChar(it) }
+        entry.right?.let { out[AdaptiveFlickDirection.RIGHT] = displayChar(it) }
+        entry.bottom?.let { out[AdaptiveFlickDirection.BOTTOM] = displayChar(it) }
         return out
     }
 
@@ -211,8 +220,12 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
                 updatePreviewFor(hit.key, AdaptiveFlickDirection.TAP, started = true)
                 val isFlickableChar = AdaptivePresets.tenkeyFlickMap(inputMode)[hit.key.id] != null
                 if (!isFlickableChar) {
+                    activeGesture = gestureSettings.snapshot()
+                    specialThresholdPx = FlickGestureMath.tenKeyThresholdPx(
+                        activeGesture.flickSensitivity, ViewConfiguration.get(context).scaledTouchSlop,
+                    )
                     mainHandler.removeCallbacks(longPressRunnable)
-                    mainHandler.postDelayed(longPressRunnable, longPressTimeoutMs)
+                    mainHandler.postDelayed(longPressRunnable, activeGesture.longPressTimeoutMillis)
                 }
                 renderer.invalidateCache()
                 invalidate()
@@ -242,6 +255,8 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
                         updatePreviewFor(hit.key, currentDirection, started = false)
                         invalidate()
                     }
+                } else if (specialGesture(hit.key, dx, dy) != GestureType.Tap) {
+                    mainHandler.removeCallbacks(longPressRunnable)
                 }
                 return true
             }
@@ -261,6 +276,20 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun specialGesture(key: AdaptiveKeySpec, dx: Float, dy: Float): GestureType {
+        val angle = if (settings.skewFlickEnabled) key.angleDeg else 0f
+        val (localX, localY) = KeyboardGeometryMath.localDelta(dx, dy, angle)
+        return when (FlickGestureMath.cardinalDirection(
+            localX, localY, specialThresholdPx, activeGesture.flickThresholdShape,
+        )) {
+            FlickDirection.Tap -> GestureType.Tap
+            FlickDirection.Left -> GestureType.FlickLeft
+            FlickDirection.Top -> GestureType.FlickTop
+            FlickDirection.Right -> GestureType.FlickRight
+            FlickDirection.Bottom -> GestureType.FlickBottom
+        }
     }
 
     private fun commitActiveGesture(upX: Float, upY: Float) {
@@ -288,21 +317,6 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
             if (coreKey != Key.NotSelected) {
                 keyTouchCancelListener?.onKeyTouchCanceled(coreKey, KeyTouchCancelReason.ActionCancel)
             }
-            renderer.invalidateCache()
-            invalidate()
-            return
-        }
-
-        // Cycle Japanese -> English -> Number on the mode key
-        if (key.id == AdaptivePresets.KEY_ID_MODE) {
-            previewEmitter.cancel()
-            val nextMode = when (inputMode) {
-                InputMode.ModeJapanese -> InputMode.ModeEnglish
-                InputMode.ModeEnglish -> InputMode.ModeNumber
-                InputMode.ModeNumber -> InputMode.ModeJapanese
-            }
-            inputMode = nextMode
-            currentInputModeListener?.invoke(nextMode)
             renderer.invalidateCache()
             invalidate()
             return
@@ -364,11 +378,26 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
             }
         } else {
             previewEmitter.cancel()
-            if (key.id == AdaptivePresets.KEY_ID_DELETE) {
-                onExternalBackspace()
-            }
-            if (coreKey != Key.NotSelected) {
-                flickListener?.onFlick(GestureType.Tap, coreKey, null)
+            val gesture = specialGesture(key, dx, dy)
+            if (coreKey == Key.SideKeyDelete && gesture == GestureType.Tap) onExternalBackspace()
+            if (coreKey != Key.NotSelected) flickListener?.onFlick(gesture, coreKey, null)
+            when (coreKey) {
+                Key.SideKeyInputMode -> {
+                    inputMode = inputMode.nextTenKeyMode(
+                        keyAppearance.useThreeStateKeyboard, keyAppearance.numberReturnTarget,
+                    )
+                    currentInputModeListener?.invoke(inputMode)
+                }
+                Key.SideKeyNumberMode -> {
+                    val requestQwerty = onQwertyNumberRequested
+                    if (requestQwerty != null) {
+                        requestQwerty()
+                    } else if (inputMode != InputMode.ModeNumber) {
+                        inputMode = InputMode.ModeNumber
+                        currentInputModeListener?.invoke(inputMode)
+                    }
+                }
+                else -> Unit
             }
         }
 
@@ -381,6 +410,7 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
         longPressListener = null
         keyTouchCancelListener = null
         currentInputModeListener = null
+        onQwertyNumberRequested = null
         previewEmitter.listener = null
         super.releaseResources()
     }
@@ -411,7 +441,7 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
             activePopupChar = null
             return
         }
-        val ch = entry.charFor(dir) ?: entry.tap
+        val ch = displayChar(entry.charFor(dir) ?: entry.tap)
         activePopupChar = ch
         val cx = key.x * width
         val cy = key.y * height

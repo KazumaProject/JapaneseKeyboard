@@ -1,6 +1,5 @@
 package com.kazumaproject.markdownhelperkeyboard.adaptive
 
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -26,7 +25,6 @@ import android.widget.Toast
 import androidx.core.graphics.ColorUtils
 import androidx.core.os.bundleOf
 import androidx.fragment.app.Fragment
-import androidx.navigation.fragment.findNavController
 import com.kazumaproject.adaptive_keyboard.adaptation.CalibrationMode
 import com.kazumaproject.adaptive_keyboard.adaptation.CalibrationSample
 import com.kazumaproject.adaptive_keyboard.adaptation.CalibrationStep
@@ -38,6 +36,7 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveCalibrationView
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.navigateSafely
 import dagger.hilt.android.AndroidEntryPoint
@@ -63,7 +62,7 @@ class FitCalibrationFragment : Fragment() {
     private var actionBadge: TextView? = null
     private var instructionView: TextView? = null
     private var targetGlyphView: TextView? = null
-    private var miniMapContainer: GridLayout? = null
+    private var miniMapContainer: LinearLayout? = null
     private var flickCrossContainer: GridLayout? = null
     private var calibrationView: AdaptiveCalibrationView? = null
     private val modeButtons = mutableMapOf<CalibrationMode, Button>()
@@ -269,8 +268,8 @@ class FitCalibrationFragment : Fragment() {
         }
         guideCard.addView(miniMapLabel)
 
-        val miniGrid = GridLayout(ctx).apply {
-            columnCount = if (layoutKind == AdaptiveLayoutKind.TENKEY) 3 else 10
+        val miniGrid = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -348,7 +347,11 @@ class FitCalibrationFragment : Fragment() {
             btn.setBackgroundColor(if (active) theme.accentColor else theme.fieldPalette.specialKeyArgb)
             btn.setTextColor(if (active) theme.selectedTextColor else theme.textColor)
         }
-        calibrationView?.startSession(layoutKind, calibrationMode, theme)
+        val appearance = when (layoutKind) {
+            AdaptiveLayoutKind.TENKEY -> KeyboardKeyPresentation.adaptiveTenkeyAppearance()
+            AdaptiveLayoutKind.QWERTY -> KeyboardKeyPresentation.adaptiveQwertyAppearance()
+        }
+        calibrationView?.startSession(layoutKind, calibrationMode, theme, appearance)
     }
 
     private fun renderGuideForStep(step: CalibrationStep, idx: Int, total: Int) {
@@ -361,8 +364,16 @@ class FitCalibrationFragment : Fragment() {
         progressBar?.progress = if (total > 0) ((idx * 100) / total) else 0
 
         val spaceLabel = getString(R.string.fit_calibration_space_label)
-        val glyphText = if (step.targetChar == ' ') spaceLabel else step.targetChar.toString()
-        targetGlyphView?.text = glyphText
+        val glyphText = if (step.keyId == AdaptivePresets.KEY_ID_SPACE) spaceLabel else step.targetLabel
+        targetGlyphView?.apply {
+            text = glyphText
+            val size = when (glyphText.codePointCount(0, glyphText.length)) {
+                1 -> 24f
+                2, 3 -> 16f
+                else -> 12f
+            }
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+        }
 
         val (badgeStr, instStr) = when (step.direction) {
             AdaptiveFlickDirection.TAP -> getString(R.string.fit_calibration_badge_tap) to getString(R.string.fit_calibration_inst_tap, step.keyLabel)
@@ -403,6 +414,7 @@ class FitCalibrationFragment : Fragment() {
         if (cross != null && layoutKind == AdaptiveLayoutKind.TENKEY) {
             cross.removeAllViews()
             val entry = AdaptivePresets.TENKEY_KANA_MAP[step.keyId]
+            cross.visibility = if (entry != null) View.VISIBLE else View.INVISIBLE
             val cells = listOf(
                 null,
                 AdaptiveFlickDirection.TOP to (entry?.top?.toString() ?: ""),
@@ -442,44 +454,49 @@ class FitCalibrationFragment : Fragment() {
         val mini = miniMapContainer ?: return
         mini.removeAllViews()
         val recordedIds = calibrationView?.recordedKeyIds().orEmpty()
-        val overviewKeys = if (layoutKind == AdaptiveLayoutKind.TENKEY) {
-            listOf("a" to "あ", "ka" to "か", "sa" to "さ", "ta" to "た", "na" to "な", "ha" to "は", "ma" to "ま", "ya" to "や", "ra" to "ら", "mod" to "小ﾞﾟ", "wa" to "わ", "punc" to "、。")
-        } else {
-            ("qwertyuiopasdfghjklzxcvbnm".map { it.toString() to it.toString() }) + (AdaptivePresets.KEY_ID_SPACE to spaceLabel)
-        }
-        for ((kid, lbl) in overviewKeys) {
-            val isCurrent = kid == step.keyId
-            val isDone = kid in recordedIds && !isCurrent
-            val chip = TextView(ctx).apply {
-                text = if (isDone) "$lbl✓" else lbl
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (layoutKind == AdaptiveLayoutKind.TENKEY) 11f else 9.5f)
-                typeface = if (isCurrent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                setTextColor(
-                    when {
-                        isCurrent -> theme.selectedTextColor
-                        isDone -> theme.accentColor
-                        else -> theme.subTextColor
-                    },
-                )
-                background = GradientDrawable().apply {
-                    setColor(
+        val keys = calibrationView?.guideKeys.orEmpty()
+        val split = keys.any { it.id == AdaptivePresets.KEY_ID_NUMBER }
+        for (rowKeys in keys.groupBy { it.baseY }.toSortedMap().values) {
+            val row = LinearLayout(ctx)
+            for (key in rowKeys.sortedBy { it.baseX }) {
+                val isCurrent = key.id == step.keyId
+                val isDone = key.id in recordedIds && !isCurrent
+                val weight = when {
+                    key.id == AdaptivePresets.KEY_ID_SPACE && layoutKind == AdaptiveLayoutKind.QWERTY -> 4f
+                    split && (key.id == AdaptivePresets.KEY_ID_NUMBER || key.id == AdaptivePresets.KEY_ID_SYM) -> 0.5f
+                    else -> 1f
+                }
+                val chip = TextView(ctx).apply {
+                    val label = if (key.id == AdaptivePresets.KEY_ID_SPACE) spaceLabel else key.label
+                    text = if (isDone) "$label✓" else label
+                    gravity = Gravity.CENTER
+                    isSingleLine = true
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (layoutKind == AdaptiveLayoutKind.TENKEY) 11f else 9.5f)
+                    typeface = if (isCurrent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    setTextColor(
                         when {
-                            isCurrent -> theme.accentColor
-                            isDone -> ColorUtils.setAlphaComponent(theme.accentColor, 34)
-                            else -> theme.fieldPalette.specialKeyArgb
+                            isCurrent -> theme.selectedTextColor
+                            isDone -> theme.accentColor
+                            else -> theme.subTextColor
                         },
                     )
-                    cornerRadius = 5f * density
+                    background = GradientDrawable().apply {
+                        setColor(
+                            when {
+                                isCurrent -> theme.accentColor
+                                isDone -> ColorUtils.setAlphaComponent(theme.accentColor, 34)
+                                else -> theme.fieldPalette.specialKeyArgb
+                            },
+                        )
+                        cornerRadius = 5f * density
+                    }
+                    layoutParams = LinearLayout.LayoutParams(0, dp(22f), weight).apply {
+                        setMargins(dp(1.5f), dp(1.5f), dp(1.5f), dp(1.5f))
+                    }
                 }
-                layoutParams = GridLayout.LayoutParams().apply {
-                    width = 0
-                    height = dp(22f)
-                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, if (kid == AdaptivePresets.KEY_ID_SPACE) 3 else 1, 1f)
-                    setMargins(dp(1.5f), dp(1.5f), dp(1.5f), dp(1.5f))
-                }
+                row.addView(chip)
             }
-            mini.addView(chip)
+            mini.addView(row)
         }
     }
 
@@ -503,7 +520,10 @@ class FitCalibrationFragment : Fragment() {
         prefs.saveProfile(generated)
         prefs.setActiveProfileId(layoutKind, surface, generated.id)
         Toast.makeText(ctx, getString(R.string.fit_calibration_saved_toast), Toast.LENGTH_SHORT).show()
-        navigateSafely(R.id.fitLayoutEditorFragment, bundleOf(BaseFitPreferenceFragment.ARG_LAYOUT_KIND to layoutKind.name))
+        navigateSafely(
+            R.id.action_fitCalibrationFragment_to_fitLayoutEditorFragment,
+            bundleOf(BaseFitPreferenceFragment.ARG_LAYOUT_KIND to layoutKind.name),
+        )
     }
 
     override fun onDestroyView() {

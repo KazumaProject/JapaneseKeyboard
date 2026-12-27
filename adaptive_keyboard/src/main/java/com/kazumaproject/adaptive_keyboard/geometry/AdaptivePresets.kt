@@ -51,6 +51,7 @@ object AdaptivePresets {
     const val KEY_ID_SHIFT = "shift"
     const val KEY_ID_MODE = "mode"
     const val KEY_ID_SYM = "sym"
+    const val KEY_ID_NUMBER = "number"
     const val KEY_ID_DAKUTEN = "mod"
     const val KEY_ID_PUNC = "punc"
     const val KEY_ID_TOUTEN = "touten"
@@ -121,7 +122,8 @@ object AdaptivePresets {
         "prev" -> Key.SideKeyPreviousChar
         "cur_l" -> Key.SideKeyCursorLeft
         "cur_r" -> Key.SideKeyCursorRight
-        "sym" -> Key.SideKeySymbol
+        KEY_ID_SYM -> Key.SideKeySymbol
+        KEY_ID_NUMBER -> Key.SideKeyNumberMode
         "mode" -> Key.SideKeyInputMode
         "globe" -> Key.SideKeyImeSwitch
         "del" -> Key.SideKeyDelete
@@ -198,6 +200,20 @@ object AdaptivePresets {
         AdaptiveLayoutKind.QWERTY -> createQwertyBase()
     }
 
+    /** Keep one persisted anchor for the number/symbol pair when switching between layouts. */
+    fun tenkeyLayout(keys: List<AdaptiveKeySpec>, useThreeStateKeyboard: Boolean): List<AdaptiveKeySpec> {
+        if (useThreeStateKeyboard) return keys
+        val index = keys.indexOfFirst { it.id == KEY_ID_SYM }
+        if (index < 0) return keys
+        val symbol = keys[index]
+        val offset = 0.05f // quarter of a 12-key column
+        val center = symbol.x.coerceIn(offset, 1f - offset)
+        return keys.toMutableList().apply {
+            set(index, symbol.copy(baseX = symbol.baseX + offset, x = center + offset))
+            add(index, symbol.copy(id = KEY_ID_NUMBER, label = "123", baseX = symbol.baseX - offset, x = center - offset))
+        }
+    }
+
     fun createTenkeyBase(): List<AdaptiveKeySpec> {
         val colX = floatArrayOf(0.10f, 0.30f, 0.50f, 0.70f, 0.90f)
         val rowY = floatArrayOf(0.135f, 0.38f, 0.625f, 0.87f)
@@ -227,7 +243,7 @@ object AdaptivePresets {
             // Left function column (matches existing TenKey keyboard_layout.xml)
             key(KEY_ID_PREV, "戻", AdaptiveKeyRole.SPECIAL, 0, 0),
             key(KEY_ID_CURSOR_LEFT, "◀", AdaptiveKeyRole.SPECIAL, 0, 1),
-            key(KEY_ID_SYM, "☆123", AdaptiveKeyRole.SPECIAL, 0, 2),
+            key(KEY_ID_SYM, "§", AdaptiveKeyRole.SPECIAL, 0, 2),
             key(KEY_ID_MODE, "あa1", AdaptiveKeyRole.SPECIAL, 0, 3),
 
             // 3x4 character grid

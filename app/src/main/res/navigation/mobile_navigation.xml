@@ -711,7 +711,13 @@
     <fragment
         android:id="@+id/fitCalibrationFragment"
         android:name="com.kazumaproject.markdownhelperkeyboard.adaptive.FitCalibrationFragment"
-        android:label="@string/fit_calibration_title" />
+        android:label="@string/fit_calibration_title">
+        <action
+            android:id="@+id/action_fitCalibrationFragment_to_fitLayoutEditorFragment"
+            app:destination="@id/fitLayoutEditorFragment"
+            app:popUpTo="@id/fitCalibrationFragment"
+            app:popUpToInclusive="true" />
+    </fragment>
     <fragment
         android:id="@+id/fitLayoutEditorFragment"
         android:name="com.kazumaproject.markdownhelperkeyboard.adaptive.FitLayoutEditorFragment"

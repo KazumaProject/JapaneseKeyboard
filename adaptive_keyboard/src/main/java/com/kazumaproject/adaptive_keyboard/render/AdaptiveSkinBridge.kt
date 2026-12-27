@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import androidx.core.graphics.ColorUtils
 import com.kazumaproject.adaptive_keyboard.geometry.FieldRenderPalette
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.core.ui.font.KeyboardFontApplicator
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 
@@ -22,6 +23,8 @@ data class AdaptiveRenderTheme(
     val popupBorderColor: Int,
     val dotGridColor: Int,
     val typeface: Typeface = Typeface.DEFAULT_BOLD,
+    val iconFont: KeyboardFontSnapshot = KeyboardFontApplicator.processSnapshot,
+    val useModeLabelColors: Boolean = false,
 )
 
 /**
@@ -70,6 +73,8 @@ object AdaptiveSkinBridge {
                 popupBorderColor = p.selection,
                 dotGridColor = ColorUtils.setAlphaComponent(p.text, 64),
                 typeface = typeface,
+                iconFont = fontSnapshot ?: KeyboardFontApplicator.processSnapshot,
+                useModeLabelColors = true,
             )
         }
 
@@ -111,6 +116,8 @@ object AdaptiveSkinBridge {
             popupBorderColor = accent,
             dotGridColor = ColorUtils.setAlphaComponent(text, 66),
             typeface = typeface,
+            iconFont = fontSnapshot ?: KeyboardFontApplicator.processSnapshot,
+            useModeLabelColors = customColorsEnabled,
         )
     }
 

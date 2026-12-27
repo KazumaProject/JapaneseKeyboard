@@ -177,11 +177,15 @@ object CapsuleVoronoiField {
         inflateProgress: Float = 1f,
         pixels: IntArray,
         ownerOut: ByteArray? = null,
+        numberSymbolKeyGapPx: Float = gutterPx,
     ) {
         val n = prepared.size
         if (n == 0 || width <= 0 || height <= 0) return
 
         val halfGap = (gutterPx * 0.5f).coerceAtLeast(0.5f)
+        val numberIndex = prepared.indexOfFirst { it.spec.id == AdaptivePresets.KEY_ID_NUMBER }
+        val symbolIndex = prepared.indexOfFirst { it.spec.id == AdaptivePresets.KEY_ID_SYM }
+        val pairGapAdjustment = (numberSymbolKeyGapPx - gutterPx) * 0.5f
         val cornerK = cornerRadiusPx.coerceAtLeast(0f)
         val aa = 1.15f
         val inflateT = inflateProgress.coerceIn(0f, 1f)
@@ -193,7 +197,7 @@ object CapsuleVoronoiField {
         val keyColors = IntArray(n) { i ->
             val spec = prepared[i].spec
             when {
-                spec.id == selectedKeyId || spec.id == swapTargetKeyId -> palette.selectedKeyArgb
+                spec.isSelectedForEditing(selectedKeyId, swapTargetKeyId) -> palette.selectedKeyArgb
                 spec.id == pressedKeyId -> palette.pressedKeyArgb
                 spec.role == AdaptiveKeyRole.ACTION -> palette.actionKeyArgb
                 spec.role == AdaptiveKeyRole.SPECIAL -> palette.specialKeyArgb
@@ -284,7 +288,11 @@ object CapsuleVoronoiField {
                             val duy = uyArr[c] - u1y
                             val gMag = sqrt(dux * dux + duy * duy)
                             val hDist = (fArr[c] - bestF) / if (gMag > 0.25f) gMag else 0.25f
-                            d = smin(d, hDist, cornerK)
+                            val other = candIdx[c]
+                            val gapAdjustment = if ((owner == numberIndex && other == symbolIndex) ||
+                                (owner == symbolIndex && other == numberIndex)
+                            ) pairGapAdjustment else 0f
+                            d = smin(d, hDist - gapAdjustment, cornerK)
                         }
 
                         var sdf = d - halfGap
@@ -336,4 +344,9 @@ object CapsuleVoronoiField {
     }
 
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+}
+
+internal fun AdaptiveKeySpec.isSelectedForEditing(selectedKeyId: String?, swapTargetKeyId: String?): Boolean {
+    val anchorId = if (id == AdaptivePresets.KEY_ID_NUMBER) AdaptivePresets.KEY_ID_SYM else id
+    return anchorId == selectedKeyId || anchorId == swapTargetKeyId
 }

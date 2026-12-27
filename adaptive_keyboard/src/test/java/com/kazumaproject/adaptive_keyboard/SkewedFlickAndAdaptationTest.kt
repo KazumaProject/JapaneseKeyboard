@@ -190,7 +190,7 @@ class SkewedFlickAndAdaptationTest {
         assertEquals(tenkeySamples.size, tenkeyProfile.habitSummary.totalSamples)
 
         val qwertySteps = NaturalTextCalibrator.buildSteps(AdaptiveLayoutKind.QWERTY, CalibrationMode.QUICK)
-        assertEquals(7, qwertySteps.size)
+        assertEquals(AdaptivePresets.createQwertyBase().size, qwertySteps.size)
         val qwertySamples = qwertySteps.map { step ->
             val base = AdaptivePresets.createQwertyBase().first { it.id == step.keyId }
             CalibrationSample(step.keyId, AdaptiveFlickDirection.TAP, base.baseX, base.baseY + 0.01f)
@@ -202,6 +202,48 @@ class SkewedFlickAndAdaptationTest {
             profileName = "Calibrated QWERTY",
         )
         assertEquals(35, qwertyProfile.keys.size)
+    }
+
+    @Test
+    fun everyCalibrationModeMeasuresAllVisibleKeysIncludingSideKeys() {
+        for (kind in AdaptiveLayoutKind.entries) {
+            val base = AdaptivePresets.createBaseKeys(kind)
+            val splitOptions = if (kind == AdaptiveLayoutKind.TENKEY) listOf(false, true) else listOf(false)
+            for (split in splitOptions) {
+                val keys = if (split) AdaptivePresets.tenkeyLayout(base, useThreeStateKeyboard = false) else base
+                val expected = base.mapTo(mutableSetOf()) { it.id }
+                if (split) expected += AdaptivePresets.KEY_ID_NUMBER
+                for (mode in CalibrationMode.entries) {
+                    val steps = NaturalTextCalibrator.buildSteps(kind, mode, keys)
+                    assertEquals("$kind $mode", expected, steps.map { it.keyId }.toSet())
+                    val samples = steps.mapIndexed { i, step ->
+                        assertEquals(i, step.index)
+                        assertEquals(steps.size, step.total)
+                        val key = keys.single { it.id == step.keyId }
+                        CalibrationSample(key.id, step.direction, key.baseX + 0.01f, key.baseY)
+                    }
+                    val profile = NaturalTextCalibrator.buildProfileFromSamples(kind, samples, "test", "Test")
+                    assertEquals(base.map { it.id }, profile.keys.map { it.id })
+                    assertTrue(profile.keys.all { it.sampleCount > 0 })
+                    if (split) {
+                        val symbol = requireNotNull(profile.keyById(AdaptivePresets.KEY_ID_SYM))
+                        assertEquals(2, symbol.sampleCount)
+                        assertEquals(symbol.baseX + 0.01f, symbol.x, 0.0001f)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun preciseTenkeyIncludesAvailableFlicks() {
+        val steps = NaturalTextCalibrator.buildSteps(AdaptiveLayoutKind.TENKEY, CalibrationMode.PRECISE)
+        for ((keyId, chars) in AdaptivePresets.TENKEY_KANA_MAP) {
+            assertEquals(
+                listOf(AdaptiveFlickDirection.TAP) + chars.availableDirections(),
+                steps.filter { it.keyId == keyId }.map { it.direction },
+            )
+        }
     }
 
     @Test

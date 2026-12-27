@@ -6,6 +6,7 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickVectors
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveGripTag
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeyRole
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveVector2
@@ -27,7 +28,7 @@ data class CalibrationStep(
     val total: Int,
     val keyId: String,
     val keyLabel: String,
-    val targetChar: Char,
+    val targetLabel: String,
     val direction: AdaptiveFlickDirection,
     val promptSentence: String? = null,
     val sentenceCharIndex: Int = -1,
@@ -48,119 +49,77 @@ data class CalibrationSample(
  */
 object NaturalTextCalibrator {
 
-    // Short natural Japanese sentence covering all 10 kana rows and all 4 flick directions (~15s).
     private const val NATURAL_TENKEY_SENTENCE = "こんにちはきょうもたのしいゆめをみよう"
-
-    // Short Romaji/English natural phrase spanning left/right hands, vowels, and space (~15s).
     private const val NATURAL_QWERTY_SENTENCE = "konnichiwa tanoshii mainichi"
 
     private val QUICK_TENKEY_KEYS = listOf("a", "sa", "na", "ma", "ra", "wa")
     private val QUICK_QWERTY_ANCHORS = listOf("q", "p", "f", "j", "z", "m", AdaptivePresets.KEY_ID_SPACE)
 
-    fun buildSteps(kind: AdaptiveLayoutKind, mode: CalibrationMode): List<CalibrationStep> {
+    fun buildSteps(
+        kind: AdaptiveLayoutKind,
+        mode: CalibrationMode,
+        keys: List<AdaptiveKeySpec> = AdaptivePresets.createBaseKeys(kind),
+    ): List<CalibrationStep> {
         val raw = mutableListOf<CalibrationStep>()
-        when (kind) {
-            AdaptiveLayoutKind.TENKEY -> when (mode) {
-                CalibrationMode.NATURAL_TEXT -> {
-                    val chars = NATURAL_TENKEY_SENTENCE
-                    for (i in chars.indices) {
-                        val ch = chars[i]
-                        val src = AdaptivePresets.findTenkeySourceForChar(ch) ?: continue
-                        val base = AdaptivePresets.createTenkeyBase().firstOrNull { it.id == src.first } ?: continue
-                        raw += CalibrationStep(
-                            index = raw.size,
-                            total = 0,
-                            keyId = src.first,
-                            keyLabel = base.label,
-                            targetChar = ch,
-                            direction = src.second,
-                            promptSentence = chars,
-                            sentenceCharIndex = i,
-                        )
-                    }
-                }
-                CalibrationMode.QUICK -> appendTenkeyKeySteps(raw, QUICK_TENKEY_KEYS)
-                CalibrationMode.PRECISE -> {
-                    val allKana = listOf("a", "ka", "sa", "ta", "na", "ha", "ma", "ya", "ra", "wa", "punc")
-                    appendTenkeyKeySteps(raw, allKana)
-                }
+        val keysById = keys.associateBy { it.id }
+        if (mode == CalibrationMode.NATURAL_TEXT) {
+            val text = when (kind) {
+                AdaptiveLayoutKind.TENKEY -> NATURAL_TENKEY_SENTENCE
+                AdaptiveLayoutKind.QWERTY -> NATURAL_QWERTY_SENTENCE
             }
-
-            AdaptiveLayoutKind.QWERTY -> when (mode) {
-                CalibrationMode.NATURAL_TEXT -> {
-                    val text = NATURAL_QWERTY_SENTENCE
-                    val baseMap = AdaptivePresets.createQwertyBase().associateBy { it.id }
-                    for (i in text.indices) {
-                        val ch = text[i]
-                        val keyId = if (ch == ' ') AdaptivePresets.KEY_ID_SPACE else ch.lowercaseChar().toString()
-                        val key = baseMap[keyId] ?: continue
-                        raw += CalibrationStep(
-                            index = raw.size,
-                            total = 0,
-                            keyId = keyId,
-                            keyLabel = key.label,
-                            targetChar = ch,
-                            direction = AdaptiveFlickDirection.TAP,
-                            promptSentence = text,
-                            sentenceCharIndex = i,
-                        )
+            for ((index, ch) in text.withIndex()) {
+                val (keyId, direction) = when (kind) {
+                    AdaptiveLayoutKind.TENKEY -> AdaptivePresets.findTenkeySourceForChar(ch) ?: continue
+                    AdaptiveLayoutKind.QWERTY -> {
+                        val id = if (ch == ' ') AdaptivePresets.KEY_ID_SPACE else ch.toString()
+                        id to AdaptiveFlickDirection.TAP
                     }
                 }
-                CalibrationMode.QUICK -> {
-                    val baseMap = AdaptivePresets.createQwertyBase().associateBy { it.id }
-                    for (kid in QUICK_QWERTY_ANCHORS) {
-                        val key = baseMap[kid] ?: continue
-                        raw += CalibrationStep(
-                            index = raw.size,
-                            total = 0,
-                            keyId = kid,
-                            keyLabel = key.label,
-                            targetChar = if (kid == AdaptivePresets.KEY_ID_SPACE) ' ' else kid.first(),
-                            direction = AdaptiveFlickDirection.TAP,
-                        )
-                    }
-                }
-                CalibrationMode.PRECISE -> {
-                    val baseKeys = AdaptivePresets.createQwertyBase()
-                        .filter { it.role == AdaptiveKeyRole.CHAR || it.id == AdaptivePresets.KEY_ID_SPACE }
-                    for (key in baseKeys) {
-                        raw += CalibrationStep(
-                            index = raw.size,
-                            total = 0,
-                            keyId = key.id,
-                            keyLabel = key.label,
-                            targetChar = if (key.id == AdaptivePresets.KEY_ID_SPACE) ' ' else key.label.first(),
-                            direction = AdaptiveFlickDirection.TAP,
-                        )
-                    }
-                }
-            }
-        }
-        val total = raw.size
-        return raw.mapIndexed { idx, s -> s.copy(index = idx, total = total) }
-    }
-
-    private fun appendTenkeyKeySteps(out: MutableList<CalibrationStep>, keyIds: List<String>) {
-        val baseMap = AdaptivePresets.createTenkeyBase().associateBy { it.id }
-        for (kid in keyIds) {
-            val base = baseMap[kid] ?: continue
-            val chars = AdaptivePresets.TENKEY_KANA_MAP[kid] ?: continue
-            val dirs = buildList {
-                add(AdaptiveFlickDirection.TAP)
-                addAll(chars.availableDirections())
-            }
-            for (d in dirs) {
-                val ch = chars.charFor(d) ?: continue
-                out += CalibrationStep(
-                    index = out.size,
+                val key = keysById[keyId] ?: continue
+                raw += CalibrationStep(
+                    index = raw.size,
                     total = 0,
-                    keyId = kid,
-                    keyLabel = base.label,
-                    targetChar = ch,
-                    direction = d,
+                    keyId = key.id,
+                    keyLabel = key.label,
+                    targetLabel = ch.toString(),
+                    direction = direction,
+                    promptSentence = text,
+                    sentenceCharIndex = index,
                 )
             }
         }
+
+        // Every visible key needs its own observation, including controls absent from the text.
+        val covered = raw.mapTo(mutableSetOf()) { it.keyId }
+        val anchors = when {
+            mode != CalibrationMode.QUICK -> emptyList()
+            kind == AdaptiveLayoutKind.TENKEY -> QUICK_TENKEY_KEYS
+            else -> QUICK_QWERTY_ANCHORS
+        }
+        val rowOrder = keys.sortedWith(compareBy({ it.baseY }, { it.baseX }))
+        for (key in anchors.mapNotNull(keysById::get) + rowOrder) {
+            if (!covered.add(key.id)) continue
+            val chars = if (kind == AdaptiveLayoutKind.TENKEY) AdaptivePresets.TENKEY_KANA_MAP[key.id] else null
+            val tap = CalibrationStep(
+                index = raw.size,
+                total = 0,
+                keyId = key.id,
+                keyLabel = key.label,
+                targetLabel = chars?.tap?.toString() ?: key.label,
+                direction = AdaptiveFlickDirection.TAP,
+            )
+            raw += tap
+            if (mode == CalibrationMode.PRECISE && chars != null) {
+                for (direction in chars.availableDirections()) {
+                    raw += tap.copy(
+                        index = raw.size,
+                        targetLabel = requireNotNull(chars.charFor(direction)).toString(),
+                        direction = direction,
+                    )
+                }
+            }
+        }
+        return raw.map { it.copy(total = raw.size) }
     }
 
     /**
@@ -187,7 +146,14 @@ object NaturalTextCalibrator {
             ).sanitized()
         }
 
-        val grouped = samples.groupBy { it.keyId }
+        // In two-state mode the two halves move together around one stored symbol-key center.
+        val grouped = samples.groupBy {
+            if (kind == AdaptiveLayoutKind.TENKEY && it.keyId == AdaptivePresets.KEY_ID_NUMBER) {
+                AdaptivePresets.KEY_ID_SYM
+            } else {
+                it.keyId
+            }
+        }
         val baseById = baseKeys.associateBy { it.id }
 
         data class KeyMeasure(

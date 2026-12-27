@@ -20,6 +20,8 @@ import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
+import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyAppearance
+import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyIcons
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveRenderTheme
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
 import kotlin.math.atan2
@@ -49,12 +51,14 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
     var onCalibrationCompleted: ((List<CalibrationSample>) -> Unit)? = null
 
     private var layoutKind: AdaptiveLayoutKind = AdaptiveLayoutKind.TENKEY
-    private var mode: CalibrationMode = CalibrationMode.NATURAL_TEXT
     private var steps: List<CalibrationStep> = emptyList()
     private var stepIndex: Int = 0
     private val samples = mutableListOf<CalibrationSample>()
     private val baseKeysById = mutableMapOf<String, AdaptiveKeySpec>()
+    val guideKeys: Collection<AdaptiveKeySpec> get() = baseKeysById.values
 
+    private val keyIcons = AdaptiveKeyIcons(context)
+    private var appearance = AdaptiveKeyAppearance()
     private var theme: AdaptiveRenderTheme = AdaptiveSkinBridge.resolve(context)
 
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
@@ -91,13 +95,21 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
         kind: AdaptiveLayoutKind,
         calibrationMode: CalibrationMode,
         renderTheme: AdaptiveRenderTheme = AdaptiveSkinBridge.resolve(context),
+        keyAppearance: AdaptiveKeyAppearance = AdaptiveKeyAppearance(),
     ) {
         layoutKind = kind
-        mode = calibrationMode
         theme = renderTheme
+        appearance = keyAppearance
+        val layout = when (kind) {
+            AdaptiveLayoutKind.TENKEY -> AdaptivePresets.tenkeyLayout(
+                AdaptivePresets.createTenkeyBase(), appearance.useThreeStateKeyboard,
+            )
+            AdaptiveLayoutKind.QWERTY -> AdaptivePresets.createQwertyBase()
+        }
+        val keys = layout.map { it.copy(label = appearance.previewLabel(context, kind, it)) }
         baseKeysById.clear()
-        AdaptivePresets.createBaseKeys(kind).forEach { baseKeysById[it.id] = it }
-        steps = NaturalTextCalibrator.buildSteps(kind, calibrationMode)
+        keys.associateByTo(baseKeysById) { it.id }
+        steps = NaturalTextCalibrator.buildSteps(kind, calibrationMode, keys)
         stepIndex = 0
         samples.clear()
         activePointerId = MotionEvent.INVALID_POINTER_ID
@@ -260,6 +272,25 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
         }
     }
 
+    private fun isSplitKey(id: String): Boolean =
+        layoutKind == AdaptiveLayoutKind.TENKEY && !appearance.useThreeStateKeyboard &&
+            (id == AdaptivePresets.KEY_ID_NUMBER || id == AdaptivePresets.KEY_ID_SYM)
+
+    private fun drawKeyLabel(
+        canvas: Canvas, id: String, label: String, cx: Float, cy: Float, keyWidth: Float, keyHeight: Float,
+    ) {
+        val saved = canvas.save()
+        canvas.translate(cx, cy)
+        val drewIcon = keyIcons.draw(
+            canvas, layoutKind, id, label, keyWidth.toInt(), keyHeight.toInt(), textPaint.color, theme, appearance,
+        )
+        if (!drewIcon) {
+            val fm = textPaint.fontMetrics
+            canvas.drawText(label, 0f, -(fm.ascent + fm.descent) * 0.5f, textPaint)
+        }
+        canvas.restoreToCount(saved)
+    }
+
     private fun drawFaintBaseKeyGuides(canvas: Canvas, w: Float, h: Float, density: Float) {
         guideStrokePaint.color = ColorUtils.setAlphaComponent(theme.textColor, 28)
         guideStrokePaint.strokeWidth = 1f * density
@@ -273,11 +304,14 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
         for (k in baseKeysById.values) {
             val cx = k.baseX * w
             val cy = k.baseY * h
-            val kw = if (k.id == AdaptivePresets.KEY_ID_SPACE && layoutKind == AdaptiveLayoutKind.QWERTY) w * 0.16f else halfW
+            val kw = when {
+                k.id == AdaptivePresets.KEY_ID_SPACE && layoutKind == AdaptiveLayoutKind.QWERTY -> w * 0.16f
+                isSplitKey(k.id) -> halfW / 2
+                else -> halfW
+            }
             tileRect.set(cx - kw, cy - halfH, cx + kw, cy + halfH)
             canvas.drawRoundRect(tileRect, r, r, guideStrokePaint)
-            val fm = textPaint.fontMetrics
-            canvas.drawText(k.label, cx, cy - (fm.ascent + fm.descent) * 0.5f, textPaint)
+            drawKeyLabel(canvas, k.id, k.label, cx, cy, kw * 2, halfH * 2)
         }
     }
 
@@ -289,7 +323,11 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
         for ((kid, list) in grouped) {
             val cx = list.map { it.normX }.average().toFloat() * w
             val cy = list.map { it.normY }.average().toFloat() * h
-            val keyW = if (kid == AdaptivePresets.KEY_ID_SPACE && layoutKind == AdaptiveLayoutKind.QWERTY) 78f * density else tw
+            val keyW = when {
+                kid == AdaptivePresets.KEY_ID_SPACE && layoutKind == AdaptiveLayoutKind.QWERTY -> 78f * density
+                isSplitKey(kid) -> tw.coerceAtMost(w * 0.09f)
+                else -> tw
+            }
 
             tileRect.set(cx - keyW / 2f, cy - th / 2f, cx + keyW / 2f, cy + th / 2f)
             fillPaint.color = theme.fieldPalette.keyArgb
@@ -300,8 +338,7 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
 
             textPaint.color = theme.textColor
             textPaint.textSize = 13f * density
-            val fm = textPaint.fontMetrics
-            canvas.drawText(baseKeysById[kid]?.label ?: kid, cx, cy - (fm.ascent + fm.descent) * 0.5f, textPaint)
+            drawKeyLabel(canvas, kid, baseKeysById.getValue(kid).label, cx, cy, keyW, th)
 
             if (showOriginAndVectors) {
                 fillPaint.color = theme.accentColor
@@ -337,9 +374,8 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
         textPaint.color = theme.accentColor
         textPaint.textSize = 15f * density
         textPaint.typeface = theme.typeface
-        val fm = textPaint.fontMetrics
-        val badgeText = if (step.direction == AdaptiveFlickDirection.TAP) step.keyLabel else step.targetChar.toString()
-        canvas.drawText(badgeText, anchorX, anchorY - (fm.ascent + fm.descent) * 0.5f, textPaint)
+        val badgeText = if (step.direction == AdaptiveFlickDirection.TAP) step.keyLabel else step.targetLabel
+        drawKeyLabel(canvas, step.keyId, badgeText, anchorX, anchorY, 36f * density, 36f * density)
 
         // Animated directional flick guide arrow ("slide this way")
         if (step.direction != AdaptiveFlickDirection.TAP) {
@@ -432,6 +468,7 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        keyIcons.clear()
         stopPulse()
         rippleStartMs = 0L
         activePointerId = MotionEvent.INVALID_POINTER_ID

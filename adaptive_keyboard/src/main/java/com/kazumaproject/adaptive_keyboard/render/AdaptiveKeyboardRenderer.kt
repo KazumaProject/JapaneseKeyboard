@@ -1,23 +1,28 @@
 package com.kazumaproject.adaptive_keyboard.render
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.util.TypedValue
+import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.geometry.CapsuleVoronoiField
 import com.kazumaproject.adaptive_keyboard.geometry.PreparedKeyGeometry
+import com.kazumaproject.adaptive_keyboard.geometry.isSelectedForEditing
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickVectors
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeyRole
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSettings
+import com.kazumaproject.core.domain.extensions.KEY_ENGLISH_SIZE
+import com.kazumaproject.core.domain.extensions.KEY_JAPANESE_SIZE
+import com.kazumaproject.core.domain.extensions.KEY_NUMBER_SIZE
+import com.kazumaproject.core.domain.state.InputMode
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sin
 
 /**
@@ -26,7 +31,9 @@ import kotlin.math.sin
  * Uses half-resolution tile-accelerated SDF while animating or dragging for 60fps responsiveness
  * and crisp near-native resolution when settled. Always call [release] on detach/destroy.
  */
-class AdaptiveKeyboardRenderer {
+class AdaptiveKeyboardRenderer(context: Context) {
+    private val icons = AdaptiveKeyIcons(context)
+    private val metrics = context.resources.displayMetrics
 
     private var cachedBitmap: Bitmap? = null
     private var pixelBuffer: IntArray = IntArray(0)
@@ -50,7 +57,6 @@ class AdaptiveKeyboardRenderer {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
-    private val returnArrowPath = Path()
     private val popupRect = RectF()
     private val dstRect = Rect()
 
@@ -61,6 +67,7 @@ class AdaptiveKeyboardRenderer {
     fun isBitmapAllocatedForTesting(): Boolean = cachedBitmap != null && cachedBitmap?.isRecycled == false
 
     fun release() {
+        icons.clear()
         val bmp = cachedBitmap
         cachedBitmap = null
         if (bmp != null && !bmp.isRecycled) {
@@ -93,6 +100,7 @@ class AdaptiveKeyboardRenderer {
         popupChar: Char? = null,
         popupAnchorX: Float = 0f,
         popupAnchorY: Float = 0f,
+        appearance: AdaptiveKeyAppearance = AdaptiveKeyAppearance(),
     ) {
         if (widthPx <= 0 || heightPx <= 0 || keys.isEmpty()) return
         val visualMorph = if (forceFullVisual) 1f else settings.effectiveVisualMorphStrength()
@@ -108,6 +116,7 @@ class AdaptiveKeyboardRenderer {
             targetH = targetH,
             visualMorph = visualMorph,
             gutterDp = settings.gutterDp,
+            numberSymbolKeyGapDp = appearance.numberSymbolKeyGapDp,
             cornerDp = settings.cornerRadiusDp,
             theme = theme,
             pressedKeyId = pressedKeyId,
@@ -133,6 +142,7 @@ class AdaptiveKeyboardRenderer {
                 layoutKind = layoutKind,
                 visualMorph = visualMorph,
                 settings = settings,
+                numberSymbolKeyGapDp = appearance.numberSymbolKeyGapDp,
                 theme = theme,
                 pressedKeyId = pressedKeyId,
                 selectedKeyId = selectedKeyId,
@@ -163,6 +173,8 @@ class AdaptiveKeyboardRenderer {
         drawLabels(
             canvas = canvas,
             prepared = displayPrepared,
+            appearance = appearance,
+            gutterPx = settings.gutterDp * density,
             density = density,
             layoutKind = layoutKind,
             visualMorph = visualMorph,
@@ -172,7 +184,7 @@ class AdaptiveKeyboardRenderer {
             subLabelsResolver = subLabelsResolver,
             selectedKeyId = selectedKeyId,
             swapTargetKeyId = swapTargetKeyId,
-            showFlickGuide = settings.showFlickGuide,
+            showFlickGuide = settings.showFlickGuide || appearance.showFlickGuide,
         )
 
         // Draw active flick/tap preview bubble inside canvas bounds
@@ -197,6 +209,7 @@ class AdaptiveKeyboardRenderer {
         inflateProgress: Float,
         sig: Long,
         lowRes: Boolean,
+        numberSymbolKeyGapDp: Int,
     ) {
         val neededPixels = targetW * targetH
         if (pixelBuffer.size < neededPixels) {
@@ -224,6 +237,7 @@ class AdaptiveKeyboardRenderer {
             layoutKind = layoutKind,
             palette = theme.fieldPalette,
             gutterPx = settings.gutterDp * pxFactor,
+            numberSymbolKeyGapPx = numberSymbolKeyGapDp * pxFactor,
             cornerRadiusPx = settings.cornerRadiusDp * pxFactor,
             padPx = 3f * pxFactor,
             pressedKeyId = pressedKeyId,
@@ -305,29 +319,32 @@ class AdaptiveKeyboardRenderer {
         selectedKeyId: String?,
         swapTargetKeyId: String?,
         showFlickGuide: Boolean,
+        appearance: AdaptiveKeyAppearance,
+        gutterPx: Float,
     ) {
         labelPaint.typeface = theme.typeface
         subLabelPaint.typeface = theme.typeface
+        val tenKey = layoutKind == AdaptiveLayoutKind.TENKEY
+        val keyWidth = (dstRect.width() / (if (tenKey) 5f else 10f) - gutterPx).toInt().coerceAtLeast(1)
+        val keyHeight = (dstRect.height() / 4f - gutterPx).toInt().coerceAtLeast(1)
+        val splitWidth = ((keyWidth - appearance.numberSymbolKeyGapDp * density) / 2).toInt().coerceAtLeast(1)
+        val centerSp = appearance.keyTextSizeSp ?: when {
+            !tenKey -> 18f
+            showFlickGuide -> 11f
+            appearance.inputMode == InputMode.ModeEnglish -> KEY_ENGLISH_SIZE
+            appearance.inputMode == InputMode.ModeNumber -> KEY_NUMBER_SIZE
+            else -> KEY_JAPANESE_SIZE
+        }
+        val centerPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, centerSp, metrics)
+        val specialPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, appearance.specialKeyTextSizeSp, metrics)
+        subLabelPaint.textSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP, appearance.guideTextSizeSp ?: (11f * 0.6f), metrics
+        )
 
         for (g in prepared) {
             val k = g.spec
             val label = labelResolver(k)
-            val isSelected = k.id == selectedKeyId || k.id == swapTargetKeyId
-            val textSp = when (layoutKind) {
-                AdaptiveLayoutKind.TENKEY -> when {
-                    label == "↵" || label == "⌫" -> 21f
-                    k.role == AdaptiveKeyRole.CHAR && label.length == 1 -> 18f
-                    label.length > 2 -> 12f
-                    else -> 15.5f
-                }
-                AdaptiveLayoutKind.QWERTY -> when {
-                    label == "↵" || label == "⌫" || label == "⇧" || label == "⬆" || label == "⇪" -> 19f
-                    k.role == AdaptiveKeyRole.CHAR && label.length == 1 -> 16.5f
-                    label.length > 2 -> 11.5f
-                    else -> 14.5f
-                }
-            }
-            labelPaint.textSize = textSp * density
+            val isSelected = k.isSelectedForEditing(selectedKeyId, swapTargetKeyId)
             labelPaint.color = when {
                 isSelected -> theme.selectedTextColor
                 k.role == AdaptiveKeyRole.ACTION -> theme.actionTextColor
@@ -341,37 +358,25 @@ class AdaptiveKeyboardRenderer {
                 canvas.rotate(k.angleDeg * visualMorph)
             }
 
-            when (label) {
-                "↵" -> drawReturnArrowIcon(
-                    canvas = canvas,
-                    density = density,
-                    color = labelPaint.color,
-                    scale = if (layoutKind == AdaptiveLayoutKind.TENKEY) 1.05f else 0.92f,
-                )
-                "🌐" -> drawGlobeIcon(
-                    canvas = canvas,
-                    density = density,
-                    color = labelPaint.color,
-                    scale = if (layoutKind == AdaptiveLayoutKind.TENKEY) 1.0f else 0.90f,
-                )
-                "戻" -> drawUndoIcon(
-                    canvas = canvas,
-                    density = density,
-                    color = labelPaint.color,
-                    scale = 1.0f,
-                )
-                else -> {
-                    val fm = labelPaint.fontMetrics
-                    val baseline = -(fm.ascent + fm.descent) * 0.5f
-                    canvas.drawText(label, 0f, baseline, labelPaint)
-                }
+            val splitSideKey = tenKey && !appearance.useThreeStateKeyboard &&
+                (k.id == AdaptivePresets.KEY_ID_SYM || k.id == AdaptivePresets.KEY_ID_NUMBER)
+            val iconDrawn = icons.draw(
+                canvas, layoutKind, k.id, label, if (splitSideKey) splitWidth else keyWidth, keyHeight,
+                labelPaint.color, theme, appearance,
+            )
+            if (!iconDrawn) {
+                val special = k.role != AdaptiveKeyRole.CHAR ||
+                    k.id == AdaptivePresets.KEY_ID_TOUTEN || k.id == AdaptivePresets.KEY_ID_KUTEN
+                labelPaint.textSize = if (special) specialPx else centerPx
+                val fm = labelPaint.fontMetrics
+                val baseline = -(fm.ascent + fm.descent) * 0.5f
+                canvas.drawText(label, 0f, baseline, labelPaint)
             }
 
             // Draw rotated 4-way flick sub-labels when selected in editor or flick guide is enabled
             if (layoutKind == AdaptiveLayoutKind.TENKEY && subLabelsResolver != null && (isSelected || showFlickGuide)) {
                 val subs = subLabelsResolver(k)
                 if (subs != null) {
-                    subLabelPaint.textSize = 9.5f * density
                     subLabelPaint.color = if (isSelected) {
                         (theme.selectedTextColor and 0x00FFFFFF) or (220 shl 24)
                     } else {
@@ -390,75 +395,6 @@ class AdaptiveKeyboardRenderer {
 
             canvas.restore()
         }
-    }
-
-    private fun drawReturnArrowIcon(
-        canvas: Canvas,
-        density: Float,
-        color: Int,
-        scale: Float,
-    ) {
-        val unit = density * scale
-        val leftX = -7.5f * unit
-        val rightX = 7.5f * unit
-        val topY = -4.5f * unit
-        val bottomY = 2.5f * unit
-        val head = 4.2f * unit
-
-        guidePaint.color = color
-        guidePaint.strokeWidth = 2.2f * unit
-        returnArrowPath.reset()
-        returnArrowPath.moveTo(rightX, topY)
-        returnArrowPath.lineTo(rightX, bottomY)
-        returnArrowPath.lineTo(leftX, bottomY)
-        canvas.drawPath(returnArrowPath, guidePaint)
-
-        returnArrowPath.reset()
-        returnArrowPath.moveTo(leftX + head, bottomY - head)
-        returnArrowPath.lineTo(leftX, bottomY)
-        returnArrowPath.lineTo(leftX + head, bottomY + head)
-        canvas.drawPath(returnArrowPath, guidePaint)
-    }
-
-    private fun drawGlobeIcon(
-        canvas: Canvas,
-        density: Float,
-        color: Int,
-        scale: Float,
-    ) {
-        val r = 8.5f * density * scale
-        guidePaint.color = color
-        guidePaint.strokeWidth = 1.5f * density * scale
-        canvas.drawCircle(0f, 0f, r, guidePaint)
-        canvas.drawLine(-r, 0f, r, 0f, guidePaint)
-        canvas.drawLine(-r * 0.85f, -r * 0.45f, r * 0.85f, -r * 0.45f, guidePaint)
-        canvas.drawLine(-r * 0.85f, r * 0.45f, r * 0.85f, r * 0.45f, guidePaint)
-        popupRect.set(-r * 0.48f, -r, r * 0.48f, r)
-        canvas.drawOval(popupRect, guidePaint)
-    }
-
-    private fun drawUndoIcon(
-        canvas: Canvas,
-        density: Float,
-        color: Int,
-        scale: Float,
-    ) {
-        val u = density * scale
-        guidePaint.color = color
-        guidePaint.strokeWidth = 2.0f * u
-        returnArrowPath.reset()
-        returnArrowPath.moveTo(-6.5f * u, -2.5f * u)
-        returnArrowPath.lineTo(2.0f * u, -2.5f * u)
-        popupRect.set(-2.5f * u, -2.5f * u, 6.5f * u, 6.5f * u)
-        returnArrowPath.arcTo(popupRect, -90f, 180f, false)
-        returnArrowPath.lineTo(-1.0f * u, 6.5f * u)
-        canvas.drawPath(returnArrowPath, guidePaint)
-
-        returnArrowPath.reset()
-        returnArrowPath.moveTo(-2.8f * u, -6.2f * u)
-        returnArrowPath.lineTo(-6.5f * u, -2.5f * u)
-        returnArrowPath.lineTo(-2.8f * u, 1.2f * u)
-        canvas.drawPath(returnArrowPath, guidePaint)
     }
 
     private fun drawPopupBubble(
@@ -498,6 +434,7 @@ class AdaptiveKeyboardRenderer {
         targetH: Int,
         visualMorph: Float,
         gutterDp: Float,
+        numberSymbolKeyGapDp: Int,
         cornerDp: Float,
         theme: AdaptiveRenderTheme,
         pressedKeyId: String?,
@@ -512,6 +449,7 @@ class AdaptiveKeyboardRenderer {
         mix(targetH.toLong())
         mix((visualMorph * 1000f).toLong())
         mix((gutterDp * 100f).toLong())
+        mix(numberSymbolKeyGapDp.toLong())
         mix((cornerDp * 100f).toLong())
         mix(theme.fieldPalette.backgroundArgb.toLong())
         mix(theme.fieldPalette.keyArgb.toLong())
