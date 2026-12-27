@@ -307,12 +307,173 @@ class RomajiKanaConverterCustomLayoutTest {
     }
 
     @Test
-    fun customSingleDigitOrCapitalRule_doesNotTurnMixedTextIntoARomajiKey() {
+    fun customUppercaseAndDigitRules_convertMappedMultiCharChordsWhileKeepingUnmappedLiterals() {
         val rules = defaultHalfWidthRules + mapOf("1" to ("いち" to 1), "A" to ("えー" to 1))
         val converter = CustomRomajiScreenConverter(rules)
-        for (literal in listOf("a1", "1a", "Aa", "aA")) {
-            assertFalse(literal, converter.shouldConvertCustomMultiChar(literal, false))
+        // Mapped custom rules combined with other mapped rules convert when unshifted,
+        // and stay literal when Shift/CapsLock is active.
+        for ((chord, expected) in listOf(
+            "a1" to "あいち",
+            "1a" to "いちあ",
+            "Aa" to "えーあ",
+            "aA" to "あえー",
+            "Aっ" to "えーっ",
+            "A-" to "えーー",
+        )) {
+            assertTrue("Expected romaji conversion for [$chord]", converter.shouldConvertCustomMultiChar(chord, false))
+            assertFalse("Expected shift to bypass [$chord]", converter.shouldConvertCustomMultiChar(chord, true))
+            assertEquals(chord, expected, converter.convertAppend("", chord))
         }
+        // Unmapped capitals/digits/symbols/punctuation still stay literal.
+        for (literal in listOf("a2", "2a", "Ba", "aB", "A2", "AB", "API", "SHI", "Ka", "Bっ", "A ", "-A", "A.com")) {
+            assertFalse("Expected literal for [$literal]", converter.shouldConvertCustomMultiChar(literal, false))
+        }
+    }
+
+    @Test
+    fun customRomajiScreenConverter_supportsUppercaseMultiCharFlickChordsStandaloneAndAfterPendingConsonant() {
+        val minimalRules = mapOf(
+            "a" to ("あ" to 1),
+            "A" to ("や" to 1),
+            "x" to ("っ" to 1),
+            "ca" to ("か" to 2),
+            "cA" to ("きゃ" to 2),
+        )
+        val mergedWithDefaultRules = defaultHalfWidthRules + minimalRules
+
+        for ((label, rules) in listOf("minimal" to minimalRules, "merged-default" to mergedWithDefaultRules)) {
+            val converter = CustomRomajiScreenConverter(rules, autoSokuon = true, autoN = true)
+
+            // Standalone "Ax" -> "やっ"
+            assertTrue("$label: standalone Ax", converter.shouldConvertCustomMultiChar("Ax", false, ""))
+            assertFalse("$label: shifted Ax", converter.shouldConvertCustomMultiChar("Ax", true, ""))
+            assertEquals("$label: Ax", "やっ", converter.convertAppend("", "Ax"))
+
+            // Pending "c" + "Ax" -> "きゃっ"
+            assertTrue("$label: c + Ax", converter.shouldConvertCustomMultiChar("Ax", false, "c"))
+            assertFalse("$label: shifted c + Ax", converter.shouldConvertCustomMultiChar("Ax", true, "c"))
+            assertEquals("$label: c + Ax", "きゃっ", converter.convertAppend("c", "Ax"))
+
+            // Preceding kana + pending "c" + "Ax" -> "あきゃっ"
+            assertTrue("$label: あc + Ax", converter.shouldConvertCustomMultiChar("Ax", false, "あc"))
+            assertEquals("$label: あc + Ax", "あきゃっ", converter.convertAppend("あc", "Ax"))
+
+            // Lowercase multi-char "ax" still works standalone and after "c"
+            assertTrue("$label: standalone ax", converter.shouldConvertCustomMultiChar("ax", false, ""))
+            assertEquals("$label: ax", "あっ", converter.convertAppend("", "ax"))
+            assertTrue("$label: c + ax", converter.shouldConvertCustomMultiChar("ax", false, "c"))
+            assertEquals("$label: c + ax", "かっ", converter.convertAppend("c", "ax"))
+
+            // Uppercase + kana chord "Aっ" works standalone and after "c"
+            assertTrue("$label: standalone Aっ", converter.shouldConvertCustomMultiChar("Aっ", false, ""))
+            assertEquals("$label: Aっ", "やっ", converter.convertAppend("", "Aっ"))
+            assertTrue("$label: c + Aっ", converter.shouldConvertCustomMultiChar("Aっ", false, "c"))
+            assertEquals("$label: c + Aっ", "きゃっ", converter.convertAppend("c", "Aっ"))
+
+            // Double consonant before pending "c" + "Ax" -> "っきゃっ"
+            assertEquals("$label: cc + Ax", "っきゃっ", converter.convertAppend(converter.convertAppend("c", "c"), "Ax"))
+
+            // Unmapped uppercase snippets still stay literal
+            for (literal in listOf("Bx", "cB", "AB", "API", "SHI", "- ", "@gmail.com", "https://")) {
+                assertFalse("$label: Expected literal [$literal]", converter.shouldConvertCustomMultiChar(literal, false, ""))
+            }
+        }
+
+        // Even when "A" has no standalone rule (only "cA" -> "きゃ" and "x" -> "っ"),
+        // pending "c" + "Ax" converts to "きゃっ", while standalone "Ax" stays literal.
+        val prefixOnlyConverter = CustomRomajiScreenConverter(
+            rules = mapOf("cA" to ("きゃ" to 2), "x" to ("っ" to 1)),
+            autoSokuon = true,
+            autoN = true,
+        )
+        assertFalse("standalone Ax without standalone A rule stays literal", prefixOnlyConverter.shouldConvertCustomMultiChar("Ax", false, ""))
+        assertTrue("c + Ax matches cA + x", prefixOnlyConverter.shouldConvertCustomMultiChar("Ax", false, "c"))
+        assertEquals("きゃっ", prefixOnlyConverter.convertAppend("c", "Ax"))
+
+        // All-uppercase multi-char chord ("AX" with "A"->"や", "X"->"っ", "cA"->"きゃ")
+        val allUpperConverter = CustomRomajiScreenConverter(
+            rules = mapOf("A" to ("や" to 1), "X" to ("っ" to 1), "cA" to ("きゃ" to 2)),
+            autoSokuon = true,
+            autoN = true,
+        )
+        assertTrue(allUpperConverter.shouldConvertCustomMultiChar("AX", false, ""))
+        assertEquals("やっ", allUpperConverter.convertAppend("", "AX"))
+        assertTrue(allUpperConverter.shouldConvertCustomMultiChar("AX", false, "c"))
+        assertEquals("きゃっ", allUpperConverter.convertAppend("c", "AX"))
+
+        // Full-width custom uppercase rules ("Ａ"->"や", "ｘ"->"っ", "ｃＡ"->"きゃ")
+        val fullWidthCustomConverter = CustomRomajiScreenConverter(
+            rules = mapOf("Ａ" to ("や" to 1), "ｘ" to ("っ" to 1), "ｃＡ" to ("きゃ" to 2)),
+            autoSokuon = true,
+            autoN = true,
+        )
+        assertTrue(fullWidthCustomConverter.shouldConvertCustomMultiChar("Ａｘ", false, ""))
+        assertEquals("やっ", fullWidthCustomConverter.convertAppend("", "Ａｘ"))
+        assertTrue(fullWidthCustomConverter.shouldConvertCustomMultiChar("Ａｘ", false, "ｃ"))
+        assertEquals("きゃっ", fullWidthCustomConverter.convertAppend("ｃ", "Ａｘ"))
+
+        // Pending prefix + uppercase chord + trailing kana or punctuation ("c" + "Aー", "c" + "A-")
+        val prefixPlusPunctConverter = CustomRomajiScreenConverter(
+            rules = mapOf("cA" to ("きゃ" to 2), "-" to ("ー" to 1)),
+            autoSokuon = true,
+            autoN = true,
+        )
+        assertTrue(prefixPlusPunctConverter.shouldConvertCustomMultiChar("Aー", false, "c"))
+        assertEquals("きゃー", prefixPlusPunctConverter.convertAppend("c", "Aー"))
+        assertTrue(prefixPlusPunctConverter.shouldConvertCustomMultiChar("A-", false, "c"))
+        assertEquals("きゃー", prefixPlusPunctConverter.convertAppend("c", "A-"))
+        assertFalse(prefixPlusPunctConverter.shouldConvertCustomMultiChar("A-", false, ""))
+
+        // Long pure-kana boilerplate stays literal without converting
+        val longKana = "あいうえお".repeat(40)
+        assertFalse(prefixPlusPunctConverter.shouldConvertCustomMultiChar(longKana, false, ""))
+
+        // Leading ASCII symbol continuation with uppercase custom rules (z + .A, d + 'A)
+        // while keeping standalone .A, unmapped z + .B, and custom shortcut + unmapped ;B literal.
+        val symbolAndUpperConverter = CustomRomajiScreenConverter(
+            rules = mapOf(
+                "z." to ("…" to 2),
+                "d'A" to ("ぢゃ" to 3),
+                "A" to ("や" to 1),
+                ";" to ("ん" to 1),
+            ),
+            autoSokuon = true,
+            autoN = true,
+        )
+        assertTrue(symbolAndUpperConverter.shouldConvertCustomMultiChar(".A", false, "z"))
+        assertEquals("…や", symbolAndUpperConverter.convertAppend("z", ".A"))
+        assertTrue(symbolAndUpperConverter.shouldConvertCustomMultiChar("'A", false, "d"))
+        assertEquals("ぢゃ", symbolAndUpperConverter.convertAppend("d", "'A"))
+        assertTrue(symbolAndUpperConverter.shouldConvertCustomMultiChar(";A", false, ""))
+        assertEquals("んや", symbolAndUpperConverter.convertAppend("", ";A"))
+        assertFalse(symbolAndUpperConverter.shouldConvertCustomMultiChar(".A", false, ""))
+        assertFalse(symbolAndUpperConverter.shouldConvertCustomMultiChar(".B", false, "z"))
+        assertFalse(symbolAndUpperConverter.shouldConvertCustomMultiChar(";B", false, ""))
+
+        // Chord detection follows the default converter's active sokuon set.
+        val defaultConverter = RomajiKanaConverter(
+            mapOf("kA" to ("きゃ" to 2), "aA" to ("あ" to 2), "xA" to ("ちゃ" to 2)),
+        )
+        assertTrue(defaultConverter.shouldConvertCustomMultiChar("kkA", false))
+        assertEquals("っきゃ", defaultConverter.convertCustomLayout("kkA"))
+        assertFalse(defaultConverter.shouldConvertCustomMultiChar("aaA", false))
+        assertEquals(
+            defaultConverter.convertCustomLayout("xxA") == "っちゃ",
+            defaultConverter.shouldConvertCustomMultiChar("xxA", false),
+        )
+        val customScreenWithXAOn = CustomRomajiScreenConverter(
+            rules = mapOf("xA" to ("ちゃ" to 2)),
+            autoSokuon = true,
+            autoN = false,
+        )
+        assertTrue(customScreenWithXAOn.shouldConvertCustomMultiChar("xxA", false, ""))
+        assertEquals("っちゃ", customScreenWithXAOn.convertAppend("", "xxA"))
+        val customScreenWithXAOff = CustomRomajiScreenConverter(
+            rules = mapOf("xA" to ("ちゃ" to 2)),
+            autoSokuon = false,
+            autoN = false,
+        )
+        assertFalse(customScreenWithXAOff.shouldConvertCustomMultiChar("xxA", false, ""))
     }
 
     @Test
