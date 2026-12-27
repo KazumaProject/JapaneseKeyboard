@@ -29,6 +29,8 @@ class FlickKeyboardViewLifecycleTest {
     private val host = FrameLayout(activity).also { activity.setContentView(it) }
     private val events = mutableListOf<KeyAction>()
     private val holds = mutableListOf<KeyAction>()
+    private val holdReleases = mutableListOf<KeyAction>()
+    private val holdCancels = mutableListOf<KeyAction>()
     private val keyboard = FlickKeyboardView(ContextThemeWrapper(activity,
         com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar)).apply {
         setLongPressTimeout(100)
@@ -36,10 +38,11 @@ class FlickKeyboardViewLifecycleTest {
             override fun onPress(action: KeyAction) = Unit
             override fun onAction(action: KeyAction, isFlick: Boolean) { events += action }
             override fun onActionLongPress(action: KeyAction) { holds += action }
-            override fun onActionUpAfterLongPress(action: KeyAction) = Unit
+            override fun onActionUpAfterLongPress(action: KeyAction) { holdReleases += action }
             override fun onFlickDirectionChanged(direction: FlickDirection) = Unit
             override fun onFlickActionLongPress(action: KeyAction) { holds += action }
-            override fun onFlickActionUpAfterLongPress(action: KeyAction, isFlick: Boolean) = Unit
+            override fun onFlickActionUpAfterLongPress(action: KeyAction, isFlick: Boolean) { holdReleases += action }
+            override fun onLongPressActionCanceled(action: KeyAction) { holdCancels += action }
         })
     }.also { host.addView(it) }
 
@@ -282,6 +285,119 @@ class FlickKeyboardViewLifecycleTest {
         assertEquals(1, field<List<Any>>(keyboard, "crossFlickControllers").size)
     }
 
+    @Test fun repeatableAssignedLongPressStartsContinuousHoldAndCleansUpOnReleaseCancelHideAndDetach() {
+        val repeatableActions = listOf(
+            KeyAction.MoveCursorLeft,
+            KeyAction.MoveCursorRight,
+            KeyAction.Delete
+        )
+        for (independent in listOf(false, true)) {
+            keyboard.setIndependentMultiTouchEnabled(independent)
+            for (type in listOf(KeyType.NORMAL, KeyType.CROSS_FLICK)) {
+                for (assigned in repeatableActions) {
+                    val base = actionLayout(type)
+                    val keyData = base.keys.single().copy(
+                        isSpecialKey = true,
+                        longPressAction = assigned
+                    )
+                    val flicks = mapOf(
+                        FlickDirection.TAP to FlickAction.Action(KeyAction.MoveCursorLeft),
+                        FlickDirection.UP_RIGHT to FlickAction.Action(KeyAction.End)
+                    )
+                    install(
+                        base.copyWithKeys(listOf(keyData)).copy(flickKeyMaps = mapOf("paste" to listOf(flicks))),
+                        KeyboardLayoutOrigin.CUSTOM
+                    )
+                    val key = keyboard.getChildAt(0)
+
+                    // 1) Normal hold -> move -> release: dispatches continuous hold + up, never one-shot onAction.
+                    touch(MotionEvent.ACTION_DOWN, key)
+                    idle(100)
+                    assertTrue("independent=$independent type=$type assigned=$assigned", events.isEmpty())
+                    assertEquals(listOf(assigned), holds)
+                    touch(MotionEvent.ACTION_MOVE, key, dy = -200f)
+                    touch(MotionEvent.ACTION_UP, key, dy = -200f)
+                    assertTrue(events.isEmpty())
+                    assertEquals(listOf(assigned), holdReleases)
+                    assertNull(field<Any?>(keyboard, "longPressOwnerKeyData"))
+                    assertTrue(field<Map<*, *>>(keyboard, "motionTargets").isEmpty())
+
+                    // 2) Hold -> ACTION_CANCEL: dispatches cancel and leaves no tracked targets or owner ref.
+                    holds.clear(); holdReleases.clear(); holdCancels.clear()
+                    touch(MotionEvent.ACTION_DOWN, key)
+                    idle(100)
+                    touch(MotionEvent.ACTION_CANCEL, key)
+                    assertTrue(holdCancels.contains(assigned))
+                    assertNull(field<Any?>(keyboard, "longPressOwnerKeyData"))
+                    assertTrue(field<Map<*, *>>(keyboard, "motionTargets").isEmpty())
+
+                    // 3) Hold -> visibility GONE: cancels active repeat and leaves no leaked owner ref.
+                    holds.clear(); holdReleases.clear(); holdCancels.clear()
+                    touch(MotionEvent.ACTION_DOWN, key)
+                    idle(100)
+                    keyboard.visibility = View.GONE
+                    assertTrue(holdCancels.contains(assigned))
+                    assertNull(field<Any?>(keyboard, "longPressOwnerKeyData"))
+                    assertTrue(field<Map<*, *>>(keyboard, "motionTargets").isEmpty())
+                    keyboard.visibility = View.VISIBLE
+
+                    // 4) Hold -> detach from window: cancels active repeat cleanly without leaking references.
+                    holds.clear(); holdReleases.clear(); holdCancels.clear()
+                    touch(MotionEvent.ACTION_DOWN, key)
+                    idle(100)
+                    host.removeView(keyboard)
+                    assertTrue(holdCancels.contains(assigned))
+                    assertNull(field<Any?>(keyboard, "longPressOwnerKeyData"))
+                    assertTrue(field<Map<*, *>>(keyboard, "motionTargets").isEmpty())
+                    host.addView(keyboard)
+                    measure()
+                }
+            }
+        }
+        keyboard.setIndependentMultiTouchEnabled(false)
+    }
+
+    @Test fun flexibleCrossFlickCursorLeftRepeatsWhenLongPressUnassignedAndOverridesOnlyWhenAssigned() {
+        val baseKey = KeyData(
+            label = "MoveCursorLeft",
+            row = 0,
+            column = 0,
+            isFlickable = true,
+            action = KeyAction.MoveCursorLeft,
+            keyId = "cursor-left",
+            isSpecialKey = true,
+            keyType = KeyType.CROSS_FLICK,
+            specialKeyColorStyle = SpecialKeyColorStyle.SPECIAL
+        )
+        val flicks = mapOf(
+            FlickDirection.TAP to FlickAction.Action(KeyAction.MoveCursorLeft),
+            FlickDirection.UP to FlickAction.Action(KeyAction.MoveCursorUp),
+            FlickDirection.DOWN to FlickAction.Action(KeyAction.MoveCursorDown),
+            FlickDirection.UP_LEFT to FlickAction.Action(KeyAction.Home),
+            FlickDirection.UP_RIGHT to FlickAction.Action(KeyAction.End)
+        )
+        val flexibleUnassigned = KeyboardLayout(
+            keys = listOf(baseKey),
+            flickKeyMaps = mapOf("cursor-left" to listOf(flicks)),
+            columnCount = 1,
+            rowCount = 1,
+            isFlexiblePlacementLayout = true
+        )
+        install(flexibleUnassigned, KeyboardLayoutOrigin.CUSTOM)
+        hold(0)
+        assertEquals(listOf(KeyAction.MoveCursorLeft), holds)
+        assertEquals(listOf(KeyAction.MoveCursorLeft), holdReleases)
+        assertTrue(events.isEmpty())
+
+        val flexibleWithEndLongPress = flexibleUnassigned.copyWithKeys(
+            listOf(baseKey.copy(longPressAction = KeyAction.End))
+        ).copy(isFlexiblePlacementLayout = true)
+        install(flexibleWithEndLongPress, KeyboardLayoutOrigin.CUSTOM)
+        hold(0)
+        assertEquals(listOf(KeyAction.End), events)
+        assertTrue(holds.isEmpty())
+    }
+
     private fun actionLayout(type: KeyType) = KeyboardLayout(
         listOf(KeyData("paste", 0, 0, false, KeyAction.Paste, keyId = "paste", keyType = type)),
         mapOf("paste" to listOf(mapOf(FlickDirection.TAP to FlickAction.Action(KeyAction.Paste)))), 1, 1)
@@ -290,6 +406,8 @@ class FlickKeyboardViewLifecycleTest {
         measure()
         events.clear()
         holds.clear()
+        holdReleases.clear()
+        holdCancels.clear()
     }
     private fun measure() {
         keyboard.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
