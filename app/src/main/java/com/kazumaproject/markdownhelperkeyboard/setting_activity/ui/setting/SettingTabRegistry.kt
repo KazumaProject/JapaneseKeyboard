@@ -28,6 +28,8 @@ object SettingTabRegistry {
     const val TAB_TEXT_MACRO = "text_macro"
     const val TAB_VOICE_INPUT = "voice_input"
     const val TAB_KANA = "kana"
+    const val TAB_FIT_TENKEY = "fit_tenkey"
+    const val TAB_FIT_QWERTY = "fit_qwerty"
     const val TAB_MORSE = "morse"
     const val TAB_GOJUON = "gojuon"
     const val TAB_QWERTY = "qwerty"
@@ -131,6 +133,20 @@ object SettingTabRegistry {
                 xmlRes = R.xml.pref_kana,
                 destinationId = R.id.kanaPreferenceFragment,
                 fragmentFactory = { KanaPreferenceFragment() },
+            ),
+            SettingTabSpec(
+                key = TAB_FIT_TENKEY,
+                title = { it.getString(R.string.fit_tenkey_title) },
+                xmlRes = R.xml.pref_fit_tenkey,
+                destinationId = R.id.fitTenkeyPreferenceFragment,
+                fragmentFactory = { com.kazumaproject.markdownhelperkeyboard.adaptive.FitTenkeyPreferenceFragment() },
+            ),
+            SettingTabSpec(
+                key = TAB_FIT_QWERTY,
+                title = { it.getString(R.string.fit_qwerty_title) },
+                xmlRes = R.xml.pref_fit_qwerty,
+                destinationId = R.id.fitQwertyPreferenceFragment,
+                fragmentFactory = { com.kazumaproject.markdownhelperkeyboard.adaptive.FitQwertyPreferenceFragment() },
             ),
             SettingTabSpec(
                 key = TAB_MORSE,

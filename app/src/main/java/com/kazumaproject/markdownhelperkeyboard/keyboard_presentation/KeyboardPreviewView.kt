@@ -333,6 +333,50 @@ internal class KeyboardPreviewView(
                         target.customRomajiMode ?: row?.let { KeyboardRestartPresentation.customRomaji(it.layoutId, it.stableId, layout.isRomaji) } ?: layout.isRomaji)
                 }
             }
+            KeyboardType.ADAPTIVE_TENKEY -> binding.inflateAdaptiveTenKeyView().apply {
+                val adaptivePrefs = com.kazumaproject.markdownhelperkeyboard.adaptive.AdaptivePreferences(ctx)
+                val surface = if (landscape) com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey.LANDSCAPE
+                else com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey.PORTRAIT
+                val kind = com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind.TENKEY
+                applyState(
+                    activeProfile = adaptivePrefs.activeProfile(kind, surface),
+                    allProfiles = adaptivePrefs.allProfiles(kind),
+                    newSettings = adaptivePrefs.settings(kind),
+                )
+                val custom = style.mode == "custom"
+                applySkin(
+                    skinId = style.skin,
+                    customColorsEnabled = custom,
+                    backgroundColor = if (custom) style.background else null,
+                    keyColor = if (custom) style.key else null,
+                    specialKeyColor = if (custom) style.special else null,
+                    textColor = if (custom) style.text else null,
+                )
+                isEnabled = false
+            }
+            KeyboardType.ADAPTIVE_QWERTY -> binding.inflateAdaptiveQwertyView().apply {
+                val adaptivePrefs = com.kazumaproject.markdownhelperkeyboard.adaptive.AdaptivePreferences(ctx)
+                val surface = if (landscape) com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey.LANDSCAPE
+                else com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey.PORTRAIT
+                val kind = com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind.QWERTY
+                val adaptiveSettings = adaptivePrefs.settings(kind)
+                romajiMode = adaptiveSettings.qwertyDefaultRomaji
+                applyState(
+                    activeProfile = adaptivePrefs.activeProfile(kind, surface),
+                    allProfiles = adaptivePrefs.allProfiles(kind),
+                    newSettings = adaptiveSettings,
+                )
+                val custom = style.mode == "custom"
+                applySkin(
+                    skinId = style.skin,
+                    customColorsEnabled = custom,
+                    backgroundColor = if (custom) style.background else null,
+                    keyColor = if (custom) style.key else null,
+                    specialKeyColor = if (custom) style.special else null,
+                    textColor = if (custom) style.text else null,
+                )
+                isEnabled = false
+            }
             KeyboardType.MORSE -> binding.inflateMorseView().apply {
                 val morse = MorsePreferences(ctx)
                 configure(morse.settings(), morse.enabledMaps(), morse.selectedMapId)
