@@ -12,11 +12,12 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.fragment.app.Fragment
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
-import com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveHabitReportView
+import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import dagger.hilt.android.AndroidEntryPoint
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -46,7 +47,8 @@ class FitHabitReportFragment : Fragment() {
     ): View {
         val ctx = requireContext()
         val prefs = AdaptivePreferences(ctx)
-        val profile = prefs.activeProfile(layoutKind, AdaptiveSurfaceKey.PORTRAIT)
+        val surface = AdaptivePreferences.currentOrientationSurface(ctx)
+        val profile = prefs.activeProfile(layoutKind, surface)
         val settings = prefs.settings(layoutKind)
         val theme = AdaptiveSkinBridge.resolve(ctx)
         val density = resources.displayMetrics.density
@@ -58,13 +60,13 @@ class FitHabitReportFragment : Fragment() {
         }
 
         val title = TextView(ctx).apply {
-            text = "指の癖カルテ — ${profile.name}"
+            text = getString(R.string.fit_report_header, profile.name)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, 0, dp(4f))
         }
         val privacyNote = TextView(ctx).apply {
-            text = "入力文字列は一切保存せず、キーごとの座標・傾き・密度の数値のみ端末内で集計しています。"
+            text = getString(R.string.fit_report_privacy_note)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(theme.subTextColor)
             setPadding(0, 0, 0, dp(12f))
@@ -87,16 +89,16 @@ class FitHabitReportFragment : Fragment() {
             .filter { it.sizeWeight > 1.03f }
             .sortedByDescending { it.sizeWeight }
             .take(3)
-            .joinToString(" / ") { "「${it.label}」+${((it.sizeWeight - 1f) * 100f).roundToInt()}%" }
-            .ifEmpty { "まだ大きな拡張はありません" }
+            .joinToString(" / ") { "${it.label} +${((it.sizeWeight - 1f) * 100f).roundToInt()}%" }
+            .ifEmpty { getString(R.string.fit_report_no_expansion) }
 
         val metrics = listOf(
-            "学習した総打鍵サンプル数" to "${s.totalSamples} 回",
-            "誤字補正からの教師あり自動調整" to "${s.correctionSupervisedUpdates} 回",
-            "直後削除（⌫）による誤入力除外" to "${s.backspaceRollbacks} 回",
-            "機能キー誤爆ガードによる保護" to "${s.guardPreventedCount} 回",
-            "平均フリック／キー傾き" to "${String.format("%.1f", s.avgFlickTiltDeg)}°",
-            "自動拡張された上位キー" to topExpanded,
+            getString(R.string.fit_report_metric_samples) to getString(R.string.fit_report_count_unit, s.totalSamples),
+            getString(R.string.fit_report_metric_corrections) to getString(R.string.fit_report_count_unit, s.correctionSupervisedUpdates),
+            getString(R.string.fit_report_metric_backspaces) to getString(R.string.fit_report_count_unit, s.backspaceRollbacks),
+            getString(R.string.fit_report_metric_guards) to getString(R.string.fit_report_count_unit, s.guardPreventedCount),
+            getString(R.string.fit_report_metric_tilt) to String.format(Locale.US, "%.1f°", s.avgFlickTiltDeg),
+            getString(R.string.fit_report_metric_expanded) to topExpanded,
         )
 
         val card = LinearLayout(ctx).apply {

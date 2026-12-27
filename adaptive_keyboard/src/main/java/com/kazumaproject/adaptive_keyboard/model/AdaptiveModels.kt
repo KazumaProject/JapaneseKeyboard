@@ -200,6 +200,7 @@ data class AdaptiveHabitSummary(
     }
 
     fun recordHeatmapHit(normX: Float, normY: Float): AdaptiveHabitSummary {
+        if (!normX.isFinite() || !normY.isFinite()) return this
         val col = (normX.coerceIn(0f, 0.9999f) * HEATMAP_COLS).toInt()
         val row = (normY.coerceIn(0f, 0.9999f) * HEATMAP_ROWS).toInt()
         val idx = row * HEATMAP_COLS + col

@@ -97,11 +97,13 @@ class AdaptiveKeyboardRenderer {
         if (widthPx <= 0 || heightPx <= 0 || keys.isEmpty()) return
         val visualMorph = if (forceFullVisual) 1f else settings.effectiveVisualMorphStrength()
         val scale = if (isInteractingFast || inflateProgress < 0.999f) 0.42f else 0.72f
-        val targetW = max(64, (widthPx * scale).toInt())
-        val targetH = max(48, (heightPx * scale).toInt())
+        val targetW = (widthPx * scale).toInt().coerceIn(64, MAX_BAKED_WIDTH)
+        val targetH = (heightPx * scale).toInt().coerceIn(48, MAX_BAKED_HEIGHT)
+        val effectiveScale = targetW.toFloat() / widthPx.toFloat()
 
         val sig = computeSignature(
             keys = keys,
+            layoutKind = layoutKind,
             targetW = targetW,
             targetH = targetH,
             visualMorph = visualMorph,
@@ -126,7 +128,7 @@ class AdaptiveKeyboardRenderer {
                 targetW = targetW,
                 targetH = targetH,
                 density = density,
-                scale = scale,
+                scale = effectiveScale,
                 keys = keys,
                 layoutKind = layoutKind,
                 visualMorph = visualMorph,
@@ -491,6 +493,7 @@ class AdaptiveKeyboardRenderer {
 
     private fun computeSignature(
         keys: List<AdaptiveKeySpec>,
+        layoutKind: AdaptiveLayoutKind,
         targetW: Int,
         targetH: Int,
         visualMorph: Float,
@@ -504,6 +507,7 @@ class AdaptiveKeyboardRenderer {
     ): Long {
         var h = 1125899906842597L
         fun mix(v: Long) { h = h * 31L + v }
+        mix(layoutKind.ordinal.toLong())
         mix(targetW.toLong())
         mix(targetH.toLong())
         mix((visualMorph * 1000f).toLong())
@@ -513,18 +517,28 @@ class AdaptiveKeyboardRenderer {
         mix(theme.fieldPalette.keyArgb.toLong())
         mix(theme.fieldPalette.specialKeyArgb.toLong())
         mix(theme.fieldPalette.actionKeyArgb.toLong())
+        mix(theme.fieldPalette.pressedKeyArgb.toLong())
         mix(theme.fieldPalette.selectedKeyArgb.toLong())
+        mix(theme.fieldPalette.borderArgb.toLong())
         mix((pressedKeyId ?: "").hashCode().toLong())
         mix((selectedKeyId ?: "").hashCode().toLong())
         mix((swapTargetKeyId ?: "").hashCode().toLong())
         mix((inflateProgress * 500f).toLong())
         for (k in keys) {
             mix(k.id.hashCode().toLong())
+            mix(k.role.ordinal.toLong())
             mix((k.x * 10000f).toLong())
             mix((k.y * 10000f).toLong())
             mix((k.sizeWeight * 1000f).toLong())
             mix((k.angleDeg * 100f).toLong())
+            mix((k.halfSegX * 10000f).toLong())
+            mix((k.halfSegY * 10000f).toLong())
         }
         return h
+    }
+
+    companion object {
+        private const val MAX_BAKED_WIDTH = 960
+        private const val MAX_BAKED_HEIGHT = 480
     }
 }

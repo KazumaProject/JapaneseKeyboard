@@ -289,4 +289,64 @@ class SkewedFlickAndAdaptationTest {
         assertTrue("Key 'i' x should adapt leftward", outcome.updatedProfile.keyById("i")!!.x < iKey.x)
         assertEquals(0, updater.pendingSize())
     }
+
+    @Test
+    fun qwertyRomajiCommitWithPunctuationAndDirectFlushDoNotDoubleLearn() {
+        val profile = AdaptivePresets.createPresetProfile(
+            kind = AdaptiveLayoutKind.QWERTY,
+            gripTag = AdaptiveGripTag.STANDARD,
+            id = "test_qwerty_punc_direct",
+            name = "Test",
+        )
+        val settings = AdaptiveSettings.defaultFor(AdaptiveLayoutKind.QWERTY).copy(
+            autoAdaptEnabled = true,
+            learnRatePercent = 6,
+        )
+        val updater = CorrectionSupervisedUpdater()
+        val aKey = profile.keyById("a")!!
+        val toutenKey = profile.keyById(AdaptivePresets.KEY_ID_TOUTEN)!!
+
+        // Romaji commit containing Japanese punctuation ('、') must still learn all strokes
+        updater.recordStroke(PendingAdaptiveStroke("a", 'a', aKey.x + 0.015f, aKey.y, null, 0f, 0f, false))
+        updater.recordStroke(PendingAdaptiveStroke(AdaptivePresets.KEY_ID_TOUTEN, '、', toutenKey.x, toutenKey.y, null, 0f, 0f, false))
+        val romajiOutcome = updater.onReadingCommitted(profile, settings, rawReading = "あ、", intendedReading = "あ、")
+        assertEquals(2, romajiOutcome.appliedOnlineCount)
+        assertEquals(0, updater.pendingSize())
+
+        // Direct flush must not push into pending buffer or double-learn if commit fires afterward
+        val directStroke = PendingAdaptiveStroke("a", 'a', aKey.x + 0.02f, aKey.y, null, 0f, 0f, false)
+        val afterDirect = updater.flushDirectStroke(profile, settings, directStroke)
+        assertEquals(1, afterDirect.habitSummary.totalSamples)
+        assertEquals(0, updater.pendingSize())
+        val afterCommit = updater.onReadingCommitted(afterDirect, settings, rawReading = "a", intendedReading = "a")
+        assertEquals(0, afterCommit.appliedOnlineCount)
+        assertEquals(1, afterCommit.updatedProfile.habitSummary.totalSamples)
+    }
+
+    @Test
+    fun codecAndOnlineAdapterResistMalformedNullFieldsOversizedJsonAndNaN() {
+        // Gson partial JSON missing keys/habitSummary/id/name must reconcile cleanly without NPE
+        val partial = AdaptiveProfileCodec.decodeProfiles("""{"layoutKind":"TENKEY"}""")
+        assertEquals(1, partial.size)
+        assertEquals(20, partial.first().keys.size)
+        assertTrue(partial.first().id.isNotBlank())
+
+        // Missing layoutKind is rejected safely
+        assertTrue(AdaptiveProfileCodec.decodeProfiles("""{"id":"bad"}""").isEmpty())
+
+        // Oversized JSON payload is rejected safely
+        val huge = "[" + " ".repeat(AdaptiveProfileCodec.MAX_JSON_LENGTH + 16) + "]"
+        assertTrue(AdaptiveProfileCodec.decodeProfiles(huge).isEmpty())
+
+        // Non-finite NaN / Infinity observations must leave profile untouched (never wiping learned state)
+        val base = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.TENKEY).first()
+        val settings = AdaptiveSettings.defaultFor(AdaptiveLayoutKind.TENKEY).copy(autoAdaptEnabled = true, learnRatePercent = 6)
+        val afterNaN = OnlineHabitAdapter.applyObservation(
+            profile = base,
+            settings = settings,
+            observation = HabitObservation("a", Float.NaN, 0.5f, AdaptiveFlickDirection.RIGHT, Float.POSITIVE_INFINITY, 0f),
+        )
+        assertEquals(base, afterNaN)
+        assertEquals(base.habitSummary, base.habitSummary.recordHeatmapHit(Float.NaN, Float.NEGATIVE_INFINITY))
+    }
 }

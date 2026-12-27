@@ -94,6 +94,7 @@ object AdaptivePresets {
         "ma" to TenKeyFlickChars('7', '「', '」', ':', ';'),
         "ya" to TenKeyFlickChars('8', '〒', '々', '〆', null),
         "ra" to TenKeyFlickChars('9', '^', '|', '\\', null),
+        KEY_ID_DAKUTEN to TenKeyFlickChars('(', ')', '[', ']', null),
         "wa" to TenKeyFlickChars('0', '〜', '…', '-', null),
         "punc" to TenKeyFlickChars('.', ',', '?', '!', null),
     )

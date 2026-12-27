@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.adaptive
 
 import android.content.Context
+import android.content.res.Configuration
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.preference.PreferenceManager
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
@@ -129,8 +130,14 @@ class AdaptivePreferences(context: Context) {
     fun saveProfile(profile: AdaptiveProfile) {
         val sanitized = profile.sanitized()
         val kind = sanitized.layoutKind
+        val builtInIds = AdaptivePresets.builtInProfiles(kind, isJapanese).map { it.id }.toSet()
         val existing = storedOverrides(kind).filterNot { it.id == sanitized.id } + sanitized
-        prefs.edit().putString(profilesKey(kind), AdaptiveProfileCodec.encodeProfiles(existing)).apply()
+        val builtInOverrides = existing.filter { it.id in builtInIds }
+        val customOverrides = existing
+            .filter { it.id !in builtInIds }
+            .sortedByDescending { it.updatedAtEpochMs }
+            .take(MAX_CUSTOM_PROFILES)
+        prefs.edit().putString(profilesKey(kind), AdaptiveProfileCodec.encodeProfiles(builtInOverrides + customOverrides)).apply()
     }
 
     fun createCustomProfile(
@@ -194,6 +201,7 @@ class AdaptivePreferences(context: Context) {
     fun importProfilesJson(kind: AdaptiveLayoutKind, json: String): Int {
         val decoded = AdaptiveProfileCodec.decodeProfiles(json)
             .filter { it.layoutKind == kind }
+            .take(MAX_CUSTOM_PROFILES)
         if (decoded.isEmpty()) return 0
         var count = 0
         for (p in decoded) {
@@ -217,4 +225,15 @@ class AdaptivePreferences(context: Context) {
 
     private fun activeKey(kind: AdaptiveLayoutKind, surface: AdaptiveSurfaceKey): String =
         "${prefix(kind)}_active_${surface.name.lowercase()}"
+
+    companion object {
+        const val MAX_CUSTOM_PROFILES = 12
+
+        fun currentOrientationSurface(context: Context): AdaptiveSurfaceKey =
+            if (context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                AdaptiveSurfaceKey.LANDSCAPE
+            } else {
+                AdaptiveSurfaceKey.PORTRAIT
+            }
+    }
 }

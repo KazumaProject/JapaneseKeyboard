@@ -279,4 +279,115 @@ class AdaptiveViewLifecycleAndLeakTest {
         calib.visibility = View.GONE
         container.removeAllViews()
     }
+
+    @Test
+    fun tenkeyDakutenGlobeNumberModeLabelsAndDisabledTouchGuardWorkCorrectly() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = FrameLayout(activity)
+        activity.setContentView(container)
+
+        val tenkey = AdaptiveTenKeyView(activity)
+        val tkProfiles = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.TENKEY)
+        tenkey.applyState(tkProfiles.first(), tkProfiles, AdaptiveSettings.defaultFor(AdaptiveLayoutKind.TENKEY))
+        tenkey.showImeSwitchIcon = true
+        container.addView(tenkey, FrameLayout.LayoutParams(400, 260))
+        tenkey.measure(
+            View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(260, View.MeasureSpec.EXACTLY),
+        )
+        tenkey.layout(0, 0, 400, 260)
+
+        // Japanese mode: idle shows 🌐, composing shows 小ﾞﾟ
+        tenkey.inputMode = com.kazumaproject.core.domain.state.InputMode.ModeJapanese
+        tenkey.hasComposingText = false
+        org.junit.Assert.assertEquals("🌐", tenkey.resolveKeyLabelForTesting(AdaptivePresets.KEY_ID_DAKUTEN))
+        tenkey.hasComposingText = true
+        org.junit.Assert.assertEquals("小ﾞﾟ", tenkey.resolveKeyLabelForTesting(AdaptivePresets.KEY_ID_DAKUTEN))
+        org.junit.Assert.assertEquals("変換", tenkey.resolveKeyLabelForTesting(AdaptivePresets.KEY_ID_SPACE))
+
+        // English mode: idle shows 🌐, composing shows a/A
+        tenkey.inputMode = com.kazumaproject.core.domain.state.InputMode.ModeEnglish
+        tenkey.hasComposingText = false
+        org.junit.Assert.assertEquals("🌐", tenkey.resolveKeyLabelForTesting(AdaptivePresets.KEY_ID_DAKUTEN))
+        tenkey.hasComposingText = true
+        org.junit.Assert.assertEquals("a/A", tenkey.resolveKeyLabelForTesting(AdaptivePresets.KEY_ID_DAKUTEN))
+        org.junit.Assert.assertEquals("space", tenkey.resolveKeyLabelForTesting(AdaptivePresets.KEY_ID_SPACE))
+
+        // Number mode: ALWAYS shows ()[] (never 🌐) and tapping dispatches '(' on KeyDakutenSmall
+        tenkey.inputMode = com.kazumaproject.core.domain.state.InputMode.ModeNumber
+        tenkey.hasComposingText = false
+        org.junit.Assert.assertEquals("()[]", tenkey.resolveKeyLabelForTesting(AdaptivePresets.KEY_ID_DAKUTEN))
+
+        val receivedChars = mutableListOf<Char?>()
+        tenkey.setOnFlickListener(object : com.kazumaproject.core.domain.listener.FlickListener {
+            override fun onFlick(
+                gestureType: com.kazumaproject.core.domain.state.GestureType,
+                key: com.kazumaproject.core.domain.key.Key,
+                char: Char?,
+            ) {
+                if (gestureType == com.kazumaproject.core.domain.state.GestureType.Tap) {
+                    receivedChars += char
+                }
+            }
+        })
+        val modKey = tkProfiles.first().keyById(AdaptivePresets.KEY_ID_DAKUTEN)!!
+        val mx = modKey.x * 400f
+        val my = modKey.y * 260f
+        val now = android.os.SystemClock.uptimeMillis()
+        tenkey.onTouchEvent(android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, mx, my, 0))
+        tenkey.onTouchEvent(android.view.MotionEvent.obtain(now, now + 30, android.view.MotionEvent.ACTION_UP, mx, my, 0))
+        org.junit.Assert.assertEquals(listOf('('), receivedChars)
+
+        // Disabled view (e.g. preview card) must ignore all touch input
+        tenkey.isEnabled = false
+        assertFalse(tenkey.onTouchEvent(android.view.MotionEvent.obtain(now + 100, now + 100, android.view.MotionEvent.ACTION_DOWN, mx, my, 0)))
+
+        // QWERTY shift state transitions & debounced direct-flush persistence on detach
+        val qwerty = AdaptiveQwertyView(activity)
+        val qwProfiles = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.QWERTY)
+        qwerty.applyState(qwProfiles.first(), qwProfiles, AdaptiveSettings.defaultFor(AdaptiveLayoutKind.QWERTY))
+        qwerty.romajiMode = false
+        var persistFlushed = 0
+        qwerty.onProfileUpdated = { persistFlushed++ }
+        val shiftEvents = mutableListOf<Pair<Boolean, Boolean>>()
+        qwerty.setOnQWERTYKeyListener(object : com.kazumaproject.core.domain.listener.QWERTYKeyListener {
+            override fun onPressedQWERTYKey(qwertyKey: com.kazumaproject.core.domain.qwerty.QWERTYKey) = Unit
+            override fun onReleasedQWERTYKey(
+                qwertyKey: com.kazumaproject.core.domain.qwerty.QWERTYKey,
+                tap: Char?,
+                variations: List<Char>?,
+            ) = Unit
+            override fun onLongPressQWERTYKey(qwertyKey: com.kazumaproject.core.domain.qwerty.QWERTYKey) = Unit
+            override fun onFlickUPQWERTYKey(
+                qwertyKey: com.kazumaproject.core.domain.qwerty.QWERTYKey,
+                tap: Char?,
+                variations: List<Char>?,
+            ) = Unit
+            override fun onFlickDownQWERTYKey(qwertyKey: com.kazumaproject.core.domain.qwerty.QWERTYKey, character: Char) = Unit
+            override fun onQWERTYShiftStateChanged(capsLockOn: Boolean, shiftOn: Boolean) {
+                shiftEvents += capsLockOn to shiftOn
+            }
+        })
+        container.addView(qwerty, FrameLayout.LayoutParams(400, 240))
+        qwerty.measure(
+            View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY),
+        )
+        qwerty.layout(0, 0, 400, 240)
+
+        // Tap Shift ON, then tap 'a' -> one-shot shift auto-clears and reports (false, false)
+        val shiftKey = qwProfiles.first().keyById(AdaptivePresets.KEY_ID_SHIFT)!!
+        val aKey = qwProfiles.first().keyById("a")!!
+        qwerty.onTouchEvent(android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, shiftKey.x * 400f, shiftKey.y * 240f, 0))
+        qwerty.onTouchEvent(android.view.MotionEvent.obtain(now, now + 20, android.view.MotionEvent.ACTION_UP, shiftKey.x * 400f, shiftKey.y * 240f, 0))
+        qwerty.onTouchEvent(android.view.MotionEvent.obtain(now + 40, now + 40, android.view.MotionEvent.ACTION_DOWN, aKey.x * 400f, aKey.y * 240f, 0))
+        qwerty.onTouchEvent(android.view.MotionEvent.obtain(now + 40, now + 60, android.view.MotionEvent.ACTION_UP, aKey.x * 400f, aKey.y * 240f, 0))
+        org.junit.Assert.assertEquals(listOf(false to true, false to false), shiftEvents)
+
+        // Detaching view must flush any pending debounced profile update before clearing callbacks
+        container.removeView(qwerty)
+        org.junit.Assert.assertEquals(1, persistFlushed)
+        assertFalse(qwerty.hasActiveCallbacksForTesting())
+        container.removeAllViews()
+    }
 }

@@ -35,7 +35,6 @@ import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveGripTag
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
-import com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveCalibrationView
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -101,9 +100,15 @@ class FitCalibrationFragment : Fragment() {
             ).apply { bottomMargin = dp(10f) }
         }
         val modeLabels = listOf(
-            CalibrationMode.NATURAL_TEXT to "自然文 (おすすめ)",
-            CalibrationMode.QUICK to if (layoutKind == AdaptiveLayoutKind.TENKEY) "クイック (6キー)" else "クイック (7点)",
-            CalibrationMode.PRECISE to if (layoutKind == AdaptiveLayoutKind.TENKEY) "精密 (全52入力)" else "精密 (全キー)",
+            CalibrationMode.NATURAL_TEXT to getString(R.string.fit_calibration_mode_natural),
+            CalibrationMode.QUICK to getString(
+                if (layoutKind == AdaptiveLayoutKind.TENKEY) R.string.fit_calibration_mode_quick_tenkey
+                else R.string.fit_calibration_mode_quick_qwerty,
+            ),
+            CalibrationMode.PRECISE to getString(
+                if (layoutKind == AdaptiveLayoutKind.TENKEY) R.string.fit_calibration_mode_precise_tenkey
+                else R.string.fit_calibration_mode_precise_qwerty,
+            ),
         )
         modeButtons.clear()
         for ((m, label) in modeLabels) {
@@ -135,7 +140,10 @@ class FitCalibrationFragment : Fragment() {
             ).apply { bottomMargin = dp(4f) }
         }
         val titleHint = TextView(ctx).apply {
-            text = if (layoutKind == AdaptiveLayoutKind.TENKEY) "フィット（12キー）位置合わせガイド" else "フィット（QWERTY）位置合わせガイド"
+            text = getString(
+                if (layoutKind == AdaptiveLayoutKind.TENKEY) R.string.fit_calibration_header_tenkey
+                else R.string.fit_calibration_header_qwerty,
+            )
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -254,7 +262,7 @@ class FitCalibrationFragment : Fragment() {
 
         // Mini Overview Keyboard Map (shows which key in the full layout is being calibrated)
         val miniMapLabel = TextView(ctx).apply {
-            text = "全体の位置ガイド（ハイライト中のキーを下の領域で操作）"
+            text = getString(R.string.fit_calibration_overview_hint)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setTextColor(theme.subTextColor)
             setPadding(0, dp(8f), 0, dp(4f))
@@ -282,19 +290,19 @@ class FitCalibrationFragment : Fragment() {
             ).apply { bottomMargin = dp(8f) }
         }
         val chkGuide = CheckBox(ctx).apply {
-            text = "目安ガイド表示"
+            text = getString(R.string.fit_calibration_toggle_guide)
             isChecked = true
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setOnCheckedChangeListener { _, checked -> calibrationView?.showPositionGuide = checked }
         }
         val chkOrigin = CheckBox(ctx).apply {
-            text = "始点・矢印"
+            text = getString(R.string.fit_calibration_toggle_vectors)
             isChecked = true
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setOnCheckedChangeListener { _, checked -> calibrationView?.showOriginAndVectors = checked }
         }
         val undoBtn = Button(ctx).apply {
-            text = "↩ 戻る"
+            text = getString(R.string.fit_calibration_undo)
             isAllCaps = false
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setOnClickListener { calibrationView?.undoStep() }
@@ -352,15 +360,16 @@ class FitCalibrationFragment : Fragment() {
         counterView?.text = "${idx + 1} / $total"
         progressBar?.progress = if (total > 0) ((idx * 100) / total) else 0
 
-        val glyphText = if (step.targetChar == ' ') "空白" else step.targetChar.toString()
+        val spaceLabel = getString(R.string.fit_calibration_space_label)
+        val glyphText = if (step.targetChar == ' ') spaceLabel else step.targetChar.toString()
         targetGlyphView?.text = glyphText
 
         val (badgeStr, instStr) = when (step.direction) {
-            AdaptiveFlickDirection.TAP -> "◉ タップ" to "下の「目安」付近で「${step.keyLabel}」を置きたい位置を自然にタップ"
-            AdaptiveFlickDirection.LEFT -> "← 左にフリック" to "「${step.keyLabel}」の始点から左矢印の方向へ自然にフリック"
-            AdaptiveFlickDirection.TOP -> "↑ 上にフリック" to "「${step.keyLabel}」の始点から上矢印の方向へ自然にフリック"
-            AdaptiveFlickDirection.RIGHT -> "→ 右にフリック" to "「${step.keyLabel}」の始点から右矢印の方向へ自然にフリック"
-            AdaptiveFlickDirection.BOTTOM -> "↓ 下にフリック" to "「${step.keyLabel}」の始点から下矢印の方向へ自然にフリック"
+            AdaptiveFlickDirection.TAP -> getString(R.string.fit_calibration_badge_tap) to getString(R.string.fit_calibration_inst_tap, step.keyLabel)
+            AdaptiveFlickDirection.LEFT -> getString(R.string.fit_calibration_badge_left) to getString(R.string.fit_calibration_inst_left, step.keyLabel)
+            AdaptiveFlickDirection.TOP -> getString(R.string.fit_calibration_badge_top) to getString(R.string.fit_calibration_inst_top, step.keyLabel)
+            AdaptiveFlickDirection.RIGHT -> getString(R.string.fit_calibration_badge_right) to getString(R.string.fit_calibration_inst_right, step.keyLabel)
+            AdaptiveFlickDirection.BOTTOM -> getString(R.string.fit_calibration_badge_bottom) to getString(R.string.fit_calibration_inst_bottom, step.keyLabel)
         }
         actionBadge?.text = badgeStr
         instructionView?.text = instStr
@@ -436,7 +445,7 @@ class FitCalibrationFragment : Fragment() {
         val overviewKeys = if (layoutKind == AdaptiveLayoutKind.TENKEY) {
             listOf("a" to "あ", "ka" to "か", "sa" to "さ", "ta" to "た", "na" to "な", "ha" to "は", "ma" to "ま", "ya" to "や", "ra" to "ら", "mod" to "小ﾞﾟ", "wa" to "わ", "punc" to "、。")
         } else {
-            ("qwertyuiopasdfghjklzxcvbnm".map { it.toString() to it.toString() }) + (AdaptivePresets.KEY_ID_SPACE to "空白")
+            ("qwertyuiopasdfghjklzxcvbnm".map { it.toString() to it.toString() }) + (AdaptivePresets.KEY_ID_SPACE to spaceLabel)
         }
         for ((kid, lbl) in overviewKeys) {
             val isCurrent = kid == step.keyId
@@ -477,7 +486,11 @@ class FitCalibrationFragment : Fragment() {
     private fun handleCalibrationFinished(recordedSamples: List<CalibrationSample>) {
         val ctx = context ?: return
         val prefs = AdaptivePreferences(ctx)
-        val profileName = if (layoutKind == AdaptiveLayoutKind.TENKEY) "マイ配置 (12キー)" else "マイ配置 (QWERTY)"
+        val surface = AdaptivePreferences.currentOrientationSurface(ctx)
+        val profileName = getString(
+            if (layoutKind == AdaptiveLayoutKind.TENKEY) R.string.fit_calibration_profile_tenkey
+            else R.string.fit_calibration_profile_qwerty,
+        )
         val existingCustom = prefs.allProfiles(layoutKind).firstOrNull { !it.builtIn }
         val targetId = existingCustom?.id ?: "custom_calibrated_${layoutKind.name.lowercase()}"
         val generated = NaturalTextCalibrator.buildProfileFromSamples(
@@ -488,8 +501,8 @@ class FitCalibrationFragment : Fragment() {
             gripTag = AdaptiveGripTag.CUSTOM,
         )
         prefs.saveProfile(generated)
-        prefs.setActiveProfileId(layoutKind, AdaptiveSurfaceKey.PORTRAIT, generated.id)
-        Toast.makeText(ctx, "位置合わせを保存しました。配置を微調整できます。", Toast.LENGTH_SHORT).show()
+        prefs.setActiveProfileId(layoutKind, surface, generated.id)
+        Toast.makeText(ctx, getString(R.string.fit_calibration_saved_toast), Toast.LENGTH_SHORT).show()
         navigateSafely(R.id.fitLayoutEditorFragment, bundleOf(BaseFitPreferenceFragment.ARG_LAYOUT_KIND to layoutKind.name))
     }
 

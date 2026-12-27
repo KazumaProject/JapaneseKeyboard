@@ -43,6 +43,8 @@ object OnlineHabitAdapter {
         nowEpochMs: Long = System.currentTimeMillis(),
     ): AdaptiveProfile {
         if (profile.locked) return profile
+        if (!observation.normX.isFinite() || !observation.normY.isFinite()) return profile
+        val safeMultiplier = if (learningMultiplier.isFinite()) learningMultiplier else 1.0f
         val baseLr = settings.effectiveLearnRate()
         if (baseLr <= 0f || (!settings.autoAdaptEnabled && !isCorrectionSupervised)) {
             return if (observation.guardPrevented) {
@@ -56,7 +58,7 @@ object OnlineHabitAdapter {
             }
         }
 
-        val lr = (baseLr * learningMultiplier).coerceIn(0.005f, 0.22f)
+        val lr = (baseLr * safeMultiplier).coerceIn(0.005f, 0.22f)
         val maxShift = if (profile.layoutKind == AdaptiveLayoutKind.TENKEY) TENKEY_MAX_SHIFT else QWERTY_MAX_SHIFT
 
         var updated = false
@@ -123,7 +125,9 @@ object OnlineHabitAdapter {
         var nextVecs = key.flickVectors
         var nextAngle = key.angleDeg
         val dir = obs.flickDirection
-        if (skewFlickEnabled && dir != null && dir != AdaptiveFlickDirection.TAP && nextVecs != null) {
+        if (skewFlickEnabled && dir != null && dir != AdaptiveFlickDirection.TAP && nextVecs != null &&
+            obs.flickNormDx.isFinite() && obs.flickNormDy.isFinite()
+        ) {
             val fLen = hypot(obs.flickNormDx, obs.flickNormDy)
             if (fLen >= 0.035f) {
                 val clampedLen = fLen.coerceIn(0.065f, 0.21f)

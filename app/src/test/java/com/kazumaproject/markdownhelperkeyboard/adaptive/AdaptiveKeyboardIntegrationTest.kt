@@ -137,5 +137,15 @@ class AdaptiveKeyboardIntegrationTest {
         prefs.saveProfile(learned)
         val reloaded = prefs.allProfiles(AdaptiveLayoutKind.TENKEY).first { it.id == learned.id }
         assertEquals(42, reloaded.habitSummary.totalSamples)
+
+        // Repeated custom profile imports must stay bounded by MAX_CUSTOM_PROFILES
+        repeat(AdaptivePreferences.MAX_CUSTOM_PROFILES + 4) { idx ->
+            prefs.createCustomProfile(AdaptiveLayoutKind.TENKEY, "Custom $idx")
+        }
+        val customCount = prefs.allProfiles(AdaptiveLayoutKind.TENKEY).count { !it.builtIn }
+        assertTrue("Custom profile count ($customCount) must stay <= ${AdaptivePreferences.MAX_CUSTOM_PROFILES}", customCount <= AdaptivePreferences.MAX_CUSTOM_PROFILES)
+
+        // Corrupt JSON import must return 0 safely
+        assertEquals(0, prefs.importProfilesJson(AdaptiveLayoutKind.TENKEY, "{not valid json"))
     }
 }

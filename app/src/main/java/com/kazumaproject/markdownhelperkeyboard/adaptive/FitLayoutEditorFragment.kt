@@ -21,9 +21,9 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveGripTag
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
-import com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveLayoutEditorView
+import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import dagger.hilt.android.AndroidEntryPoint
 import kotlin.math.roundToInt
@@ -76,7 +76,7 @@ class FitLayoutEditorFragment : Fragment() {
         }
 
         val hint = TextView(ctx).apply {
-            text = "キーをタップして選択、ドラッグで移動、他キーに重ねて離すと入れ替えできます。"
+            text = getString(R.string.fit_editor_hint)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(theme.subTextColor)
             setPadding(0, 0, 0, dp(8f))
@@ -100,6 +100,7 @@ class FitLayoutEditorFragment : Fragment() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(if (layoutKind == AdaptiveLayoutKind.TENKEY) 256f else 232f),
             ).apply { bottomMargin = dp(12f) }
+            swapHintText = getString(R.string.fit_editor_drop_to_swap)
             onKeySelected = { key -> syncControlsFromKey(key) }
             onProfileChanged = { updated -> prefs.saveProfile(updated) }
         }
@@ -133,7 +134,7 @@ class FitLayoutEditorFragment : Fragment() {
         }
         selectedKeyTitle = keyTitle
         val resetKeyBtn = Button(ctx).apply {
-            text = "このキーを戻す"
+            text = getString(R.string.fit_editor_reset_key)
             isAllCaps = false
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             setOnClickListener { resetSelectedKey() }
@@ -153,7 +154,7 @@ class FitLayoutEditorFragment : Fragment() {
             setOnSeekBarChangeListener(simpleSeekListener { p ->
                 if (updatingSliders) return@simpleSeekListener
                 val pct = p + 65
-                sizeLabel?.text = "キーの大きさ: ${pct}%"
+                sizeLabel?.text = getString(R.string.fit_editor_size_label, pct)
                 editorView?.updateSelectedKey { it.copy(sizeWeight = pct / 100f) }
             })
         }
@@ -173,7 +174,7 @@ class FitLayoutEditorFragment : Fragment() {
             setOnSeekBarChangeListener(simpleSeekListener { p ->
                 if (updatingSliders) return@simpleSeekListener
                 val deg = (p - 35).toFloat()
-                angleLabel?.text = "キーとフリック軸の傾き: ${deg.toInt()}°"
+                angleLabel?.text = getString(R.string.fit_editor_angle_label, deg.toInt())
                 editorView?.updateSelectedKey { k ->
                     val delta = deg - k.angleDeg
                     k.copy(
@@ -200,7 +201,7 @@ class FitLayoutEditorFragment : Fragment() {
                 setOnSeekBarChangeListener(simpleSeekListener { p ->
                     if (updatingSliders) return@simpleSeekListener
                     val pct = p + 65
-                    flickLabel?.text = "フリック発動距離: ${pct}%"
+                    flickLabel?.text = getString(R.string.fit_editor_flick_label, pct)
                     editorView?.updateSelectedKey { k ->
                         val nextScale = pct / 100f
                         val ratio = nextScale / k.flickScale.coerceAtLeast(0.5f)
@@ -223,7 +224,7 @@ class FitLayoutEditorFragment : Fragment() {
             setPadding(0, dp(10f), 0, 0)
         }
         val lock = CheckBox(ctx).apply {
-            text = "この形状をロック（自動更新しない）"
+            text = getString(R.string.fit_editor_lock_profile)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(theme.textColor)
             setOnCheckedChangeListener { _, checked ->
@@ -236,7 +237,7 @@ class FitLayoutEditorFragment : Fragment() {
         }
         lockCheck = lock
         val alignBtn = Button(ctx).apply {
-            text = "整列リセット"
+            text = getString(R.string.fit_editor_align_grid)
             isAllCaps = false
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             setOnClickListener {
@@ -250,7 +251,7 @@ class FitLayoutEditorFragment : Fragment() {
                 )
                 prefs.saveProfile(aligned)
                 bindProfile(aligned)
-                Toast.makeText(ctx, "標準グリッドに整列しました", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, getString(R.string.fit_editor_aligned_toast), Toast.LENGTH_SHORT).show()
             }
         }
         actionRow.addView(lock)
@@ -261,7 +262,8 @@ class FitLayoutEditorFragment : Fragment() {
 
         contentContainer = content
         ResponsiveSettingsLayout.applyCenteredMaxWidth(content)
-        val active = prefs.activeProfile(layoutKind, AdaptiveSurfaceKey.PORTRAIT)
+        val surface = AdaptivePreferences.currentOrientationSurface(ctx)
+        val active = prefs.activeProfile(layoutKind, surface)
         bindProfile(active)
         return ScrollView(ctx).apply {
             setBackgroundColor(theme.fieldPalette.backgroundArgb)
@@ -302,7 +304,7 @@ class FitLayoutEditorFragment : Fragment() {
                     marginEnd = dp(4f)
                 }
                 setOnClickListener {
-                    prefs.setActiveProfileId(layoutKind, AdaptiveSurfaceKey.PORTRAIT, p.id)
+                    prefs.setActiveProfileId(layoutKind, AdaptivePreferences.currentOrientationSurface(ctx), p.id)
                     bindProfile(p)
                 }
             }
@@ -311,18 +313,19 @@ class FitLayoutEditorFragment : Fragment() {
     }
 
     private fun syncControlsFromKey(key: AdaptiveKeySpec) {
+        if (!isAdded) return
         updatingSliders = true
-        selectedKeyTitle?.text = "選択中のキー: 「${key.label}」"
+        selectedKeyTitle?.text = getString(R.string.fit_editor_selected_key, key.label)
         val sizePct = (key.sizeWeight * 100f).roundToInt().coerceIn(65, 145)
-        sizeLabel?.text = "キーの大きさ: ${sizePct}%"
+        sizeLabel?.text = getString(R.string.fit_editor_size_label, sizePct)
         sizeSeek?.progress = sizePct - 65
 
         val deg = key.angleDeg.roundToInt().coerceIn(-35, 35)
-        angleLabel?.text = "キーとフリック軸の傾き: ${deg}°"
+        angleLabel?.text = getString(R.string.fit_editor_angle_label, deg)
         angleSeek?.progress = deg + 35
 
         val flickPct = (key.flickScale * 100f).roundToInt().coerceIn(65, 145)
-        flickLabel?.text = "フリック発動距離: ${flickPct}%"
+        flickLabel?.text = getString(R.string.fit_editor_flick_label, flickPct)
         flickSeek?.progress = flickPct - 65
         updatingSliders = false
     }

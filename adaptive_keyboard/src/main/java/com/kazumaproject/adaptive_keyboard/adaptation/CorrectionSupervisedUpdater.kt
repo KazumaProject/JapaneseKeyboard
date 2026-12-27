@@ -115,7 +115,7 @@ class CorrectionSupervisedUpdater(
         // ASCII Latin keys ('a','r','i','g','a','t','o','u'). Learn directly from committed strokes
         // instead of failing 1:1 kana character alignment.
         val isQwertyRomajiCommit = profile.layoutKind == AdaptiveLayoutKind.QWERTY &&
-            strokes.all { it.committedChar.lowercaseChar() in 'a'..'z' } &&
+            strokes.any { it.committedChar.lowercaseChar() in 'a'..'z' } &&
             rawReading.any { it !in '\u0000'..'\u007F' }
 
         if (isQwertyRomajiCommit) {
@@ -213,7 +213,6 @@ class CorrectionSupervisedUpdater(
         settings: AdaptiveSettings,
         stroke: PendingAdaptiveStroke,
     ): AdaptiveProfile {
-        recordStroke(stroke)
         if (!settings.autoAdaptEnabled || profile.locked) return profile
         return OnlineHabitAdapter.applyObservation(
             profile = profile,

@@ -89,11 +89,16 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
             if (field != value) {
                 field = value
                 if (value) {
+                    mainHandler.removeCallbacks(pendingProfileFlushRunnable)
+                    profileDirtyForPersist = false
                     supervisedUpdater.clear()
                     lastTypedCharForBoost = null
                 }
             }
         }
+
+    private var profileDirtyForPersist: Boolean = false
+    private val pendingProfileFlushRunnable = Runnable { flushPendingProfileUpdate() }
 
     var lastTypedCharForBoost: Char? = null
     var onVibrate: (() -> Boolean)? = null
@@ -141,6 +146,8 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
         newSettings: AdaptiveSettings,
         animateMorph: Boolean = false,
     ) {
+        mainHandler.removeCallbacks(pendingProfileFlushRunnable)
+        profileDirtyForPersist = false
         val oldKeys = activeDisplayKeys()
         this.availableProfiles = allProfiles.ifEmpty { listOf(activeProfile) }
         this.settings = newSettings.sanitized()
@@ -229,7 +236,8 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
             profile = outcome.updatedProfile
             renderer.invalidateCache()
             invalidate()
-            onProfileUpdated?.invoke(profile)
+            profileDirtyForPersist = true
+            flushPendingProfileUpdate()
         }
     }
 
@@ -244,13 +252,29 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
         val next = supervisedUpdater.onBackspace(profile, settings)
         if (next !== profile) {
             profile = next
-            onProfileUpdated?.invoke(profile)
+            scheduleProfilePersist()
         }
     }
 
     fun clearPendingSessionStrokes() {
+        flushPendingProfileUpdate()
         supervisedUpdater.clear()
         lastTypedCharForBoost = null
+    }
+
+    fun flushPendingProfileUpdate() {
+        mainHandler.removeCallbacks(pendingProfileFlushRunnable)
+        if (!profileDirtyForPersist) return
+        profileDirtyForPersist = false
+        if (!learningSuspended) {
+            onProfileUpdated?.invoke(profile)
+        }
+    }
+
+    private fun scheduleProfilePersist() {
+        profileDirtyForPersist = true
+        mainHandler.removeCallbacks(pendingProfileFlushRunnable)
+        mainHandler.postDelayed(pendingProfileFlushRunnable, PROFILE_PERSIST_DEBOUNCE_MS)
     }
 
     protected fun recordPendingStroke(stroke: PendingAdaptiveStroke, directFlush: Boolean = false) {
@@ -261,7 +285,7 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
                 profile = next
                 renderer.invalidateCache()
                 invalidate()
-                onProfileUpdated?.invoke(profile)
+                scheduleProfilePersist()
             }
         } else {
             supervisedUpdater.recordStroke(stroke)
@@ -413,6 +437,7 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
         onVibrate != null || onProfileUpdated != null || onProfileSwitched != null || spatialTouchListener != null
 
     open fun releaseResources() {
+        flushPendingProfileUpdate()
         cancelActiveTouch(KeyTouchCancelReason.DetachedFromWindow)
         cancelMorphAnimation()
         inflateAnimator?.cancel()
@@ -437,6 +462,7 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
         if (visibility != VISIBLE) {
+            flushPendingProfileUpdate()
             cancelActiveTouch(KeyTouchCancelReason.ViewHidden)
             unregisterRollSensor()
         } else {
@@ -447,5 +473,9 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         releaseResources()
         super.onDetachedFromWindow()
+    }
+
+    companion object {
+        private const val PROFILE_PERSIST_DEBOUNCE_MS = 450L
     }
 }

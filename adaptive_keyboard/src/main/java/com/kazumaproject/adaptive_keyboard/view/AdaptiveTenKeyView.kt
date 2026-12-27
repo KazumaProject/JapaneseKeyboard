@@ -98,10 +98,27 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
         previewEmitter.listener = listener
     }
 
+    fun resolveKeyLabelForTesting(keyId: String): String? =
+        activeProfileKeys().firstOrNull { it.id == keyId }?.let(::resolveKeyLabel)
+
     override fun resolveKeyLabel(key: AdaptiveKeySpec): String {
-        if (key.id == AdaptivePresets.KEY_ID_SPACE && hasComposingText) return "変換"
-        if (key.id == AdaptivePresets.KEY_ID_ENTER && hasComposingText) return "確定"
-        if (key.id == AdaptivePresets.KEY_ID_DAKUTEN && !hasComposingText && showImeSwitchIcon) return "🌐"
+        if (key.id == AdaptivePresets.KEY_ID_SPACE) {
+            return when {
+                hasComposingText && inputMode == InputMode.ModeJapanese -> "変換"
+                inputMode == InputMode.ModeEnglish -> "space"
+                else -> "空白"
+            }
+        }
+        if (key.id == AdaptivePresets.KEY_ID_ENTER) {
+            return if (hasComposingText && inputMode == InputMode.ModeJapanese) "確定" else "↵"
+        }
+        if (key.id == AdaptivePresets.KEY_ID_DAKUTEN) {
+            return when (inputMode) {
+                InputMode.ModeNumber -> "()[]"
+                InputMode.ModeEnglish -> if (!hasComposingText && showImeSwitchIcon) "🌐" else "a/A"
+                InputMode.ModeJapanese -> if (!hasComposingText && showImeSwitchIcon) "🌐" else "小ﾞﾟ"
+            }
+        }
         if (key.id == AdaptivePresets.KEY_ID_MODE) {
             return when (inputMode) {
                 InputMode.ModeJapanese -> "あa1"
@@ -136,7 +153,7 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (width <= 0 || height <= 0) return false
+        if (!isEnabled || width <= 0 || height <= 0) return false
         enableUnbufferedDispatchForDown(event)
 
         when (event.actionMasked) {
@@ -181,7 +198,8 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
                 }
 
                 updatePreviewFor(hit.key, AdaptiveFlickDirection.TAP, started = true)
-                if (hit.key.role != AdaptiveKeyRole.CHAR || hit.key.id == AdaptivePresets.KEY_ID_DAKUTEN) {
+                val isFlickableChar = AdaptivePresets.tenkeyFlickMap(inputMode)[hit.key.id] != null
+                if (!isFlickableChar) {
                     mainHandler.removeCallbacks(longPressRunnable)
                     mainHandler.postDelayed(longPressRunnable, longPressTimeoutMs)
                 }
@@ -197,23 +215,21 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
                 val dx = event.getX(ptrIdx) - downX
                 val dy = event.getY(ptrIdx) - downY
 
-                if (hit.key.role == AdaptiveKeyRole.CHAR && hit.key.id != AdaptivePresets.KEY_ID_DAKUTEN) {
-                    val mapEntry = AdaptivePresets.tenkeyFlickMap(inputMode)[hit.key.id]
-                    if (mapEntry != null) {
-                        val cls = SkewedFlickClassifier.classify(
-                            key = hit.key,
-                            deltaX = dx,
-                            deltaY = dy,
-                            keyboardWidthPx = width.toFloat(),
-                            availableDirections = mapEntry.availableDirections(),
-                            skewEnabled = settings.skewFlickEnabled,
-                            minTouchSlopPx = touchSlopPx,
-                        )
-                        if (cls.direction != currentDirection) {
-                            currentDirection = cls.direction
-                            updatePreviewFor(hit.key, currentDirection, started = false)
-                            invalidate()
-                        }
+                val mapEntry = AdaptivePresets.tenkeyFlickMap(inputMode)[hit.key.id]
+                if (mapEntry != null) {
+                    val cls = SkewedFlickClassifier.classify(
+                        key = hit.key,
+                        deltaX = dx,
+                        deltaY = dy,
+                        keyboardWidthPx = width.toFloat(),
+                        availableDirections = mapEntry.availableDirections(),
+                        skewEnabled = settings.skewFlickEnabled,
+                        minTouchSlopPx = touchSlopPx,
+                    )
+                    if (cls.direction != currentDirection) {
+                        currentDirection = cls.direction
+                        updatePreviewFor(hit.key, currentDirection, started = false)
+                        invalidate()
                     }
                 }
                 return true

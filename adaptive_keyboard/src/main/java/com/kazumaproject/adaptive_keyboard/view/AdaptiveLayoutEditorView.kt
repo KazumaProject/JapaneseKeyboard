@@ -45,6 +45,8 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
     var selectedKeyId: String = "na"
         private set
 
+    var swapHintText: String = "Drop to swap"
+
     var onKeySelected: ((AdaptiveKeySpec) -> Unit)? = null
     var onProfileChanged: ((AdaptiveProfile) -> Unit)? = null
 
@@ -244,7 +246,10 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
         // Draw "Drop to swap" hint badge over swap target
         val swapKey = swapTargetId?.let { profile.keyById(it) }
         if (swapKey != null) {
-            val bw = 98f * density
+            badgeText.color = theme.selectedTextColor
+            badgeText.textSize = 11f * density
+            badgeText.typeface = theme.typeface
+            val bw = (badgeText.measureText(swapHintText) + 22f * density).coerceAtLeast(88f * density)
             val bh = 24f * density
             val cx = (swapKey.x * width).coerceIn(bw / 2f + 6f * density, width - bw / 2f - 6f * density)
             val cy = (swapKey.y * height - 32f * density).coerceAtLeast(bh / 2f + 4f * density)
@@ -252,11 +257,8 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
             badgeFill.color = theme.accentColor
             canvas.drawRoundRect(badgeRect, bh / 2f, bh / 2f, badgeFill)
 
-            badgeText.color = theme.selectedTextColor
-            badgeText.textSize = 11f * density
-            badgeText.typeface = theme.typeface
             val fm = badgeText.fontMetrics
-            canvas.drawText("放すと入れ替え", cx, cy - (fm.ascent + fm.descent) * 0.5f, badgeText)
+            canvas.drawText(swapHintText, cx, cy - (fm.ascent + fm.descent) * 0.5f, badgeText)
         }
     }
 

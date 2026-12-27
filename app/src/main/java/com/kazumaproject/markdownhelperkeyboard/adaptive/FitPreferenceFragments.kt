@@ -11,7 +11,6 @@ import androidx.core.os.bundleOf
 import androidx.preference.Preference
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
-import com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.AsyncPreferenceFragment
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.applyLegacySearchResultFilterIfNeeded
@@ -48,7 +47,7 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
             val json = AdaptivePreferences(ctx).exportProfilesJson(layoutKind)
             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.setPrimaryClip(ClipData.newPlainText("fit_profiles_json", json))
-            Toast.makeText(ctx, "プロファイル JSON をクリップボードにコピーしました", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, getString(R.string.fit_toast_exported_json), Toast.LENGTH_SHORT).show()
             true
         }
         findPreference<Preference>("${keyPrefix}_import_json")?.setOnPreferenceClickListener {
@@ -78,15 +77,17 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
     private fun refreshProfileSummary() {
         val ctx = context ?: return
         val prefs = AdaptivePreferences(ctx)
-        val active = prefs.activeProfile(layoutKind, AdaptiveSurfaceKey.PORTRAIT)
+        val surface = AdaptivePreferences.currentOrientationSurface(ctx)
+        val active = prefs.activeProfile(layoutKind, surface)
         findPreference<Preference>("${keyPrefix}_active_profile")?.summary = active.name
     }
 
     private fun showProfilePickerDialog() {
         val ctx = context ?: return
         val prefs = AdaptivePreferences(ctx)
+        val surface = AdaptivePreferences.currentOrientationSurface(ctx)
         val profiles = prefs.allProfiles(layoutKind)
-        val active = prefs.activeProfile(layoutKind, AdaptiveSurfaceKey.PORTRAIT)
+        val active = prefs.activeProfile(layoutKind, surface)
         val names = profiles.map { it.name }.toTypedArray()
         val checked = profiles.indexOfFirst { it.id == active.id }.coerceAtLeast(0)
         activeDialog?.dismiss()
@@ -94,7 +95,7 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
             .setTitle(R.string.fit_settings_active_profile)
             .setSingleChoiceItems(names, checked) { dialog, which ->
                 val chosen = profiles.getOrNull(which) ?: return@setSingleChoiceItems
-                prefs.setActiveProfileId(layoutKind, AdaptiveSurfaceKey.PORTRAIT, chosen.id)
+                prefs.setActiveProfileId(layoutKind, surface, chosen.id)
                 refreshProfileSummary()
                 dialog.dismiss()
             }
@@ -116,7 +117,11 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
             .setView(input)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val count = AdaptivePreferences(ctx).importProfilesJson(layoutKind, input.text.toString())
-                val msg = if (count > 0) "${count}件のプロファイルを読み込みました" else "有効なプロファイル JSON が見つかりませんでした"
+                val msg = if (count > 0) {
+                    getString(R.string.fit_toast_imported_count, count)
+                } else {
+                    getString(R.string.fit_toast_import_invalid)
+                }
                 Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
                 refreshProfileSummary()
             }
@@ -133,7 +138,7 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
             .setMessage(R.string.fit_settings_reset_all_summary)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 AdaptivePreferences(ctx).resetAllLearningData(layoutKind)
-                Toast.makeText(ctx, "学習データと配置を初期化しました", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, getString(R.string.fit_toast_reset_done), Toast.LENGTH_SHORT).show()
                 refreshProfileSummary()
             }
             .setNegativeButton(android.R.string.cancel, null)

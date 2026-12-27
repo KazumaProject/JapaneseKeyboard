@@ -84,11 +84,14 @@ class AdaptiveQwertyView @JvmOverloads constructor(
         }
     }
 
+    fun resolveKeyLabelForTesting(keyId: String): String? =
+        activeProfileKeys().firstOrNull { it.id == keyId }?.let(::resolveKeyLabel)
+
     override fun resolveKeyLabel(key: AdaptiveKeySpec): String = when (key.id) {
         AdaptivePresets.KEY_ID_MODE -> if (romajiMode) "あ" else "ABC"
         AdaptivePresets.KEY_ID_SYM -> "?123"
-        AdaptivePresets.KEY_ID_SPACE -> if (hasComposingText) "変換" else if (romajiMode) "空白" else "space"
-        AdaptivePresets.KEY_ID_ENTER -> if (hasComposingText) "確定" else "↵"
+        AdaptivePresets.KEY_ID_SPACE -> if (hasComposingText && romajiMode) "変換" else if (romajiMode) "空白" else "space"
+        AdaptivePresets.KEY_ID_ENTER -> if (hasComposingText && romajiMode) "確定" else "↵"
         AdaptivePresets.KEY_ID_SHIFT -> when {
             capsLockOn -> "⇪"
             shiftOn -> "⬆"
@@ -105,7 +108,7 @@ class AdaptiveQwertyView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (width <= 0 || height <= 0) return false
+        if (!isEnabled || width <= 0 || height <= 0) return false
         enableUnbufferedDispatchForDown(event)
 
         when (event.actionMasked) {
@@ -222,17 +225,16 @@ class AdaptiveQwertyView @JvmOverloads constructor(
             return
         }
 
+        val coreKey = AdaptivePresets.qwertyCoreKeyForId(key.id)
         if (wasLongPressed) {
-            if (key.id == AdaptivePresets.KEY_ID_DELETE) {
-                // Notify release so IMEService stops ongoing delete long-press repeat cleanly.
-                qwertyKeyListener?.onReleasedQWERTYKey(QWERTYKey.QWERTYKeyDelete, null, null)
+            if (coreKey != QWERTYKey.QWERTYKeyNotSelect) {
+                touchCancelListener?.onQwertyKeyTouchCanceled(coreKey, KeyTouchCancelReason.ActionCancel)
             }
             renderer.invalidateCache()
             invalidate()
             return
         }
 
-        val coreKey = AdaptivePresets.qwertyCoreKeyForId(key.id)
         if (key.role == AdaptiveKeyRole.CHAR) {
             val emittedChar: Char = when (key.id) {
                 AdaptivePresets.KEY_ID_TOUTEN -> if (romajiMode) '、' else ','
@@ -274,6 +276,7 @@ class AdaptiveQwertyView @JvmOverloads constructor(
 
             if (shiftOn && !capsLockOn) {
                 shiftOn = false
+                qwertyKeyListener?.onQWERTYShiftStateChanged(false, false)
             }
 
             qwertyKeyListener?.onReleasedQWERTYKey(coreKey, emittedChar, null)
