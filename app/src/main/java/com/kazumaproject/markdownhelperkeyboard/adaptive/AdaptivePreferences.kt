@@ -117,6 +117,26 @@ class AdaptivePreferences(context: Context) {
         prefs.edit().putString(activeKey(kind, resolvedSurface), profileId).apply()
     }
 
+    fun calibrationProfileId(kind: AdaptiveLayoutKind, surface: AdaptiveSurfaceKey): String {
+        val legacy = "custom_calibrated_${kind.name.lowercase()}"
+        if (!settings(kind).separateBySurface) return legacy
+
+        // Older versions used one calibration ID. Reuse it for its current owner
+        // without replacing a layout still selected on another surface.
+        val active = prefs.getString(activeKey(kind, surface), null)
+        val protectedIds = AdaptiveSurfaceKey.entries.filter { it != surface }
+            .mapNotNull { prefs.getString(activeKey(kind, it), null) }
+        val scoped = "${legacy}_${surface.name.lowercase()}"
+        if (active == scoped && scoped !in protectedIds) return scoped
+        if (legacy !in protectedIds && (active == legacy || surface == AdaptiveSurfaceKey.PORTRAIT)) {
+            return legacy
+        }
+        var id = scoped
+        var index = 2
+        while (id in protectedIds) id = "${scoped}_${index++}"
+        return id
+    }
+
     fun canSaveCalibration(kind: AdaptiveLayoutKind, profileId: String): Boolean {
         val builtInIds = AdaptivePresets.builtInProfiles(kind, isJapanese).map { it.id }.toSet()
         return storedOverrides(kind).count { it.id !in builtInIds && it.id != profileId } < MAX_CUSTOM_PROFILES

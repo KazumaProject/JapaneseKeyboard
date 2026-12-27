@@ -15,15 +15,19 @@ import androidx.navigation.fragment.NavHostFragment
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveCalibrationView
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 
@@ -35,6 +39,58 @@ class FitCalibrationNavigationTest {
 
     @Test
     fun preciseCalibrationSavesOnlyCorrectGesturesAndReturnsToFitSettings() = verifyCalibration(precise = true)
+
+    @Test
+    @Config(qualifiers = "port")
+    fun landscapeCalibrationKeepsPortraitMeasurementsForBothLayouts() {
+        val prefs = AdaptivePreferences(RuntimeEnvironment.getApplication())
+        verifyCalibration(precise = false)
+        val portrait = AdaptiveLayoutKind.entries.associateWith { prefs.activeProfile(it, AdaptiveSurfaceKey.PORTRAIT) }
+        RuntimeEnvironment.setQualifiers("+land")
+        verifyCalibration(precise = true, expectedSuffix = "_landscape")
+        for ((kind, original) in portrait) {
+            val landscape = prefs.activeProfile(kind, AdaptiveSurfaceKey.LANDSCAPE)
+            assertEquals(original, prefs.activeProfile(kind, AdaptiveSurfaceKey.PORTRAIT))
+            assertNotEquals(original.id, landscape.id)
+            assertNotEquals(original.name, landscape.name)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "land")
+    fun disablingSeparationStillUsesTheOriginalSharedCalibrationSlot() {
+        val prefs = AdaptivePreferences(RuntimeEnvironment.getApplication())
+        for (kind in AdaptiveLayoutKind.entries) {
+            prefs.saveSettings(kind, prefs.settings(kind).copy(separateBySurface = false))
+        }
+        verifyCalibration(precise = false)
+        for (kind in AdaptiveLayoutKind.entries) {
+            val portrait = prefs.activeProfile(kind, AdaptiveSurfaceKey.PORTRAIT)
+            assertEquals(portrait, prefs.activeProfile(kind, AdaptiveSurfaceKey.LANDSCAPE))
+            assertEquals(portrait, prefs.activeProfile(kind, AdaptiveSurfaceKey.FLOATING))
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "port")
+    fun legacyCalibrationAtCapacityCanOnlyBeReusedByItsCurrentOwner() {
+        val prefs = AdaptivePreferences(RuntimeEnvironment.getApplication())
+        val kind = AdaptiveLayoutKind.QWERTY
+        verifyCalibration(precise = false)
+        val legacy = prefs.activeProfile(kind, AdaptiveSurfaceKey.PORTRAIT)
+        val remaining = AdaptivePreferences.MAX_CUSTOM_PROFILES - prefs.allProfiles(kind).count { !it.builtIn }
+        repeat(remaining) { prefs.createCustomProfile(kind, "Custom $it") }
+        fun canCalibrate(surface: AdaptiveSurfaceKey) =
+            prefs.canSaveCalibration(kind, prefs.calibrationProfileId(kind, surface))
+        assertTrue(canCalibrate(AdaptiveSurfaceKey.PORTRAIT))
+        assertFalse(canCalibrate(AdaptiveSurfaceKey.LANDSCAPE))
+        prefs.setActiveProfileId(kind, AdaptiveSurfaceKey.LANDSCAPE, legacy.id)
+        assertFalse(canCalibrate(AdaptiveSurfaceKey.PORTRAIT))
+        assertFalse(canCalibrate(AdaptiveSurfaceKey.LANDSCAPE))
+        prefs.setActiveProfileId(kind, AdaptiveSurfaceKey.PORTRAIT, prefs.allProfiles(kind).first().id)
+        assertTrue(canCalibrate(AdaptiveSurfaceKey.LANDSCAPE))
+        assertEquals(legacy, prefs.activeProfile(kind, AdaptiveSurfaceKey.LANDSCAPE))
+    }
 
     @Test
     fun fullCustomProfileListProtectsUnrelatedLayoutsBeforeTheFirstStep() {
@@ -59,7 +115,7 @@ class FitCalibrationNavigationTest {
         controller.destroy()
     }
 
-    private fun verifyCalibration(precise: Boolean) {
+    private fun verifyCalibration(precise: Boolean, expectedSuffix: String = "") {
         val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
         val activity = controller.get()
         activity.setTheme(R.style.Theme_MarkdownKeyboard)
@@ -169,7 +225,7 @@ class FitCalibrationNavigationTest {
             }
             assertEquals(keys.keys, pad.recordedKeyIds())
             val profile = prefs.activeProfile(kind, AdaptivePreferences.currentOrientationSurface(activity))
-            assertEquals("custom_calibrated_${kind.name.lowercase()}", profile.id)
+            assertEquals("custom_calibrated_${kind.name.lowercase()}$expectedSuffix", profile.id)
             assertEquals(unrelated, prefs.allProfiles(kind).single { it.id == unrelated.id })
             assertEquals(first.total, profile.habitSummary.totalSamples)
             assertTrue(profile.keys.all { it.sampleCount > 0 })

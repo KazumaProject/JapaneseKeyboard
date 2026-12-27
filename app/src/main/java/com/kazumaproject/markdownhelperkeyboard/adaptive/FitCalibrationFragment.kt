@@ -35,6 +35,7 @@ import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveGripTag
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveRenderTheme
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPresentationContext
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle
@@ -58,7 +59,6 @@ class FitCalibrationFragment : Fragment() {
     private lateinit var layoutKind: AdaptiveLayoutKind
     private lateinit var theme: AdaptiveRenderTheme
     private var calibrationMode: CalibrationMode = CalibrationMode.QUICK
-    private val calibrationProfileId get() = "custom_calibrated_${layoutKind.name.lowercase()}"
 
     private var rootScroll: ScrollView? = null
     private var contentContainer: View? = null
@@ -92,7 +92,9 @@ class FitCalibrationFragment : Fragment() {
         val density = resources.displayMetrics.density
         fun dp(v: Float) = (v * density).toInt()
 
-        if (!AdaptivePreferences(ctx).canSaveCalibration(layoutKind, calibrationProfileId)) {
+        val prefs = AdaptivePreferences(ctx)
+        val surface = AdaptivePreferences.currentOrientationSurface(ctx)
+        if (!prefs.canSaveCalibration(layoutKind, prefs.calibrationProfileId(layoutKind, surface))) {
             return TextView(ctx).apply {
                 setPadding(dp(16f), dp(16f), dp(16f), dp(16f))
                 text = getString(R.string.fit_calibration_capacity, AdaptivePreferences.MAX_CUSTOM_PROFILES)
@@ -538,7 +540,8 @@ class FitCalibrationFragment : Fragment() {
         val ctx = context ?: return
         val prefs = AdaptivePreferences(ctx)
         val surface = AdaptivePreferences.currentOrientationSurface(ctx)
-        val profileName = getString(
+        val calibrationProfileId = prefs.calibrationProfileId(layoutKind, surface)
+        val baseName = getString(
             if (layoutKind == AdaptiveLayoutKind.TENKEY) R.string.fit_calibration_profile_tenkey
             else R.string.fit_calibration_profile_qwerty,
         )
@@ -548,11 +551,20 @@ class FitCalibrationFragment : Fragment() {
             return
         }
         val existingCustom = prefs.allProfiles(layoutKind).firstOrNull { it.id == calibrationProfileId }
+        val settings = prefs.settings(layoutKind)
+        val profileName = existingCustom?.name ?: if (settings.separateBySurface) {
+            val orientation = if (surface == AdaptiveSurfaceKey.LANDSCAPE) {
+                R.string.keyboard_size_direct_input_orientation_landscape
+            } else {
+                R.string.keyboard_size_direct_input_orientation_portrait
+            }
+            "$baseName · ${getString(orientation)}"
+        } else baseName
         val generated = NaturalTextCalibrator.buildProfileFromSamples(
             kind = layoutKind,
             samples = recordedSamples,
             profileId = calibrationProfileId,
-            profileName = existingCustom?.name ?: profileName,
+            profileName = profileName,
             gripTag = AdaptiveGripTag.CUSTOM,
         )
         val pad = calibrationView ?: return
@@ -561,7 +573,7 @@ class FitCalibrationFragment : Fragment() {
             candidate = generated,
             samples = recordedSamples,
             promptCount = pad.promptStepCount,
-            settings = prefs.settings(layoutKind),
+            settings = settings,
             width = pad.width,
             height = pad.height,
             touchSlopPx = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat().coerceAtLeast(10f),
