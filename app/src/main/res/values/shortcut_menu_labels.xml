@@ -2,7 +2,7 @@
     <string name="shortcut_menu_open">All shortcuts</string>
     <string name="shortcut_menu_edit">Edit toolbar</string>
     <string name="shortcut_menu_save">Save toolbar</string>
-    <string name="shortcut_menu_hint">Tap to add or remove. Drag to reorder.</string>
+    <string name="shortcut_menu_hint">Touch and hold, then drag to move.</string>
     <string name="shortcut_menu_left">Move %1$s left</string>
     <string name="shortcut_menu_right">Move %1$s right</string>
     <string name="shortcut_menu_template_panel">Template panel</string>

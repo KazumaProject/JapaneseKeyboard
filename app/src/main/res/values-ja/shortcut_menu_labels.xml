@@ -2,7 +2,7 @@
     <string name="shortcut_menu_open">ショートカット一覧</string>
     <string name="shortcut_menu_edit">ツールバーを編集</string>
     <string name="shortcut_menu_save">ツールバーを保存</string>
-    <string name="shortcut_menu_hint">タップで追加・解除　長押しで並べ替え</string>
+    <string name="shortcut_menu_hint">長押しして移動先にドラッグ</string>
     <string name="shortcut_menu_left">%1$s を左へ移動</string>
     <string name="shortcut_menu_right">%1$s を右へ移動</string>
     <string name="shortcut_menu_template_panel">定型文パネル</string>

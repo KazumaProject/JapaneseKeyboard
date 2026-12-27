@@ -33736,6 +33736,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             configured, AppVariantConfig.hasGemma,
             handwritingAvailable = gemmaTranslationManager.imageInputCapability() is GemmaImageCapability.Available,
             composing = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty(),
+            gridOrder = ShortcutMenuOrder.loadGridOrder(this),
         )
         val popup = PopupWindow(bounds.width(), bounds.height()).apply {
             isOutsideTouchable = true
@@ -33756,8 +33757,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             onSave = { shortcuts ->
                 val valid = isKeyboardPopupRequestCurrent(request) && configuredShortcutItems == configured
                 popup.dismiss()
-                if (valid && shortcuts != configured) {
-                    scope.launch { shortCurRepository.updateShortcuts(shortcuts) }
+                if (valid) {
+                    order.saveGridOrder(this)
+                    if (shortcuts != configured) {
+                        scope.launch { shortCurRepository.updateShortcuts(shortcuts) }
+                    }
                 }
             },
             onClose = popup::dismiss,
