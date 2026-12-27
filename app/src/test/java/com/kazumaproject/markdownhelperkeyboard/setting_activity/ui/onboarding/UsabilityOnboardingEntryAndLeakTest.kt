@@ -23,6 +23,7 @@ import androidx.navigation.NavOptions
 import androidx.navigation.Navigation
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.custom_keyboard.data.KeyAction
 import com.kazumaproject.custom_keyboard.data.KeyType
@@ -34,6 +35,8 @@ import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOv
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewView
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.KeyboardSurfaceSizePreferences
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.KeyboardSurfaceSizeTarget
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.navigation.SettingsNavigationStore
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.enable_keyboard_setting.EnableKeyboardFragment
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.BunsetsuCursorGuideView
@@ -730,6 +733,126 @@ class UsabilityOnboardingEntryAndLeakTest {
             assertEquals(View.VISIBLE, bar.visibility)
             assertTrue(bar.layoutParams.height > 0)
             assertFalse(AppPreference.shortcut_toolbar_visibility_preference)
+        }
+    }
+
+    @Test
+    fun fitTenkeyPreviewTracksTheDraftFlickGuideBeforeAndAfterEachTrial() {
+        AppPreference.keyboard_order = listOf(KeyboardType.TENKEY)
+        AppPreference.tenkey_keymap_guide_layout = false
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val fragment = attachWizard(controller.get())
+            fragment.awaitJob("initJob")
+            val pills = fragment.requireView().findViewById<ViewGroup>(R.id.onboarding_step_pills)
+            fragment.clickOption(R.string.fit_tenkey_title)
+            fun guide(): Pair<Boolean, Float?> {
+                val preview = ReflectionHelpers.getField<KeyboardPreviewView>(fragment, "activePreviewView")
+                waitUntil("Fit preview") { preview.ready || !preview.loading }
+                assertTrue(preview.ready)
+                val appearance = (preview.nativeBody as AdaptiveTenKeyView).keyAppearance
+                return appearance.showFlickGuide to appearance.keyTextSizeSp
+            }
+            for (enabled in listOf(true, false)) {
+                pills.getChildAt(OnboardingStep.INPUT_FEEL.ordinal).performClick()
+                fragment.clickOption(R.string.onboarding_keymap_guide_title)
+                pills.getChildAt(OnboardingStep.FINISH_AND_TRY.ordinal).performClick()
+                val before = guide()
+                assertEquals(!enabled, AppPreference.tenkey_keymap_guide_layout)
+                fragment.clickOption(R.string.onboarding_action_apply_and_try)
+                fragment.awaitJob("applyJob")
+                (fragment.childFragmentManager.findFragmentByTag("keyboard-trial") as DialogFragment).dismissNow()
+                assertEquals(enabled, AppPreference.tenkey_keymap_guide_layout)
+                val after = guide()
+                assertEquals(enabled, after.first)
+                assertEquals(after, before)
+            }
+        }
+    }
+
+    @Test
+    fun fitTenkeyPreviewUsesItsSavedHeight() =
+        checkFitPreviewSize(R.string.fit_tenkey_title, KeyboardSurfaceSizeTarget.ADAPTIVE_TENKEY, 187)
+
+    @Test
+    fun fitQwertyPreviewUsesItsSavedHeight() =
+        checkFitPreviewSize(R.string.fit_qwerty_title, KeyboardSurfaceSizeTarget.ADAPTIVE_QWERTY, 257)
+
+    private fun checkFitPreviewSize(title: Int, type: KeyboardSurfaceSizeTarget, heightDp: Int) {
+        AppPreference.keyboard_order = listOf(KeyboardType.TENKEY)
+        val sizes = KeyboardSurfaceSizePreferences(PreferenceManager.getDefaultSharedPreferences(context))
+        val saved = sizes.read(type, false).copy(heightDp = heightDp, widthPercent = 80)
+        sizes.save(type, false, saved)
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val fragment = attachWizard(controller.get())
+            fragment.awaitJob("initJob")
+            fun selectFit() {
+                fragment.clickOption(title)
+                fragment.requireView().findViewById<View>(R.id.btn_onboarding_secondary).performClick()
+            }
+            fun applyTrial() {
+                fragment.clickOption(R.string.onboarding_action_apply_and_try)
+                fragment.awaitJob("applyJob")
+                (fragment.childFragmentManager.findFragmentByTag("keyboard-trial") as DialogFragment).dismissNow()
+            }
+            fun checkPreview(expectedHeight: Int) {
+                val preview = ReflectionHelpers.getField<KeyboardPreviewView>(fragment, "activePreviewView")
+                waitUntil("Fit preview") { preview.ready || !preview.loading }
+                assertTrue(preview.ready)
+                val body = requireNotNull(preview.nativeBody).layoutParams
+                val widthPx = preview.logicalScreenWidth().toInt() * saved.widthPercent / 100
+                val heightPx = (expectedHeight * fragment.resources.displayMetrics.density).toInt()
+                assertEquals(widthPx to heightPx, body.width to body.height)
+            }
+            selectFit()
+            checkPreview(heightDp)
+            applyTrial()
+            assertEquals(saved, sizes.read(type, false))
+            fragment.clickOption(R.string.onboarding_height_normal)
+            checkPreview(OnboardingHeightPreset.NORMAL.heightDp)
+            assertEquals(saved, sizes.read(type, false))
+            applyTrial()
+            assertEquals(saved.copy(heightDp = OnboardingHeightPreset.NORMAL.heightDp), sizes.read(type, false))
+
+            // Re-selecting the partial preset discards the previous trial's explicit height.
+            fragment.requireView().findViewById<ViewGroup>(R.id.onboarding_step_pills)
+                .getChildAt(OnboardingStep.PRESET.ordinal).performClick()
+            selectFit()
+            checkPreview(heightDp)
+            applyTrial()
+            assertEquals(saved, sizes.read(type, false))
+        }
+    }
+
+    @Test
+    fun bothFitStylesCanBePreviewedAndToggledWithoutApplyingAnyChanges() {
+        AppPreference.keyboard_order = listOf(KeyboardType.TENKEY)
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val fragment = attachWizard(controller.get())
+            fragment.awaitJob("initJob")
+            val pills = fragment.requireView().findViewById<ViewGroup>(R.id.onboarding_step_pills)
+            for ((title, type) in listOf(
+                R.string.fit_tenkey_title to KeyboardType.ADAPTIVE_TENKEY,
+                R.string.fit_qwerty_title to KeyboardType.ADAPTIVE_QWERTY,
+            )) {
+                fragment.clickOption(title)
+                fragment.requireView().findViewById<View>(R.id.btn_onboarding_secondary).performClick()
+                val preview = ReflectionHelpers.getField<KeyboardPreviewView>(fragment, "activePreviewView")
+                waitUntil("Fit preview") { preview.ready || !preview.loading }
+                assertTrue(preview.ready)
+                assertEquals(type, preview.visualType)
+                val note = fragment.getString(
+                    R.string.onboarding_fit_trial_note,
+                    fragment.getString(title),
+                    fragment.getString(R.string.fit_settings_start_calibration),
+                )
+                assertTrue(note in collectTexts(fragment.requireView()))
+                pills.getChildAt(OnboardingStep.KEYBOARDS.ordinal).performClick()
+                fragment.clickOption(title)
+                val draft = ReflectionHelpers.getField<UsabilityOnboardingDraft>(fragment, "draft")
+                assertFalse(type in draft.keyboards)
+                assertEquals(listOf(KeyboardType.TENKEY), AppPreference.keyboard_order)
+                pills.getChildAt(OnboardingStep.PRESET.ordinal).performClick()
+            }
         }
     }
 

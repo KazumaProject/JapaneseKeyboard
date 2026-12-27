@@ -8,6 +8,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.CustomKeyboardShiftS
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation
 import com.kazumaproject.tenkey.TenKeyEnglishShiftState
 import com.kazumaproject.tenkey.extensions.getDakutenSmallChar
 import com.kazumaproject.tenkey.extensions.isHiragana
@@ -70,9 +71,11 @@ internal fun renderSplitKeyboardPresentation(
     val space = if (p.composing && p.japanese) drawables.convert else drawables.space
     when (mode) {
         TenKeyQWERTYMode.AdaptiveTenKey -> binding.adaptiveTenkeyViewFloating.apply {
+            KeyboardKeyPresentation.adaptiveEnglishShift(this, tenkeyEnglishShiftState)
             hasComposingText = p.composing
         }
         TenKeyQWERTYMode.AdaptiveQwerty -> binding.adaptiveQwertyViewFloating.apply {
+            editorEnterLabel = enterLabel
             hasComposingText = p.composing
         }
         TenKeyQWERTYMode.Default -> binding.keyboardViewFloating.apply {

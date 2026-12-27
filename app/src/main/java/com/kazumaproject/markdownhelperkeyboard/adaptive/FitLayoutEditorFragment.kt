@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.adaptive
 
+import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -9,7 +10,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -21,9 +21,12 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveGripTag
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
-import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
+import com.kazumaproject.adaptive_keyboard.render.AdaptiveRenderTheme
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPresentationContext
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveLayoutEditorView
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import dagger.hilt.android.AndroidEntryPoint
 import kotlin.math.roundToInt
@@ -33,12 +36,13 @@ import kotlin.math.roundToInt
  * - Switch between grip profiles or align back to standard grid
  * - Drag keys to move and reshape surrounding Voronoi cells in real time
  * - Drop a key onto another key to swap positions
- * - Tune per-key size, tilt angle, flick distance sensitivity, and lock status
+ * - Tune per-key size, tilt angle and flick distance sensitivity
  */
 @AndroidEntryPoint
 class FitLayoutEditorFragment : Fragment() {
 
     private lateinit var layoutKind: AdaptiveLayoutKind
+    private lateinit var theme: AdaptiveRenderTheme
     private var contentContainer: View? = null
     private var editorView: AdaptiveLayoutEditorView? = null
     private var selectedKeyTitle: TextView? = null
@@ -48,7 +52,6 @@ class FitLayoutEditorFragment : Fragment() {
     private var angleSeek: SeekBar? = null
     private var flickLabel: TextView? = null
     private var flickSeek: SeekBar? = null
-    private var lockCheck: CheckBox? = null
     private var profileBar: LinearLayout? = null
     private var updatingSliders = false
 
@@ -66,7 +69,9 @@ class FitLayoutEditorFragment : Fragment() {
     ): View {
         val ctx = requireContext()
         val prefs = AdaptivePreferences(ctx)
-        val theme = AdaptiveSkinBridge.resolve(ctx)
+        val keyboardContext = KeyboardPresentationContext.create(ctx)
+        theme = KeyboardVisualStyle.read(keyboardContext).adaptiveTheme(keyboardContext, layoutKind)
+        val accentTint = ColorStateList.valueOf(theme.accentColor)
         val density = resources.displayMetrics.density
         fun dp(v: Float) = (v * density).toInt()
 
@@ -96,6 +101,12 @@ class FitLayoutEditorFragment : Fragment() {
 
         // Editor Canvas
         val editor = AdaptiveLayoutEditorView(ctx).apply {
+            keyAppearance = when (layoutKind) {
+                AdaptiveLayoutKind.TENKEY -> KeyboardKeyPresentation.adaptiveTenkeyAppearance(
+                    fitGuide = prefs.settings(layoutKind).showFlickGuide,
+                )
+                AdaptiveLayoutKind.QWERTY -> KeyboardKeyPresentation.adaptiveQwertyAppearance()
+            }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(if (layoutKind == AdaptiveLayoutKind.TENKEY) 256f else 232f),
@@ -150,6 +161,8 @@ class FitLayoutEditorFragment : Fragment() {
         }
         sizeLabel = sLbl
         val sBar = SeekBar(ctx).apply {
+            progressTintList = accentTint
+            thumbTintList = accentTint
             max = 80 // +65 -> 65..145
             setOnSeekBarChangeListener(simpleSeekListener { p ->
                 if (updatingSliders) return@simpleSeekListener
@@ -170,6 +183,8 @@ class FitLayoutEditorFragment : Fragment() {
         }
         angleLabel = aLbl
         val aBar = SeekBar(ctx).apply {
+            progressTintList = accentTint
+            thumbTintList = accentTint
             max = 70 // -35..+35
             setOnSeekBarChangeListener(simpleSeekListener { p ->
                 if (updatingSliders) return@simpleSeekListener
@@ -197,6 +212,8 @@ class FitLayoutEditorFragment : Fragment() {
             }
             flickLabel = fLbl
             val fBar = SeekBar(ctx).apply {
+                progressTintList = accentTint
+                thumbTintList = accentTint
                 max = 80 // 65..145
                 setOnSeekBarChangeListener(simpleSeekListener { p ->
                     if (updatingSliders) return@simpleSeekListener
@@ -217,25 +234,12 @@ class FitLayoutEditorFragment : Fragment() {
             card.addView(fBar)
         }
 
-        // Lock & Align Grid Row
+        // Align Grid Row
         val actionRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10f), 0, 0)
         }
-        val lock = CheckBox(ctx).apply {
-            text = getString(R.string.fit_editor_lock_profile)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTextColor(theme.textColor)
-            setOnCheckedChangeListener { _, checked ->
-                if (updatingSliders) return@setOnCheckedChangeListener
-                val cur = editorView?.currentProfile() ?: return@setOnCheckedChangeListener
-                val updated = cur.copy(locked = checked)
-                prefs.saveProfile(updated)
-                editorView?.bind(updated, prefs.settings(layoutKind), theme)
-            }
-        }
-        lockCheck = lock
         val alignBtn = Button(ctx).apply {
             text = getString(R.string.fit_editor_align_grid)
             isAllCaps = false
@@ -254,7 +258,6 @@ class FitLayoutEditorFragment : Fragment() {
                 Toast.makeText(ctx, getString(R.string.fit_editor_aligned_toast), Toast.LENGTH_SHORT).show()
             }
         }
-        actionRow.addView(lock)
         actionRow.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
         actionRow.addView(alignBtn)
         card.addView(actionRow)
@@ -274,11 +277,7 @@ class FitLayoutEditorFragment : Fragment() {
     private fun bindProfile(profile: AdaptiveProfile) {
         val ctx = context ?: return
         val prefs = AdaptivePreferences(ctx)
-        val theme = AdaptiveSkinBridge.resolve(ctx)
         editorView?.bind(profile, prefs.settings(layoutKind), theme)
-        updatingSliders = true
-        lockCheck?.isChecked = profile.locked
-        updatingSliders = false
         rebuildProfileButtons(profile.id)
     }
 
@@ -286,7 +285,6 @@ class FitLayoutEditorFragment : Fragment() {
         val ctx = context ?: return
         val bar = profileBar ?: return
         val prefs = AdaptivePreferences(ctx)
-        val theme = AdaptiveSkinBridge.resolve(ctx)
         val density = resources.displayMetrics.density
         fun dp(v: Float) = (v * density).toInt()
 
@@ -299,7 +297,7 @@ class FitLayoutEditorFragment : Fragment() {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 setPadding(dp(6f), dp(4f), dp(6f), dp(4f))
                 setBackgroundColor(if (isAct) theme.accentColor else theme.fieldPalette.specialKeyArgb)
-                setTextColor(if (isAct) theme.selectedTextColor else theme.textColor)
+                setTextColor(if (isAct) theme.selectedTextColor else theme.specialTextColor)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginEnd = dp(4f)
                 }
@@ -315,7 +313,8 @@ class FitLayoutEditorFragment : Fragment() {
     private fun syncControlsFromKey(key: AdaptiveKeySpec) {
         if (!isAdded) return
         updatingSliders = true
-        selectedKeyTitle?.text = getString(R.string.fit_editor_selected_key, key.label)
+        val label = editorView?.keyAppearance?.previewLabel(requireContext(), layoutKind, key) ?: key.label
+        selectedKeyTitle?.text = getString(R.string.fit_editor_selected_key, label)
         val sizePct = (key.sizeWeight * 100f).roundToInt().coerceIn(65, 145)
         sizeLabel?.text = getString(R.string.fit_editor_size_label, sizePct)
         sizeSeek?.progress = sizePct - 65
@@ -358,7 +357,6 @@ class FitLayoutEditorFragment : Fragment() {
         angleSeek = null
         flickLabel = null
         flickSeek = null
-        lockCheck = null
         profileBar = null
         super.onDestroyView()
     }

@@ -1,11 +1,17 @@
 package com.kazumaproject.markdownhelperkeyboard.keyboard_presentation
 
+import android.graphics.drawable.Drawable
+import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyAppearance
+import com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView
+import com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
+import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.ModeKeySizing
 import com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView
 import com.kazumaproject.tenkey.TenKey
+import com.kazumaproject.tenkey.TenKeyEnglishShiftState
 
 /** Appearance only. Input listeners, input connections, dictionaries and saved choices are not touched. */
 internal object KeyboardKeyPresentation {
@@ -20,6 +26,74 @@ internal object KeyboardKeyPresentation {
             isEnglish = false,
         )
         view.setFlickGuideEnabled(tenkey_keymap_guide_layout == true, tenkey_keymap_guide_english, tenkey_keymap_guide_number)
+    }
+
+    fun adaptiveTenkeyAppearance(
+        mode: InputMode = InputMode.ModeJapanese,
+        fitGuide: Boolean = false,
+        japaneseGuideOverride: Boolean? = null,
+    ): AdaptiveKeyAppearance = with(AppPreference) {
+        val input = when (mode) {
+            InputMode.ModeJapanese -> KeyboardInputMode.HIRAGANA
+            InputMode.ModeEnglish -> KeyboardInputMode.ENGLISH
+            InputMode.ModeNumber -> KeyboardInputMode.SYMBOLS
+        }
+        val guides = fitGuide || when (mode) {
+            InputMode.ModeJapanese -> japaneseGuideOverride ?: (tenkey_keymap_guide_layout == true)
+            InputMode.ModeEnglish -> tenkey_keymap_guide_english
+            InputMode.ModeNumber -> tenkey_keymap_guide_number
+        }
+        AdaptiveKeyAppearance(
+            inputMode = mode,
+            useThreeStateKeyboard = tenkey_use_three_state_keyboard_preference,
+            tenKeyScales = tenkeySpecialKeyLabelScales,
+            numberSymbolKeyGapDp = tenkey_number_symbol_key_gap_preference,
+            showImeSwitchIcon = tenkey_show_language_button_preference,
+            showFlickGuide = guides,
+            keyTextSizeSp = ModeKeySizing.tenkeyCenter(input, guides),
+            guideTextSizeSp = ModeKeySizing.tenkeyGuide(input),
+            smallKeyTextSizeSp = tenkeySmallKeySize(input)
+                ?: if (mode == InputMode.ModeNumber) modeKeySize("tenkey", input, false) else null,
+        )
+    }
+
+    fun adaptiveTenkey(
+        view: AdaptiveTenKeyView,
+        enter: Drawable? = null,
+        japaneseGuideOverride: Boolean? = null,
+    ) {
+        view.setModeAppearances(KeyboardInputMode.entries.associate {
+            val mode = ModeKeySizing.inputMode(it)
+            mode to adaptiveTenkeyAppearance(mode, view.fitFlickGuide, japaneseGuideOverride)
+                .copy(editorEnterDrawable = enter)
+        })
+        view.showKeyPreview = AppPreference.tenkey_show_flick_popup_preference
+    }
+
+    fun adaptiveEnglishShift(view: AdaptiveTenKeyView, state: TenKeyEnglishShiftState) {
+        view.englishShiftLabel = when (state) {
+            TenKeyEnglishShiftState.DISABLED -> null
+            TenKeyEnglishShiftState.OFF -> "⇧"
+            TenKeyEnglishShiftState.ONE_SHOT -> "⬆"
+            TenKeyEnglishShiftState.LOCKED -> "⇪"
+        }
+    }
+
+    fun adaptiveQwertyAppearance() = with(AppPreference) {
+        AdaptiveKeyAppearance(
+            keyTextSizeSp = qwerty_key_text_size ?: 18f,
+            guideTextSizeSp = qwerty_symbol_keymap_text_size ?: 9f,
+            specialKeyTextSizeSp = qwerty_special_key_text_size ?: 12f,
+            specialIconSizeDp = qwerty_special_key_icon_size ?: 18f,
+        )
+    }
+
+    fun adaptiveQwerty(view: AdaptiveQwertyView) {
+        view.keyAppearance = adaptiveQwertyAppearance().copy(
+            inputMode = if (view.romajiMode) InputMode.ModeJapanese else InputMode.ModeEnglish,
+        )
+        view.useJapaneseLabelsInEnglish = AppPreference.qwerty_english_japanese_key_labels_preference
+        view.showKeyPreview = AppPreference.qwerty_show_popup_window != false
     }
 
     fun qwerty(view: QWERTYKeyboardView, showNumberSwitch: Boolean = false) = with(AppPreference) {

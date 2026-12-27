@@ -140,8 +140,9 @@ internal class OnboardingPresetThumbnailView(
         // Distinguish the number row, the side keys and the kana-only thumbnails.
         val gridTop = pad + topBarH + 3f * density
         val gridBottom = h - pad
-        val romaji = presetId == OnboardingPresetId.ROMAJI_NUMBER
-        val sideKeys = presetId == OnboardingPresetId.CURSOR_KANA || presetId == OnboardingPresetId.AZOOKEY
+        val romaji = presetId == OnboardingPresetId.ROMAJI_NUMBER || presetId == OnboardingPresetId.FIT_QWERTY
+        val sideKeys = presetId == OnboardingPresetId.CURSOR_KANA || presetId == OnboardingPresetId.AZOOKEY ||
+            presetId == OnboardingPresetId.FIT_TENKEY
         val raised = presetId == OnboardingPresetId.SIMPLE_FLICK || presetId == OnboardingPresetId.READING_FLICK
         val gap = if (romaji || sideKeys) 1.5f * density else 2.5f * density
         val cols = when {

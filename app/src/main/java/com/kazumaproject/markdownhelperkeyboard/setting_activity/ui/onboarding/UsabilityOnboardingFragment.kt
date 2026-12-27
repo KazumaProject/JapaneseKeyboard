@@ -61,6 +61,8 @@ import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardTr
 import com.kazumaproject.markdownhelperkeyboard.repository.ShortcutRepository
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSize
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSizePreferences
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSizeTarget
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_selection.getKeyboardDisplayName
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingsLoadStage
@@ -417,7 +419,8 @@ class UsabilityOnboardingFragment : Fragment() {
 
     private fun UsabilityOnboardingDraft.previewTarget(): KeyboardPreviewTarget {
         val type = primaryKeyboardType()
-        val japanese = type == KeyboardType.SUMIRE || type == KeyboardType.TENKEY || type == KeyboardType.ROMAJI
+        val japanese = type == KeyboardType.SUMIRE || type == KeyboardType.TENKEY ||
+            type == KeyboardType.ADAPTIVE_TENKEY || type == KeyboardType.ROMAJI
         return KeyboardPreviewTarget(type, inputMode = if (japanese) InputMode.ModeJapanese else null)
     }
 
@@ -762,7 +765,7 @@ class UsabilityOnboardingFragment : Fragment() {
             firstCard = false
         }
         OnboardingPresetId.selectable.forEach { presetId ->
-            if (presetId == OnboardingPresetId.inputStyles.first()) {
+            if (presetId == OnboardingPresetId.gestureStyles.first()) {
                 container.addView(createSectionHeader(getString(R.string.onboarding_input_styles_heading)), verticalCardParams(20))
                 container.addView(createInfoBanner(getString(R.string.onboarding_input_styles_note)), verticalCardParams(8))
             }
@@ -929,7 +932,7 @@ class UsabilityOnboardingFragment : Fragment() {
             )
         }
 
-        if (KeyboardType.TENKEY in draft.keyboards) {
+        if (draft.hasTenkey()) {
             container.addView(
                 createSwitchCard(
                     title = getString(R.string.onboarding_tenkey_english_qwerty_title),
@@ -1933,11 +1936,12 @@ class UsabilityOnboardingFragment : Fragment() {
         container.addView(feedbackRow, verticalCardParams(topDp = 0))
 
         // Height preset
+        val previewSize = resolvePreviewSize()
         container.addView(
             createSegmentCard(
                 title = getString(R.string.onboarding_height_title),
                 options = OnboardingHeightPreset.entries.map { getString(it.labelRes) },
-                selectedIndex = OnboardingHeightPreset.entries.indexOf(draft.heightPreset),
+                selectedIndex = OnboardingHeightPreset.fromHeightDp(previewSize.heightDp).ordinal,
             ) { index ->
                 updateDraft(OnboardingOption.HEIGHT) {
                     it.copy(heightPreset = OnboardingHeightPreset.entries[index])
@@ -2032,11 +2036,18 @@ class UsabilityOnboardingFragment : Fragment() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(8) },
         )
-        reloadStepPreview()
+        reloadStepPreview(previewSize)
 
         previewBox.addView(
             TextView(ctx).apply {
-                setText(R.string.onboarding_live_preview_note)
+                text = when (val type = draft.primaryKeyboardType()) {
+                    KeyboardType.ADAPTIVE_TENKEY, KeyboardType.ADAPTIVE_QWERTY -> getString(
+                        R.string.onboarding_fit_trial_note,
+                        ctx.getKeyboardDisplayName(type),
+                        getString(R.string.fit_settings_start_calibration),
+                    )
+                    else -> getString(R.string.onboarding_live_preview_note)
+                }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setTextColor(resolveColor(MaterialR.attr.colorOnSurfaceVariant))
                 setPadding(0, dp(8), 0, dp(8))
@@ -2070,7 +2081,25 @@ class UsabilityOnboardingFragment : Fragment() {
         container.addView(previewCard, verticalCardParams(topDp = 14))
     }
 
-    private fun reloadStepPreview() {
+    private fun resolvePreviewSize(): IndependentKeyboardSize {
+        val target = when (draft.primaryKeyboardType()) {
+            KeyboardType.ADAPTIVE_TENKEY -> IndependentKeyboardSizeTarget.ADAPTIVE_TENKEY
+            KeyboardType.ADAPTIVE_QWERTY -> IndependentKeyboardSizeTarget.ADAPTIVE_QWERTY
+            else -> return IndependentKeyboardSize(heightDp = draft.heightPreset.heightDp)
+        }
+        val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext().applicationContext)
+        val size = IndependentKeyboardSizePreferences(prefs).read(target, landscape = false)
+        // Applying another trial restores the original height before writing explicit edits.
+        val height = if (OnboardingOption.HEIGHT in draft.optionsToApply) {
+            draft.heightPreset.heightDp
+        } else {
+            val key = IndependentKeyboardSizePreferences.heightKey(target, landscape = false)
+            onboardingViewModel.initialSnapshot?.state?.getInt(key, size.heightDp) ?: size.heightDp
+        }
+        return size.copy(heightDp = height)
+    }
+
+    private fun reloadStepPreview(previewSize: IndependentKeyboardSize) {
         val host = activePreviewContainer ?: return
         val ctx = context ?: return
         activePreviewView?.release()
@@ -2085,10 +2114,11 @@ class UsabilityOnboardingFragment : Fragment() {
             shortcutsOverride = onboardingViewModel.initialSnapshot?.savedShortcuts
             shortcutPrefix = draft.shortcutPrefix
             qwertyNumberRowOverride = draft.qwertyNumberRow
+            fitTenkeyJapaneseGuideOverride = draft.keymapGuide
             shortcutToolbarVisibleOverride = draft.shortcutToolbar
             shortcutToolbarIntegratedOverride = draft.toolbarIntegrated
             landscape = false
-            sizeOverride = IndependentKeyboardSize(heightDp = draft.heightPreset.heightDp)
+            sizeOverride = previewSize
         }
         activePreviewView = preview
         host.addView(
@@ -2108,12 +2138,14 @@ class UsabilityOnboardingFragment : Fragment() {
 
         val keyboardsLabel = buildList {
             add(draft.keyboards.joinToString(" / ") { ctx.getKeyboardDisplayName(it) })
-            if (KeyboardType.TENKEY in draft.keyboards && draft.tenkeyEnglishQwerty) {
+            if (draft.hasTenkey() && draft.tenkeyEnglishQwerty) {
                 add(getString(R.string.onboarding_summary_english_qwerty_part))
             }
         }.joinToString(" · ")
 
         val inputLabel = when {
+            draft.primaryKeyboardType() == KeyboardType.ADAPTIVE_QWERTY ->
+                getString(R.string.onboarding_summary_qwerty_glide_off)
             !draft.hasTenkeyFamily() -> getString(
                 if (draft.qwertyGlide) R.string.onboarding_summary_qwerty_glide_on
                 else R.string.onboarding_summary_qwerty_glide_off,
