@@ -270,7 +270,9 @@ import com.kazumaproject.markdownhelperkeyboard.kana_typo.ShortWordDakutenRescue
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialTouchBuffer
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.ViterbiCorrectionVerifier
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PREDICTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_ENGLISH
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_ZENZ
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.withGeneratedText
@@ -28730,24 +28732,27 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             (bunsetsuSeparation == true && bunsetusMultipleDetect) ||
             zenzEnableStatePreference == true || composingTextArbiter.isPreviewVisible()
         ) return
-        val top = candidateForAutomaticApplication(current, candidates.firstOrNull()) ?: return
+        val top = candidateForAutomaticApplication(current, candidates) ?: return
         if (!canApplyLiveConversionCandidate(top) || top.effectiveLength != current.length) return
         // Only an interrupted request needs a provisional order. Never feed this
         // order back into Nazuna or use it to replace a completed result.
-        val previous = liveConversionDisplay
-        val retained = if (previous != null && previous.text == cursorWrittenComposing?.text &&
-            appPreference.candidate_order_override_enable_preference != true
-        ) {
-            continuingLiveCandidate(current, candidates, previous.reading, previous.text, previous.segments)
-                ?.takeIf { it in fullCandidates }
-        } else null
+        val previous = liveConversionDisplay?.takeIf {
+            it.text == cursorWrittenComposing?.text &&
+                appPreference.candidate_order_override_enable_preference != true
+        }
+        val retained = previous?.takeIf { top === candidates.firstOrNull() }?.let {
+            continuingLiveCandidate(current, candidates, it.reading, it.text, it.segments)
+                ?.takeIf { candidate -> candidate in fullCandidates }
+        }
+        val provisional = retained ?: top
+        val preview = previous?.continueInterruptedKana(current, provisional) ?: provisional
         publishSuggestionCandidates(
             current,
             candidates.withLiveCandidateFirst(retained),
             fullCandidates.withLiveCandidateFirst(retained),
         )
         if (shouldApplyCandidateResult(current, token) && candidateRefreshCoordinator.isCurrent(request)) {
-            applyFirstSuggestion(retained ?: top)
+            applyFirstSuggestion(preview)
         }
     }
 
@@ -29142,12 +29147,83 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         fullLength = effectiveLength,
     )
 
+    private fun Candidate.predictsBeyond(input: String): Boolean =
+        (correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0 ||
+            (type == CANDIDATE_TYPE_PREDICTION && effectiveLength > input.length)
+
     private fun candidateForAutomaticApplication(
         input: String,
-        candidate: Candidate?,
+        candidates: List<Candidate>,
+        skipLoading: Boolean = false,
     ): Candidate? {
-        val utilityResult = utilityCandidateProvider.provide(input, utilityCandidateConfig)
-        return if (utilityResult.hasCandidates) null else candidate
+        if (utilityCandidateProvider.provide(input, utilityCandidateConfig).hasCandidates) return null
+        val top = candidates.firstOrNull { !skipLoading || !it.isZenzLiveLoadingPlaceholder() } ?: return null
+        if (!top.predictsBeyond(input) || currentInputModeForSession != InputMode.ModeJapanese ||
+            !isNazunaRerankerActive()
+        ) return top
+
+        // A lattice prediction consumes the entire reading even when it supplies an untyped
+        // suffix. Keep the ranked list intact for manual selection.
+        val exact = candidates.firstOrNull {
+            it.effectiveLength == input.length && !it.predictsBeyond(input) && canApplyLiveConversionCandidate(it)
+        }
+        return continueBeforePredictedSuffix(input, top, exact) ?: exact
+    }
+
+    private fun continueBeforePredictedSuffix(
+        input: String,
+        prediction: Candidate,
+        exact: Candidate?,
+    ): Candidate? {
+        // A non-predicted alternative can turn a converted word back into kana for one frame.
+        // Keep what the editor already shows only when the new prediction agrees with both
+        // that prefix and the literal extension. Never trim a surface by its reading length.
+        val previous = liveConversionDisplay ?: return null
+        if (previous.text != cursorWrittenComposing?.text || !input.startsWith(previous.reading) ||
+            stringInTail.get().isNotEmpty() || isHenkan.get() ||
+            !canApplyLiveConversionCandidate(prediction) || !prediction.commitText.startsWith(previous.text)
+        ) return null
+        val appended = input.substring(previous.reading.length)
+        val text = previous.text + appended
+        if (!prediction.commitText.startsWith(text) || exact?.commitText == text) return null
+        return previous.withLiteralExtension(input, appended, prediction.score)
+    }
+
+    private fun LiveConversionDisplay.continueInterruptedKana(input: String, top: Candidate): Candidate? {
+        // An interrupted ranking can convert the open kana at the end, but should
+        // not undo an earlier conversion while doing so. Check the actual preview
+        // after filtering predictions and resolving alternatives, never the strip order.
+        if (input.length <= reading.length || !input.startsWith(reading) ||
+            top.commitText != top.string || top.standaloneUnigramMatched ||
+            KanaTypoUserProtection.isProtectedCandidate(top)
+        ) return null
+        val literal = text.commonSuffixWith(reading)
+        if (literal.isEmpty() || literal.length == text.length ||
+            top.string.startsWith(text.dropLast(literal.length))
+        ) return null
+        // Only a kana script change is provisional here. A new conversion spanning
+        // this boundary must be free to replace the open word on the next key.
+        val appended = input.substring(reading.length)
+        val tail = literal + appended
+        if (!tail.all { it in 'ぁ'..'ゖ' } ||
+            top.string.takeLast(tail.length).hiraganaToKatakana() != tail.hiraganaToKatakana()
+        ) return null
+        return withLiteralExtension(input, appended, top.score)
+    }
+
+    private fun LiveConversionDisplay.withLiteralExtension(
+        input: String,
+        appended: String,
+        score: Int,
+    ): Candidate {
+        val path = if (appended.isEmpty() || segments.isEmpty()) segments else {
+            segments + CandidateConversionSegment(reading.length, input.length, appended)
+        }
+        // For the editor only. No generated candidate is added to the strip or the ranker.
+        return Candidate(
+            text + appended, CANDIDATE_TYPE_CONVERSION, input.length.toUByte(), score,
+            conversionSegments = path, fullLength = input.length,
+        )
     }
 
     private fun commitExplicitUtilityCandidateOnEnter(
@@ -39680,7 +39756,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (suppressHentaiganaCandidates && preview.string.containsHentaigana()) {
             return null
         }
-        val automaticCandidate = candidateForAutomaticApplication(insertString, preview)
+        val automaticCandidate = candidateForAutomaticApplication(insertString, listOf(preview))
         val applied = applyFirstSuggestionOnMainIfCurrent(
             insertString = insertString,
             candidate = automaticCandidate,
@@ -39800,7 +39876,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 liveConversionApplyDelayMillis() == 0L &&
                 !jointRerankerMayReorder
         if (applyLiveConversionBeforeCandidateStrip) {
-            val topCandidate = candidateForAutomaticApplication(insertString, displayedCandidates.firstOrNull())
+            val topCandidate = candidateForAutomaticApplication(insertString, displayedCandidates)
             val alreadyAppliedSame = isLivePreviewAlreadyApplied(appliedPreviewCommit, topCandidate)
             if (!alreadyAppliedSame) {
                 delayBeforeApplyingLiveConversion()
@@ -39855,8 +39931,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (!applyFirstSuggestionOnMainIfCurrent(
                     insertString = insertString,
                     candidate = candidateForAutomaticApplication(
-                        insertString,
-                        effectiveDisplayedCandidates.firstOrNull { !it.isZenzLiveLoadingPlaceholder() },
+                        insertString, effectiveDisplayedCandidates, skipLoading = true,
                     ),
                     token = token,
                 )
@@ -39865,12 +39940,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         } else if (shouldApplyLiveConversion && applyLiveConversionBeforeCandidateStrip) {
             val preAppliedCandidate = candidateForAutomaticApplication(
-                insertString,
-                displayedCandidates.firstOrNull { !it.isZenzLiveLoadingPlaceholder() },
+                insertString, displayedCandidates, skipLoading = true,
             )
             val finalTopCandidate = candidateForAutomaticApplication(
-                insertString,
-                effectiveDisplayedCandidates.firstOrNull { !it.isZenzLiveLoadingPlaceholder() },
+                insertString, effectiveDisplayedCandidates, skipLoading = true,
             )
             if (finalTopCandidate != preAppliedCandidate) {
                 if (!shouldApplyCandidateResult(insertString, token)) {
@@ -39967,7 +40040,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 liveConversionApplyDelayMillis() == 0L &&
                 !jointRerankerMayReorder
         if (applyLiveConversionBeforeCandidateStrip) {
-            val topCandidate = candidateForAutomaticApplication(insertString, displayedCandidates.firstOrNull())
+            val topCandidate = candidateForAutomaticApplication(insertString, displayedCandidates)
             val alreadyAppliedSame = isLivePreviewAlreadyApplied(appliedPreviewCommit, topCandidate)
             if (!alreadyAppliedSame) {
                 delayBeforeApplyingLiveConversion()
@@ -40022,8 +40095,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (!applyFirstSuggestionOnMainIfCurrent(
                     insertString = insertString,
                     candidate = candidateForAutomaticApplication(
-                        insertString,
-                        effectiveDisplayedCandidates.firstOrNull { !it.isZenzLiveLoadingPlaceholder() },
+                        insertString, effectiveDisplayedCandidates, skipLoading = true,
                     ),
                     token = token,
                 )
@@ -40032,12 +40104,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         } else if (shouldApplyLiveConversion && applyLiveConversionBeforeCandidateStrip) {
             val preAppliedCandidate = candidateForAutomaticApplication(
-                insertString,
-                displayedCandidates.firstOrNull { !it.isZenzLiveLoadingPlaceholder() },
+                insertString, displayedCandidates, skipLoading = true,
             )
             val finalTopCandidate = candidateForAutomaticApplication(
-                insertString,
-                effectiveDisplayedCandidates.firstOrNull { !it.isZenzLiveLoadingPlaceholder() },
+                insertString, effectiveDisplayedCandidates, skipLoading = true,
             )
             if (finalTopCandidate != preAppliedCandidate) {
                 if (!shouldApplyCandidateResult(insertString, token)) {
@@ -40123,8 +40193,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         } else if (shouldApplyLiveConversion) {
             val topCandidate = candidateForAutomaticApplication(
-                insertString,
-                effectiveDisplayedCandidates.firstOrNull { !it.isZenzLiveLoadingPlaceholder() },
+                insertString, effectiveDisplayedCandidates, skipLoading = true,
             )
             val alreadyAppliedSame = isLivePreviewAlreadyApplied(appliedPreviewCommit, topCandidate)
             if (!alreadyAppliedSame) {
@@ -40198,10 +40267,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             if (!applyFirstSuggestionOnMainIfCurrent(
                     insertString = insertString,
-                    candidate = candidateForAutomaticApplication(
-                        insertString,
-                        filtered.firstOrNull(),
-                    ),
+                    candidate = candidateForAutomaticApplication(insertString, filtered),
                     token = token,
                 )
             ) {
@@ -42697,7 +42763,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val queue = live.followingKeys ?: return false
         if (!isCurrentLiveEnter(live)) return false
         val reading = live.refresh.input
-        val top = candidateForAutomaticApplication(reading, candidates.firstOrNull { !it.isZenzLiveLoadingPlaceholder() })
+        val top = candidateForAutomaticApplication(reading, candidates, skipLoading = true)
         val text = if (top != null && top.effectiveLength == reading.length && canApplyLiveConversionCandidate(top)) {
             liveCandidateCommitString(reading, top)
         } else {
@@ -42997,12 +43063,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         // The previous editor acknowledgement can arrive after the first character of the next
         // reading. Ignore only a collapsed selection at this commit's end, never a cursor move.
+        val written = cursorWrittenComposing
+        val composingStart = cursorNativeComposingRange?.first ?: written?.start
         val liveDisplay = liveConversionDisplay?.takeIf { it.reading == reading }
-        val protectLiveEnter = !hadTail && (liveText != null ||
+        val finishingReading = currentInputModeForSession == InputMode.ModeJapanese &&
+            !pendingDeferred && !isHenkan.get() && composingStart != null &&
+            written?.text == reading && written.caretOffset == reading.length
+        val protectEnter = !hadTail && (finishingReading || liveText != null ||
             (liveDisplay != null && isLiveConversionEnable == true && !isHenkan.get() && isNazunaRerankerActive()))
-        if (protectLiveEnter) {
-            val start = cursorNativeComposingRange?.first ?: cursorWrittenComposing?.start
-                ?: cursorNativeSelectionStart.takeIf { it >= 0 }
+        if (protectEnter) {
+            val start = composingStart ?: cursorNativeSelectionStart.takeIf { it >= 0 }
             val length = liveText?.length ?: liveDisplay?.text?.length ?: reading.length
             armStaleCommitSelectionSuppression(
                 minPostComposingStart = start?.plus(length),
@@ -43016,7 +43086,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             finishComposingText()
         }
         if (!finished) {
-            if (protectLiveEnter) clearStaleCommitSelectionSuppression()
+            if (protectEnter) clearStaleCommitSelectionSuppression()
             clearZeroQueryRetentionGrace()
         } else if (committedText.isNotEmpty()) {
             notifyAdaptiveReadingCommitted(rawReading = reading, intendedReading = reading)
