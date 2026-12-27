@@ -960,6 +960,31 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
+    fun lateComposingRangeDoesNotBecomeTheStartOfTheNextCommit() {
+        val main = mock(MainLayoutBinding::class.java)
+        val edit = EditText(context)
+        edit.setText("既存")
+        edit.setSelection(2)
+        val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default, liveConversion = false)
+        connection.delaySelection = true
+        processInput(service, main, "あ")
+        service.onUpdateSelection(2, 2, 3, 3, 2, 3)
+        processInput(service, main, "あた")
+        confirm(service)
+        processInput(service, main, "わ")
+        service.onUpdateSelection(3, 3, 4, 4, 2, 4)
+        service.onUpdateSelection(4, 4, 4, 4, -1, -1)
+        assertEquals("わ", inputFlow(service).value)
+        confirm(service)
+        processInput(service, main, "た")
+        service.onUpdateSelection(4, 4, 5, 5, 4, 5)
+        service.onUpdateSelection(5, 5, 5, 5, -1, -1)
+        processInput(service, main, inputFlow(service).value + "あ")
+        assertEquals("既存あたわたあ", edit.text.toString())
+        assertEquals("たあ", inputFlow(service).value)
+    }
+
+    @Test
     fun liveOffFinishDoesNotSwallowRealCursorMovesOrSelections() {
         for (end in listOf(0, 3)) {
             val main = mock(MainLayoutBinding::class.java)

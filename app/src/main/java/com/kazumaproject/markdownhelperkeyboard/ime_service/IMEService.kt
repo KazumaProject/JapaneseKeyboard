@@ -13553,6 +13553,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val composingRange = if (candidatesStart >= 0 && candidatesEnd >= candidatesStart) {
             candidatesStart..candidatesEnd
         } else null
+        // A delayed composing update for the reading just confirmed by Enter can precede
+        // its finish callback. Do not reuse that old range for the next reading.
+        if (suppressStaleCommitSelectionOnce && staleCommitRequiresMatchingCaret &&
+            composingRange != null && composingRange.first == staleCommitPreComposingStart &&
+            composingRange.last == staleCommitMinPostComposingStart &&
+            newSelStart == newSelEnd && newSelStart == composingRange.last
+        ) {
+            return
+        }
         if (composingRange != null) {
             cursorNativeComposingRange = composingRange
             cursorWrittenComposing?.takeIf { it.start == null && candidatesEnd - candidatesStart == it.text.length }
