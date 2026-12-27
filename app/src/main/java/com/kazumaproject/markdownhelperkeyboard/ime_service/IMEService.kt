@@ -42854,16 +42854,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // reported collapsed caret is still the insertion point for this reading.
         val composingStart = cursorNativeComposingRange?.first ?: written?.start
             ?: cursorNativeSelectionStart.takeIf { it >= 0 && it == cursorNativeSelectionEnd }
-        val liveDisplay = liveConversionDisplay?.takeIf { it.reading == committedText }
-        val finishingReading = currentInputModeForSession == InputMode.ModeJapanese &&
-            !pendingDeferred && !isHenkan.get() && composingStart != null &&
-            written?.text == committedText && written.caretOffset == committedText.length
-        val protectEnter = !hadTail && (finishingReading ||
-            (liveDisplay != null && isLiveConversionEnable == true && !isHenkan.get() && isNazunaRerankerActive()))
+        // The editor reports the end of the displayed text, which can be shorter than the reading.
+        val displayedText = liveConversionDisplay?.takeIf {
+            isLiveConversionEnable == true && it.reading == committedText
+        }?.text ?: committedText
+        val protectEnter = currentInputModeForSession == InputMode.ModeJapanese &&
+            !hadTail && !pendingDeferred && !isHenkan.get() && composingStart != null &&
+            written?.text == displayedText && written.caretOffset == displayedText.length
         if (protectEnter) {
-            val length = liveDisplay?.text?.length ?: committedText.length
             armStaleCommitSelectionSuppression(
-                minPostComposingStart = composingStart?.plus(length),
+                minPostComposingStart = composingStart + displayedText.length,
                 requireMatchingCaret = true,
             )
         }

@@ -746,11 +746,16 @@ class CustomKeyboardLiveConversionComposingTest {
         }
     }
 
-    private fun enableNazuna(service: IMEService) {
-        assumeTrue(CandidateRerankerProvider.isSupported)
+    private fun forEachNazunaSetting(test: (Boolean) -> Unit) {
+        test(false)
+        if (CandidateRerankerProvider.isSupported) test(true)
+    }
+
+    private fun configureNazuna(service: IMEService, enabled: Boolean = true) {
+        if (enabled) assumeTrue(CandidateRerankerProvider.isSupported)
         ReflectionHelpers.setField(service, "isInputViewActive", true)
         val preferences = service.appPreference
-        doReturn(true).`when`(preferences).enable_joint_ime_reranker_preference
+        doReturn(enabled).`when`(preferences).enable_joint_ime_reranker_preference
     }
 
     private fun confirm(service: IMEService) {
@@ -763,11 +768,11 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
-    fun enterBeforeRankingCommitsTheFullReadingAndAcceptsFollowingKeysImmediately() {
+    fun enterBeforeRankingCommitsTheFullReadingAndAcceptsFollowingKeysImmediately() = forEachNazunaSetting { nazuna ->
         val main = mock(MainLayoutBinding::class.java)
         val edit = EditText(context)
         val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
-        enableNazuna(service)
+        configureNazuna(service, nazuna)
         processInput(service, main, "てす")
         applyLiveCandidate(service, "てす", "です")
         processInput(service, main, "てすと")
@@ -794,7 +799,7 @@ class CustomKeyboardLiveConversionComposingTest {
         val main = mock(MainLayoutBinding::class.java)
         val edit = EditText(context)
         val (service, connection) = createHarness(edit)
-        enableNazuna(service)
+        configureNazuna(service)
         processInput(service, main, "てすと")
         val candidates = listOf(Candidate("テスト", 1, 3u, 100))
         val token = beginCandidateRequest(service, "てすと")
@@ -817,12 +822,12 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
-    fun enterConfirmsTheVisibleTextBeforeAndAfterLiveConversion() {
+    fun enterConfirmsTheVisibleTextBeforeAndAfterLiveConversion() = forEachNazunaSetting { nazuna ->
         val main = mock(MainLayoutBinding::class.java)
         for (converted in listOf(false, true)) {
             val edit = EditText(context)
             val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default, flickOnly = false)
-            enableNazuna(service)
+            configureNazuna(service, nazuna)
             processInput(service, main, "てすと")
             if (converted) applyLiveCandidate(service, "てすと", "テスト")
             val expected = if (converted) "テスト" else "てすと"
@@ -841,7 +846,7 @@ class CustomKeyboardLiveConversionComposingTest {
         val main = mock(MainLayoutBinding::class.java)
         val edit = EditText(context)
         val (service, connection) = createHarness(edit)
-        enableNazuna(service)
+        configureNazuna(service)
         processInput(service, main, "てすと")
         val request = refreshCoordinator(service).requests.value
         confirm(service)
@@ -856,7 +861,7 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
-    fun japaneseSoftwareKeyboardsCommitTheFullReadingWithoutWaitingForRanking() {
+    fun japaneseSoftwareKeyboardsCommitTheFullReadingWithoutWaitingForRanking() = forEachNazunaSetting { nazuna ->
         val main = mock(MainLayoutBinding::class.java)
         for (keyboard in listOf(
             TenKeyQWERTYMode.Sumire, TenKeyQWERTYMode.Gojuon, TenKeyQWERTYMode.Morse,
@@ -864,7 +869,7 @@ class CustomKeyboardLiveConversionComposingTest {
             TenKeyQWERTYMode.AdaptiveTenKey, TenKeyQWERTYMode.AdaptiveQwerty,
         )) {
             val (service, connection) = createHarness(EditText(context), keyboard)
-            enableNazuna(service)
+            configureNazuna(service, nazuna)
             processInput(service, main, "てすと")
             confirm(service)
             assertEquals(keyboard.javaClass.simpleName, listOf("てすと"), connection.commits)
@@ -873,12 +878,28 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
-    fun lateFinishEchoCannotEraseTheFirstConvertedCharacterOfTheNextReading() {
+    fun liveCommitTracksTheEndOfTheDisplayedTextAcrossEngines() = forEachNazunaSetting { nazuna ->
+        val edit = EditText(context)
+        val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
+        configureNazuna(service, nazuna)
+        processInput(service, mock(MainLayoutBinding::class.java), "きょう")
+        applyLiveCandidate(service, "きょう", "今日")
+        confirm(service)
+
+        assertEquals("今日", edit.text.toString())
+        assertTrue(connection.commits.isEmpty())
+        assertEquals(-1, BaseInputConnection.getComposingSpanStart(edit.text))
+        assertTrue(ReflectionHelpers.getField<Boolean>(service, "staleCommitRequiresMatchingCaret"))
+        assertEquals(edit.selectionStart, ReflectionHelpers.getField<Int>(service, "staleCommitMinPostComposingStart"))
+    }
+
+    @Test
+    fun lateFinishEchoCannotEraseTheFirstConvertedCharacterOfTheNextReading() = forEachNazunaSetting { nazuna ->
         for (echo in listOf(true, false)) {
             val edit = EditText(context)
             val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
             val main = mock(MainLayoutBinding::class.java)
-            enableNazuna(service)
+            configureNazuna(service, nazuna)
             processInput(service, main, "てすと")
             applyLiveCandidate(service, "てすと", "テスト")
             confirm(service)
@@ -991,7 +1012,7 @@ class CustomKeyboardLiveConversionComposingTest {
             Candidate(suffix, CANDIDATE_TYPE_PREDICTION, (reading.length + 2).toUByte(), 90),
         )) {
             val (service, connection) = createHarness(EditText(context), TenKeyQWERTYMode.Default)
-            enableNazuna(service)
+            configureNazuna(service)
             processInput(service, main, reading)
             pendingRanking(service, reading, listOf(prediction, exact)).invoke()
             confirm(service)
@@ -1009,7 +1030,7 @@ class CustomKeyboardLiveConversionComposingTest {
         )
         for (enter in listOf(false, true)) {
             val (service, connection) = createHarness(EditText(context), TenKeyQWERTYMode.Default)
-            enableNazuna(service)
+            configureNazuna(service)
             ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
             processInput(service, main, "みせにいき")
             applyLiveCandidate(service, "みせにいき", "店に行き")
@@ -1031,7 +1052,7 @@ class CustomKeyboardLiveConversionComposingTest {
     fun interruptedRankingKeepsPredictionsSelectableWithoutInsertingTheirSuffix() {
         val main = mock(MainLayoutBinding::class.java)
         val (service, connection) = createHarness(EditText(context), TenKeyQWERTYMode.Default)
-        enableNazuna(service)
+        configureNazuna(service)
         ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
         val candidates = listOf(
             Candidate("行きました", 1, 3u, 100, correctionMask = ConversionCorrection.TAIL_PREDICTION),
@@ -1047,10 +1068,10 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
-    fun liveOffConfirmsTheVisibleReadingImmediatelyWithNazunaEnabled() {
+    fun liveOffConfirmsTheVisibleReadingImmediately() = forEachNazunaSetting { nazuna ->
         val edit = EditText(context)
         val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default, liveConversion = false)
-        enableNazuna(service)
+        configureNazuna(service, nazuna)
         processInput(service, mock(MainLayoutBinding::class.java), "てすと")
         confirm(service)
         assertEquals("てすと", edit.text.toString())
@@ -1105,7 +1126,7 @@ class CustomKeyboardLiveConversionComposingTest {
     fun interruptedKanaExtensionKeepsConvertedWordUntilEnterCommitsTheFullReading() {
         val main = mock(MainLayoutBinding::class.java)
         val (service, connection) = createHarness(EditText(context), TenKeyQWERTYMode.Default)
-        enableNazuna(service)
+        configureNazuna(service)
         ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
         val start = "わたしはきのうあ"
         processInput(service, main, start)
@@ -1134,7 +1155,7 @@ class CustomKeyboardLiveConversionComposingTest {
     fun interruptedKanaExtensionMustStillAllowAWordToCompleteAcrossThePreviousBoundary() {
         val main = mock(MainLayoutBinding::class.java)
         val (service, connection) = createHarness(EditText(context), TenKeyQWERTYMode.Default)
-        enableNazuna(service)
+        configureNazuna(service)
         ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
         val start = "わたしはきのうあたらし"
         processInput(service, main, start)
