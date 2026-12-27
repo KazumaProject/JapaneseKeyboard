@@ -86,6 +86,46 @@ class AdaptiveKeyIconTest {
             }
         }
         renderer.release()
+        assertEquals(0, ReflectionHelpers.getField<IntArray>(renderer, "pixelBuffer").size)
+        assertEquals(0, ReflectionHelpers.getField<IntArray>(renderer, "pressedPixels").size)
+        assertEquals(0, ReflectionHelpers.getField<ByteArray>(renderer, "pixelOwners").size)
+        assertFalse(renderer.isBitmapAllocatedForTesting())
+    }
+
+    @Test
+    fun skinArtworkFollowsTheFittedOutlineAndReturnsAfterRelease() {
+        for (kind in AdaptiveLayoutKind.entries) {
+            val renderer = AdaptiveKeyboardRenderer(activity)
+            val keys = AdaptivePresets.createBaseKeys(kind)
+            val enter = keys.indexOfFirst { it.id == AdaptivePresets.KEY_ID_ENTER }
+            val theme = AdaptiveSkinBridge.resolve(activity, KeyboardSkinId.SUMIRE_BLOOM, kind)
+            val canvas = Canvas(Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888))
+            fun render(pressed: String? = null, night: Boolean = false): IntArray {
+                val surface = if (night) AdaptiveSkinBridge.resolve(activity, KeyboardSkinId.FIREFLY_NIGHT, kind) else theme
+                renderer.drawKeyboard(
+                    canvas, canvas.width, canvas.height, 1f, keys, kind, AdaptiveSettings.defaultFor(kind),
+                    surface, labelResolver = { it.label }, pressedKeyId = pressed,
+                )
+                return ReflectionHelpers.getField<IntArray>(renderer, "pixelBuffer").copyOf()
+            }
+            val initial = render()
+            val owners = ReflectionHelpers.getField<ByteArray>(renderer, "pixelOwners")
+            val actionPixels = initial.indices.filter { owners[it].toInt() == enter }
+            val artwork = actionPixels.map { initial[it] }.distinct()
+            assertTrue("The action key must include the skin artwork", artwork.size > 100)
+            val pressed = render(AdaptivePresets.KEY_ID_ENTER)
+            assertTrue(actionPixels.any { initial[it] != pressed[it] })
+            assertTrue(initial.indices.all { owners[it].toInt() == enter || initial[it] == pressed[it] })
+            assertTrue(initial.contentEquals(render()))
+
+            val night = render(night = true)
+            val a = keys.indexOfFirst { it.id == "a" }
+            val letterPixels = night.indices.filter { owners[it].toInt() == a }
+            assertTrue(letterPixels.count { night[it] == Color.TRANSPARENT } > letterPixels.size / 2)
+            assertTrue(actionPixels.none { night[it] == Color.TRANSPARENT })
+            assertTrue(initial.contentEquals(render()))
+            renderer.release()
+        }
     }
 
     @Test
@@ -93,7 +133,15 @@ class AdaptiveKeyIconTest {
         val kind = AdaptiveLayoutKind.TENKEY
         val profile = AdaptivePresets.builtInProfiles(kind).first().copy(keys = AdaptivePresets.createTenkeyBase())
         val keyboard = AdaptiveTenKeyView(activity).apply {
-            applySkin(KeyboardSkinId.DEFAULT, true, Color.WHITE, Color.WHITE, Color.WHITE, Color.BLACK)
+            val theme = AdaptiveSkinBridge.resolve(activity)
+            applyTheme(theme.copy(
+                fieldPalette = theme.fieldPalette.copy(
+                    backgroundArgb = Color.WHITE, keyArgb = Color.WHITE, specialKeyArgb = Color.WHITE,
+                    actionKeyArgb = Color.WHITE, spaceKeyArgb = Color.WHITE,
+                ),
+                textColor = Color.BLACK, specialTextColor = Color.BLACK, actionTextColor = Color.BLACK,
+                spaceTextColor = Color.BLACK,
+            ))
             applyState(profile, listOf(profile), AdaptiveSettings.defaultFor(kind))
             layout(0, 0, 400, 400)
         }

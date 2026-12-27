@@ -18037,15 +18037,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun applySkinToAdaptiveView(view: BaseAdaptiveKeyboardView) {
-        val custom = keyboardThemeMode == "custom"
-        view.applySkin(
-            skinId = keyboardSkinId,
-            customColorsEnabled = custom,
-            backgroundColor = if (custom) customThemeBgColor else null,
-            keyColor = if (custom) customThemeKeyColor else null,
-            specialKeyColor = if (custom) customThemeSpecialKeyColor else null,
-            textColor = if (custom) customThemeKeyTextColor else null,
-        )
+        com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle
+            .read(this, keyboardSkinId).apply(view)
     }
 
     private fun applyAdaptiveKeyPresentation(view: BaseAdaptiveKeyboardView) {

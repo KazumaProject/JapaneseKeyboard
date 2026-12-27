@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.adaptive
 
+import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -33,7 +34,9 @@ import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveGripTag
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
-import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
+import com.kazumaproject.adaptive_keyboard.render.AdaptiveRenderTheme
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPresentationContext
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveCalibrationView
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation
@@ -52,6 +55,7 @@ import dagger.hilt.android.AndroidEntryPoint
 class FitCalibrationFragment : Fragment() {
 
     private lateinit var layoutKind: AdaptiveLayoutKind
+    private lateinit var theme: AdaptiveRenderTheme
     private var calibrationMode: CalibrationMode = CalibrationMode.NATURAL_TEXT
 
     private var rootScroll: ScrollView? = null
@@ -80,7 +84,9 @@ class FitCalibrationFragment : Fragment() {
         savedInstanceState: Bundle?,
     ): View {
         val ctx = requireContext()
-        val theme = AdaptiveSkinBridge.resolve(ctx)
+        val keyboardContext = KeyboardPresentationContext.create(ctx)
+        theme = KeyboardVisualStyle.read(keyboardContext).adaptiveTheme(keyboardContext, layoutKind)
+        val accentTint = ColorStateList.valueOf(theme.accentColor)
         val density = resources.displayMetrics.density
         fun dp(v: Float) = (v * density).toInt()
 
@@ -139,6 +145,7 @@ class FitCalibrationFragment : Fragment() {
             ).apply { bottomMargin = dp(4f) }
         }
         val titleHint = TextView(ctx).apply {
+            setTextColor(theme.textColor)
             text = getString(
                 if (layoutKind == AdaptiveLayoutKind.TENKEY) R.string.fit_calibration_header_tenkey
                 else R.string.fit_calibration_header_qwerty,
@@ -148,6 +155,7 @@ class FitCalibrationFragment : Fragment() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val counter = TextView(ctx).apply {
+            setTextColor(theme.textColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.MONOSPACE
         }
@@ -158,6 +166,7 @@ class FitCalibrationFragment : Fragment() {
 
         val pb = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
+            progressTintList = accentTint
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(6f),
@@ -168,6 +177,7 @@ class FitCalibrationFragment : Fragment() {
 
         // 3. Natural Text Live Prompt Banner
         val sentenceTv = TextView(ctx).apply {
+            setTextColor(theme.specialTextColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
             gravity = Gravity.CENTER
@@ -289,12 +299,16 @@ class FitCalibrationFragment : Fragment() {
             ).apply { bottomMargin = dp(8f) }
         }
         val chkGuide = CheckBox(ctx).apply {
+            setTextColor(theme.textColor)
+            buttonTintList = accentTint
             text = getString(R.string.fit_calibration_toggle_guide)
             isChecked = true
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setOnCheckedChangeListener { _, checked -> calibrationView?.showPositionGuide = checked }
         }
         val chkOrigin = CheckBox(ctx).apply {
+            setTextColor(theme.textColor)
+            buttonTintList = accentTint
             text = getString(R.string.fit_calibration_toggle_vectors)
             isChecked = true
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -340,12 +354,11 @@ class FitCalibrationFragment : Fragment() {
     }
 
     private fun restartCalibration() {
-        val ctx = context ?: return
-        val theme = AdaptiveSkinBridge.resolve(ctx)
+        if (context == null) return
         for ((m, btn) in modeButtons) {
             val active = m == calibrationMode
             btn.setBackgroundColor(if (active) theme.accentColor else theme.fieldPalette.specialKeyArgb)
-            btn.setTextColor(if (active) theme.selectedTextColor else theme.textColor)
+            btn.setTextColor(if (active) theme.selectedTextColor else theme.specialTextColor)
         }
         val appearance = when (layoutKind) {
             AdaptiveLayoutKind.TENKEY -> KeyboardKeyPresentation.adaptiveTenkeyAppearance()
@@ -356,7 +369,6 @@ class FitCalibrationFragment : Fragment() {
 
     private fun renderGuideForStep(step: CalibrationStep, idx: Int, total: Int) {
         val ctx = context ?: return
-        val theme = AdaptiveSkinBridge.resolve(ctx)
         val density = resources.displayMetrics.density
         fun dp(v: Float) = (v * density).toInt()
 
@@ -392,7 +404,7 @@ class FitCalibrationFragment : Fragment() {
             val ssb = SpannableStringBuilder(sentence)
             if (step.sentenceCharIndex > 0) {
                 ssb.setSpan(
-                    ForegroundColorSpan(theme.subTextColor),
+                    ForegroundColorSpan(theme.specialTextColor),
                     0,
                     step.sentenceCharIndex,
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE,
@@ -439,7 +451,7 @@ class FitCalibrationFragment : Fragment() {
                         val isTargetDir = cell.first == step.direction
                         text = cell.second
                         typeface = if (isTargetDir) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                        setTextColor(if (isTargetDir) theme.selectedTextColor else theme.textColor)
+                        setTextColor(if (isTargetDir) theme.selectedTextColor else theme.specialTextColor)
                         background = GradientDrawable().apply {
                             setColor(if (isTargetDir) theme.accentColor else theme.fieldPalette.specialKeyArgb)
                             cornerRadius = 6f * density
@@ -477,7 +489,7 @@ class FitCalibrationFragment : Fragment() {
                         when {
                             isCurrent -> theme.selectedTextColor
                             isDone -> theme.accentColor
-                            else -> theme.subTextColor
+                            else -> theme.specialTextColor
                         },
                     )
                     background = GradientDrawable().apply {

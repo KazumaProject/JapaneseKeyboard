@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.adaptive
 
+import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -21,7 +22,9 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveGripTag
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
-import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
+import com.kazumaproject.adaptive_keyboard.render.AdaptiveRenderTheme
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPresentationContext
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveLayoutEditorView
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation
@@ -40,6 +43,7 @@ import kotlin.math.roundToInt
 class FitLayoutEditorFragment : Fragment() {
 
     private lateinit var layoutKind: AdaptiveLayoutKind
+    private lateinit var theme: AdaptiveRenderTheme
     private var contentContainer: View? = null
     private var editorView: AdaptiveLayoutEditorView? = null
     private var selectedKeyTitle: TextView? = null
@@ -67,7 +71,9 @@ class FitLayoutEditorFragment : Fragment() {
     ): View {
         val ctx = requireContext()
         val prefs = AdaptivePreferences(ctx)
-        val theme = AdaptiveSkinBridge.resolve(ctx)
+        val keyboardContext = KeyboardPresentationContext.create(ctx)
+        theme = KeyboardVisualStyle.read(keyboardContext).adaptiveTheme(keyboardContext, layoutKind)
+        val accentTint = ColorStateList.valueOf(theme.accentColor)
         val density = resources.displayMetrics.density
         fun dp(v: Float) = (v * density).toInt()
 
@@ -157,6 +163,8 @@ class FitLayoutEditorFragment : Fragment() {
         }
         sizeLabel = sLbl
         val sBar = SeekBar(ctx).apply {
+            progressTintList = accentTint
+            thumbTintList = accentTint
             max = 80 // +65 -> 65..145
             setOnSeekBarChangeListener(simpleSeekListener { p ->
                 if (updatingSliders) return@simpleSeekListener
@@ -177,6 +185,8 @@ class FitLayoutEditorFragment : Fragment() {
         }
         angleLabel = aLbl
         val aBar = SeekBar(ctx).apply {
+            progressTintList = accentTint
+            thumbTintList = accentTint
             max = 70 // -35..+35
             setOnSeekBarChangeListener(simpleSeekListener { p ->
                 if (updatingSliders) return@simpleSeekListener
@@ -204,6 +214,8 @@ class FitLayoutEditorFragment : Fragment() {
             }
             flickLabel = fLbl
             val fBar = SeekBar(ctx).apply {
+                progressTintList = accentTint
+                thumbTintList = accentTint
                 max = 80 // 65..145
                 setOnSeekBarChangeListener(simpleSeekListener { p ->
                     if (updatingSliders) return@simpleSeekListener
@@ -231,6 +243,7 @@ class FitLayoutEditorFragment : Fragment() {
             setPadding(0, dp(10f), 0, 0)
         }
         val lock = CheckBox(ctx).apply {
+            buttonTintList = accentTint
             text = getString(R.string.fit_editor_lock_profile)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(theme.textColor)
@@ -281,7 +294,6 @@ class FitLayoutEditorFragment : Fragment() {
     private fun bindProfile(profile: AdaptiveProfile) {
         val ctx = context ?: return
         val prefs = AdaptivePreferences(ctx)
-        val theme = AdaptiveSkinBridge.resolve(ctx)
         editorView?.bind(profile, prefs.settings(layoutKind), theme)
         updatingSliders = true
         lockCheck?.isChecked = profile.locked
@@ -293,7 +305,6 @@ class FitLayoutEditorFragment : Fragment() {
         val ctx = context ?: return
         val bar = profileBar ?: return
         val prefs = AdaptivePreferences(ctx)
-        val theme = AdaptiveSkinBridge.resolve(ctx)
         val density = resources.displayMetrics.density
         fun dp(v: Float) = (v * density).toInt()
 
@@ -306,7 +317,7 @@ class FitLayoutEditorFragment : Fragment() {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 setPadding(dp(6f), dp(4f), dp(6f), dp(4f))
                 setBackgroundColor(if (isAct) theme.accentColor else theme.fieldPalette.specialKeyArgb)
-                setTextColor(if (isAct) theme.selectedTextColor else theme.textColor)
+                setTextColor(if (isAct) theme.selectedTextColor else theme.specialTextColor)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginEnd = dp(4f)
                 }

@@ -3,6 +3,7 @@ package com.kazumaproject.adaptive_keyboard.view
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Typeface
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -31,7 +32,6 @@ import com.kazumaproject.core.domain.flick.DelegatingRuntimeGestureSettingsSourc
 import com.kazumaproject.core.domain.flick.MutableRuntimeGestureSettingsSource
 import com.kazumaproject.core.domain.flick.RuntimeGestureSettingsSource
 import com.kazumaproject.core.domain.listener.KeyTouchCancelReason
-import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.domain.spatial.SpatialKeyTouch
 import com.kazumaproject.core.ui.font.KeyboardFontApplicator
 import com.kazumaproject.core.ui.font.KeyboardFontAware
@@ -50,7 +50,7 @@ import kotlin.math.atan2
 abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
-    protected val layoutKind: AdaptiveLayoutKind,
+    val layoutKind: AdaptiveLayoutKind,
 ) : View(context, attrs), KeyboardFontAware {
 
     protected val renderer = AdaptiveKeyboardRenderer(context)
@@ -80,13 +80,7 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
     protected var settings: AdaptiveSettings = AdaptiveSettings.defaultFor(layoutKind)
     protected var renderTheme: AdaptiveRenderTheme = AdaptiveSkinBridge.resolve(context)
 
-    protected var skinId: KeyboardSkinId = KeyboardSkinId.DEFAULT
-    protected var customColorsEnabled: Boolean = false
-    protected var customBgColor: Int? = null
-    protected var customKeyColor: Int? = null
-    protected var customSpecialColor: Int? = null
-    protected var customTextColor: Int? = null
-    protected var fontSnapshot: KeyboardFontSnapshot = KeyboardFontApplicator.processSnapshot
+    private var fontSnapshot: KeyboardFontSnapshot = KeyboardFontApplicator.processSnapshot
 
     protected var pressedKeyId: String? = null
     protected var activePopupChar: Char? = null
@@ -201,41 +195,19 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
         }
     }
 
-    fun applySkin(
-        skinId: KeyboardSkinId,
-        customColorsEnabled: Boolean = false,
-        backgroundColor: Int? = null,
-        keyColor: Int? = null,
-        specialKeyColor: Int? = null,
-        textColor: Int? = null,
-    ) {
-        this.skinId = skinId
-        this.customColorsEnabled = customColorsEnabled
-        this.customBgColor = backgroundColor
-        this.customKeyColor = keyColor
-        this.customSpecialColor = specialKeyColor
-        this.customTextColor = textColor
-        refreshTheme()
+    fun applyTheme(theme: AdaptiveRenderTheme) {
+        val updated = theme.copy(
+            typeface = fontSnapshot.typeface ?: Typeface.DEFAULT_BOLD,
+            iconFont = fontSnapshot,
+        )
+        if (renderTheme == updated) return
+        renderTheme = updated
+        invalidate()
     }
 
     override fun setKeyboardFont(snapshot: KeyboardFontSnapshot) {
-        this.fontSnapshot = snapshot
-        refreshTheme()
-    }
-
-    protected fun refreshTheme() {
-        renderTheme = AdaptiveSkinBridge.resolve(
-            context = context,
-            skinId = skinId,
-            customColorsEnabled = customColorsEnabled,
-            customBackgroundColor = customBgColor,
-            customKeyColor = customKeyColor,
-            customSpecialKeyColor = customSpecialColor,
-            customTextColor = customTextColor,
-            fontSnapshot = fontSnapshot,
-        )
-        renderer.invalidateCache()
-        invalidate()
+        fontSnapshot = snapshot
+        applyTheme(renderTheme)
     }
 
     /**

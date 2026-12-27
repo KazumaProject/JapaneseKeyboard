@@ -3,9 +3,12 @@ package com.kazumaproject.adaptive_keyboard.render
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.util.TypedValue
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.geometry.CapsuleVoronoiField
@@ -21,6 +24,9 @@ import com.kazumaproject.core.domain.extensions.KEY_ENGLISH_SIZE
 import com.kazumaproject.core.domain.extensions.KEY_JAPANESE_SIZE
 import com.kazumaproject.core.domain.extensions.KEY_NUMBER_SIZE
 import com.kazumaproject.core.domain.state.InputMode
+import com.kazumaproject.core.ui.skin.KeyboardSkin
+import com.kazumaproject.core.ui.skin.SkinKeyRole
+import com.kazumaproject.core.ui.skin.spaceConvertKeyStyle
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -33,7 +39,8 @@ import kotlin.math.sin
  */
 class AdaptiveKeyboardRenderer(context: Context) {
     private val icons = AdaptiveKeyIcons(context)
-    private val metrics = context.resources.displayMetrics
+    private val resources = context.resources
+    private val metrics = resources.displayMetrics
 
     private var cachedBitmap: Bitmap? = null
     private var pixelBuffer: IntArray = IntArray(0)
@@ -256,7 +263,9 @@ class AdaptiveKeyboardRenderer(context: Context) {
             width = targetW,
             height = targetH,
             layoutKind = layoutKind,
-            palette = theme.fieldPalette,
+            palette = theme.fieldPalette.let { palette ->
+                palette.borderWidthPx?.let { palette.copy(borderWidthPx = it * scale) } ?: palette
+            },
             gutterPx = settings.gutterDp * pxFactor,
             numberSymbolKeyGapPx = numberSymbolKeyGapDp * pxFactor,
             cornerRadiusPx = settings.cornerRadiusDp * pxFactor,
@@ -268,10 +277,76 @@ class AdaptiveKeyboardRenderer(context: Context) {
             inflateProgress = inflateProgress,
             pixels = pixelBuffer,
         )
-        cachedBitmap?.setPixels(pixelBuffer, 0, targetW, 0, 0, targetW, targetH)
+        val bitmap = requireNotNull(cachedBitmap)
+        theme.skin?.let { skin ->
+            drawSkinSurfaces(bitmap, skin, keys, layoutKind, scale, selectedKeyId, swapTargetKeyId)
+        }
+        bitmap.setPixels(pixelBuffer, 0, targetW, 0, 0, targetW, targetH)
         pressedIndex = -1
         cachedKeySignature = sig
         cachedLowRes = lowRes
+    }
+
+    // Reuse the skin's actual key drawables, including gradients and artwork, while keeping
+    // the fitted outline. The field bitmap doubles as scratch space only during a full bake.
+    private fun drawSkinSurfaces(
+        bitmap: Bitmap,
+        skin: KeyboardSkin,
+        keys: List<AdaptiveKeySpec>,
+        kind: AdaptiveLayoutKind,
+        scale: Float,
+        selected: String?,
+        swapTarget: String?,
+    ) {
+        val bounds = Array(keys.size) { Rect() }
+        val width = bitmap.width
+        for (y in 0 until bitmap.height) {
+            for (x in 0 until width) {
+                val owner = pixelOwners[y * width + x].toInt()
+                if (owner >= 0) bounds[owner].union(x, y, x + 1, y + 1)
+            }
+        }
+        val canvas = Canvas(bitmap)
+        canvas.scale(scale, scale)
+        val pixels = IntArray(bounds.maxOf { it.width() * it.height() })
+        val qwerty = kind == AdaptiveLayoutKind.QWERTY
+        val drawables = mutableMapOf<SkinKeyRole, Drawable>()
+        for ((index, key) in keys.withIndex()) {
+            val box = bounds[index]
+            if (box.isEmpty || key.isSelectedForEditing(selected, swapTarget)) continue
+            val role = when {
+                key.id == AdaptivePresets.KEY_ID_SPACE ->
+                    if (qwerty) SkinKeyRole.SPACE else skin.spaceConvertKeyStyle().role
+                key.role == AdaptiveKeyRole.ACTION && skin.hasActionKey -> SkinKeyRole.ACTION
+                key.role == AdaptiveKeyRole.CHAR -> SkinKeyRole.CHARACTER
+                else -> SkinKeyRole.MODIFIER
+            }
+            val drawable = drawables.getOrPut(role) { skin.keyDrawable(resources, qwerty, role) }
+            val w = box.width()
+            val h = box.height()
+            drawable.setBounds(0, 0, (w / scale).toInt(), (h / scale).toInt())
+            val save = canvas.save()
+            canvas.clipRect(0f, 0f, w / scale, h / scale)
+            canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            drawable.draw(canvas)
+            canvas.restoreToCount(save)
+            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+            // Night skins leave the character face transparent to reveal the illustrated backdrop.
+            val transparentFace = skin.drawsKeyboardBackdrop && pixels[h / 2 * w + w / 2] == Color.TRANSPARENT
+            for (y in 0 until h) {
+                val start = (box.top + y) * width + box.left
+                for (x in 0 until w) {
+                    val pos = start + x
+                    if (pixelOwners[pos].toInt() != index) continue
+                    val color = pixels[y * w + x]
+                    if (transparentFace ||
+                        (color != Color.TRANSPARENT && Color.alpha(pixelBuffer[pos]) >= Color.alpha(color))
+                    ) {
+                        pixelBuffer[pos] = color
+                    }
+                }
+            }
+        }
     }
 
     private fun drawFlickAxes(
@@ -370,9 +445,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
             val isSelected = k.isSelectedForEditing(selectedKeyId, swapTargetKeyId)
             labelPaint.color = when {
                 isSelected -> theme.selectedTextColor
-                k.role == AdaptiveKeyRole.ACTION -> theme.actionTextColor
-                k.role == AdaptiveKeyRole.SPECIAL -> theme.specialTextColor
-                else -> theme.textColor
+                else -> theme.labelColor(k)
             }
 
             canvas.save()
@@ -444,7 +517,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
         canvas.drawRoundRect(popupRect, radius, radius, guidePaint)
 
         labelPaint.textSize = 21f * density
-        labelPaint.color = theme.textColor
+        labelPaint.color = theme.popupTextColor
         val fm = labelPaint.fontMetrics
         val baseline = cy - (fm.ascent + fm.descent) * 0.5f
         canvas.drawText(ch.toString(), cx, baseline, labelPaint)
@@ -474,13 +547,8 @@ class AdaptiveKeyboardRenderer(context: Context) {
         mix((gutterDp * 100f).toLong())
         mix(numberSymbolKeyGapDp.toLong())
         mix((cornerDp * 100f).toLong())
-        mix(theme.fieldPalette.backgroundArgb.toLong())
-        mix(theme.fieldPalette.keyArgb.toLong())
-        mix(theme.fieldPalette.specialKeyArgb.toLong())
-        mix(theme.fieldPalette.actionKeyArgb.toLong())
-        mix(theme.fieldPalette.pressedKeyArgb.toLong())
-        mix(theme.fieldPalette.selectedKeyArgb.toLong())
-        mix(theme.fieldPalette.borderArgb.toLong())
+        mix(theme.fieldPalette.hashCode().toLong())
+        mix(theme.skin.hashCode().toLong())
         mix(pxFactor.toBits().toLong())
         mix((selectedKeyId ?: "").hashCode().toLong())
         mix((swapTargetKeyId ?: "").hashCode().toLong())

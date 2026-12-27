@@ -12,7 +12,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.fragment.app.Fragment
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
-import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPresentationContext
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveHabitReportView
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation
@@ -51,7 +52,8 @@ class FitHabitReportFragment : Fragment() {
         val surface = AdaptivePreferences.currentOrientationSurface(ctx)
         val profile = prefs.activeProfile(layoutKind, surface)
         val settings = prefs.settings(layoutKind)
-        val theme = AdaptiveSkinBridge.resolve(ctx)
+        val keyboardContext = KeyboardPresentationContext.create(ctx)
+        val theme = KeyboardVisualStyle.read(keyboardContext).adaptiveTheme(keyboardContext, layoutKind)
         val density = resources.displayMetrics.density
         fun dp(v: Float) = (v * density).toInt()
 

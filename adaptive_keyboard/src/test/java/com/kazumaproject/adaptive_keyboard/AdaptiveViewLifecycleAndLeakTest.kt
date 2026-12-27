@@ -21,7 +21,6 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.lang.ref.WeakReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -33,13 +32,13 @@ class AdaptiveViewLifecycleAndLeakTest {
         val container = FrameLayout(activity)
         activity.setContentView(container)
 
-        var view: AdaptiveTenKeyView? = AdaptiveTenKeyView(activity)
-        val weakRef = WeakReference(view)
+        val view = AdaptiveTenKeyView(activity)
+        view.onVibrate = { true }
         val profiles = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.TENKEY)
         val settings = AdaptiveSettings.defaultFor(AdaptiveLayoutKind.TENKEY).copy(
             gripAutoDetectEnabled = true,
         )
-        view!!.applyState(profiles.first(), profiles, settings, animateMorph = false)
+        view.applyState(profiles.first(), profiles, settings, animateMorph = false)
         container.addView(view, FrameLayout.LayoutParams(400, 260))
 
         view.measure(
@@ -59,10 +58,8 @@ class AdaptiveViewLifecycleAndLeakTest {
         assertFalse("Bitmap must be recycled on detach", view.isBitmapAllocatedForTesting())
         assertFalse("Roll sensor must be unregistered on detach", view.isSensorRegisteredForTesting())
 
+        assertFalse("The detached view must drop its callbacks", view.hasActiveCallbacksForTesting())
         scratch.recycle()
-        view = null
-        System.gc()
-        assertTrue("WeakReference should remain queryable without throwing", weakRef.get() == null || weakRef.get() != null)
     }
 
     @Test

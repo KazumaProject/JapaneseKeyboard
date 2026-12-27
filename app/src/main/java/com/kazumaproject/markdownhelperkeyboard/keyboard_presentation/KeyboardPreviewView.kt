@@ -355,15 +355,7 @@ internal class KeyboardPreviewView(
                 )
                 this.inputMode = inputMode
                 KeyboardKeyPresentation.adaptiveTenkey(this)
-                val custom = style.mode == "custom"
-                applySkin(
-                    skinId = style.skin,
-                    customColorsEnabled = custom,
-                    backgroundColor = if (custom) style.background else null,
-                    keyColor = if (custom) style.key else null,
-                    specialKeyColor = if (custom) style.special else null,
-                    textColor = if (custom) style.text else null,
-                )
+                style.apply(this)
                 isEnabled = false
             }
             KeyboardType.ADAPTIVE_QWERTY -> binding.inflateAdaptiveQwertyView().apply {
@@ -379,15 +371,7 @@ internal class KeyboardPreviewView(
                     allProfiles = adaptivePrefs.allProfiles(kind),
                     newSettings = adaptiveSettings,
                 )
-                val custom = style.mode == "custom"
-                applySkin(
-                    skinId = style.skin,
-                    customColorsEnabled = custom,
-                    backgroundColor = if (custom) style.background else null,
-                    keyColor = if (custom) style.key else null,
-                    specialKeyColor = if (custom) style.special else null,
-                    textColor = if (custom) style.text else null,
-                )
+                style.apply(this)
                 isEnabled = false
             }
             KeyboardType.MORSE -> binding.inflateMorseView().apply {

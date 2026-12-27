@@ -179,7 +179,8 @@ internal class AdaptiveKeyIcons(private val context: Context) {
             modeColor = selectedColor
             modeIcon = createInputModeSwitchIcon(
                 context, resId, appearance.inputMode, theme.iconFont,
-                selectedColor, selectedColor?.let { ColorUtils.setAlphaComponent(it, 150) },
+                selectedColor,
+                selectedColor?.let { theme.modeIdleLabelColor ?: ColorUtils.setAlphaComponent(it, 150) },
             )
         }
         val icon = requireNotNull(modeIcon)

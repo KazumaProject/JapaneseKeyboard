@@ -41,7 +41,17 @@ data class FieldRenderPalette(
     val pressedKeyArgb: Int,
     val selectedKeyArgb: Int,
     val borderArgb: Int,
-)
+    val spaceKeyArgb: Int = specialKeyArgb,
+    val pressedSpecialKeyArgb: Int = pressedKeyArgb,
+    val borderWidthPx: Float? = null,
+) {
+    fun keyColor(spec: AdaptiveKeySpec): Int = when {
+        spec.id == AdaptivePresets.KEY_ID_SPACE -> spaceKeyArgb
+        spec.role == AdaptiveKeyRole.ACTION -> actionKeyArgb
+        spec.role == AdaptiveKeyRole.SPECIAL -> specialKeyArgb
+        else -> keyArgb
+    }
+}
 
 /**
  * Tile-accelerated additive-weighted capsule Voronoi SDF engine.
@@ -195,21 +205,22 @@ object CapsuleVoronoiField {
         val tileHalfW = if (layoutKind == AdaptiveLayoutKind.TENKEY) width * 0.058f else width * 0.034f
         val tileHalfH = if (layoutKind == AdaptiveLayoutKind.TENKEY) height * 0.072f else height * 0.068f
 
-        val keyColors = IntArray(n) { i ->
+        val pressedColors = IntArray(n) { i ->
             val spec = prepared[i].spec
             when {
                 spec.isSelectedForEditing(selectedKeyId, swapTargetKeyId) -> palette.selectedKeyArgb
-                spec.id == pressedKeyId -> palette.pressedKeyArgb
-                spec.role == AdaptiveKeyRole.ACTION -> palette.actionKeyArgb
-                spec.role == AdaptiveKeyRole.SPECIAL -> palette.specialKeyArgb
-                else -> palette.keyArgb
+                spec.role == AdaptiveKeyRole.ACTION -> palette.pressedSpecialKeyArgb
+                spec.role == AdaptiveKeyRole.SPECIAL &&
+                    !(spec.id == AdaptivePresets.KEY_ID_SPACE && layoutKind == AdaptiveLayoutKind.QWERTY) ->
+                    palette.pressedSpecialKeyArgb
+                else -> palette.pressedKeyArgb
             }
         }
-
-        val pressedColors = IntArray(n) { i ->
-            if (prepared[i].spec.isSelectedForEditing(selectedKeyId, swapTargetKeyId)) {
-                palette.selectedKeyArgb
-            } else palette.pressedKeyArgb
+        val keyColors = IntArray(n) { i ->
+            val spec = prepared[i].spec
+            if (spec.id == pressedKeyId || spec.isSelectedForEditing(selectedKeyId, swapTargetKeyId)) {
+                pressedColors[i]
+            } else palette.keyColor(spec)
         }
 
         val bgA = (palette.backgroundArgb ushr 24) and 0xFF
@@ -232,16 +243,20 @@ object CapsuleVoronoiField {
         val fArr = FloatArray(n)
         val uxArr = FloatArray(n)
         val uyArr = FloatArray(n)
-        val borderBandPx = max(1.2f, width * 0.0035f)
+        val borderBandPx = palette.borderWidthPx ?: max(1.2f, width * 0.0035f)
 
         fun shade(kc: Int, sdf: Float): Int {
-            if (sdf >= borderBandPx) return kc
+            if (sdf >= max(aa, borderBandPx)) return kc
             val ka = (kc ushr 24) and 0xFF
             var kr = ((kc ushr 16) and 0xFF).toFloat()
             var kg = ((kc ushr 8) and 0xFF).toFloat()
             var kb = (kc and 0xFF).toFloat()
 
-            val bm = (1f - sdf / borderBandPx).coerceIn(0f, 0.50f)
+            val bm = when {
+                palette.borderWidthPx == null -> (1f - sdf / borderBandPx).coerceIn(0f, 0.50f)
+                borderBandPx <= 0f -> 0f
+                else -> (borderBandPx - sdf).coerceIn(0f, 1f)
+            }
             kr = kr * (1f - bm) + bdR * bm
             kg = kg * (1f - bm) + bdG * bm
             kb = kb * (1f - bm) + bdB * bm
@@ -251,6 +266,9 @@ object CapsuleVoronoiField {
             } else {
                 val t = (sdf + aa) / (2f * aa)
                 val oa = (bgA + (ka - bgA) * t).toInt().coerceIn(0, 255)
+                if (bgA == 0) {
+                    return (oa shl 24) or (kr.toInt() shl 16) or (kg.toInt() shl 8) or kb.toInt()
+                }
                 val orr = (bgR + (kr - bgR) * t).toInt().coerceIn(0, 255)
                 val og = (bgG + (kg - bgG) * t).toInt().coerceIn(0, 255)
                 val ob = (bgB + (kb - bgB) * t).toInt().coerceIn(0, 255)

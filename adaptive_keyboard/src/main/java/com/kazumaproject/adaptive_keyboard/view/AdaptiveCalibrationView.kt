@@ -330,15 +330,16 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
             }
 
             tileRect.set(cx - keyW / 2f, cy - th / 2f, cx + keyW / 2f, cy + th / 2f)
-            fillPaint.color = theme.fieldPalette.keyArgb
+            val key = baseKeysById.getValue(kid)
+            fillPaint.color = theme.fieldPalette.keyColor(key)
             canvas.drawRoundRect(tileRect, 9f * density, 9f * density, fillPaint)
             guideStrokePaint.color = theme.fieldPalette.borderArgb
             guideStrokePaint.strokeWidth = 1.2f * density
             canvas.drawRoundRect(tileRect, 9f * density, 9f * density, guideStrokePaint)
 
-            textPaint.color = theme.textColor
+            textPaint.color = theme.labelColor(key)
             textPaint.textSize = 13f * density
-            drawKeyLabel(canvas, kid, baseKeysById.getValue(kid).label, cx, cy, keyW, th)
+            drawKeyLabel(canvas, kid, key.label, cx, cy, keyW, th)
 
             if (showOriginAndVectors) {
                 fillPaint.color = theme.accentColor

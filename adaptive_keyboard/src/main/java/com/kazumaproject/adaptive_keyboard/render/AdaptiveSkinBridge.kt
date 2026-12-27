@@ -1,15 +1,22 @@
 package com.kazumaproject.adaptive_keyboard.render
 
 import android.content.Context
-import android.content.res.Configuration
-import android.graphics.Color
 import android.graphics.Typeface
 import androidx.core.graphics.ColorUtils
+import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.geometry.FieldRenderPalette
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeyRole
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
+import com.kazumaproject.core.R
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.font.KeyboardFontApplicator
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
+import com.kazumaproject.core.ui.skin.KeyboardSkin
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
+import com.kazumaproject.core.ui.skin.SkinKeyRole
+import com.kazumaproject.core.ui.skin.SkinPalette
+import com.kazumaproject.core.ui.skin.spaceConvertKeyStyle
 
 data class AdaptiveRenderTheme(
     val fieldPalette: FieldRenderPalette,
@@ -25,107 +32,66 @@ data class AdaptiveRenderTheme(
     val typeface: Typeface = Typeface.DEFAULT_BOLD,
     val iconFont: KeyboardFontSnapshot = KeyboardFontApplicator.processSnapshot,
     val useModeLabelColors: Boolean = false,
-)
+    val spaceTextColor: Int = specialTextColor,
+    val popupTextColor: Int = textColor,
+    val modeIdleLabelColor: Int? = null,
+    val skin: KeyboardSkin? = null,
+) {
+    fun labelColor(spec: AdaptiveKeySpec): Int = when {
+        spec.id == AdaptivePresets.KEY_ID_SPACE -> spaceTextColor
+        spec.role == AdaptiveKeyRole.ACTION -> actionTextColor
+        spec.role == AdaptiveKeyRole.SPECIAL -> specialTextColor
+        else -> textColor
+    }
+}
 
-/**
- * Maps the host IME's active skin, custom color overrides, dark/light mode, and custom font
- * into a unified [AdaptiveRenderTheme].
- */
+/** The app supplies its keyboard style. Standalone views start with the shared core resources. */
 object AdaptiveSkinBridge {
-
     fun resolve(
         context: Context,
         skinId: KeyboardSkinId = KeyboardSkinId.DEFAULT,
-        customColorsEnabled: Boolean = false,
-        customBackgroundColor: Int? = null,
-        customKeyColor: Int? = null,
-        customSpecialKeyColor: Int? = null,
-        customTextColor: Int? = null,
-        fontSnapshot: KeyboardFontSnapshot? = null,
+        kind: AdaptiveLayoutKind = AdaptiveLayoutKind.TENKEY,
     ): AdaptiveRenderTheme {
-        val isNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        val typeface = fontSnapshot?.typeface ?: Typeface.DEFAULT_BOLD
-
         val skin = KeyboardSkinRegistry.find(skinId)
-        if (skin != null && !customColorsEnabled) {
-            val p = skin.palette
-            val keyCol = applyAlpha(p.key, p.keyAlpha)
-            val specialCol = applyAlpha(p.specialKey, p.keyAlpha)
-            val border = blendColor(p.background, p.text, 0.16f)
-            return AdaptiveRenderTheme(
-                fieldPalette = FieldRenderPalette(
-                    backgroundArgb = p.background,
-                    keyArgb = keyCol,
-                    specialKeyArgb = specialCol,
-                    actionKeyArgb = p.actionKey,
-                    pressedKeyArgb = p.pressed,
-                    selectedKeyArgb = p.selection,
-                    borderArgb = border,
-                ),
-                textColor = p.text,
-                subTextColor = ColorUtils.setAlphaComponent(p.text, 165),
-                specialTextColor = p.specialText,
-                actionTextColor = p.actionText,
-                selectedTextColor = p.selectionText,
-                accentColor = p.selection,
-                popupBgColor = p.key,
-                popupBorderColor = p.selection,
-                dotGridColor = ColorUtils.setAlphaComponent(p.text, 64),
-                typeface = typeface,
-                iconFont = fontSnapshot ?: KeyboardFontApplicator.processSnapshot,
-                useModeLabelColors = true,
-            )
-        }
-
-        val bg = if (customColorsEnabled && customBackgroundColor != null) customBackgroundColor
-        else if (isNight) 0xFF181B1F.toInt() else 0xFFE0E5EC.toInt()
-
-        val key = if (customColorsEnabled && customKeyColor != null) customKeyColor
-        else if (isNight) 0xFF2D3136.toInt() else 0xFFF7F8FB.toInt()
-
-        val special = if (customColorsEnabled && customSpecialKeyColor != null) customSpecialKeyColor
-        else if (isNight) 0xFF23272C.toInt() else 0xFFD7DFEA.toInt()
-
-        val text = if (customColorsEnabled && customTextColor != null) customTextColor
-        else if (isNight) 0xFFE4E8EE.toInt() else 0xFF243743.toInt()
-
-        val accent = if (isNight) 0xFF60A5FA.toInt() else 0xFF2563EB.toInt()
-        val action = if (isNight) 0xFF3E6F9E.toInt() else 0xFFC9E7FD.toInt()
-        val actionText = if (isNight) Color.WHITE else 0xFF14344D.toInt()
-        val pressed = blendColor(key, accent, 0.28f)
-        val border = blendColor(bg, text, 0.18f)
-
+        val p = skin?.palette ?: SkinPalette(
+            background = context.getColor(R.color.keyboard_bg),
+            key = context.getColor(R.color.keyboard_key_bg),
+            text = context.getColor(R.color.keyboard_icon_color),
+            specialKey = context.getColor(R.color.mode_key_bg),
+            pressed = context.getColor(R.color.enter_key_press),
+            selection = context.getColor(R.color.popup_bg_active),
+            selectionText = context.getColor(R.color.keyboard_icon_color),
+        )
+        val space = if (kind == AdaptiveLayoutKind.TENKEY) skin?.spaceConvertKeyStyle() else null
+        val spaceColor = if (space?.role == SkinKeyRole.MODIFIER) p.specialKey else p.spaceKey
+        val action = skin?.hasActionKey == true
+        val font = KeyboardFontApplicator.processSnapshot
+        fun surface(color: Int) = ColorUtils.setAlphaComponent(color, p.keyAlpha.coerceIn(0, 255))
         return AdaptiveRenderTheme(
             fieldPalette = FieldRenderPalette(
-                backgroundArgb = bg,
-                keyArgb = key,
-                specialKeyArgb = special,
-                actionKeyArgb = action,
-                pressedKeyArgb = pressed,
-                selectedKeyArgb = accent,
-                borderArgb = border,
+                backgroundArgb = p.background,
+                keyArgb = surface(p.key),
+                specialKeyArgb = surface(p.specialKey),
+                spaceKeyArgb = surface(spaceColor),
+                actionKeyArgb = surface(if (action) p.actionKey else p.specialKey),
+                pressedKeyArgb = p.pressed,
+                selectedKeyArgb = p.selection,
+                borderArgb = ColorUtils.blendARGB(p.background, p.text, 0.16f),
             ),
-            textColor = text,
-            subTextColor = ColorUtils.setAlphaComponent(text, 160),
-            specialTextColor = text,
-            actionTextColor = actionText,
-            selectedTextColor = Color.WHITE,
-            accentColor = accent,
-            popupBgColor = key,
-            popupBorderColor = accent,
-            dotGridColor = ColorUtils.setAlphaComponent(text, 66),
-            typeface = typeface,
-            iconFont = fontSnapshot ?: KeyboardFontApplicator.processSnapshot,
-            useModeLabelColors = customColorsEnabled,
+            textColor = p.text,
+            subTextColor = p.text,
+            specialTextColor = p.specialText,
+            spaceTextColor = space?.textColor ?: p.spaceText,
+            actionTextColor = if (action) p.actionText else p.specialText,
+            selectedTextColor = p.selectionText,
+            accentColor = p.selection,
+            popupBgColor = p.key,
+            popupBorderColor = p.selection,
+            dotGridColor = ColorUtils.setAlphaComponent(p.text, 64),
+            typeface = font.typeface ?: Typeface.DEFAULT_BOLD,
+            iconFont = font,
+            useModeLabelColors = skin != null,
+            skin = skin,
         )
     }
-
-    private fun applyAlpha(color: Int, alpha: Int): Int {
-        val a = alpha.coerceIn(0, 255)
-        return (color and 0x00FFFFFF) or (a shl 24)
-    }
-
-    private fun blendColor(from: Int, to: Int, ratio: Float): Int =
-        ColorUtils.blendARGB(from, to, ratio.coerceIn(0f, 1f))
 }
