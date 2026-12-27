@@ -33,11 +33,17 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateR
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRequestTracker
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
 import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.FlickPreviewSource
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoCorrector
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoTopKResult
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
@@ -837,6 +843,115 @@ class CustomKeyboardLiveConversionComposingTest {
         assertEquals(CandidateStripContent.Candidates(finalCandidates), stripContent(service))
         assertEquals(ranked, edit.text.toString())
         assertEquals(listOf(previous.string, matching.string, ranked), connection.setComposingTexts)
+    }
+
+    @Test
+    fun onlyActiveFlickCorrectionUsesTheResolvedLiveResultAndZenzKeepsItsOwnPath() {
+        val (service, _) = createHarness(EditText(context), TenKeyQWERTYMode.Default)
+        val corrector = mock(KanaTypoCorrector::class.java)
+        fun usesResolvedResult(prefetch: Deferred<KanaTypoTopKResult?>? = null) =
+            ReflectionHelpers.callInstanceMethod<Boolean>(
+                service, "useResolvedLiveCorrection", ClassParameter.from(String::class.java, "きょう"),
+                ClassParameter.from(Deferred::class.java, prefetch),
+            )
+
+        ReflectionHelpers.setField(service, "enableTypoCorrectionJapaneseFlickKeyboardPreference", true)
+        assertFalse(usesResolvedResult())
+        doReturn(true).`when`(corrector).isInitialized
+        ReflectionHelpers.setField(service, "flickTypoCorrectorInstance", corrector)
+        assertEquals(CandidateRerankerProvider.isSupported, usesResolvedResult())
+        val prefetch = CompletableDeferred<KanaTypoTopKResult?>()
+        assertFalse(usesResolvedResult(prefetch))
+        val cancelled = CompletableDeferred<KanaTypoTopKResult?>().also { it.cancel() }
+        assertFalse(usesResolvedResult(cancelled))
+        val empty = mock(KanaTypoTopKResult::class.java)
+        org.mockito.Mockito.`when`(service.appPreference.omission_search_preference).thenReturn(true)
+        prefetch.complete(empty)
+        assertFalse(usesResolvedResult(prefetch))
+        doReturn(true).`when`(empty).hasCorrections
+        assertEquals(CandidateRerankerProvider.isSupported, usesResolvedResult(prefetch))
+        ReflectionHelpers.setField(service, "zenzEnableStatePreference", true)
+        assertFalse(usesResolvedResult())
+        ReflectionHelpers.setField(service, "zenzEnableStatePreference", false)
+        ReflectionHelpers.setField(service, "zenzRerankPreference", true)
+        assertFalse(usesResolvedResult())
+        ReflectionHelpers.setField(service, "zenzRerankPreference", false)
+        ReflectionHelpers.setField(service, "enableTypoCorrectionJapaneseFlickKeyboardPreference", false)
+        assertFalse(usesResolvedResult())
+    }
+
+    @Test
+    fun unchangedLiveTextKeepsNewReadingSegmentsAndBothCandidateListsWithoutRewritingTheEditor() {
+        val mainView = mock(MainLayoutBinding::class.java)
+        val edit = EditText(context)
+        val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
+        ReflectionHelpers.setField(service, "isInputViewActive", true)
+
+        processInput(service, mainView, "きょ")
+        applyLiveCandidate(service, "きょ", "今日")
+        // A remote editor acknowledges the first composing range after the write returns.
+        service.onUpdateSelection(
+            0, 0, edit.selectionStart, edit.selectionEnd,
+            BaseInputConnection.getComposingSpanStart(edit.text),
+            BaseInputConnection.getComposingSpanEnd(edit.text),
+        )
+        processInput(service, mainView, "きょう")
+        val segments = listOf(CandidateConversionSegment(0, 3, "今日"))
+        val candidates = listOf(
+            Candidate("今日", 1, 3u, 100, conversionSegments = segments),
+            Candidate("京", 1, 3u, 200),
+        )
+        publishStripCandidates(service, "きょう", candidates)
+        // Interrupted ranking runs during the next gesture even with editor previews disabled.
+        ReflectionHelpers.setField(service, "cursorPreviewGesture", FlickPreviewSource.TENKEY to 1L)
+        applyLiveCandidate(service, "きょう", candidates.first())
+        ReflectionHelpers.setField(service, "cursorPreviewGesture", null)
+
+        assertEquals(listOf("今日"), connection.setComposingTexts)
+        assertEquals("今日", edit.text.toString())
+        val display = ReflectionHelpers.getField<Any>(service, "liveConversionDisplay")
+        assertEquals("きょう", ReflectionHelpers.getField<String>(display, "reading"))
+        assertEquals(segments, ReflectionHelpers.getField<List<CandidateConversionSegment>>(display, "segments"))
+        assertEquals(null, ReflectionHelpers.getField<String?>(service, "deferredLiveComposingInput"))
+        assertEquals(candidates, (stripContent(service) as CandidateStripContent.Candidates).candidates)
+        assertEquals(candidates, ReflectionHelpers.getField<List<Candidate>>(service, "currentCandidateStripFullCandidates"))
+        ReflectionHelpers.callInstanceMethod<Unit>(service, "finishInputEnterKey")
+        assertEquals("今日", edit.text.toString())
+        assertEquals(-1, BaseInputConnection.getComposingSpanStart(edit.text))
+    }
+
+    @Test
+    fun liveReanalysisWritesEveryChangedResultAndDoesNotReuseAStaleEditorOrStyle() {
+        val edit = EditText(context)
+        val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
+        processInput(service, mock(MainLayoutBinding::class.java), "きのう")
+        fun show(text: String) = applyLiveCandidate(service, "きのう", text)
+
+        show("機能")
+        show("昨日")
+        show("機能")
+        show("機能")
+        assertEquals(listOf("機能", "昨日", "機能"), connection.setComposingTexts)
+
+        ReflectionHelpers.setField(service, "inputCompositionAfterBackgroundColor", 0x11223344)
+        show("機能")
+        assertEquals(0x11223344, edit.text.getSpans(0, 2, BackgroundColorSpan::class.java).single().backgroundColor)
+        ReflectionHelpers.getField<EditorMutationRevision>(service, "editorMutationRevision").restart()
+        show("機能")
+        ReflectionHelpers.setField(service, "cursorNativeSelectionEnd", 1)
+        show("機能")
+        assertEquals(6, connection.setComposingTexts.size)
+
+        ReflectionHelpers.setField(service, "zenzEnableStatePreference", true)
+        show("機能")
+        ReflectionHelpers.setField(service, "zenzEnableStatePreference", false)
+        ReflectionHelpers.setField(service, "zenzRerankPreference", true)
+        show("機能")
+        assertEquals(8, connection.setComposingTexts.size)
+        ReflectionHelpers.setField(service, "zenzRerankPreference", false)
+        ReflectionHelpers.setField(service, "flickEditorPreviewPreference", true)
+        show("機能")
+        assertEquals(9, connection.setComposingTexts.size)
     }
 
     @Test

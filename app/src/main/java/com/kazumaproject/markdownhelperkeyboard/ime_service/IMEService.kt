@@ -1925,13 +1925,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (content is CandidateStripContent.ZeroQuerySuggestions) {
             zeroQueryVisible = true
         }
-        val fullContent = resolveCandidateStripContent(
-            candidates = currentCandidateStripFullCandidates,
-            candidatesShown = effectiveCandidatesShown,
-            includeZeroQuery = zeroQueryDisplayAsNormalCandidate,
-            includeInlineSuggestionToggle = false,
-            includeZeroQueryToggle = false,
-        )
         keyboardTrialTarget?.let { target ->
             if (content is CandidateStripContent.Candidates)
                 com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardTrialSession.publish(target, inputString.value, content.candidates)
@@ -2038,6 +2031,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // though the user cannot see it. Keep the state current, but submit only when that
         // view is actually visible; the visibility transition below refreshes it once.
         if (isFullCandidateViewVisible()) {
+            val fullContent = resolveCandidateStripContent(
+                candidates = currentCandidateStripFullCandidates,
+                candidatesShown = effectiveCandidatesShown,
+                includeZeroQuery = zeroQueryDisplayAsNormalCandidate,
+                includeInlineSuggestionToggle = false,
+                includeZeroQueryToggle = false,
+            )
             suggestionAdapterFull?.submitContent(fullContent)
         }
         val presentation = resolveCandidateStripPresentation(
@@ -6201,6 +6201,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val reading: String,
         val text: String,
         val segments: List<CandidateConversionSegment>,
+        val editor: InputConnection?,
+        val revision: Long,
+        val backgroundColor: Int,
+        val textColor: Int?,
     )
     private var liveConversionDisplay: LiveConversionDisplay? = null
     private var followPreeditBoundary = false
@@ -28721,6 +28725,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         prefetchedKanaTypoTopK: Deferred<KanaTypoTopKResult?>? = null,
         expectedRevision: Long = 0L,
         skipPublishIfMultiBunsetsuAutoSplit: Boolean = false,
+        applyResolvedLiveText: Boolean = false,
     ): List<Candidate>? {
         if (!shouldApplyCandidateResult(insertString, token)) {
             prefetchedKanaTypoTopK?.cancel()
@@ -28741,11 +28746,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             input = insertString,
             zenzSlotState = _zenzLiveSlotState.value
         )
-        val displayedCandidates = composeUtilityCandidates(
-            input = insertString,
-            candidates = displayedCandidatesWithZenz,
-        )
-        val fullCandidates = composeUtilityCandidates(insertString, localCandidates)
+        // Both strips use the same input and settings. Parse the expression only once.
+        val utility = utilityCandidateProvider.provide(insertString, utilityCandidateConfig)
+        val displayedCandidates = UtilityCandidateComposer.compose(insertString, displayedCandidatesWithZenz, utility)
+        val fullCandidates = UtilityCandidateComposer.compose(insertString, localCandidates, utility)
 
         val kanaTypoEligible =
             currentInputModeForSession == InputMode.ModeJapanese &&
@@ -28854,7 +28858,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         val (lc, rc) = rerankerContext
         val rerankerStyle = appPreference.joint_ime_reranker_style_preference
-        val hasStyleSensitiveTopPair = rerankerStyle != "none" && (
+        // Only the short-reading guard below consumes these orthography comparisons.
+        val shortReading = insertString.length <= JointCandidateFusion.SHORT_KANA_GUARD_MAX_LENGTH
+        val hasStyleSensitiveTopPair = shortReading && rerankerStyle != "none" && (
             com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
                 .hasTopCandidateOrthographyPair(
                     candidates = baseDisplayedCandidates,
@@ -28870,7 +28876,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
         val hasEffectiveContext = JointCandidateFusion.hasEffectiveExternalContext(lc, rc)
         val isZeroContextShortClean = !hasEffectiveContext &&
-            insertString.length <= JointCandidateFusion.SHORT_KANA_GUARD_MAX_LENGTH &&
+            shortReading &&
             resolvedVerified.isEmpty() &&
             !hasStyleSensitiveTopPair &&
             baseDisplayedCandidates.firstOrNull()?.let { it.correctionMask == 0 } == true
@@ -29000,6 +29006,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (!shouldApplyCandidateResult(insertString, token)) {
             return null
+        }
+        if (applyResolvedLiveText) {
+            // Publish the chosen surface as soon as it is known, before either strip is laid out.
+            val top = finalDisplayedCandidates.firstOrNull { !it.isZenzLiveLoadingPlaceholder() }
+            if (!applyFirstSuggestionOnMainIfCurrent(
+                    insertString, candidateForAutomaticApplication(insertString, top), token,
+                )
+            ) return null
+            if (!shouldApplyCandidateResult(insertString, token)) return null
         }
         syncBunsetsuSnapshotWithDisplayedCandidates(insertString, finalDisplayedCandidates)
         if (
@@ -31820,6 +31835,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun liveBackgroundColor(): Int =
+        inputCompositionAfterBackgroundColor?.takeIf { customComposingTextPreference == true }
+            ?: getColor(com.kazumaproject.core.R.color.blue)
+
+    private fun liveTextColor(): Int? =
+        inputCompositionTextColor?.takeIf { customComposingTextPreference == true }
+
     private fun applyFirstSuggestion(
         candidate: Candidate
     ) {
@@ -31841,22 +31863,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         lastCandidate = commitString
         val newSpannable = createSpannableWithTail(commitString)
         val previousWrite = cursorWrittenComposing
+        val background = liveBackgroundColor()
+        val foreground = liveTextColor()
+        val editor = currentInputConnection
+        val revision = editorMutationRevision.current()
         applyingLiveConversionComposingWrite = true
         try {
             setComposingTextAfterEdit(
                 inputString = commitString,
                 spannableString = newSpannable,
-                backgroundColor = if (customComposingTextPreference == true) {
-                    inputCompositionAfterBackgroundColor
-                        ?: getColor(com.kazumaproject.core.R.color.blue)
-                } else {
-                    getColor(com.kazumaproject.core.R.color.blue)
-                },
-                textColor = if (customComposingTextPreference == true) {
-                    inputCompositionTextColor
-                } else {
-                    null
-                }
+                backgroundColor = background,
+                textColor = foreground,
             )
         } finally {
             applyingLiveConversionComposingWrite = false
@@ -31869,7 +31886,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 else -> emptyList()
             }
             liveConversionDisplay = if (shouldStartLiveConversion(input) && commitString != input) {
-                LiveConversionDisplay(input, commitString, resolvedSegments)
+                LiveConversionDisplay(
+                    input, commitString, resolvedSegments,
+                    editor.takeUnless { composingTextArbiter.isPreviewVisible() },
+                    revision, background, foreground,
+                )
             } else {
                 null
             }
@@ -39542,12 +39563,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!lastCommittedTokenForBigram.isNullOrEmpty() && learningStrength.isEnabled) return false
         if (getUserTemplateCandidatesIfCached(insertString)?.isNotEmpty() == true) return false
         if (predictionConfig.japanesePredictionEnabled && insertString.length >= 2) return false
-        val layerBMayReorder = CandidateRerankerProvider.isSupported &&
-            enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
-            insertString.length in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS &&
-            resolveKanaTypoMode() == KanaTypoMode.FLICK &&
-            flickTypoCorrectorInstance?.isInitialized == true
-        if (layerBMayReorder) return false
+        if (flickCorrectionMayReorder(insertString)) return false
         val jointRerankerMayReorder = CandidateRerankerProvider.isSupported &&
             appPreference.enable_joint_ime_reranker_preference &&
             candidateReranker.isReady &&
@@ -39637,6 +39653,34 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             AppliedLivePreview.RawFallback
         }
+    }
+
+    private fun flickCorrectionMayReorder(insertString: String): Boolean =
+        CandidateRerankerProvider.isSupported &&
+            enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
+            insertString.length in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS &&
+            resolveKanaTypoMode() == KanaTypoMode.FLICK &&
+            flickTypoCorrectorInstance?.isInitialized == true
+
+    // Both prediction paths already resolve flick corrections inline. A completed empty
+    // prefetch cannot change the top when omission search covers short dakuten variants.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun useResolvedLiveCorrection(
+        input: String,
+        prefetch: Deferred<KanaTypoTopKResult?>?,
+    ): Boolean {
+        if (isFlickOnlyMode != true || currentInputModeForSession != InputMode.ModeJapanese ||
+            currentInputType.isPassword() || stringInTail.get().isNotEmpty() || isHenkan.get() ||
+            zenzEnableStatePreference == true || zenzRerankPreference == true ||
+            _zenzLiveSlotState.value != null || !flickCorrectionMayReorder(input)
+        ) return false
+        // A cache hit has no prefetch. Keep the immediate path when inference is
+        // still running, even if it may subsequently supply a different result.
+        if (prefetch == null) return true
+        if (!prefetch.isCompleted || prefetch.isCancelled) return false
+        val result = prefetch.getCompleted() ?: return false
+        return result.hasCorrections || (appPreference.omission_search_preference != true &&
+            result.normalizedInput.length in ShortWordDakutenRescue.MIN_LENGTH..ShortWordDakutenRescue.MAX_LENGTH)
     }
 
     private fun CoroutineScope.prefetchLayerBTopKIfEligible(
@@ -39744,7 +39788,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 !pendingSoftwareMultiBunsetsuSplit &&
                 liveConversionApplyDelayMillis() == 0L &&
                 !jointRerankerMayReorder
-        if (applyLiveConversionBeforeCandidateStrip) {
+        val applyResolvedLiveText = applyLiveConversionBeforeCandidateStrip &&
+            useResolvedLiveCorrection(insertString, prefetchedLayerBTopK)
+        if (applyLiveConversionBeforeCandidateStrip && !applyResolvedLiveText) {
             val topCandidate = candidateForAutomaticApplication(insertString, displayedCandidates.firstOrNull())
             val alreadyAppliedSame = isLivePreviewAlreadyApplied(appliedPreviewCommit, topCandidate)
             if (!alreadyAppliedSame) {
@@ -39769,6 +39815,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             prefetchedKanaTypoTopK = prefetchedLayerBTopK,
             expectedRevision = expectedRevision,
             skipPublishIfMultiBunsetsuAutoSplit = true,
+            applyResolvedLiveText = applyResolvedLiveText,
         ) ?: return@coroutineScope
         if (tryContinuePhysicalMultiBunsetsuSplitOnMain(insertString, token)) {
             return@coroutineScope
@@ -39808,7 +39855,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             ) {
                 return@coroutineScope
             }
-        } else if (shouldApplyLiveConversion && applyLiveConversionBeforeCandidateStrip) {
+        } else if (applyLiveConversionBeforeCandidateStrip && !applyResolvedLiveText) {
             val preAppliedCandidate = candidateForAutomaticApplication(
                 insertString,
                 displayedCandidates.firstOrNull { !it.isZenzLiveLoadingPlaceholder() },
@@ -39911,7 +39958,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 !pendingSoftwareMultiBunsetsuSplit &&
                 liveConversionApplyDelayMillis() == 0L &&
                 !jointRerankerMayReorder
-        if (applyLiveConversionBeforeCandidateStrip) {
+        val applyResolvedLiveText = applyLiveConversionBeforeCandidateStrip &&
+            useResolvedLiveCorrection(insertString, prefetchedLayerBTopK)
+        if (applyLiveConversionBeforeCandidateStrip && !applyResolvedLiveText) {
             val topCandidate = candidateForAutomaticApplication(insertString, displayedCandidates.firstOrNull())
             val alreadyAppliedSame = isLivePreviewAlreadyApplied(appliedPreviewCommit, topCandidate)
             if (!alreadyAppliedSame) {
@@ -39936,6 +39985,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             prefetchedKanaTypoTopK = prefetchedLayerBTopK,
             expectedRevision = expectedRevision,
             skipPublishIfMultiBunsetsuAutoSplit = true,
+            applyResolvedLiveText = applyResolvedLiveText,
         ) ?: return@coroutineScope
         if (tryContinuePhysicalMultiBunsetsuSplitOnMain(insertString, token)) {
             return@coroutineScope
@@ -39975,7 +40025,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             ) {
                 return@coroutineScope
             }
-        } else if (shouldApplyLiveConversion && applyLiveConversionBeforeCandidateStrip) {
+        } else if (applyLiveConversionBeforeCandidateStrip && !applyResolvedLiveText) {
             val preAppliedCandidate = candidateForAutomaticApplication(
                 insertString,
                 displayedCandidates.firstOrNull { !it.isZenzLiveLoadingPlaceholder() },
@@ -44825,6 +44875,27 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return deleted
     }
 
+    // A longer reading or a new segmentation can produce the exact text already in the
+    // editor. Skip only the IPC, so the canonical text, reading, segments and click guards
+    // are still updated for the new result. Require an acknowledged range and end caret.
+    private fun isUnchangedLiveWrite(editor: InputConnection, visible: String): Boolean {
+        val display = liveConversionDisplay ?: return false
+        if (display.text != visible || display.editor !== editor ||
+            !editorMutationRevision.isCurrent(display.revision)
+        ) return false
+        val written = cursorWrittenComposing ?: return false
+        val range = cursorNativeComposingRange ?: return false
+        return written.text == visible && written.start == range.first &&
+            range.last - range.first == visible.length && written.caretOffset == visible.length &&
+            cursorNativeSelectionStart == range.last && cursorNativeSelectionEnd == range.last &&
+            currentInputModeForSession == InputMode.ModeJapanese &&
+            isLiveConversionEnable == true && !isHenkan.get() && suggestionClickNum == 0 &&
+            !currentInputType.isPassword() && currentInputType !in numberTypes &&
+            !flickEditorPreviewPreference && !composingTextArbiter.isPreviewVisible() && !followPreeditBoundary &&
+            zenzEnableStatePreference != true && zenzRerankPreference != true && _zenzLiveSlotState.value == null &&
+            display.backgroundColor == liveBackgroundColor() && display.textColor == liveTextColor()
+    }
+
     private fun writeTrackedComposingText(text: CharSequence?, cursorPosition: Int): Boolean {
         val editor = currentInputConnection ?: return false
         cursorSnapshotRevision.incrementAndGet()
@@ -44843,7 +44914,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         if (boundaryCaret != null) editor.beginBatchEdit()
         try {
-            if (!editor.setComposingText(text, cursorPosition)) return false
+            val unchanged = applyingLiveConversionComposingWrite && cursorPosition == 1 &&
+                tail.isEmpty() && isUnchangedLiveWrite(editor, visible)
+            if (!unchanged && !editor.setComposingText(text, cursorPosition)) return false
             val requestedOffset = if (cursorPosition > 0) visible.length + cursorPosition - 1 else cursorPosition
             val caretOffset = if (boundaryCaret != null && editor.setSelection(boundaryCaret, boundaryCaret)) {
                 visible.length - tail.length

@@ -1206,6 +1206,7 @@ class CandidateStripZeroFlickerRegressionTest {
                     kotlinx.coroutines.Deferred::class.java,
                     Long::class.javaPrimitiveType!!,
                     Boolean::class.javaPrimitiveType!!,
+                    Boolean::class.javaPrimitiveType!!,
                     Continuation::class.java,
                 ).apply { isAccessible = true }.invoke(
                     harness.service,
@@ -1215,6 +1216,7 @@ class CandidateStripZeroFlickerRegressionTest {
                     null,
                     0L,
                     true,
+                    false,
                     continuation,
                 )
             }
@@ -1565,6 +1567,7 @@ class CandidateStripZeroFlickerRegressionTest {
                     kotlinx.coroutines.Deferred::class.java,
                     Long::class.javaPrimitiveType!!,
                     Boolean::class.javaPrimitiveType!!,
+                    Boolean::class.javaPrimitiveType!!,
                     Continuation::class.java,
                 ).apply { isAccessible = true }.invoke(
                     harness.service,
@@ -1574,6 +1577,7 @@ class CandidateStripZeroFlickerRegressionTest {
                     null,
                     0L,
                     true,
+                    false,
                     continuation,
                 )
             }
