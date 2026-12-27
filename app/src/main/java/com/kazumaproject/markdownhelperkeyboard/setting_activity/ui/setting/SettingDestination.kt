@@ -638,6 +638,24 @@ object SettingDestinations {
 
     fun categories(context: Context): List<SettingDestination> = listOfNotNull(
         destination(
+            key = "setting_route_fit_tenkey",
+            title = context.getString(R.string.fit_tenkey_title),
+            summary = context.getString(R.string.fit_tenkey_summary),
+            category = SettingCategory.INPUT_METHOD,
+            keywords = listOf("fit", "フィット", "12キー", "フリック", "位置合わせ", "ボロノイ", "指の癖"),
+            destinationId = R.id.fitTenkeyPreferenceFragment,
+            iconRes = CoreR.drawable.keyboard_24px,
+        ),
+        destination(
+            key = "setting_route_fit_qwerty",
+            title = context.getString(R.string.fit_qwerty_title),
+            summary = context.getString(R.string.fit_qwerty_summary),
+            category = SettingCategory.INPUT_METHOD,
+            keywords = listOf("fit", "フィット", "qwerty", "ローマ字", "位置合わせ", "ボロノイ", "指の癖"),
+            destinationId = R.id.fitQwertyPreferenceFragment,
+            iconRes = CoreR.drawable.keyboard_24px,
+        ),
+        destination(
             key = "setting_route_morse",
             title = context.getString(R.string.morse_title),
             summary = context.getString(R.string.morse_summary),

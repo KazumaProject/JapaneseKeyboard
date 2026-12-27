@@ -387,4 +387,29 @@ class ImeServiceInvariantContractTest {
                 stopSplitBody.contains("it.binding.morseViewFloating.clearCallbacks()"),
         )
     }
+
+    @Test
+    fun cursorLongPressFlagsAreAlwaysSetBeforeLaunchingRepeatLoops() {
+        val lines = resolveFile(
+            "app/src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/IMEService.kt",
+        ).readLines()
+        val violations = mutableListOf<String>()
+
+        for (i in 0 until lines.lastIndex) {
+            val current = lines[i].trim()
+            val next = lines[i + 1].trim()
+            if (current == "handleLeftLongPress()" && next == "leftCursorKeyLongKeyPressed.set(true)") {
+                violations.add("Line ${i + 1}: handleLeftLongPress() called before leftCursorKeyLongKeyPressed.set(true)")
+            }
+            if (current == "handleRightLongPress()" && next == "rightCursorKeyLongKeyPressed.set(true)") {
+                violations.add("Line ${i + 1}: handleRightLongPress() called before rightCursorKeyLongKeyPressed.set(true)")
+            }
+        }
+
+        assertTrue(
+            "Found cursor long-press handlers launching async loop before arming press flag:\n" +
+                violations.joinToString("\n"),
+            violations.isEmpty(),
+        )
+    }
 }

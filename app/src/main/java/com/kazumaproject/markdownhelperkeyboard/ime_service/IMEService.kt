@@ -30,6 +30,12 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.floating_cursor.Floa
 import com.kazumaproject.markdownhelperkeyboard.ime_service.floating_cursor.FloatingCursorSettings
 import com.kazumaproject.core.domain.flick.FlickTextPreviewEvent
 import com.kazumaproject.markdownhelperkeyboard.ime_service.floating_dictionary.FloatingDictionaryStore
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey
+import com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView
+import com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
+import com.kazumaproject.adaptive_keyboard.view.BaseAdaptiveKeyboardView
+import com.kazumaproject.markdownhelperkeyboard.adaptive.AdaptivePreferences
 import com.kazumaproject.morse_keyboard.*
 import com.kazumaproject.markdownhelperkeyboard.morse.MorsePreferences
 import com.kazumaproject.custom_keyboard.data.copyWithKeys
@@ -480,6 +486,8 @@ import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_sel
 import com.kazumaproject.markdownhelperkeyboard.ngram_rule.NgramRuleScorerManager
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.MainActivity
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.circular_slot.CircularSlotActionApplier
+import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutMenuOrder
+import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutMenuView
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.SumireSpecialKeyActionDisplayMetadata
 import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.SumireSpecialKeyActionDisplayOverrideApplier
@@ -1403,6 +1411,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.SUMIRE_ENGLISH_SHIFT_MODE_KEY,
         AppPreference.HIDE_CANDIDATE_PASSWORD_KEY,
         AppPreference.CUSTOM_KEYMAP_GUIDE_KEY,
+        AppPreference.FLICK_GUIDE_TEXT_SIZE_SP_KEY,
+        AppPreference.FLICK_GUIDE_MAX_CHARACTERS_KEY,
+        AppPreference.FLICK_KEY_WIDTH_SCALE_PERCENT_KEY,
+        AppPreference.FLICK_KEY_HEIGHT_SCALE_PERCENT_KEY,
+        AppPreference.FLICK_KEY_ICON_SCALE_PERCENT_KEY,
+        AppPreference.FLICK_KEY_TEXT_SIZE_SP_KEY,
+        AppPreference.FLICK_SPECIAL_KEY_TEXT_SIZE_SP_KEY,
         AppPreference.CUSTOM_KEYBOARD_INPUT_IN_EMPTY_AREAS_KEY,
         AppPreference.CUSTOM_DIRECT_INPUT_REPLACE_COMPOSING_KEY,
         AppPreference.LONG_PRESS_TIMEOUT_KEY,
@@ -1521,7 +1536,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (key == null || key.startsWith(com.kazumaproject.markdownhelperkeyboard.sumire_popup.SumirePopupRepository.PREFIX)) {
                 runOnMainThread { refreshSumireLayouts(hiraganaOnly = true) }
             }
-            if (key == null || key in runtimeInputPreferenceKeys) {
+            if (key == null || key in runtimeInputPreferenceKeys || appPreference.isSumireLetterSizeKey(key)) {
                 runOnMainThread {
                     syncRuntimeInputPreferences()
                 }
@@ -2027,6 +2042,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     mainLayoutBinding?.let { binding ->
                         val normalKeyboardSurfaceVisible =
                             binding.keyboardViewOrNull?.isVisible == true ||
+                                binding.adaptiveTenKeyViewOrNull?.isVisible == true ||
+                                binding.adaptiveQwertyViewOrNull?.isVisible == true ||
                                 binding.morseViewOrNull?.isVisible == true ||
                                 binding.voiceViewOrNull?.isVisible == true ||
                                 binding.gojuonViewOrNull?.isVisible == true ||
@@ -2059,6 +2076,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) {
             mainLayoutBinding?.let { binding ->
                 if ((binding.keyboardViewOrNull?.visibility ?: View.GONE) != View.GONE ||
+                    (binding.adaptiveTenKeyViewOrNull?.visibility ?: View.GONE) != View.GONE ||
+                    (binding.adaptiveQwertyViewOrNull?.visibility ?: View.GONE) != View.GONE ||
                     (binding.morseViewOrNull?.visibility ?: View.GONE) != View.GONE ||
                     (binding.voiceViewOrNull?.visibility ?: View.GONE) != View.GONE ||
                     (binding.gojuonViewOrNull?.visibility ?: View.GONE) != View.GONE ||
@@ -3493,6 +3512,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             (listOfNotNull(mainLayoutBinding?.morseViewOrNull, floatingKeyboardBinding?.morseViewFloating) +
                 splitInputs.values.map { it.binding.morseViewFloating }).distinct()
                 .forEach { it.hasComposingText = false }
+            allAdaptiveViews().forEach { it.hasComposingText = false }
             updateVoiceKeyboardKeyDrawables()
             composingGuide?.update(null)
             mainLayoutBinding?.let { processInputString("", it) }
@@ -4828,6 +4848,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun splitMode(type: KeyboardType): TenKeyQWERTYMode = when (type) {
         KeyboardType.TENKEY, KeyboardType.SPLIT -> TenKeyQWERTYMode.Default
+        KeyboardType.ADAPTIVE_TENKEY -> TenKeyQWERTYMode.AdaptiveTenKey
+        KeyboardType.ADAPTIVE_QWERTY -> TenKeyQWERTYMode.AdaptiveQwerty
         KeyboardType.MORSE -> TenKeyQWERTYMode.Morse
         KeyboardType.GOJUON -> TenKeyQWERTYMode.Gojuon
         KeyboardType.QWERTY -> TenKeyQWERTYMode.TenKeyQWERTY
@@ -4863,7 +4885,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun splitInputForView(view: View): SplitInputState? = splitInputs.values.firstOrNull { state ->
         state.binding.let { view === it.keyboardViewFloating || view === it.gojuonViewFloating ||
-            view === it.morseViewFloating || view === it.qwertyViewFloating || view === it.customLayoutFloating || view === it.floatingSymbolKeyboard }
+            view === it.morseViewFloating || view === it.adaptiveTenkeyViewFloating || view === it.adaptiveQwertyViewFloating ||
+            view === it.qwertyViewFloating || view === it.customLayoutFloating || view === it.floatingSymbolKeyboard }
     }
 
     private fun activateSplitView(view: View) {
@@ -5267,6 +5290,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             it.binding.floatingSymbolKeyboard.release()
             it.binding.voiceViewFloating.listener = null
             it.binding.morseViewFloating.clearCallbacks()
+            it.binding.adaptiveTenkeyViewFloating.releaseResources()
+            it.binding.adaptiveQwertyViewFloating.releaseResources()
             it.adapter.release()
         }
         floatingKeyboardBinding = savedSingleFloatingBinding
@@ -5283,6 +5308,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private data class KeyboardSurface(
         val rootView: View,
         val keyboardView: TenKey?,
+        val adaptiveTenKeyView: AdaptiveTenKeyView?,
+        val adaptiveQwertyView: AdaptiveQwertyView?,
         val gojuonView: GojuonKeyboardView?,
         val morseView: MorseKeyboardView?,
         val voiceView: VoiceKeyboardView?,
@@ -6242,10 +6269,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         currentInputType = getCurrentInputTypeForIME2(currentInputEditorInfo)
         suppressSuggestions = showCandidateInPasswordPreference == true && currentInputType.isPassword()
         if (targetChanged &&
-            (qwertyMode.value == TenKeyQWERTYMode.Default || qwertyMode.value == TenKeyQWERTYMode.Gojuon)
+            (qwertyMode.value == TenKeyQWERTYMode.Default ||
+                qwertyMode.value == TenKeyQWERTYMode.AdaptiveTenKey ||
+                qwertyMode.value == TenKeyQWERTYMode.Gojuon)
         ) {
             setCurrentInputModeForSession(defaultInputModeFor(currentInputType))
+            allAdaptiveViews().filterIsInstance<AdaptiveTenKeyView>().forEach { it.inputMode = currentInputModeForSession }
         }
+        syncAdaptiveLearningSuspension()
         resetRuntimeInputBehaviorForCurrentInput()
         if (targetChanged) refreshEditHistoryUi()
     }
@@ -7025,6 +7056,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             number = appPreference.sumire_keymap_guide_number
         )
         customKeymapGuidePreference = appPreference.flick_keymap_guide_layout ?: false
+        flickGuideTextSizeSpPreference = appPreference.flick_guide_text_size_sp_preference ?: 9
+        flickGuideMaxCharactersPreference = appPreference.flick_guide_max_characters_preference ?: 1
         runtimeGestureSettingsSource.update(
             flickSensitivity = sensitivity,
             flickThresholdShape = thresholdShape,
@@ -7080,8 +7113,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         buildList {
             mainLayoutBinding?.customLayoutDefaultOrNull?.let(::add)
             floatingKeyboardBinding?.customLayoutFloating?.let(::add)
+            savedSingleFloatingBinding?.customLayoutFloating?.let(::add)
             splitInputs.values.forEach { add(it.binding.customLayoutFloating) }
-        }.distinct().forEach(::applyCurrentFlickGuidePreference)
+        }.distinct().forEach(::applyCurrentFlickGuideAndSizingPreferences)
         syncKeyPopupVisibility()
         syncQwertyEnglishJapaneseKeyLabelsPreference()
         applyIndependentMultiTouchPreference()
@@ -7670,6 +7704,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 editorInfo != null &&
                 (editorInfo.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
         isPrivateMode = detected
+        syncAdaptiveLearningSuspension()
         candidateStripIncognitoVisible = detected
         candidateStripIncognitoIconDrawable = if (detected) {
             ContextCompat.getDrawable(this, com.kazumaproject.core.R.drawable.incognito)
@@ -9137,6 +9172,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainView.root.outlineProvider = ViewOutlineProvider.BACKGROUND
         mainView.root.clipToOutline = keyboardSkinId != KeyboardSkinId.DEFAULT || isKeyboardRounded == true
         syncRoundedOutlineCandidateStripHorizontalPadding(mainView)
+        allAdaptiveViews().forEach(::applySkinToAdaptiveView)
     }
 
     private fun applyFloatingKeyboardContainerBackgrounds(
@@ -9209,6 +9245,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         syncRuntimeInputPreferences()
         mainLayoutBinding?.morseViewOrNull?.let(::configureMorseView)
         floatingKeyboardBinding?.morseViewFloating?.let(::configureMorseView)
+        mainLayoutBinding?.let { main ->
+            main.adaptiveTenKeyViewOrNull?.let { configureAdaptiveTenKeyView(it, main, null) }
+            main.adaptiveQwertyViewOrNull?.let { configureAdaptiveQwertyView(it, main, null) }
+            floatingKeyboardBinding?.let { fl ->
+                configureAdaptiveTenKeyView(fl.adaptiveTenkeyViewFloating, main, fl)
+                configureAdaptiveQwertyView(fl.adaptiveQwertyViewFloating, main, fl)
+            }
+        }
+        syncAdaptiveLearningSuspension()
         mainLayoutBinding?.voiceViewOrNull?.let(::configureVoiceView)
         floatingKeyboardBinding?.voiceViewFloating?.let(::configureVoiceView)
         syncCustomKeyboardSuggestionPreference()
@@ -9613,6 +9658,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         resetSoftwareModifiers()
         resetEnglish12KeyShiftStates(syncPresentation = false)
         cancelMorseInputs(clearPattern = true)
+        clearAdaptivePendingStrokes(cancelTouch = true)
         clearGemmaFloating()
         fever.stop()
         restoreFeverWindow()
@@ -9641,6 +9687,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         suppressedSelectionCleanupCount = 0
         pendingOrphanFinishEcho = null
         cancelPrelaunchedCoreQuery()
+        clearAdaptivePendingStrokes(cancelTouch = false)
         replaceKanaKanjiConversionSession(null)
         super.onFinishInput()
     }
@@ -9658,6 +9705,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         resetSoftwareModifiers()
         resetEnglish12KeyShiftStates(syncPresentation = false)
         cancelMorseInputs(clearPattern = true)
+        clearAdaptivePendingStrokes(cancelTouch = true)
         clearGemmaFloating()
         fever.stop()
         restoreFeverWindow()
@@ -9753,6 +9801,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearEnglishCorrection()
         resetEnglish12KeyShiftStates(syncPresentation = false)
         cancelMorseInputs(clearPattern = true)
+        clearAdaptivePendingStrokes(cancelTouch = true)
         clearGemmaFloating()
         fever.stop()
         restoreFeverWindow()
@@ -11986,6 +12035,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             physicalKeyboardEnable.replayCache.firstOrNull() != true
                         val normalKeyboardSurfaceVisible =
                             mainView.keyboardViewOrNull?.isVisible == true ||
+                                mainView.adaptiveTenKeyViewOrNull?.isVisible == true ||
+                                mainView.adaptiveQwertyViewOrNull?.isVisible == true ||
                                 mainView.morseViewOrNull?.isVisible == true ||
                                 mainView.voiceViewOrNull?.isVisible == true ||
                                 mainView.gojuonViewOrNull?.isVisible == true ||
@@ -12550,6 +12601,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             keyboardSymbolViewOrNull?.release()
             voiceViewOrNull?.listener = null
             morseViewOrNull?.clearCallbacks()
+            adaptiveTenKeyViewOrNull?.releaseResources()
+            adaptiveQwertyViewOrNull?.releaseResources()
             ViewCompat.setOnApplyWindowInsetsListener(root, null)
             root.removeOnAttachStateChangeListener(RequestApplyInsetsOnAttachListener)
             root.fallbackTouchTargetProvider = null
@@ -12563,12 +12616,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             floatingSymbolKeyboard.release()
             voiceViewFloating.listener = null
             morseViewFloating.clearCallbacks()
+            adaptiveTenkeyViewFloating.releaseResources()
+            adaptiveQwertyViewFloating.releaseResources()
             (root as? InkTouchDispatchFrameLayout)?.inputDispatchObserver = null
         }
         if (savedSingleFloatingBinding != null && savedSingleFloatingBinding !== floating) {
             savedSingleFloatingBinding?.apply {
                 voiceViewFloating.listener = null
                 morseViewFloating.clearCallbacks()
+                adaptiveTenkeyViewFloating.releaseResources()
+                adaptiveQwertyViewFloating.releaseResources()
             }
         }
         lastSuggestionLayoutKey = null
@@ -12963,7 +13020,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 currentCustomQwertyPopupViewStyleSet(),
             )
             applyFreeFlickOptions(this)
-            applyCurrentFlickGuidePreference(this)
+            applyCurrentFlickGuideAndSizingPreferences(this)
             if (qwertyMode.value == TenKeyQWERTYMode.Sumire) {
                 applySumirePopupVisibility(this)
             }
@@ -13022,13 +13079,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun applyMainCustomLayoutSessionConfig(customLayout: FlickKeyboardView) {
-        applyCurrentFlickGuidePreference(customLayout)
-        customLayout.setFlickGuideTextSizeSp(
-            (flickGuideTextSizeSpPreference ?: 9).coerceIn(6, 16).toFloat()
-        )
-        customLayout.setFlickGuideMaxCodePoints(
-            (flickGuideMaxCharactersPreference ?: 1).coerceIn(1, 4)
-        )
+        applyCurrentFlickGuideAndSizingPreferences(customLayout)
         customLayout.setTfbiPopupPresentationMode(appPreference.flick_tfbi_popup_presentation)
         customLayout.setTfbiFlickStartPositionMode(appPreference.flick_tfbi_flick_start_position)
         customLayout.applyPopupViewStyleSet(currentFlickPopupViewStyleSet())
@@ -13149,6 +13200,28 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return view
     }
 
+    private fun ensureMainAdaptiveTenKeyView(mainView: MainLayoutBinding): AdaptiveTenKeyView {
+        val alreadyInflated = mainView.adaptiveTenKeyViewOrNull != null
+        val view = mainView.inflateAdaptiveTenKeyView()
+        configureAdaptiveTenKeyView(view, mainView, floatingView = null)
+        if (!alreadyInflated) {
+            lastKeyboardLayoutRootView = null
+            if (isKeyboardFloatingMode != true) setKeyboardSizeSwitchKeyboard(mainView)
+        }
+        return view
+    }
+
+    private fun ensureMainAdaptiveQwertyView(mainView: MainLayoutBinding): AdaptiveQwertyView {
+        val alreadyInflated = mainView.adaptiveQwertyViewOrNull != null
+        val view = mainView.inflateAdaptiveQwertyView()
+        configureAdaptiveQwertyView(view, mainView, floatingView = null)
+        if (!alreadyInflated) {
+            lastKeyboardLayoutRootView = null
+            if (isKeyboardFloatingMode != true) setKeyboardSizeSwitchKeyboard(mainView)
+        }
+        return view
+    }
+
     private fun ensureMainVoiceView(mainView: MainLayoutBinding): VoiceKeyboardView {
         val alreadyInflated = mainView.voiceViewOrNull != null
         val view = mainView.inflateVoiceView()
@@ -13203,6 +13276,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainView.customLayoutDefaultOrNull?.let { configureFlickKeyboardView(it, mainView, isFloatingView = false) }
         mainView.qwertyViewOrNull?.let { configureQwertyView(it, mainView) }
         mainView.morseViewOrNull?.let(::configureMorseView)
+        mainView.adaptiveTenKeyViewOrNull?.let { configureAdaptiveTenKeyView(it, mainView, floatingView = null) }
+        mainView.adaptiveQwertyViewOrNull?.let { configureAdaptiveQwertyView(it, mainView, floatingView = null) }
         mainView.voiceViewOrNull?.let(::configureVoiceView)
         mainView.gojuonViewOrNull?.let { configureGojuonKeyView(it, mainView, floatingView = null) }
         mainView.keyboardViewOrNull?.let { setTenKeyListeners(mainView, it) }
@@ -15683,6 +15758,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return KeyboardSurface(
             rootView = mainView.root,
             keyboardView = mainView.keyboardViewOrNull,
+            adaptiveTenKeyView = mainView.adaptiveTenKeyViewOrNull,
+            adaptiveQwertyView = mainView.adaptiveQwertyViewOrNull,
             gojuonView = mainView.gojuonViewOrNull,
             morseView = mainView.morseViewOrNull,
             voiceView = mainView.voiceViewOrNull,
@@ -15699,6 +15776,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return KeyboardSurface(
             rootView = floatingView.root,
             keyboardView = floatingView.keyboardViewFloating,
+            adaptiveTenKeyView = floatingView.adaptiveTenkeyViewFloating,
+            adaptiveQwertyView = floatingView.adaptiveQwertyViewFloating,
             gojuonView = floatingView.gojuonViewFloating,
             morseView = floatingView.morseViewFloating,
             voiceView = floatingView.voiceViewFloating,
@@ -15724,6 +15803,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun hideKeyboardViews(surface: KeyboardSurface) {
         surface.keyboardView?.isVisible = false
+        surface.adaptiveTenKeyView?.isVisible = false
+        surface.adaptiveQwertyView?.isVisible = false
         surface.gojuonView?.isVisible = false
         surface.morseView?.isVisible = false
         surface.voiceView?.isVisible = false
@@ -15743,6 +15824,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             when (mode) {
                 TenKeyQWERTYMode.Default -> surface.keyboardView ?: mainView?.let(::ensureMainTenKey)
+                TenKeyQWERTYMode.AdaptiveTenKey -> surface.adaptiveTenKeyView ?: mainView?.let(::ensureMainAdaptiveTenKeyView)
+                TenKeyQWERTYMode.AdaptiveQwerty -> surface.adaptiveQwertyView ?: mainView?.let(::ensureMainAdaptiveQwertyView)
                 TenKeyQWERTYMode.Morse -> surface.morseView ?: mainView?.let(::ensureMainMorseView)
                 TenKeyQWERTYMode.Voice -> surface.voiceView ?: mainView?.let(::ensureMainVoiceView)
                 TenKeyQWERTYMode.Gojuon -> surface.gojuonView ?: mainView?.let(::ensureMainGojuonView)
@@ -15754,6 +15837,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // Rendering the current mode must not cancel gestures on its already-visible surface.
         listOfNotNull(
             surface.keyboardView ?: mainView?.keyboardViewOrNull,
+            surface.adaptiveTenKeyView ?: mainView?.adaptiveTenKeyViewOrNull,
+            surface.adaptiveQwertyView ?: mainView?.adaptiveQwertyViewOrNull,
             surface.gojuonView ?: mainView?.gojuonViewOrNull,
             surface.morseView ?: mainView?.morseViewOrNull,
             surface.voiceView ?: mainView?.voiceViewOrNull,
@@ -15768,6 +15853,46 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         when (mode) {
             TenKeyQWERTYMode.Default -> {
                 (target as? TenKey)?.isVisible = true
+            }
+
+            TenKeyQWERTYMode.AdaptiveTenKey -> {
+                val adaptive = target as? AdaptiveTenKeyView
+                if (adaptive != null && mainLayoutBinding != null) {
+                    val prefs = AdaptivePreferences(this)
+                    val surfaceKey = currentAdaptiveSurfaceKey(adaptive)
+                    adaptive.applyState(
+                        activeProfile = prefs.activeProfile(AdaptiveLayoutKind.TENKEY, surfaceKey),
+                        allProfiles = prefs.allProfiles(AdaptiveLayoutKind.TENKEY),
+                        newSettings = prefs.settings(AdaptiveLayoutKind.TENKEY),
+                    )
+                    applySkinToAdaptiveView(adaptive)
+                    adaptive.learningSuspended = isAdaptiveLearningSuspended()
+                    adaptive.hasComposingText = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()
+                    adaptive.showImeSwitchIcon = tenkeyShowIMEButtonPreference != false
+                    adaptive.inputMode = currentInputModeForSession
+                }
+                adaptive?.isVisible = true
+            }
+
+            TenKeyQWERTYMode.AdaptiveQwerty -> {
+                val adaptive = target as? AdaptiveQwertyView
+                if (adaptive != null && mainLayoutBinding != null) {
+                    val prefs = AdaptivePreferences(this)
+                    val surfaceKey = currentAdaptiveSurfaceKey(adaptive)
+                    adaptive.applyState(
+                        activeProfile = prefs.activeProfile(AdaptiveLayoutKind.QWERTY, surfaceKey),
+                        allProfiles = prefs.allProfiles(AdaptiveLayoutKind.QWERTY),
+                        newSettings = prefs.settings(AdaptiveLayoutKind.QWERTY),
+                    )
+                    applySkinToAdaptiveView(adaptive)
+                    adaptive.learningSuspended = isAdaptiveLearningSuspended()
+                    adaptive.hasComposingText = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()
+                    adaptive.romajiMode = currentQwertyRomajiModeForSession
+                    if (!adaptive.isVisible) {
+                        adaptive.resetShiftState()
+                    }
+                }
+                adaptive?.isVisible = true
             }
 
             TenKeyQWERTYMode.Morse -> {
@@ -15858,6 +15983,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     ?: currentInputModeForSession
             }
 
+            TenKeyQWERTYMode.AdaptiveTenKey -> {
+                getActiveKeyboardSurface()?.adaptiveTenKeyView?.inputMode
+                    ?: mainView.adaptiveTenKeyViewOrNull?.inputMode
+                    ?: currentInputModeForSession
+            }
+
             TenKeyQWERTYMode.Voice -> {
                 if (isVoiceKeyboardJapaneseMode()) InputMode.ModeJapanese else InputMode.ModeEnglish
             }
@@ -15872,6 +16003,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return when (qwertyMode.value) {
             TenKeyQWERTYMode.Gojuon -> floatingView.gojuonViewFloating.currentInputMode.get()
             TenKeyQWERTYMode.Default -> floatingView.keyboardViewFloating.currentInputMode.value
+            TenKeyQWERTYMode.AdaptiveTenKey -> floatingView.adaptiveTenkeyViewFloating.inputMode
             TenKeyQWERTYMode.Voice -> {
                 if (isVoiceKeyboardJapaneseMode()) InputMode.ModeJapanese else InputMode.ModeEnglish
             }
@@ -16422,7 +16554,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             appPreference.flick_key_text_size_sp ?: 16f,
             appPreference.flick_special_key_text_size_sp ?: 12f
         )
-        flickView.setFlickGuideTextSizeSp((flickGuideTextSizeSpPreference ?: 9).coerceIn(6, 16).toFloat())
+        val resolvedGuideTextSizeSp =
+            (appPreference.flick_guide_text_size_sp_preference ?: flickGuideTextSizeSpPreference ?: 9)
+                .coerceIn(6, 16)
+        flickGuideTextSizeSpPreference = resolvedGuideTextSizeSp
+        val resolvedGuideMaxCharacters =
+            (appPreference.flick_guide_max_characters_preference ?: flickGuideMaxCharactersPreference ?: 1)
+                .coerceIn(1, 4)
+        flickGuideMaxCharactersPreference = resolvedGuideMaxCharacters
+        flickView.setFlickGuideTextSizeSp(resolvedGuideTextSizeSp.toFloat())
+        flickView.setFlickGuideMaxCodePoints(resolvedGuideMaxCharacters)
         if (isUserDefinedCustomLayout) {
             applyFlickGuidePreference(
                 flickView,
@@ -16456,6 +16597,33 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         getFloatingKeyboardSurface()
             ?.customLayout
             ?.let { syncCustomKeyboardTogglePresentation(it) }
+    }
+
+    private fun applyCurrentFlickGuideAndSizingPreferences(flickView: FlickKeyboardView) {
+        val splitInput = splitInputForView(flickView)
+        val effectiveMode = splitInput?.presentedMode ?: qwertyMode.value
+        val inputMode = splitInput?.customMode ?: customKeyboardMode
+        applyCurrentFlickGuidePreference(flickView)
+        flickView.setFlickGuideMaxCodePoints(
+            (appPreference.flick_guide_max_characters_preference ?: flickGuideMaxCharactersPreference ?: 1)
+                .coerceIn(1, 4)
+        )
+        if (effectiveMode == TenKeyQWERTYMode.Sumire) {
+            applySumireModeSizing(flickView, inputMode)
+        } else {
+            flickView.applyKeySizing(
+                appPreference.flick_key_width_scale_percent ?: 160,
+                appPreference.flick_key_height_scale_percent ?: 160,
+                appPreference.flick_key_icon_scale_percent ?: 80,
+                appPreference.flick_key_text_size_sp ?: 16f,
+                appPreference.flick_special_key_text_size_sp ?: 12f,
+            )
+            flickView.setFlickGuideTextSizeSp(
+                (appPreference.flick_guide_text_size_sp_preference ?: flickGuideTextSizeSpPreference ?: 9)
+                    .coerceIn(6, 16)
+                    .toFloat()
+            )
+        }
     }
 
     private fun applyCurrentFlickGuidePreference(flickView: FlickKeyboardView) {
@@ -16875,6 +17043,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             TenKeyQWERTYMode.Morse -> { configureMorseView(floatingView.morseViewFloating) }
+            TenKeyQWERTYMode.AdaptiveTenKey -> { configureAdaptiveTenKeyView(floatingView.adaptiveTenkeyViewFloating, mainView, floatingView) }
+            TenKeyQWERTYMode.AdaptiveQwerty -> { configureAdaptiveQwertyView(floatingView.adaptiveQwertyViewFloating, mainView, floatingView) }
             TenKeyQWERTYMode.Voice -> { configureVoiceView(floatingView.voiceViewFloating) }
             TenKeyQWERTYMode.Gojuon -> {
                 configureFloatingGojuonView(floatingView, mainView)
@@ -17542,6 +17712,356 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 view.signal.isNotEmpty() && !view.finishSignal()) return@command
             dispatchMorseCommand(view, command)
         }
+    }
+
+    private fun currentAdaptiveSurfaceKey(view: View): AdaptiveSurfaceKey {
+        val isFloating = view === floatingKeyboardBinding?.adaptiveTenkeyViewFloating ||
+            view === floatingKeyboardBinding?.adaptiveQwertyViewFloating ||
+            splitInputForView(view) != null
+        return when {
+            isFloating -> AdaptiveSurfaceKey.FLOATING
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE -> AdaptiveSurfaceKey.LANDSCAPE
+            else -> AdaptiveSurfaceKey.PORTRAIT
+        }
+    }
+
+    private fun allAdaptiveViews(): List<BaseAdaptiveKeyboardView> = (
+        listOfNotNull(
+            mainLayoutBinding?.adaptiveTenKeyViewOrNull,
+            mainLayoutBinding?.adaptiveQwertyViewOrNull,
+            floatingKeyboardBinding?.adaptiveTenkeyViewFloating,
+            floatingKeyboardBinding?.adaptiveQwertyViewFloating,
+        ) + splitInputs.values.flatMap { listOf(it.binding.adaptiveTenkeyViewFloating, it.binding.adaptiveQwertyViewFloating) }
+    ).distinct()
+
+    private fun isAdaptiveLearningSuspended(): Boolean =
+        currentInputType.isPassword() || isPrivateMode || keyboardTrialTarget != null
+
+    private fun syncAdaptiveLearningSuspension() {
+        val suspended = isAdaptiveLearningSuspended()
+        allAdaptiveViews().forEach { it.learningSuspended = suspended }
+    }
+
+    private fun clearAdaptivePendingStrokes(cancelTouch: Boolean) {
+        allAdaptiveViews().forEach { view ->
+            if (cancelTouch) {
+                view.cancelActiveTouch(KeyTouchCancelReason.ViewHidden)
+            }
+            view.clearPendingSessionStrokes()
+        }
+    }
+
+    private fun applySkinToAdaptiveView(view: BaseAdaptiveKeyboardView) {
+        val custom = keyboardThemeMode == "custom"
+        view.applySkin(
+            skinId = keyboardSkinId,
+            customColorsEnabled = custom,
+            backgroundColor = if (custom) customThemeBgColor else null,
+            keyColor = if (custom) customThemeKeyColor else null,
+            specialKeyColor = if (custom) customThemeSpecialKeyColor else null,
+            textColor = if (custom) customThemeKeyTextColor else null,
+        )
+    }
+
+    private fun configureAdaptiveTenKeyView(
+        view: AdaptiveTenKeyView,
+        mainView: MainLayoutBinding,
+        floatingView: FloatingKeyboardLayoutBinding?,
+    ) {
+        val prefs = AdaptivePreferences(this)
+        val surfaceKey = currentAdaptiveSurfaceKey(view)
+        val kind = AdaptiveLayoutKind.TENKEY
+        view.applyState(
+            activeProfile = prefs.activeProfile(kind, surfaceKey),
+            allProfiles = prefs.allProfiles(kind),
+            newSettings = prefs.settings(kind),
+        )
+        applySkinToAdaptiveView(view)
+        view.learningSuspended = isAdaptiveLearningSuspended()
+        view.hasComposingText = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()
+        view.showImeSwitchIcon = tenkeyShowIMEButtonPreference != false
+        view.inputMode = currentInputModeForSession
+        view.onVibrate = {
+            if (!isKeyboardLayoutEditModeActive()) dispatchKeyVibration()
+            true
+        }
+        view.onProfileUpdated = { updated ->
+            if (!isAdaptiveLearningSuspended()) prefs.saveProfile(updated)
+        }
+        view.onProfileSwitched = { switched ->
+            if (!isAdaptiveLearningSuspended()) prefs.setActiveProfileId(kind, surfaceKey, switched.id)
+        }
+        view.setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
+        view.setOnFlickTextPreviewListener { event ->
+            handleFlickTextPreview(event, FlickPreviewSource.TENKEY)
+        }
+        view.currentInputModeListener = { mode ->
+            activateSplitView(view)
+            if (isKeyboardLayoutEditModeActive()) {
+                view.inputMode = currentInputModeForSession
+            } else {
+                endCursorSelectionForInput()
+                finishActiveBunsetsuSessionForModeSwitch()
+                setCurrentInputModeForSession(mode)
+                refreshBaselineInputBehaviorForCurrentKeyboard("adaptive tenkey mode switch")
+                if (mode == InputMode.ModeEnglish) {
+                    warmUpEnglishEngineForCurrentMode(currentInputEditorInfo)
+                }
+            }
+        }
+        view.setOnFlickListener(object : FlickListener {
+            override fun onFlick(gestureType: GestureType, key: Key, char: Char?) {
+                activateSplitView(view)
+                if (isKeyboardLayoutEditModeActive()) return
+                val insertString = inputString.value
+                val sb = StringBuilder()
+                val suggestionList = suggestionAdapter?.suggestions ?: emptyList()
+                when (gestureType) {
+                    GestureType.Null -> Unit
+                    GestureType.Down -> handleKeyPressFeedback(getKeySoundType(key))
+                    GestureType.Tap -> {
+                        if (floatingView != null) {
+                            handleTapAndFlickFloating(key, char, insertString, sb, false, gestureType, suggestionList, floatingView)
+                        } else {
+                            handleTapAndFlick(key, char, insertString, sb, false, gestureType, suggestionList, mainView)
+                        }
+                    }
+                    else -> {
+                        if (floatingView != null) {
+                            handleTapAndFlickFloating(key, char, insertString, sb, true, gestureType, suggestionList, floatingView)
+                        } else {
+                            handleTapAndFlick(key, char, insertString, sb, true, gestureType, suggestionList, mainView)
+                        }
+                    }
+                }
+            }
+        })
+        view.setOnLongPressListener(object : LongPressListener {
+            override fun onLongPress(key: Key) {
+                activateSplitView(view)
+                if (isKeyboardLayoutEditModeActive()) return
+                if (floatingView != null) handleLongPressFloating(key) else handleLongPress(key)
+            }
+        })
+        view.setOnKeyTouchCancelListener(object : KeyTouchCancelListener {
+            override fun onKeyTouchCanceled(key: Key, reason: KeyTouchCancelReason) {
+                if (isInactiveSplitView(view)) return
+                cancelOngoingLongPressForKey(key)
+            }
+        })
+    }
+
+    private fun configureAdaptiveQwertyView(
+        view: AdaptiveQwertyView,
+        mainView: MainLayoutBinding,
+        floatingView: FloatingKeyboardLayoutBinding? = null,
+    ) {
+        val prefs = AdaptivePreferences(this)
+        val surfaceKey = currentAdaptiveSurfaceKey(view)
+        val kind = AdaptiveLayoutKind.QWERTY
+        val adaptiveSettings = prefs.settings(kind)
+        view.applyState(
+            activeProfile = prefs.activeProfile(kind, surfaceKey),
+            allProfiles = prefs.allProfiles(kind),
+            newSettings = adaptiveSettings,
+        )
+        applySkinToAdaptiveView(view)
+        view.learningSuspended = isAdaptiveLearningSuspended()
+        view.hasComposingText = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()
+        view.romajiMode = currentQwertyRomajiModeForSession
+        view.onVibrate = {
+            if (!isKeyboardLayoutEditModeActive()) dispatchKeyVibration()
+            true
+        }
+        view.onProfileUpdated = { updated ->
+            if (!isAdaptiveLearningSuspended()) prefs.saveProfile(updated)
+        }
+        view.onProfileSwitched = { switched ->
+            if (!isAdaptiveLearningSuspended()) prefs.setActiveProfileId(kind, surfaceKey, switched.id)
+        }
+        view.setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
+        view.setOnQwertyKeyTouchCancelListener(object : QwertyKeyTouchCancelListener {
+            override fun onQwertyKeyTouchCanceled(key: QWERTYKey, reason: KeyTouchCancelReason) {
+                if (isInactiveSplitView(view)) return
+                cancelOngoingLongPressForQwertyKey(key)
+            }
+        })
+        view.setOnQWERTYKeyListener(object : QWERTYKeyListener {
+            override fun onPressedQWERTYKey(qwertyKey: QWERTYKey) {
+                if (qwertyKey !in setOf(
+                        QWERTYKey.QWERTYKeyNotSelect,
+                        QWERTYKey.QWERTYKeyShift,
+                        QWERTYKey.QWERTYKeyCursorLeft,
+                        QWERTYKey.QWERTYKeyCursorRight,
+                        QWERTYKey.QWERTYKeyCursorUp,
+                        QWERTYKey.QWERTYKeyCursorDown,
+                    )
+                ) {
+                    stopCursorInputGestures()
+                }
+                activateSplitView(view)
+                if (isKeyboardLayoutEditModeActive()) return
+                handleKeyPressFeedback(getKeySoundType(qwertyKey))
+                if (qwertyKey != QWERTYKey.QWERTYKeyDelete) stopDeleteLongPress()
+            }
+
+            override fun onReleasedQWERTYKey(qwertyKey: QWERTYKey, tap: Char?, variations: List<Char>?) {
+                var shouldRunPostReleaseFeedback = false
+                try {
+                    if (deferCursorInput { onReleasedQWERTYKey(qwertyKey, tap, variations) }) return
+                    if (qwertyKey !in setOf(
+                            QWERTYKey.QWERTYKeyNotSelect,
+                            QWERTYKey.QWERTYKeyShift,
+                            QWERTYKey.QWERTYKeyCursorLeft,
+                            QWERTYKey.QWERTYKeyCursorRight,
+                            QWERTYKey.QWERTYKeyCursorUp,
+                            QWERTYKey.QWERTYKeyCursorDown,
+                        )
+                    ) {
+                        endCursorSelectionForInput()
+                    }
+                    activateSplitView(view)
+                    if (isKeyboardLayoutEditModeActive()) {
+                        view.romajiMode = currentQwertyRomajiModeForSession
+                        view.resetShiftState()
+                        return
+                    }
+                    shouldRunPostReleaseFeedback = true
+                    val insertString = inputString.value
+                    val sb = StringBuilder()
+                    val suggestionList = suggestionAdapter?.suggestions ?: emptyList()
+                    if (qwertyKey != QWERTYKey.QWERTYKeyDelete) {
+                        clearDeletedBuffer()
+                        refreshEditHistoryUi()
+                    }
+                    when (qwertyKey) {
+                        QWERTYKey.QWERTYKeyNotSelect -> Unit
+                        QWERTYKey.QWERTYKeyShift -> Unit
+                        QWERTYKey.QWERTYKeyDelete -> {
+                            if (!deleteKeyLongKeyPressed.get()) {
+                                handleDeleteKeyTap(insertString, suggestionList)
+                            }
+                            stopDeleteLongPress()
+                        }
+                        QWERTYKey.QWERTYKeySwitchDefaultLayout -> {
+                            if (!onKeyboardSwitchLongPressUp) {
+                                switchNextKeyboard()
+                                finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
+                                clearQwertySwitchNumberKeyReturnSource()
+                            }
+                        }
+                        QWERTYKey.QWERTYKeySwitchMode -> {
+                            if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty() || isHenkan.get() || bunsetsuConversionSession != null) {
+                                finishActiveComposingAndClearPreedit()
+                            }
+                            _keyboardSymbolViewState.value = SymbolKeyboardState(
+                                isShown = !_keyboardSymbolViewState.value.isShown
+                            )
+                        }
+                        QWERTYKey.QWERTYKeySpace -> {
+                            handleSpaceKeyClickInQWERTY(insertString, mainView, suggestionList)
+                        }
+                        QWERTYKey.QWERTYKeyReturn -> {
+                            if (insertString.isNotEmpty()) {
+                                if (floatingView != null) {
+                                    handleNonEmptyInputEnterKeyFloating(suggestionList, floatingView, insertString)
+                                } else {
+                                    handleNonEmptyInputEnterKey(suggestionList, mainView, insertString)
+                                }
+                            } else {
+                                if (floatingView != null) {
+                                    handleEmptyInputEnterKeyFloating(floatingView)
+                                } else {
+                                    handleEmptyInputEnterKey(mainView)
+                                }
+                            }
+                        }
+                        QWERTYKey.QWERTYKeySwitchRomajiEnglish -> {
+                            if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty() || isHenkan.get() || bunsetsuConversionSession != null) {
+                                finishActiveComposingAndClearPreedit()
+                            }
+                            val nextJapaneseMode = currentInputModeForSession != InputMode.ModeJapanese
+                            setCurrentQwertyRomajiModeForSession(nextJapaneseMode)
+                            setCurrentInputModeForSession(if (nextJapaneseMode) InputMode.ModeJapanese else InputMode.ModeEnglish)
+                            view.romajiMode = nextJapaneseMode
+                            refreshBaselineInputBehaviorForCurrentKeyboard("adaptive qwerty romaji english switch")
+                        }
+                        else -> {
+                            val inputForAppend = if (tap != null && (isHenkan.get() || isBunsetsuCursorMoveSessionActive())) {
+                                commitCurrentHenkanForNewInput()
+                                ""
+                            } else {
+                                insertString
+                            }
+                            tap?.let { c ->
+                                if (dispatchDirectTextIfNeeded(c.toString())) {
+                                    isContinuousTapInputEnabled.set(true)
+                                    lastFlickConvertedNextHiragana.set(true)
+                                    if (!softwareQwertyCapsLockOn) {
+                                        softwareQwertyShiftPressed = false
+                                    }
+                                    return
+                                }
+                                if (currentInputModeForSession == InputMode.ModeJapanese) {
+                                    val converter = romajiConverter
+                                    if (converter != null) {
+                                        val charToAppend = if (isDefaultRomajiHenkanMap && (c in 'a'..'z' || c in 'A'..'Z')) {
+                                            c.lowercaseChar().toRomajiQwertyOutputChar()
+                                        } else {
+                                            c
+                                        }
+                                        sb.append(inputForAppend).append(charToAppend)
+                                        _inputString.update { convertScreenQwerty(converter, sb.toString()) }
+                                    } else {
+                                        handleTap(c, inputForAppend, sb, mainView)
+                                    }
+                                } else {
+                                    handleTap(c, inputForAppend, sb, mainView)
+                                }
+                                isContinuousTapInputEnabled.set(true)
+                                lastFlickConvertedNextHiragana.set(true)
+                                if (!softwareQwertyCapsLockOn) {
+                                    softwareQwertyShiftPressed = false
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    if (shouldRunPostReleaseFeedback) {
+                        handleKeyReleaseFeedback()
+                    }
+                }
+            }
+
+            override fun onQWERTYShiftStateChanged(capsLockOn: Boolean, shiftOn: Boolean) {
+                activateSplitView(view)
+                softwareQwertyCapsLockOn = capsLockOn
+                softwareQwertyShiftPressed = capsLockOn || shiftOn
+            }
+
+            override fun onLongPressQWERTYKey(qwertyKey: QWERTYKey) {
+                activateSplitView(view)
+                if (isKeyboardLayoutEditModeActive()) return
+                when (qwertyKey) {
+                    QWERTYKey.QWERTYKeyDelete -> handleDeleteLongPress()
+                    QWERTYKey.QWERTYKeySwitchDefaultLayout -> showListPopup()
+                    else -> Unit
+                }
+            }
+
+            override fun onFlickUPQWERTYKey(qwertyKey: QWERTYKey, tap: Char?, variations: List<Char>?) = Unit
+            override fun onFlickDownQWERTYKey(qwertyKey: QWERTYKey, character: Char) = Unit
+        })
+    }
+
+    private fun notifyAdaptiveReadingCommitted(rawReading: String, intendedReading: String) {
+        if (isAdaptiveLearningSuspended()) return
+        val activeView: BaseAdaptiveKeyboardView? = when (qwertyMode.value) {
+            TenKeyQWERTYMode.AdaptiveTenKey -> getActiveKeyboardSurface()?.adaptiveTenKeyView
+            TenKeyQWERTYMode.AdaptiveQwerty -> getActiveKeyboardSurface()?.adaptiveQwertyView
+            else -> null
+        }
+        activeView?.onReadingCommitted(rawReading, intendedReading)
     }
 
     private fun flushMorseRomaji() {
@@ -18365,6 +18885,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainView: MainLayoutBinding
     ) {
         mainView.morseViewOrNull?.let(::configureMorseView)
+        mainView.adaptiveTenKeyViewOrNull?.let { configureAdaptiveTenKeyView(it, mainView, floatingView = null) }
+        mainView.adaptiveQwertyViewOrNull?.let { configureAdaptiveQwertyView(it, mainView, floatingView = null) }
         mainView.voiceViewOrNull?.let(::configureVoiceView)
         mainView.gojuonViewOrNull?.let { configureGojuonKeyView(it, mainView, floatingView = null) }
     }
@@ -18374,6 +18896,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainView: MainLayoutBinding,
     ) {
         configureMorseView(floatingView.morseViewFloating)
+        configureAdaptiveTenKeyView(floatingView.adaptiveTenkeyViewFloating, mainView, floatingView)
+        configureAdaptiveQwertyView(floatingView.adaptiveQwertyViewFloating, mainView, floatingView)
         configureGojuonKeyView(floatingView.gojuonViewFloating, mainView, floatingView)
     }
 
@@ -19023,8 +19547,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             Key.SideKeyCursorLeft -> {
-                handleLeftLongPress()
                 leftCursorKeyLongKeyPressed.set(true)
+                handleLeftLongPress()
                 if (selectMode.value) {
                     clearDeletedBufferWithoutResetLayout()
                 } else {
@@ -19034,8 +19558,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             Key.SideKeyCursorRight -> {
-                handleRightLongPress()
                 rightCursorKeyLongKeyPressed.set(true)
+                handleRightLongPress()
                 if (selectMode.value) {
                     clearDeletedBufferWithoutResetLayout()
                 } else {
@@ -19076,8 +19600,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             Key.SideKeyCursorLeft -> {
-                handleLeftLongPress()
                 leftCursorKeyLongKeyPressed.set(true)
+                handleLeftLongPress()
                 if (selectMode.value) {
                     clearDeletedBufferWithoutResetLayout()
                 } else {
@@ -19087,8 +19611,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             Key.SideKeyCursorRight -> {
-                handleRightLongPress()
                 rightCursorKeyLongKeyPressed.set(true)
+                handleRightLongPress()
                 if (selectMode.value) {
                     clearDeletedBufferWithoutResetLayout()
                 } else {
@@ -20465,6 +20989,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         if (qwertyMode.value == TenKeyQWERTYMode.Number) {
                             val targetMode = when (nextType) {
                                 KeyboardType.TENKEY -> TenKeyQWERTYMode.Default
+                                KeyboardType.ADAPTIVE_TENKEY -> TenKeyQWERTYMode.AdaptiveTenKey
+                                KeyboardType.ADAPTIVE_QWERTY -> TenKeyQWERTYMode.AdaptiveQwerty
                                 KeyboardType.MORSE -> TenKeyQWERTYMode.Morse
                                 KeyboardType.GOJUON -> TenKeyQWERTYMode.Gojuon
                                 KeyboardType.SUMIRE -> TenKeyQWERTYMode.Sumire
@@ -20480,8 +21006,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             KeyboardType.MORSE,
                             KeyboardType.VOICE,
                             KeyboardType.TENKEY,
+                            KeyboardType.ADAPTIVE_TENKEY,
                             KeyboardType.GOJUON -> {
                                 setCurrentInputModeForSession(InputMode.ModeJapanese)
+                            }
+
+                            KeyboardType.ADAPTIVE_QWERTY -> {
+                                val defaultRomaji = AdaptivePreferences(this@IMEService).settings(AdaptiveLayoutKind.QWERTY).qwertyDefaultRomaji
+                                setCurrentQwertyRomajiModeForSession(defaultRomaji)
+                                setCurrentInputModeForSession(if (defaultRomaji) InputMode.ModeJapanese else InputMode.ModeEnglish)
+                                clearQwertySwitchNumberKeyReturnSource()
                             }
 
                             KeyboardType.SUMIRE -> {
@@ -20941,6 +21475,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun hideAllKeyboards(except: View?) {
         mainLayoutBinding?.apply {
             keyboardViewOrNull?.takeIf { it !== except }?.isVisible = false
+            adaptiveTenKeyViewOrNull?.takeIf { it !== except }?.isVisible = false
+            adaptiveQwertyViewOrNull?.takeIf { it !== except }?.isVisible = false
             qwertyViewOrNull?.takeIf { it !== except }?.isVisible = false
             gojuonViewOrNull?.takeIf { it !== except }?.isVisible = false
             morseViewOrNull?.takeIf { it !== except }?.isVisible = false
@@ -21077,6 +21613,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     setCurrentInputModeForSession(InputMode.ModeJapanese)
                     val morse = ensureMainMorseView(this)
                     morse.isVisible = true
+                }
+                KeyboardType.ADAPTIVE_TENKEY -> {
+                    clearQwertySwitchNumberKeyReturnSource()
+                    _tenKeyQWERTYMode.value = TenKeyQWERTYMode.AdaptiveTenKey
+                    val adaptive = ensureMainAdaptiveTenKeyView(this)
+                    adaptive.inputMode = currentInputModeForSession
+                    adaptive.isVisible = true
+                }
+                KeyboardType.ADAPTIVE_QWERTY -> {
+                    clearQwertySwitchNumberKeyReturnSource()
+                    val defaultRomaji = AdaptivePreferences(this@IMEService).settings(AdaptiveLayoutKind.QWERTY).qwertyDefaultRomaji
+                    setCurrentQwertyRomajiModeForSession(defaultRomaji)
+                    setCurrentInputModeForSession(if (defaultRomaji) InputMode.ModeJapanese else InputMode.ModeEnglish)
+                    _tenKeyQWERTYMode.value = TenKeyQWERTYMode.AdaptiveQwerty
+                    val adaptive = ensureMainAdaptiveQwertyView(this)
+                    adaptive.romajiMode = currentQwertyRomajiModeForSession
+                    adaptive.isVisible = true
                 }
                 KeyboardType.TENKEY -> {
                     if (qwertyMode.value != TenKeyQWERTYMode.Number) {
@@ -21331,6 +21884,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             TenKeyQWERTYMode.Custom -> {}
 
             TenKeyQWERTYMode.Default -> {}
+            TenKeyQWERTYMode.AdaptiveTenKey -> {}
+            TenKeyQWERTYMode.AdaptiveQwerty -> {}
             TenKeyQWERTYMode.Morse -> {}
             TenKeyQWERTYMode.Voice -> {}
             TenKeyQWERTYMode.Gojuon -> {}
@@ -21373,6 +21928,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         Timber.d("updateKeyboardLayout: ${qwertyMode.value} $currentEnterKeyIndex")
         when (qwertyMode.value) {
             TenKeyQWERTYMode.Morse -> Unit
+            TenKeyQWERTYMode.AdaptiveTenKey -> Unit
+            TenKeyQWERTYMode.AdaptiveQwerty -> Unit
             TenKeyQWERTYMode.Voice -> Unit
             TenKeyQWERTYMode.Gojuon -> Unit
             TenKeyQWERTYMode.Custom -> {
@@ -22095,23 +22652,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 ?: appPreference.circularFlickDirectionCount
         )
 
-        flickView.applyKeySizing(
-            keyWidthScalePercent = appPreference.flick_key_width_scale_percent ?: 160,
-            keyHeightScalePercent = appPreference.flick_key_height_scale_percent ?: 160,
-            iconScalePercent = appPreference.flick_key_icon_scale_percent ?: 80,
-            textSizeSp = appPreference.flick_key_text_size_sp ?: 16.0f,
-            specialKeyTextSizeSp = appPreference.flick_special_key_text_size_sp ?: 12f
-        )
         flickView.applyPopupViewStyleSet(currentFlickPopupViewStyleSet())
         flickView.setQwertyPopupSettings(appPreference.custom_keyboard_show_key_preview, currentCustomQwertyPopupViewStyleSet())
-        applyCurrentFlickGuidePreference(flickView)
-        flickView.setFlickGuideTextSizeSp(
-            (flickGuideTextSizeSpPreference ?: 9).coerceIn(6, 16).toFloat()
-        )
-        flickView.setFlickGuideMaxCodePoints(
-            (flickGuideMaxCharactersPreference ?: 1).coerceIn(1, 4)
-        )
-        if (qwertyMode.value == TenKeyQWERTYMode.Sumire) applySumireModeSizing(flickView)
+        applyCurrentFlickGuideAndSizingPreferences(flickView)
         flickView.setSoftwareModifierState(softwareModifiers.ctrl, softwareModifiers.alt)
         flickView.setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
 
@@ -22276,8 +22819,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         val suggestions = suggestionAdapter?.suggestions ?: emptyList()
                         cancelLeftLongPress()
                         cancelRightLongPress()
-                        handleLeftLongPress()
                         leftCursorKeyLongKeyPressed.set(true)
+                        handleLeftLongPress()
                         if (selectMode.value) {
                             clearDeletedBufferWithoutResetLayout()
                         } else {
@@ -22296,8 +22839,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         val suggestions = suggestionAdapter?.suggestions ?: emptyList()
                         cancelLeftLongPress()
                         cancelRightLongPress()
-                        handleRightLongPress()
                         rightCursorKeyLongKeyPressed.set(true)
+                        handleRightLongPress()
                         if (selectMode.value) {
                             clearDeletedBufferWithoutResetLayout()
                         } else {
@@ -22570,27 +23113,43 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     KeyAction.Enter -> {}
                     is KeyAction.InputText -> {}
                     KeyAction.MoveCursorLeft -> {
+                        val insertString = inputString.value
+                        val suggestions = suggestionAdapter?.suggestions ?: emptyList()
                         cancelLeftLongPress()
                         cancelRightLongPress()
-                        handleLeftLongPress()
                         leftCursorKeyLongKeyPressed.set(true)
+                        handleLeftLongPress()
                         if (selectMode.value) {
                             clearDeletedBufferWithoutResetLayout()
                         } else {
-                            clearDeletedBuffer()
+                            if (moveFocusedBunsetsuSegment(delta = -1)) {
+                            } else if (isHenkan.get()) {
+                                handleDeleteKeyInHenkan(suggestions, insertString)
+                            } else {
+                                clearDeletedBuffer()
+                            }
                         }
                         refreshEditHistoryUi()
                     }
 
                     KeyAction.MoveCursorRight -> {
+                        val insertString = inputString.value
+                        val suggestions = suggestionAdapter?.suggestions ?: emptyList()
                         cancelLeftLongPress()
                         cancelRightLongPress()
-                        handleRightLongPress()
                         rightCursorKeyLongKeyPressed.set(true)
+                        handleRightLongPress()
                         if (selectMode.value) {
                             clearDeletedBufferWithoutResetLayout()
                         } else {
-                            clearDeletedBuffer()
+                            if (moveFocusedBunsetsuSegment(delta = 1)) {
+                            } else if (isHenkan.get()) {
+                                handleJapaneseModeSpaceKey(
+                                    mainView, suggestions, insertString
+                                )
+                            } else {
+                                clearDeletedBuffer()
+                            }
                         }
                         refreshEditHistoryUi()
                     }
@@ -26568,6 +27127,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
 
                         physicalKeyboardEnable.replayCache.isEmpty() && (mainView.keyboardViewOrNull?.isVisible == true ||
+                                mainView.adaptiveTenKeyViewOrNull?.isVisible == true || mainView.adaptiveQwertyViewOrNull?.isVisible == true ||
                                 mainView.morseViewOrNull?.isVisible == true || mainView.voiceViewOrNull?.isVisible == true || mainView.gojuonViewOrNull?.isVisible == true || mainView.qwertyViewOrNull?.isVisible == true ||
                                 mainView.customLayoutDefaultOrNull?.isVisible == true) -> {
                             if (!suppressSuggestions) {
@@ -26578,7 +27138,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
 
                         (physicalKeyboardEnable.replayCache.isNotEmpty() && !physicalKeyboardEnable.replayCache.first()) &&
-                                (mainView.keyboardViewOrNull?.isVisible == true || mainView.morseViewOrNull?.isVisible == true || mainView.voiceViewOrNull?.isVisible == true || mainView.gojuonViewOrNull?.isVisible == true ||
+                                (mainView.keyboardViewOrNull?.isVisible == true || mainView.adaptiveTenKeyViewOrNull?.isVisible == true || mainView.adaptiveQwertyViewOrNull?.isVisible == true ||
+                                        mainView.morseViewOrNull?.isVisible == true || mainView.voiceViewOrNull?.isVisible == true || mainView.gojuonViewOrNull?.isVisible == true ||
                                         mainView.qwertyViewOrNull?.isVisible == true || mainView.customLayoutDefaultOrNull?.isVisible == true) -> {
                             animateSuggestionImageViewVisibility(
                                 mainView.suggestionVisibility, true
@@ -26681,6 +27242,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             physicalKeyboardEnable.replayCache.firstOrNull() != true
                         val normalKeyboardSurfaceVisible =
                             mainView.keyboardViewOrNull?.isVisible == true ||
+                                mainView.adaptiveTenKeyViewOrNull?.isVisible == true || mainView.adaptiveQwertyViewOrNull?.isVisible == true ||
                                 mainView.morseViewOrNull?.isVisible == true || mainView.voiceViewOrNull?.isVisible == true || mainView.gojuonViewOrNull?.isVisible == true ||
                                 mainView.qwertyViewOrNull?.isVisible == true ||
                                 mainView.customLayoutDefaultOrNull?.isVisible == true
@@ -26824,6 +27386,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 keyboardViewOrNull?.visibility = View.INVISIBLE
                             }
 
+                            adaptiveTenKeyViewOrNull?.isVisible == true -> {
+                                adaptiveTenKeyViewOrNull?.visibility = View.INVISIBLE
+                            }
+
+                            adaptiveQwertyViewOrNull?.isVisible == true -> {
+                                adaptiveQwertyViewOrNull?.visibility = View.INVISIBLE
+                            }
+
                             qwertyViewOrNull?.isVisible == true -> {
                                 qwertyViewOrNull?.visibility = View.INVISIBLE
                             }
@@ -26851,6 +27421,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     gojuonViewOrNull?.isVisible = true
                                 }
 
+                                adaptiveTenKeyViewOrNull?.isInvisible == true -> {
+                                    adaptiveTenKeyViewOrNull?.isVisible = true
+                                }
+
+                                adaptiveQwertyViewOrNull?.isInvisible == true -> {
+                                    adaptiveQwertyViewOrNull?.isVisible = true
+                                }
+
                                 qwertyViewOrNull?.isInvisible == true -> {
                                     qwertyViewOrNull?.isVisible = true
                                 }
@@ -26871,6 +27449,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             when {
                                 keyboardViewOrNull?.isInvisible == true -> {
                                     keyboardViewOrNull?.isVisible = true
+                                }
+
+                                adaptiveTenKeyViewOrNull?.isInvisible == true -> {
+                                    adaptiveTenKeyViewOrNull?.isVisible = true
+                                }
+
+                                adaptiveQwertyViewOrNull?.isInvisible == true -> {
+                                    adaptiveQwertyViewOrNull?.isVisible = true
                                 }
 
                                 qwertyViewOrNull?.isInvisible == true -> {
@@ -26928,6 +27514,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
 
                     TenKeyQWERTYMode.Morse -> { suggestionAdapter?.updateState(TenKeyQWERTYMode.Morse, emptyList()) }
+                    TenKeyQWERTYMode.AdaptiveTenKey -> { suggestionAdapter?.updateState(TenKeyQWERTYMode.AdaptiveTenKey, emptyList()) }
+                    TenKeyQWERTYMode.AdaptiveQwerty -> { suggestionAdapter?.updateState(TenKeyQWERTYMode.AdaptiveQwerty, emptyList()) }
                     TenKeyQWERTYMode.Voice -> { suggestionAdapter?.updateState(TenKeyQWERTYMode.Voice, emptyList()) }
                     TenKeyQWERTYMode.Gojuon -> {
                         suggestionAdapter?.updateState(TenKeyQWERTYMode.Gojuon, emptyList())
@@ -27218,6 +27806,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             inputString.collect { string ->
                 (listOfNotNull(mainLayoutBinding?.morseViewOrNull, floatingKeyboardBinding?.morseViewFloating) +
                     splitInputs.values.map { it.binding.morseViewFloating }).distinct().forEach { it.hasComposingText = string.isNotEmpty() || stringInTail.get().isNotEmpty() }
+                allAdaptiveViews().forEach { it.hasComposingText = string.isNotEmpty() || stringInTail.get().isNotEmpty() }
                 updateVoiceKeyboardKeyDrawables()
 
                 refreshZenzFloatingCandidates()
@@ -28059,6 +28648,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun clearSuggestionStateAfterCommit() {
         cancelKanaTypoTask()
         spatialTouchBuffer.clear()
+        allAdaptiveViews().forEach { it.clearPendingSessionStrokes() }
         clearZenzLiveSlot("commit")
         setSuggestionAdaptersOnMain(emptyList())
         filteredCandidateList = emptyList()
@@ -28090,6 +28680,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val isQwertyRomaji =
             qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
                 (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY && currentQwertyRomajiModeForSession) ||
+                (qwertyMode.value == TenKeyQWERTYMode.AdaptiveQwerty && currentQwertyRomajiModeForSession) ||
                 (qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode) ||
                 (physicalKeyboardEnable.replayCache.firstOrNull() == true)
         return if (isQwertyRomaji) KanaTypoMode.QWERTY else KanaTypoMode.FLICK
@@ -28597,6 +29188,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         KeyboardLayoutEditTarget.Sumire -> IndependentKeyboardSizeTarget.SUMIRE
         KeyboardLayoutEditTarget.Morse -> IndependentKeyboardSizeTarget.MORSE
         KeyboardLayoutEditTarget.Romaji -> IndependentKeyboardSizeTarget.ROMAJI
+        KeyboardLayoutEditTarget.AdaptiveTenKey -> IndependentKeyboardSizeTarget.ADAPTIVE_TENKEY
+        KeyboardLayoutEditTarget.AdaptiveQwerty -> IndependentKeyboardSizeTarget.ADAPTIVE_QWERTY
         else -> null
     }
     private fun independentBottomMarginPx(values: KeyboardLayoutEditValues.Normal): Int =
@@ -28874,7 +29467,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         val usesQwertyDimensions =
             qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY ||
-                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji
+                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
+                qwertyMode.value == TenKeyQWERTYMode.AdaptiveQwerty
         val activeWidthPercent = if (usesQwertyDimensions) prefs.qwertyWidthPref else prefs.widthPref
         val userStartMarginPx = if (usesQwertyDimensions) {
             dpToPx(prefs.qwertyMarginStart)
@@ -29229,6 +29823,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         listOfNotNull(
             mainView.suggestionViewParent,
             mainView.keyboardViewOrNull,
+            mainView.adaptiveTenKeyViewOrNull,
+            mainView.adaptiveQwertyViewOrNull,
             mainView.gojuonViewOrNull,
             mainView.morseViewOrNull,
             mainView.voiceViewOrNull,
@@ -29474,6 +30070,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         listOfNotNull(
             mainView.suggestionViewParent,
             mainView.keyboardViewOrNull,
+            mainView.adaptiveTenKeyViewOrNull,
+            mainView.adaptiveQwertyViewOrNull,
             mainView.gojuonViewOrNull,
             mainView.morseViewOrNull,
             mainView.voiceViewOrNull,
@@ -29593,6 +30191,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     TenKeyQWERTYMode.Number -> floatingKeyboardLayoutBinding.customLayoutFloating
 
                     TenKeyQWERTYMode.Default -> floatingKeyboardLayoutBinding.keyboardViewFloating
+                    TenKeyQWERTYMode.AdaptiveTenKey -> floatingKeyboardLayoutBinding.adaptiveTenkeyViewFloating
+                    TenKeyQWERTYMode.AdaptiveQwerty -> floatingKeyboardLayoutBinding.adaptiveQwertyViewFloating
                     TenKeyQWERTYMode.Morse -> floatingKeyboardLayoutBinding.morseViewFloating
                     TenKeyQWERTYMode.Voice -> floatingKeyboardLayoutBinding.voiceViewFloating
                     TenKeyQWERTYMode.Gojuon -> floatingKeyboardLayoutBinding.gojuonViewFloating
@@ -29655,6 +30255,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         morseViewOrNull?.let { animateViewVisibility(it, isVisible = true, true) }
                     }
 
+                    adaptiveTenKeyViewOrNull?.isInvisible == true -> {
+                        adaptiveTenKeyViewOrNull?.let { animateViewVisibility(it, isVisible = true, true) }
+                    }
+
+                    adaptiveQwertyViewOrNull?.isInvisible == true -> {
+                        adaptiveQwertyViewOrNull?.let { animateViewVisibility(it, isVisible = true, true) }
+                    }
+
                     voiceViewOrNull?.isInvisible == true -> {
                         voiceViewOrNull?.let { animateViewVisibility(it, isVisible = true, true) }
                     }
@@ -29664,6 +30272,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainLayoutBinding?.apply {
                 when {
                     keyboardViewOrNull?.isVisible == true -> keyboardViewOrNull?.visibility = View.INVISIBLE
+                    adaptiveTenKeyViewOrNull?.isVisible == true -> adaptiveTenKeyViewOrNull?.visibility = View.INVISIBLE
+                    adaptiveQwertyViewOrNull?.isVisible == true -> adaptiveQwertyViewOrNull?.visibility = View.INVISIBLE
                     qwertyViewOrNull?.isVisible == true -> qwertyViewOrNull?.visibility = View.INVISIBLE
                     customLayoutDefaultOrNull?.isVisible == true -> customLayoutDefaultOrNull?.visibility = View.INVISIBLE
                     gojuonViewOrNull?.isVisible == true -> gojuonViewOrNull?.visibility = View.INVISIBLE
@@ -29835,6 +30445,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val binding = mainLayoutBinding
         if (isKeyboardFloatingMode == true ||
             binding?.keyboardViewOrNull?.isVisible == true ||
+            binding?.adaptiveTenKeyViewOrNull?.isVisible == true ||
+            binding?.adaptiveQwertyViewOrNull?.isVisible == true ||
             binding?.morseViewOrNull?.isVisible == true ||
             binding?.voiceViewOrNull?.isVisible == true ||
             binding?.gojuonViewOrNull?.isVisible == true ||
@@ -30591,6 +31203,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             TenKeyQWERTYMode.Morse,
             TenKeyQWERTYMode.Voice,
             TenKeyQWERTYMode.Default,
+            TenKeyQWERTYMode.AdaptiveTenKey,
+            TenKeyQWERTYMode.AdaptiveQwerty,
             TenKeyQWERTYMode.Gojuon,
             TenKeyQWERTYMode.Sumire,
             TenKeyQWERTYMode.Custom,
@@ -32210,6 +32824,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ).resolvedKeyboard
         when (firstItem) {
             KeyboardType.TENKEY -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Default }
+            KeyboardType.ADAPTIVE_TENKEY -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.AdaptiveTenKey }
+            KeyboardType.ADAPTIVE_QWERTY -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.AdaptiveQwerty }
             KeyboardType.MORSE -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Morse }
             KeyboardType.GOJUON -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Gojuon }
             KeyboardType.SUMIRE -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Sumire }
@@ -32367,7 +32983,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             adapter.setOnPhysicalKeyboardListener {
                 mainView.apply {
-                    if (morseViewOrNull?.isVisible == true || voiceViewOrNull?.isVisible == true || keyboardViewOrNull?.isVisible == true || customLayoutDefaultOrNull?.isVisible == true || qwertyViewOrNull?.isVisible == true || gojuonViewOrNull?.isVisible == true) {
+                    if (morseViewOrNull?.isVisible == true || adaptiveTenKeyViewOrNull?.isVisible == true || adaptiveQwertyViewOrNull?.isVisible == true || voiceViewOrNull?.isVisible == true || keyboardViewOrNull?.isVisible == true || customLayoutDefaultOrNull?.isVisible == true || qwertyViewOrNull?.isVisible == true || gojuonViewOrNull?.isVisible == true) {
                         disableKeyboardLayoutEditMode()
                         hideAllKeyboards()
                         val heightPx = dpToPx(40f)
@@ -32456,6 +33072,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     reason = CustomKeyboardSelectionReason.UserTabClick
                 )
             }
+            adapter.setOnShortcutMenuClickListener(::showShortcutMenu)
             adapter.setOnShortcutItemClickListener { type ->
                 handleShortcutAction(type, mainView)
             }
@@ -32971,9 +33588,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun withClipboardShortcutState(types: Set<ShortcutType>): Set<ShortcutType> =
         types + if (clipboardFloat?.visible == true) setOf(ShortcutType.FLOATING_CLIPBOARD) else emptySet()
 
-    private fun updateShortcutActiveStates() {
-        clipboardFloat?.refresh()
-        val activeTypes = resolveShortcutActiveTypes(
+    private fun activeShortcutTypes(): Set<ShortcutType> =
+        resolveShortcutActiveTypes(
             keyboardLayoutEditActive = keyboardLayoutEditState.value is KeyboardLayoutEditState.Enabled,
             keyboardFloatingActive = isKeyboardFloatingMode == true,
             inputBehavior = currentInputBehavior,
@@ -32982,10 +33598,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             handwritingActive = handwritingModeActive,
         ) + dictionaryFloats?.activeShortcuts.orEmpty() +
             (if (cursorSettings.enabled) setOf(ShortcutType.FLOATING_CURSOR) else emptySet())
+
+    private fun updateShortcutActiveStates() {
+        clipboardFloat?.refresh()
+        val activeTypes = withClipboardShortcutState(activeShortcutTypes())
         refreshFloatingCursor()
 
-        shortcutAdapter?.setActiveShortcutTypes(withClipboardShortcutState(activeTypes))
-        suggestionAdapter?.setActiveShortcutTypes(withClipboardShortcutState(activeTypes))
+        shortcutAdapter?.setActiveShortcutTypes(activeTypes)
+        suggestionAdapter?.setActiveShortcutTypes(activeTypes)
     }
 
     private fun refreshShortcutAvailability() {
@@ -32997,7 +33617,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 else -> true
             }
         }
-        currentShortcutItems = visibleItems
+        // Keep the menu reachable if the only registered tool requires an unloaded model.
+        currentShortcutItems = if (configuredShortcutItems.isNotEmpty() && visibleItems.isEmpty()) {
+            listOf(ShortcutType.SETTINGS)
+        } else visibleItems
         shortcutAdapter?.submitList(visibleItems) {
             updateShortcutActiveStates()
         }
@@ -33079,10 +33702,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun resolveNormalKeyboardLayoutEditTargetView(mainView: MainLayoutBinding): View? {
         return if (KeyboardLayoutEditTarget.from(qwertyMode.value) in setOf(KeyboardLayoutEditTarget.QwertyFamily, KeyboardLayoutEditTarget.Romaji)) {
-            mainView.qwertyViewOrNull?.takeIf { it.isVisible } ?: mainView.qwertyViewOrNull
+            mainView.adaptiveQwertyViewOrNull?.takeIf { it.isVisible }
+                ?: mainView.qwertyViewOrNull?.takeIf { it.isVisible }
+                ?: mainView.qwertyViewOrNull
         } else {
             listOfNotNull(
                 mainView.keyboardViewOrNull,
+                mainView.adaptiveTenKeyViewOrNull,
+                mainView.adaptiveQwertyViewOrNull,
                 mainView.customLayoutDefaultOrNull,
                 mainView.gojuonViewOrNull,
                 mainView.morseViewOrNull,
@@ -33654,6 +34281,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainLayoutBinding?.let { mainView ->
                 val normalKeyboardSurfaceVisible =
                     mainView.keyboardViewOrNull?.isVisible == true ||
+                        mainView.adaptiveTenKeyViewOrNull?.isVisible == true ||
+                        mainView.adaptiveQwertyViewOrNull?.isVisible == true ||
                         mainView.morseViewOrNull?.isVisible == true ||
                         mainView.voiceViewOrNull?.isVisible == true ||
                         mainView.gojuonViewOrNull?.isVisible == true ||
@@ -33697,6 +34326,70 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (refreshContent) {
             refreshCandidateStripContent()
         }
+    }
+
+    private fun showShortcutMenu(launcher: View) {
+        if (!launcher.isShown || shortcutTollbarVisibility != true || isSystemVoiceBarActive() ||
+            keyboardSymbolViewState.value.isShown || configuredShortcutItems.isEmpty()
+        ) return
+        val request = beginKeyboardPopupRequest() ?: return
+        val pane = splitInputs.values.firstOrNull { it.binding.suggestionRecyclerView === launcher.parent }
+        // The shared body keeps its keyboard bounds even while a custom layout is loading.
+        val body = when {
+            pane != null -> pane.binding.floatingKeyboardContainer
+            isKeyboardFloatingMode == true -> floatingKeyboardBinding?.floatingKeyboardContainer ?: return
+            else -> request.mainView.keyboardTouchEffectContainer
+        }
+
+        // Use screen coordinates even for a scaled pane or a detached candidate strip.
+        val bounds = Rect()
+        val offset = Point()
+        if (!body.getGlobalVisibleRect(bounds, offset)) return
+        val origin = IntArray(2).also(body::getLocationOnScreen)
+        bounds.offset(origin[0] - offset.x, origin[1] - offset.y)
+        if (!floatingCandidateSurfaceActive) {
+            val strip = (launcher.parent as? View) ?: launcher
+            bounds.top = minOf(bounds.top, IntArray(2).also(strip::getLocationOnScreen)[1])
+        }
+        val configured = configuredShortcutItems
+        val order = ShortcutMenuOrder(
+            configured, AppVariantConfig.hasGemma,
+            handwritingAvailable = gemmaTranslationManager.imageInputCapability() is GemmaImageCapability.Available,
+            composing = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty(),
+            gridOrder = ShortcutMenuOrder.loadGridOrder(this),
+        )
+        val popup = PopupWindow(bounds.width(), bounds.height()).apply {
+            isOutsideTouchable = true
+            isFocusable = false
+            inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            isAttachedInDecor = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setIsLaidOutInScreen(true)
+        }
+        popup.contentView = ShortcutMenuView(
+            launcher.context, order, withClipboardShortcutState(activeShortcutTypes()),
+            resolveCandidatePanelColors(), bounds.width(),
+            onAction = { type ->
+                val valid = isKeyboardPopupRequestCurrent(request)
+                popup.dismiss()
+                if (valid) handleShortcutAction(type, request.mainView)
+            },
+            onSave = { shortcuts ->
+                val valid = isKeyboardPopupRequestCurrent(request) && configuredShortcutItems == configured
+                popup.dismiss()
+                if (valid) {
+                    order.saveGridOrder(this)
+                    if (shortcuts != configured) {
+                        scope.launch { shortCurRepository.updateShortcuts(shortcuts) }
+                    }
+                }
+            },
+            onClose = popup::dismiss,
+        )
+        showKeyboardSelectionPopup(
+            popup, resolveShowListPopupAnchor(request.mainView), Gravity.TOP or Gravity.LEFT,
+            bounds.top, "shortcutMenu", x = bounds.left,
+        )
     }
 
     private fun handleShortcutAction(type: ShortcutType, mainView: MainLayoutBinding) {
@@ -34247,6 +34940,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val iconColor = resolveCandidateShortcutIconColor()
         shortcutAdapter?.setIconColor(iconColor)
         suggestionAdapter?.setShortcutIconColor(iconColor)
+        shortcutAdapter?.setOnShortcutMenuClickListener(::showShortcutMenu)
         shortcutAdapter?.onItemClicked = { type ->
             handleShortcutAction(type, mainView)
         }
@@ -35099,8 +35793,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
 
                         QWERTYKey.QWERTYKeyCursorRight -> {
-                            handleRightLongPress()
                             rightCursorKeyLongKeyPressed.set(true)
+                            handleRightLongPress()
                             if (selectMode.value) {
                                 clearDeletedBufferWithoutResetLayout()
                             } else {
@@ -35110,8 +35804,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
 
                         QWERTYKey.QWERTYKeyCursorLeft -> {
-                            handleLeftLongPress()
                             leftCursorKeyLongKeyPressed.set(true)
+                            handleLeftLongPress()
                             if (selectMode.value) {
                                 clearDeletedBufferWithoutResetLayout()
                             } else {
@@ -36227,6 +36921,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 (listOfNotNull(mainLayoutBinding?.morseViewOrNull, floatingKeyboardBinding?.morseViewFloating) +
                     splitInputs.values.map { it.binding.morseViewFloating }).distinct()
                     .forEach { it.hasComposingText = tail.isNotEmpty() }
+                allAdaptiveViews().forEach { it.hasComposingText = tail.isNotEmpty() }
                 if (tail.isEmpty()) {
                     composingGuide?.update(null)
                     mainLayoutBinding?.let { processInputString("", it) }
@@ -37127,6 +37822,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             clearBigramContextToken()
         }
+        val adaptiveIntendedReading = completed.entries.joinToString("") { it.input }
+        notifyAdaptiveReadingCommitted(
+            rawReading = completed.originalReading,
+            intendedReading = adaptiveIntendedReading.ifEmpty { completed.originalReading },
+        )
         ioScope.launch {
             try {
                 if (rollbackPlan != null) {
@@ -41321,6 +42021,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             finishComposingText()
         }
+        if (committedText.isNotEmpty()) {
+            notifyAdaptiveReadingCommitted(rawReading = committedText, intendedReading = committedText)
+        }
         clearSuggestionStateAfterCommit()
         resetFlagsEnterKeyNotHenkan()
         clearEnglishCorrection()
@@ -41389,6 +42092,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             (listOfNotNull(mainLayoutBinding?.morseViewOrNull, floatingKeyboardBinding?.morseViewFloating) +
                 splitInputs.values.map { it.binding.morseViewFloating }).distinct()
                 .forEach { it.hasComposingText = false }
+            allAdaptiveViews().forEach { it.hasComposingText = false }
             composingGuide?.update(null)
             resetFlagsDeleteKey()
             clearSuggestionStateAfterCommit()
@@ -41817,7 +42521,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun currentFlickPreviewContext(source: FlickPreviewSource): FlickPreviewContext {
         val surfaceEligible = when (source) {
-            FlickPreviewSource.TENKEY -> qwertyMode.value == TenKeyQWERTYMode.Default
+            FlickPreviewSource.TENKEY -> qwertyMode.value == TenKeyQWERTYMode.Default ||
+                qwertyMode.value == TenKeyQWERTYMode.AdaptiveTenKey
             FlickPreviewSource.SUMIRE -> qwertyMode.value == TenKeyQWERTYMode.Sumire ||
                     qwertyMode.value == TenKeyQWERTYMode.Number
         }
@@ -42181,6 +42886,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (qwertyMode.value == TenKeyQWERTYMode.Number) {
             val type = when (nextType) {
                 KeyboardType.TENKEY -> TenKeyQWERTYMode.Default
+                KeyboardType.ADAPTIVE_TENKEY -> TenKeyQWERTYMode.AdaptiveTenKey
+                KeyboardType.ADAPTIVE_QWERTY -> TenKeyQWERTYMode.AdaptiveQwerty
                 KeyboardType.MORSE -> TenKeyQWERTYMode.Morse
                 KeyboardType.GOJUON -> TenKeyQWERTYMode.Gojuon
                 KeyboardType.SUMIRE -> TenKeyQWERTYMode.Sumire
@@ -42197,8 +42904,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             KeyboardType.MORSE,
             KeyboardType.VOICE,
             KeyboardType.TENKEY,
+            KeyboardType.ADAPTIVE_TENKEY,
             KeyboardType.GOJUON -> {
                 setCurrentInputModeForSession(InputMode.ModeJapanese)
+            }
+
+            KeyboardType.ADAPTIVE_QWERTY -> {
+                val defaultRomaji = AdaptivePreferences(this).settings(AdaptiveLayoutKind.QWERTY).qwertyDefaultRomaji
+                setCurrentQwertyRomajiModeForSession(defaultRomaji)
+                setCurrentInputModeForSession(if (defaultRomaji) InputMode.ModeJapanese else InputMode.ModeEnglish)
             }
 
             KeyboardType.SUMIRE -> {
@@ -42563,13 +43277,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (isBunsetsuCursorMoveSessionActive()) {
             restoreRawInputFromBunsetsuSession()
         }
-        if (!commitRawTextAndInsertSpace(inputString.value, stringInTail.get())) return
+        val committedReading = inputString.value
+        if (!commitRawTextAndInsertSpace(committedReading, stringInTail.get())) return
 
         qwertyGlideInputCoordinator?.cancelPending()
         currentQwertyGlideCompositionText = null
         suppressNextQwertyGlideSuggestionRefresh = false
         romajiGlideSegmentTracker.clear()
         clearSelectionActionSession(clearSuggestions = false)
+        if (committedReading.isNotEmpty()) {
+            notifyAdaptiveReadingCommitted(rawReading = committedReading, intendedReading = committedReading)
+        }
         clearSuggestionStateAfterCommit()
         resetFlagsEnterKeyNotHenkan()
         consumePendingZeroQueryAfterCommit()
