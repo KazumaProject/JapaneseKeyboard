@@ -374,6 +374,59 @@ class FlickKeyboardViewLifecycleTest {
         keyboard.setIndependentMultiTouchEnabled(false)
     }
 
+    @Test fun hidingParentStopsAssignedRepeatWithoutWaitingForFingerUp() {
+        val base = actionLayout(KeyType.NORMAL)
+        val key = base.keys.single().copy(isSpecialKey = true, longPressAction = KeyAction.Delete)
+        install(base.copyWithKeys(listOf(key)), KeyboardLayoutOrigin.CUSTOM)
+        val now = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 90f, 100f, 0)
+        try {
+            assertTrue(host.dispatchTouchEvent(down))
+        } finally {
+            down.recycle()
+        }
+        idle(100)
+        assertEquals(listOf(KeyAction.Delete), holds)
+        host.visibility = View.GONE
+        assertEquals(listOf(KeyAction.Delete), holdCancels)
+        assertFalse(keyboard.getChildAt(0).isPressed)
+        assertTrue(field<Map<*, *>>(keyboard, "motionTargets").isEmpty())
+        host.visibility = View.VISIBLE
+        tap(0)
+        assertEquals(listOf(KeyAction.Paste), events)
+    }
+
+    @Test fun hidingParentBeforeTimeoutCancelsBothAssignedAndDefaultHolds() {
+        val base = actionLayout(KeyType.NORMAL)
+        val key = base.keys.single().copy(isSpecialKey = true, longPressAction = KeyAction.Delete)
+        for (showBeforeTimeout in listOf(true, false)) {
+            host.visibility = View.GONE
+            install(base.copyWithKeys(listOf(key)), KeyboardLayoutOrigin.CUSTOM)
+            host.visibility = View.VISIBLE
+            val view = keyboard.getChildAt(0)
+            touch(MotionEvent.ACTION_DOWN, view)
+            assertTrue(view.isPressed)
+            idle(50)
+            host.visibility = View.GONE
+            if (showBeforeTimeout) host.visibility = View.VISIBLE
+            idle(100)
+            assertEquals("Reopened before timeout = $showBeforeTimeout", emptyList<KeyAction>(), holds)
+            assertTrue(field<Map<*, *>>(keyboard, "motionTargets").isEmpty())
+            assertFalse(view.isPressed)
+        }
+    }
+
+    @Test fun initiallyHiddenKeyboardCanBeAttachedAndShown() {
+        val attrs = Robolectric.buildAttributeSet().addAttribute(android.R.attr.visibility, "gone").build()
+        val view = FlickKeyboardView(keyboard.context, attrs)
+        host.addView(view)
+        assertEquals(View.GONE, view.visibility)
+        view.setKeyboard(actionLayout(KeyType.NORMAL), origin = KeyboardLayoutOrigin.CUSTOM)
+        view.visibility = View.VISIBLE
+        assertEquals(1, view.childCount)
+        assertTrue(field<Map<*, *>>(view, "motionTargets").isEmpty())
+    }
+
     @Test fun flexibleCrossFlickCursorLeftRepeatsWhenLongPressUnassignedAndOverridesOnlyWhenAssigned() {
         val baseKey = KeyData(
             label = "MoveCursorLeft",

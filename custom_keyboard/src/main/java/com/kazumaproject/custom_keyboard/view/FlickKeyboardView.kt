@@ -4288,6 +4288,12 @@ class FlickKeyboardView @JvmOverloads constructor(
             listener?.onLongPressActionCanceled(KeyAction.Cancel)
         } else if (changedView == this && visibility == View.VISIBLE) {
             restoreInputControllersIfNeeded()
+        } else if (
+            visibility != View.VISIBLE &&
+            motionTargets.values.any { it.pendingLongPress != null || it.activeAssignedLongPress != null }
+        ) {
+            // Hiding an ancestor can leave the keyboard attached without a final UP or CANCEL.
+            cancelTrackedTouchState()
         }
     }
 
