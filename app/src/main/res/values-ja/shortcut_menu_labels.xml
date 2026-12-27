@@ -1,0 +1,17 @@
+<resources>
+    <string name="shortcut_menu_open">ショートカット一覧</string>
+    <string name="shortcut_menu_edit">ツールバーを編集</string>
+    <string name="shortcut_menu_save">ツールバーを保存</string>
+    <string name="shortcut_menu_hint">長押しして移動先にドラッグ</string>
+    <string name="shortcut_menu_left">%1$s を左へ移動</string>
+    <string name="shortcut_menu_right">%1$s を右へ移動</string>
+    <string name="shortcut_menu_template_panel">定型文パネル</string>
+    <string name="shortcut_menu_clipboard_panel">クリップパネル</string>
+    <string name="shortcut_menu_adjust_keyboard">キーボード調整</string>
+    <string name="shortcut_menu_float_keyboard">フロート切替</string>
+    <string name="shortcut_menu_direct_input">直接入力</string>
+    <string name="shortcut_menu_pause_learning">学習を一時停止</string>
+    <string name="shortcut_menu_mushroom">マッシュルーム</string>
+    <string name="shortcut_menu_ai_handwriting">AI手書き</string>
+    <string name="shortcut_menu_cursor_panel">カーソルパネル</string>
+</resources>
