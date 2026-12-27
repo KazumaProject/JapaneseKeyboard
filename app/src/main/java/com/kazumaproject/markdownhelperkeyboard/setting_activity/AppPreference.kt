@@ -235,6 +235,13 @@ object AppPreference {
     const val CUSTOM_DIRECT_INPUT_REPLACE_COMPOSING_KEY =
         "custom_direct_input_replace_composing_preference"
     const val CUSTOM_KEYMAP_GUIDE_KEY = "flick_keymap_guide"
+    const val FLICK_GUIDE_TEXT_SIZE_SP_KEY = "flick_guide_text_size_sp_preference"
+    const val FLICK_GUIDE_MAX_CHARACTERS_KEY = "flick_guide_max_characters_preference"
+    const val FLICK_KEY_WIDTH_SCALE_PERCENT_KEY = "flick_key_width_scale_percent_preference"
+    const val FLICK_KEY_HEIGHT_SCALE_PERCENT_KEY = "flick_key_height_scale_percent_preference"
+    const val FLICK_KEY_ICON_SCALE_PERCENT_KEY = "flick_key_icon_scale_percent_preference"
+    const val FLICK_KEY_TEXT_SIZE_SP_KEY = "flick_key_text_size_sp_preference"
+    const val FLICK_SPECIAL_KEY_TEXT_SIZE_SP_KEY = "flick_special_key_text_size_sp_preference"
     const val CUSTOM_KEYBOARD_INPUT_IN_EMPTY_AREAS_KEY =
         "custom_keyboard_input_in_empty_areas_preference"
     const val INDEPENDENT_MULTI_TOUCH_KEY = "independent_multi_touch_preference"
@@ -435,9 +442,9 @@ object AppPreference {
     private const val SUMIRE_KEYMAP_GUIDE_MIGRATION_KEY =
         "sumire_keymap_guide_modes_migrated"
     private val FLICK_GUIDE_TEXT_SIZE_SP_PREFERENCE =
-        Pair("flick_guide_text_size_sp_preference", 9)
+        Pair(FLICK_GUIDE_TEXT_SIZE_SP_KEY, 9)
     private val FLICK_GUIDE_MAX_CHARACTERS_PREFERENCE =
-        Pair("flick_guide_max_characters_preference", 1)
+        Pair(FLICK_GUIDE_MAX_CHARACTERS_KEY, 1)
 
     private val CUSTOM_KEYBOARD_TWO_WORDS_OUTPUTS =
         Pair("custom_keyboard_two_words_preference", true)
@@ -737,14 +744,14 @@ object AppPreference {
     private val TENKEY_KEY_HEIGHT_SCALE_PERCENT =
         Pair("tenkey_key_height_scale_percent_preference", 100)
     private val FLICK_KEY_WIDTH_SCALE_PERCENT =
-        Pair("flick_key_width_scale_percent_preference", 160)
+        Pair(FLICK_KEY_WIDTH_SCALE_PERCENT_KEY, 160)
     private val FLICK_KEY_HEIGHT_SCALE_PERCENT =
-        Pair("flick_key_height_scale_percent_preference", 160)
-    private val FLICK_KEY_ICON_SCALE_PERCENT = Pair("flick_key_icon_scale_percent_preference", 80)
-    private val FLICK_KEY_TEXT_SIZE_SP = Pair("flick_key_text_size_sp_preference", 16.0f)
+        Pair(FLICK_KEY_HEIGHT_SCALE_PERCENT_KEY, 160)
+    private val FLICK_KEY_ICON_SCALE_PERCENT = Pair(FLICK_KEY_ICON_SCALE_PERCENT_KEY, 80)
+    private val FLICK_KEY_TEXT_SIZE_SP = Pair(FLICK_KEY_TEXT_SIZE_SP_KEY, 16.0f)
 
     private val FLICK_SPECIAL_KEY_TEXT_SIZE_SP =
-        Pair("flick_special_key_text_size_sp_preference", 12.0f)
+        Pair(FLICK_SPECIAL_KEY_TEXT_SIZE_SP_KEY, 12.0f)
 
     private val FLICK_DIRECTIONAL_POPUP_SIZE_SCALE_PERCENT =
         Pair("flick_directional_popup_size_scale_percent_preference", 100)
@@ -4146,6 +4153,12 @@ object AppPreference {
                 key == modeKeySizeKey("tenkey", mode, true) ||
                 key == tenkeySmallKeySizeKey(mode)
         } || key == KEY_LETTER_SIZE.first
+
+    fun isSumireLetterSizeKey(key: String): Boolean =
+        KeyboardInputMode.entries.any { mode ->
+            key == modeKeySizeKey("sumire", mode, false) ||
+                key == modeKeySizeKey("sumire", mode, true)
+        }
 
     private fun tenkeySmallKeySizeKey(mode: KeyboardInputMode): String =
         "tenkey_${mode.name.lowercase(java.util.Locale.ROOT)}_small_key_text_size_sp"
