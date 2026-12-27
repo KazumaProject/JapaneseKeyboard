@@ -426,6 +426,69 @@ class KeyboardRepositorySaveLayoutTest {
         assertEquals(slot, restoredSlot)
     }
 
+    @Test
+    fun convertLayoutPreservesDistinctCrossFlickMapsWithSameActionLabelAndEmptyLabel() {
+        val leftWithFlicks = KeyData(
+            label = "MoveCursorLeft",
+            row = 0,
+            column = 0,
+            isFlickable = true,
+            keyType = KeyType.CROSS_FLICK,
+            isSpecialKey = true,
+            keyId = "cursor-left-with-flicks",
+            action = KeyAction.MoveCursorLeft
+        )
+        val leftTapOnly = KeyData(
+            label = "MoveCursorLeft",
+            row = 0,
+            column = 1,
+            isFlickable = true,
+            keyType = KeyType.CROSS_FLICK,
+            isSpecialKey = true,
+            keyId = "cursor-left-tap-only",
+            action = KeyAction.MoveCursorLeft
+        )
+        val leftEmptyLabel = KeyData(
+            label = "",
+            row = 0,
+            column = 2,
+            isFlickable = true,
+            keyType = KeyType.CROSS_FLICK,
+            isSpecialKey = true,
+            keyId = "cursor-left-empty-label",
+            action = KeyAction.MoveCursorLeft
+        )
+        val withFlicksMap = mapOf(
+            FlickDirection.TAP to FlickAction.Action(KeyAction.MoveCursorLeft),
+            FlickDirection.UP to FlickAction.Action(KeyAction.MoveCursorUp),
+            FlickDirection.DOWN to FlickAction.Action(KeyAction.MoveCursorDown)
+        )
+        val tapOnlyMap = mapOf(
+            FlickDirection.TAP to FlickAction.Action(KeyAction.MoveCursorLeft)
+        )
+        val emptyLabelMap = mapOf(
+            FlickDirection.TAP to FlickAction.Action(KeyAction.MoveCursorLeft),
+            FlickDirection.UP_LEFT to FlickAction.Action(KeyAction.Home)
+        )
+        val dbLayout = KeyboardLayout(
+            keys = listOf(leftWithFlicks, leftTapOnly, leftEmptyLabel),
+            flickKeyMaps = mapOf(
+                "cursor-left-with-flicks" to listOf(withFlicksMap),
+                "cursor-left-tap-only" to listOf(tapOnlyMap),
+                "cursor-left-empty-label" to listOf(emptyLabelMap)
+            ),
+            columnCount = 3,
+            rowCount = 1,
+            isFlexiblePlacementLayout = true
+        )
+
+        val converted = repository.convertLayout(dbLayout)
+
+        assertEquals(listOf(withFlicksMap), converted.flickKeyMaps["cursor-left-with-flicks"])
+        assertEquals(listOf(tapOnlyMap), converted.flickKeyMaps["cursor-left-tap-only"])
+        assertEquals(listOf(emptyLabelMap), converted.flickKeyMaps["cursor-left-empty-label"])
+    }
+
     // ---------------------------------------------------------
     // helpers
     // ---------------------------------------------------------

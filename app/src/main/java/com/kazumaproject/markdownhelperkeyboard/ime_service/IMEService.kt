@@ -19507,8 +19507,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             Key.SideKeyCursorLeft -> {
-                handleLeftLongPress()
                 leftCursorKeyLongKeyPressed.set(true)
+                handleLeftLongPress()
                 if (selectMode.value) {
                     clearDeletedBufferWithoutResetLayout()
                 } else {
@@ -19518,8 +19518,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             Key.SideKeyCursorRight -> {
-                handleRightLongPress()
                 rightCursorKeyLongKeyPressed.set(true)
+                handleRightLongPress()
                 if (selectMode.value) {
                     clearDeletedBufferWithoutResetLayout()
                 } else {
@@ -19560,8 +19560,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             Key.SideKeyCursorLeft -> {
-                handleLeftLongPress()
                 leftCursorKeyLongKeyPressed.set(true)
+                handleLeftLongPress()
                 if (selectMode.value) {
                     clearDeletedBufferWithoutResetLayout()
                 } else {
@@ -19571,8 +19571,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             Key.SideKeyCursorRight -> {
-                handleRightLongPress()
                 rightCursorKeyLongKeyPressed.set(true)
+                handleRightLongPress()
                 if (selectMode.value) {
                     clearDeletedBufferWithoutResetLayout()
                 } else {
@@ -22793,8 +22793,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         val suggestions = suggestionAdapter?.suggestions ?: emptyList()
                         cancelLeftLongPress()
                         cancelRightLongPress()
-                        handleLeftLongPress()
                         leftCursorKeyLongKeyPressed.set(true)
+                        handleLeftLongPress()
                         if (selectMode.value) {
                             clearDeletedBufferWithoutResetLayout()
                         } else {
@@ -22813,8 +22813,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         val suggestions = suggestionAdapter?.suggestions ?: emptyList()
                         cancelLeftLongPress()
                         cancelRightLongPress()
-                        handleRightLongPress()
                         rightCursorKeyLongKeyPressed.set(true)
+                        handleRightLongPress()
                         if (selectMode.value) {
                             clearDeletedBufferWithoutResetLayout()
                         } else {
@@ -23087,27 +23087,43 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     KeyAction.Enter -> {}
                     is KeyAction.InputText -> {}
                     KeyAction.MoveCursorLeft -> {
+                        val insertString = inputString.value
+                        val suggestions = suggestionAdapter?.suggestions ?: emptyList()
                         cancelLeftLongPress()
                         cancelRightLongPress()
-                        handleLeftLongPress()
                         leftCursorKeyLongKeyPressed.set(true)
+                        handleLeftLongPress()
                         if (selectMode.value) {
                             clearDeletedBufferWithoutResetLayout()
                         } else {
-                            clearDeletedBuffer()
+                            if (moveFocusedBunsetsuSegment(delta = -1)) {
+                            } else if (isHenkan.get()) {
+                                handleDeleteKeyInHenkan(suggestions, insertString)
+                            } else {
+                                clearDeletedBuffer()
+                            }
                         }
                         refreshEditHistoryUi()
                     }
 
                     KeyAction.MoveCursorRight -> {
+                        val insertString = inputString.value
+                        val suggestions = suggestionAdapter?.suggestions ?: emptyList()
                         cancelLeftLongPress()
                         cancelRightLongPress()
-                        handleRightLongPress()
                         rightCursorKeyLongKeyPressed.set(true)
+                        handleRightLongPress()
                         if (selectMode.value) {
                             clearDeletedBufferWithoutResetLayout()
                         } else {
-                            clearDeletedBuffer()
+                            if (moveFocusedBunsetsuSegment(delta = 1)) {
+                            } else if (isHenkan.get()) {
+                                handleJapaneseModeSpaceKey(
+                                    mainView, suggestions, insertString
+                                )
+                            } else {
+                                clearDeletedBuffer()
+                            }
                         }
                         refreshEditHistoryUi()
                     }
@@ -35751,8 +35767,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
 
                         QWERTYKey.QWERTYKeyCursorRight -> {
-                            handleRightLongPress()
                             rightCursorKeyLongKeyPressed.set(true)
+                            handleRightLongPress()
                             if (selectMode.value) {
                                 clearDeletedBufferWithoutResetLayout()
                             } else {
@@ -35762,8 +35778,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
 
                         QWERTYKey.QWERTYKeyCursorLeft -> {
-                            handleLeftLongPress()
                             leftCursorKeyLongKeyPressed.set(true)
+                            handleLeftLongPress()
                             if (selectMode.value) {
                                 clearDeletedBufferWithoutResetLayout()
                             } else {
