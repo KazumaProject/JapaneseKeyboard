@@ -83,20 +83,20 @@ class ShortcutMenuViewTest {
         x: Float,
         y: Float = getChildAt(0).height / 2f,
         cancel: Boolean = false,
-        hold: () -> Unit = {},
+        hold: ((Float, Float) -> Unit) -> Unit = {},
     ) {
         val drag = ShortcutMenuView.Drag(type, inStrip = type in draft.visible)
-        fun dispatch(action: Int) {
+        fun dispatch(action: Int, atX: Float = x, atY: Float = y) {
             val event = ReflectionHelpers.callConstructor(DragEvent::class.java)
             ReflectionHelpers.setField(event, "mAction", action)
             ReflectionHelpers.setField(event, "mLocalState", drag)
-            ReflectionHelpers.setField(event, "mX", x)
-            ReflectionHelpers.setField(event, "mY", y)
+            ReflectionHelpers.setField(event, "mX", atX)
+            ReflectionHelpers.setField(event, "mY", atY)
             assertTrue(dispatchDragEvent(event))
         }
         dispatch(DragEvent.ACTION_DRAG_STARTED)
         dispatch(DragEvent.ACTION_DRAG_LOCATION)
-        hold()
+        hold { newX, newY -> dispatch(DragEvent.ACTION_DRAG_LOCATION, newX, newY) }
         if (!cancel) dispatch(DragEvent.ACTION_DROP)
         dispatch(DragEvent.ACTION_DRAG_ENDED)
         main.idleFor(300, TimeUnit.MILLISECONDS)
@@ -112,6 +112,21 @@ class ShortcutMenuViewTest {
         }
         panel.tap(R.string.shortcut_menu_save)
         assertEquals(longStrip.drop(1) + SETTINGS, saved)
+    }
+
+    @Test fun movingFromStoppedStripEdgeToGridEdgeRestartsScrolling() {
+        val panel = menu(longStrip)
+        val strip = panel.scroller
+        val grid = panel.descendants.filterIsInstance<ScrollView>().single()
+        panel.drag(SETTINGS, strip.right - 1f, cancel = true) { move ->
+            main.idleFor(1, TimeUnit.SECONDS)
+            assertFalse(strip.canScrollHorizontally(1))
+            assertTrue(grid.canScrollVertically(1))
+            move(grid.right - 10f, grid.bottom - 1f)
+            main.idleFor(1, TimeUnit.SECONDS)
+            assertTrue(grid.scrollY > 0)
+        }
+        assertEquals(longStrip, draft.visible)
     }
 
     @Test fun droppingNewToolAtRightmostEdgeAppendsAfterLastShortcut() {

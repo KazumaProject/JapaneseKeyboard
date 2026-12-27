@@ -352,6 +352,7 @@ internal class ShortcutMenuView(
         dragX = x
         dragY = y
         val next = slotAt(x, y)
+        val changedScroller = target?.inStrip != next?.inStrip
         preview(next)
         val edge = dp(20)
         val step = when {
@@ -362,7 +363,8 @@ internal class ShortcutMenuView(
             !next.inStrip && y > scroll.bottom - edge -> dp(5)
             else -> 0
         }
-        if (step != scrollStep) {
+        // The old scroller may have stopped at its limit even if the new one uses the same step.
+        if (step != scrollStep || changedScroller) {
             removeCallbacks(edgeScroll)
             scrollStep = step
             if (step != 0) postOnAnimation(edgeScroll)
