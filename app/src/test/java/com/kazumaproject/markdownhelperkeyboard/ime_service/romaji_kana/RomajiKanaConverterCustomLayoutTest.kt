@@ -427,6 +427,46 @@ class RomajiKanaConverterCustomLayoutTest {
         // Long pure-kana boilerplate stays literal without converting
         val longKana = "あいうえお".repeat(40)
         assertFalse(prefixPlusPunctConverter.shouldConvertCustomMultiChar(longKana, false, ""))
+
+        // Leading ASCII symbol continuation with uppercase custom rules (z + .A, d + 'A)
+        // while keeping standalone .A, unmapped z + .B, and custom shortcut + unmapped ;B literal.
+        val symbolAndUpperConverter = CustomRomajiScreenConverter(
+            rules = mapOf(
+                "z." to ("…" to 2),
+                "d'A" to ("ぢゃ" to 3),
+                "A" to ("や" to 1),
+                ";" to ("ん" to 1),
+            ),
+            autoSokuon = true,
+            autoN = true,
+        )
+        assertTrue(symbolAndUpperConverter.shouldConvertCustomMultiChar(".A", false, "z"))
+        assertEquals("…や", symbolAndUpperConverter.convertAppend("z", ".A"))
+        assertTrue(symbolAndUpperConverter.shouldConvertCustomMultiChar("'A", false, "d"))
+        assertEquals("ぢゃ", symbolAndUpperConverter.convertAppend("d", "'A"))
+        assertTrue(symbolAndUpperConverter.shouldConvertCustomMultiChar(";A", false, ""))
+        assertEquals("んや", symbolAndUpperConverter.convertAppend("", ";A"))
+        assertFalse(symbolAndUpperConverter.shouldConvertCustomMultiChar(".A", false, ""))
+        assertFalse(symbolAndUpperConverter.shouldConvertCustomMultiChar(".B", false, "z"))
+        assertFalse(symbolAndUpperConverter.shouldConvertCustomMultiChar(";B", false, ""))
+
+        // Auto-sokuon consonant set parity: RomajiKanaConverter excludes x/y/l from auto-sokuon,
+        // while CustomRomajiScreenConverter respects its autoSokuon flag (including x).
+        val defaultConverterWithXA = RomajiKanaConverter(mapOf("xA" to ("ちゃ" to 2)))
+        assertFalse(defaultConverterWithXA.shouldConvertCustomMultiChar("xxA", false, ""))
+        val customScreenWithXAOn = CustomRomajiScreenConverter(
+            rules = mapOf("xA" to ("ちゃ" to 2)),
+            autoSokuon = true,
+            autoN = false,
+        )
+        assertTrue(customScreenWithXAOn.shouldConvertCustomMultiChar("xxA", false, ""))
+        assertEquals("っちゃ", customScreenWithXAOn.convertAppend("", "xxA"))
+        val customScreenWithXAOff = CustomRomajiScreenConverter(
+            rules = mapOf("xA" to ("ちゃ" to 2)),
+            autoSokuon = false,
+            autoN = false,
+        )
+        assertFalse(customScreenWithXAOff.shouldConvertCustomMultiChar("xxA", false, ""))
     }
 
     @Test

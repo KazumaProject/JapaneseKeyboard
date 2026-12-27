@@ -404,6 +404,7 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
         maxCarryLength = maxOf(maxKeyLength - 1, 1),
         maxKeyLength = maxKeyLength,
         allowAutoSokuon = true,
+        sokuonConsonants = CUSTOM_LAYOUT_SOKUON_CONSONANTS,
         allowAutoN = false,
         normalizeFullWidthLowercase = true,
     )
@@ -727,6 +728,7 @@ private fun canSegmentAsCustomRomajiChord(
     multiCharRulePrefixes: Set<String>,
     maxKeyLength: Int,
     allowAutoSokuon: Boolean,
+    sokuonConsonants: String,
     allowAutoN: Boolean,
 ): Boolean {
     val totalLength = segment.length
@@ -766,7 +768,7 @@ private fun canSegmentAsCustomRomajiChord(
         val nextAscii = next?.normalizeFullWidthLowercaseAscii()
 
         if (allowAutoSokuon && nextAscii != null && currentAscii == nextAscii &&
-            currentAscii in CUSTOM_MULTI_CHAR_SOKUON_CONSONANTS
+            currentAscii in sokuonConsonants
         ) {
             reached[pos + 1] = true
             matchedAnyRule[pos + 1] = true
@@ -815,6 +817,7 @@ internal fun shouldConvertCustomMultiCharInRomajiMode(
     maxCarryLength: Int,
     maxKeyLength: Int = maxCarryLength + 1,
     allowAutoSokuon: Boolean = true,
+    sokuonConsonants: String = CUSTOM_MULTI_CHAR_SOKUON_CONSONANTS,
     allowAutoN: Boolean = false,
     normalizeFullWidthLowercase: Boolean = true,
 ): Boolean {
@@ -860,12 +863,18 @@ internal fun shouldConvertCustomMultiCharInRomajiMode(
 
         val first = chord.first()
         val rest = chord.drop(1)
-        if (first.isAsciiSymbol() && rest.isNotEmpty() && rest.all { it in 'a'..'z' }) {
+        if (first.isAsciiSymbol() && rest.isNotEmpty()) {
             // Custom single-symbol shortcuts such as AZIK's ";" can precede a vowel.
-            if (first !in DEFAULT_CUSTOM_ROMAJI_PUNCTUATION && first.toString() in ruleKeys) return true
+            if (
+                rest.all { it in 'a'..'z' } &&
+                first !in DEFAULT_CUSTOM_ROMAJI_PUNCTUATION &&
+                first.toString() in ruleKeys
+            ) {
+                return true
+            }
 
-            // A leading symbol may also complete a pending rule (d + 'yu, z + .a).
-            if (lookup.first() == first) {
+            // A leading symbol may also complete a pending rule (d + 'yu, d + 'A, z + .a, z + .A).
+            if (candidateText.first() == first) {
                 fun continuesRule(prefix: String): Boolean {
                     if (prefix !in multiCharRulePrefixes) return false
                     val combined = prefix + chord
@@ -874,10 +883,13 @@ internal fun shouldConvertCustomMultiCharInRomajiMode(
                 }
                 for (length in minOf(existingInput.length, maxCarryLength) downTo 1) {
                     val suffix = existingInput.takeLast(length)
-                    val normalized = buildString(length) {
-                        for (ch in suffix) append(ch.normalizeFullWidthLowercaseAscii())
+                    if (continuesRule(suffix)) return true
+                    if (normalizeFullWidthLowercase) {
+                        val normalized = buildString(length) {
+                            for (ch in suffix) append(ch.normalizeFullWidthLowercaseAscii())
+                        }
+                        if (normalized != suffix && continuesRule(normalized)) return true
                     }
-                    if (continuesRule(suffix) || (normalized != suffix && continuesRule(normalized))) return true
                 }
             }
         }
@@ -903,6 +915,7 @@ internal fun shouldConvertCustomMultiCharInRomajiMode(
                     multiCharRulePrefixes = multiCharRulePrefixes,
                     maxKeyLength = maxKeyLength,
                     allowAutoSokuon = allowAutoSokuon,
+                    sokuonConsonants = sokuonConsonants,
                     allowAutoN = allowAutoN,
                 )
             ) {
@@ -917,6 +930,7 @@ internal fun shouldConvertCustomMultiCharInRomajiMode(
                 multiCharRulePrefixes = multiCharRulePrefixes,
                 maxKeyLength = maxKeyLength,
                 allowAutoSokuon = allowAutoSokuon,
+                sokuonConsonants = sokuonConsonants,
                 allowAutoN = allowAutoN,
             )
         ) {
