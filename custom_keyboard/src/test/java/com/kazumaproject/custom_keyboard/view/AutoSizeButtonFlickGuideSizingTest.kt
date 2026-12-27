@@ -86,6 +86,47 @@ class AutoSizeButtonFlickGuideSizingTest {
     }
 
     @Test
+    fun fourCharacterGuidesStayInsideNarrowKeysAtMaximumSize() {
+        val keyboard = createKeyboard()
+        val layout = createFlexibleTenColumnQwertyFlickLayout()
+        val key = "flex_key_q"
+        val guides = mapOf(
+            FlickDirection.TAP to FlickAction.Input("q"),
+            FlickDirection.UP to FlickAction.Input("ABCD"),
+            FlickDirection.UP_LEFT_FAR to FlickAction.Input("LEFT"),
+            FlickDirection.UP_RIGHT_FAR to FlickAction.Input("SIDE")
+        )
+        keyboard.setFlickGuideEnabled(true)
+        keyboard.setFlickGuideTextSizeSp(16f)
+        keyboard.setFlickGuideMaxCodePoints(4)
+        keyboard.setKeyboard(
+            layout.copy(flickKeyMaps = layout.flickKeyMaps + (key to listOf(guides))),
+            origin = KeyboardLayoutOrigin.CUSTOM
+        )
+        layoutKeyboard(keyboard, widthDp = 360, heightDp = 240)
+
+        val button = findButton(keyboard, "q")
+        val bounds = mutableMapOf<String, ClosedFloatingPointRange<Float>>()
+        val bitmap = Bitmap.createBitmap(button.width, button.height, Bitmap.Config.ARGB_8888)
+        button.draw(object : Canvas(bitmap) {
+            override fun drawText(text: String, x: Float, y: Float, paint: Paint) {
+                super.drawText(text, x, y, paint)
+                val halfWidth = paint.measureText(text) / 2f
+                bounds[text] = (x - halfWidth)..(x + halfWidth)
+            }
+        })
+
+        for (label in listOf("ABCD", "LEFT", "SIDE")) {
+            val span = bounds.getValue(label)
+            assertTrue(
+                "$label drawn at $span on a ${button.width}px key",
+                span.start >= button.paddingLeft && span.endInclusive <= button.width - button.paddingRight
+            )
+        }
+        assertTrue(bounds.getValue("LEFT").endInclusive < bounds.getValue("SIDE").start)
+    }
+
+    @Test
     fun maxKeyWidthScaleAndCustomBorderDoNotLeaveDefaultButtonPadding() {
         val keyboard = createKeyboard()
         val layout = createFlexibleTenColumnQwertyFlickLayout()

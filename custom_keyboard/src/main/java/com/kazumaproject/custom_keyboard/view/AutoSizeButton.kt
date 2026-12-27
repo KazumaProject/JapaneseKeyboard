@@ -208,49 +208,20 @@ class AutoSizeButton @JvmOverloads constructor(
         val centerY = paddingTop + availableHeight / 2f
         val guideFm = guidePaint.fontMetrics
         val verticalEdgePadding = minOf(dpToPx(3).toFloat(), availableHeight * 0.06f)
-        val horizontalEdgePadding = minOf(dpToPx(2).toFloat(), availableWidth * 0.06f)
         val topBaseline = paddingTop + verticalEdgePadding - guideFm.ascent
         val bottomBaseline = height - paddingBottom - verticalEdgePadding - guideFm.descent
         val sideBaseline = centerY - (guideFm.ascent + guideFm.descent) / 2f
 
-        drawGuideText(
-            canvas,
-            labels.upLeft,
-            paddingLeft + horizontalGuideInset(labels.upLeft, availableWidth, 0.22f, horizontalEdgePadding),
-            topBaseline
-        )
-        drawGuideText(canvas, labels.up, centerX, topBaseline)
-        drawGuideText(
-            canvas,
-            labels.upRight,
-            width - paddingRight - horizontalGuideInset(labels.upRight, availableWidth, 0.22f, horizontalEdgePadding),
-            topBaseline
-        )
-        drawGuideText(
-            canvas,
-            labels.right,
-            width - paddingRight - horizontalGuideInset(labels.right, availableWidth, 0.16f, horizontalEdgePadding),
-            sideBaseline
-        )
-        drawGuideText(
-            canvas,
-            labels.downRight,
-            width - paddingRight - horizontalGuideInset(labels.downRight, availableWidth, 0.22f, horizontalEdgePadding),
-            bottomBaseline
-        )
-        drawGuideText(canvas, labels.down, centerX, bottomBaseline)
-        drawGuideText(
-            canvas,
-            labels.downLeft,
-            paddingLeft + horizontalGuideInset(labels.downLeft, availableWidth, 0.22f, horizontalEdgePadding),
-            bottomBaseline
-        )
-        drawGuideText(
-            canvas,
-            labels.left,
-            paddingLeft + horizontalGuideInset(labels.left, availableWidth, 0.16f, horizontalEdgePadding),
-            sideBaseline
-        )
+        drawGuideRow(canvas, labels.upLeft, labels.up, labels.upRight, topBaseline)
+        drawGuideRow(canvas, labels.downLeft, labels.down, labels.downRight, bottomBaseline)
+        if (labels.left.isNotEmpty() || labels.right.isNotEmpty()) {
+            val tapWidth = if (shouldDrawCenterTap(labels)) {
+                centerGuidePaint.measureText(labels.tap)
+            } else {
+                paint.measureText(text, 0, text.length)
+            }
+            drawGuideRow(canvas, labels.left, "", labels.right, sideBaseline, tapWidth)
+        }
 
         if (shouldDrawCenterTap(labels)) {
             val centerFm = centerGuidePaint.fontMetrics
@@ -259,23 +230,41 @@ class AutoSizeButton @JvmOverloads constructor(
         }
     }
 
-    private fun horizontalGuideInset(
-        text: String,
-        availableWidth: Int,
-        preferredRatio: Float,
-        edgePadding: Float
-    ): Float {
-        if (text.isEmpty()) return 0f
-        val halfTextWidth = guidePaint.measureText(text) / 2f
-        val preferredCenter = availableWidth * preferredRatio
-        val minCenterInsideKey = edgePadding + halfTextWidth
-        return maxOf(preferredCenter, minCenterInsideKey)
-            .coerceAtMost(availableWidth / 2f)
-    }
+    private fun drawGuideRow(
+        canvas: Canvas,
+        left: String,
+        center: String,
+        right: String,
+        baseline: Float,
+        tapWidth: Float? = null
+    ) {
+        if (left.isEmpty() && center.isEmpty() && right.isEmpty()) return
+        val availableWidth = width - paddingLeft - paddingRight
+        val edge = minOf(dpToPx(2).toFloat(), availableWidth * 0.06f)
+        val rowWidth = availableWidth - 2 * edge
+        val centerX = paddingLeft + availableWidth / 2f
+        val maxCenterWidth = if (left.isEmpty() && right.isEmpty()) rowWidth else rowWidth / 3f
+        val centerWidth = tapWidth ?: min(guidePaint.measureText(center), maxCenterWidth)
+        val preferredInset = availableWidth * if (tapWidth == null) 0.22f else 0.16f
+        // Retain a strip for side guides even when the tap label spans the whole key.
+        val sideWidth = maxOf(preferredInset, (rowWidth - centerWidth) / 2f)
 
-    private fun drawGuideText(canvas: Canvas, text: String, x: Float, baselineY: Float) {
-        if (text.isEmpty()) return
-        canvas.drawText(text, x, baselineY, guidePaint)
+        // Keep the configured guide height. Only squeeze labels wider than their own slot.
+        fun drawLabel(label: String, maxWidth: Float, side: Int) {
+            if (label.isEmpty()) return
+            val measured = guidePaint.measureText(label)
+            val fitted = min(measured, maxWidth)
+            val offset = if (side == 0) 0f else (availableWidth / 2f - preferredInset)
+                .coerceAtLeast((centerWidth + fitted) / 2f)
+                .coerceAtMost((rowWidth - fitted) / 2f)
+            if (measured > maxWidth) guidePaint.textScaleX = maxWidth / measured
+            canvas.drawText(label, centerX + side * offset, baseline, guidePaint)
+            guidePaint.textScaleX = 1f
+        }
+
+        drawLabel(left, sideWidth, -1)
+        drawLabel(center, maxCenterWidth, 0)
+        drawLabel(right, sideWidth, 1)
     }
 
     private fun shouldDrawCenterTap(labels: FlickGuideLabels): Boolean {
