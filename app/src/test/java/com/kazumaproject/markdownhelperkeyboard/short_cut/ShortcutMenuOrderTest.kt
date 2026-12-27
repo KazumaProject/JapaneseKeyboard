@@ -39,11 +39,22 @@ class ShortcutMenuOrderTest {
 
     @Test fun liteAndComposingKeepIneligibleToolsOutOfTheMenuAndEdits() {
         val order = ShortcutMenuOrder(listOf(EMOJI), hasGemma = false, handwritingAvailable = true, composing = true)
-        for (type in listOf(GEMMA_AUDIO, GEMMA_IMAGE, GEMMA_HANDWRITING, SELECT_ALL, INPUT_BEHAVIOR_TOGGLE)) {
+        val excluded = listOf(
+            GEMMA_AUDIO, GEMMA_IMAGE, GEMMA_HANDWRITING, SELECT_ALL, INPUT_BEHAVIOR_TOGGLE, TEMPLATE, DATE_PICKER,
+        )
+        for (type in excluded) {
             assertFalse(type in order.tools)
             order.place(type, 0)
         }
         assertEquals(listOf(EMOJI), order.shortcuts)
         assertEquals(ShortcutType.entries.toSet(), ShortcutMenuOrder(listOf(EMOJI), true, true, false).tools.toSet())
+    }
+
+    @Test fun editingDuringCompositionPreservesTemplateAndDateUntilInputIsCommitted() {
+        val order = ShortcutMenuOrder(listOf(TEMPLATE, COPY, DATE_PICKER, SETTINGS), false, false, true)
+        assertEquals(listOf(COPY, SETTINGS), order.visible)
+        order.place(SETTINGS, 0)
+        val reopened = ShortcutMenuOrder(order.shortcuts, false, false, false)
+        assertEquals(listOf(TEMPLATE, SETTINGS, DATE_PICKER, COPY), reopened.visible)
     }
 }

@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Point
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
@@ -21,7 +24,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
-import androidx.core.view.children
+import androidx.core.view.doOnLayout
 import androidx.core.view.isVisible
 import com.kazumaproject.core.domain.extensions.dpToPx
 import com.kazumaproject.core.ui.font.KeyboardFontApplicator
@@ -51,6 +54,21 @@ internal class ShortcutMenuView(
     private val slotWidth = dp(50)
     private val accent = ColorUtils.blendARGB(colors.background, colors.selection, 0.20f)
     private var editing = false
+    private val dropMarker = GradientDrawable().apply {
+        setColor(this@ShortcutMenuView.colors.selection)
+        cornerRadius = dp(2).toFloat()
+    }
+    private var dragX = 0f
+    private var dragFrom = -1
+    private var scrollStep = 0
+    private val edgeScroll = object : Runnable {
+        override fun run() {
+            if (scrollStep == 0 || !scroller.canScrollHorizontally(scrollStep)) return
+            scroller.scrollBy(scrollStep, 0)
+            showDropMarker()
+            postDelayed(this, 16)
+        }
+    }
 
     init {
         orientation = VERTICAL
@@ -87,6 +105,7 @@ internal class ShortcutMenuView(
             addView(grid, MATCH_PARENT, WRAP_CONTENT)
         }
         addView(scroll, LayoutParams(MATCH_PARENT, 0, 1f))
+        overlay.add(dropMarker)
         setOnDragListener { _, event -> handleDrag(event) }
         render()
     }
@@ -145,13 +164,14 @@ internal class ShortcutMenuView(
             if (editing) {
                 button.addBadge(CoreR.drawable.remove)
                 val name = type.menuLabel(context)
-                if (index > 0) ViewCompat.addAccessibilityAction(button, context.getString(R.string.shortcut_menu_left, name)) { _, _ ->
-                    place(type, index - 1)
-                    true
-                }
-                if (index < order.visible.lastIndex) ViewCompat.addAccessibilityAction(button, context.getString(R.string.shortcut_menu_right, name)) { _, _ ->
-                    place(type, index + 1)
-                    true
+                for (delta in listOf(-1, 1)) {
+                    if (index + delta !in order.visible.indices) continue
+                    val left = (delta < 0) != isStripRtl
+                    val label = if (left) R.string.shortcut_menu_left else R.string.shortcut_menu_right
+                    ViewCompat.addAccessibilityAction(button, context.getString(label, name)) { _, _ ->
+                        place(type, index + delta)
+                        true
+                    }
                 }
             }
             strip.addView(button, slotWidth, MATCH_PARENT)
@@ -222,32 +242,102 @@ internal class ShortcutMenuView(
             }
         }
         view.setOnLongClickListener {
-            it.startDragAndDrop(null, DragShadowBuilder(it), Drag(type, inStrip), 0)
-            beginEditing()
+            if (it.startDragAndDrop(null, dragShadow(type), Drag(type, inStrip), 0)) {
+                beginEditing()
+            }
             true
         }
     }
 
-    private data class Drag(val type: ShortcutType, val inStrip: Boolean)
+    // Lift the icon above the finger so the full grid tile never covers the drop marker.
+    private fun dragShadow(type: ShortcutType) = object : DragShadowBuilder() {
+        private val size = dp(40)
+        private val preview = icon(type).apply {
+            setColorFilter(colors.selectionText)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(this@ShortcutMenuView.colors.selection)
+            }
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            layout(0, 0, size, size)
+        }
+
+        override fun onProvideShadowMetrics(outSize: Point, outTouchPoint: Point) {
+            outSize.set(size, size + dp(24))
+            outTouchPoint.set(size / 2, outSize.y - 1)
+        }
+
+        override fun onDrawShadow(canvas: Canvas) = preview.draw(canvas)
+    }
+
+    internal data class Drag(val type: ShortcutType, val inStrip: Boolean)
+
+    private val isStripRtl get() = strip.layoutDirection == LAYOUT_DIRECTION_RTL
+
+    // Existing tools move onto a slot. A new tool can also go in the gap after the last slot.
+    private fun dropIndex(x: Float, from: Int): Int {
+        val local = x - scroller.left + scroller.scrollX - strip.left
+        val slot = (if (isStripRtl) strip.width - local else local) / slotWidth
+        return if (from < 0) (slot + 0.5f).toInt().coerceIn(0, strip.childCount)
+        else slot.toInt().coerceIn(0, strip.childCount - 1)
+    }
+
+    private fun showDropMarker() {
+        val index = dropIndex(dragX, dragFrom)
+        val gap = if (dragFrom in 0 until index) index + 1 else index
+        val offset = if (isStripRtl) strip.right - gap * slotWidth else strip.left + gap * slotWidth
+        val thickness = dp(3)
+        val x = (scroller.left + offset - scroller.scrollX - thickness / 2)
+            .coerceIn(scroller.left, scroller.right - thickness)
+        dropMarker.setBounds(x, scroller.top + dp(6), x + thickness, scroller.bottom - dp(6))
+        // setBounds only invalidates the previous bounds, which are empty on entry.
+        dropMarker.invalidateSelf()
+    }
+
+    private fun stopDragFeedback() {
+        scrollStep = 0
+        removeCallbacks(edgeScroll)
+        dropMarker.setBounds(0, 0, 0, 0)
+    }
+
+    override fun onDetachedFromWindow() {
+        stopDragFeedback()
+        super.onDetachedFromWindow()
+    }
 
     private fun handleDrag(event: DragEvent): Boolean {
         val drag = event.localState as? Drag ?: return false
-        val overStrip = event.y < getChildAt(0).bottom &&
+        val overStrip = event.y >= 0 && event.y < getChildAt(0).bottom &&
             event.x >= scroller.left && event.x < scroller.right
-        val slot = ((event.x - scroller.left + scroller.scrollX) / slotWidth).toInt()
         when (event.action) {
             DragEvent.ACTION_DRAG_LOCATION -> {
-                strip.children.forEachIndexed { index, child ->
-                    child.alpha = if (overStrip && index == slot) 0.35f else 1f
+                if (!overStrip) {
+                    stopDragFeedback()
+                    return true
                 }
-                if (overStrip && event.x < scroller.left + dp(20)) scroller.scrollBy(-dp(5), 0)
-                if (overStrip && event.x > scroller.right - dp(20)) scroller.scrollBy(dp(5), 0)
+                dragX = event.x
+                dragFrom = order.visible.indexOf(drag.type)
+                showDropMarker()
+                // Android sends no more location events while the finger rests at an edge.
+                val step = when {
+                    event.x < scroller.left + dp(20) -> -dp(5)
+                    event.x > scroller.right - dp(20) -> dp(5)
+                    else -> 0
+                }
+                if (step != scrollStep) {
+                    removeCallbacks(edgeScroll)
+                    scrollStep = step
+                    if (step != 0) postOnAnimation(edgeScroll)
+                }
             }
-            DragEvent.ACTION_DROP -> when {
-                overStrip -> place(drag.type, slot)
-                drag.inStrip && event.y >= hint.bottom -> remove(drag.type)
+            DragEvent.ACTION_DROP -> {
+                stopDragFeedback()
+                when {
+                    overStrip -> place(drag.type, dropIndex(event.x, order.visible.indexOf(drag.type)))
+                    drag.inStrip && event.y >= hint.bottom -> remove(drag.type)
+                }
             }
-            DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> strip.children.forEach { it.alpha = 1f }
+            DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> stopDragFeedback()
         }
         return true
     }
@@ -261,7 +351,10 @@ internal class ShortcutMenuView(
         }
         order.place(type, index)
         render()
-        if (index == 0) scroller.scrollTo(0, 0)
+        strip.doOnLayout {
+            val item = strip.getChildAt(index) ?: return@doOnLayout
+            item.requestRectangleOnScreen(Rect(0, 0, item.width, item.height), true)
+        }
     }
 
     private fun remove(type: ShortcutType) {

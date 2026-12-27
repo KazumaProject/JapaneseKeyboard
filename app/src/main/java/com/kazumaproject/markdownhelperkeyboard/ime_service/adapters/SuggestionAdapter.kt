@@ -2075,6 +2075,14 @@ class SuggestionAdapter internal constructor(
 
             else -> throw IllegalArgumentException("Unknown view type: $viewType")
     }.also {
+        if (onShortcutMenuClickListener != null && floatingPanelWidth == 0 &&
+            (it is ShortcutViewHolder || it is ShortcutEntryViewHolder)
+        ) {
+            // Keep the XML height on a normal strip, but fit the user-configured idle height.
+            it.itemView.minimumHeight = it.itemView.layoutParams.height
+            it.itemView.layoutParams.height = ViewGroup.LayoutParams.MATCH_PARENT
+            if (it is ShortcutViewHolder) it.imageView.layoutParams.height = ViewGroup.LayoutParams.MATCH_PARENT
+        }
         visitAppearanceViews(it.itemView, capture = true)
         applyKeyboardFont(it)
     }
@@ -2447,10 +2455,19 @@ class SuggestionAdapter internal constructor(
             recyclerView.paddingRight,
             recyclerView.paddingBottom,
         )
-        val layoutListener = View.OnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+        val layoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left != oldRight - oldLeft) {
                 val first = recyclerView.getChildAt(0) as? CandidateReadingLayout
                 if (first?.fitFirstCandidate == true) first.requestLayout()
+            }
+            if (bottom - top != oldBottom - oldTop && onShortcutMenuClickListener != null) {
+                // Do not cache a compressed cell when the next strip has more room.
+                for (index in 0 until recyclerView.childCount) {
+                    val cell = recyclerView.getChildAt(index)
+                    if (cell.height >= cell.minimumHeight) continue
+                    val holder = recyclerView.getChildViewHolder(cell)
+                    if (holder is ShortcutViewHolder || holder is ShortcutEntryViewHolder) cell.forceLayout()
+                }
             }
             updateInlineSuggestionClipBounds(recyclerView)
         }
@@ -2925,6 +2942,7 @@ class SuggestionAdapter internal constructor(
         holder.imageView.apply {
             background = null
             isDuplicateParentStateEnabled = false
+            adjustViewBounds = false
             setPadding(0, 0, 0, 0)
             layoutParams = layoutParams.apply {
                 width = context.dpToPx(48)

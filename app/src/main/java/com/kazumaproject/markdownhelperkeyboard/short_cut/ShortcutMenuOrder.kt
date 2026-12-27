@@ -22,7 +22,8 @@ internal class ShortcutMenuOrder(
         when (type) {
             ShortcutType.GEMMA_HANDWRITING -> hasGemma && handwritingAvailable
             ShortcutType.GEMMA_AUDIO, ShortcutType.GEMMA_IMAGE -> hasGemma
-            ShortcutType.SELECT_ALL, ShortcutType.INPUT_BEHAVIOR_TOGGLE -> !composing
+            ShortcutType.SELECT_ALL, ShortcutType.INPUT_BEHAVIOR_TOGGLE,
+            ShortcutType.TEMPLATE, ShortcutType.DATE_PICKER -> !composing
             else -> true
         }
     }
