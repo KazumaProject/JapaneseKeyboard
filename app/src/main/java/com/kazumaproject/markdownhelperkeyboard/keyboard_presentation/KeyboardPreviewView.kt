@@ -30,6 +30,7 @@ import com.kazumaproject.custom_keyboard.data.*
 import com.kazumaproject.custom_keyboard.view.KeyHitTestMode
 import com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardInputModeState
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.*
@@ -152,7 +153,15 @@ internal class KeyboardPreviewView(
                 val dependencies = EntryPointAccessors.fromApplication(context.applicationContext, KeyboardPreviewDependencies::class.java)
                 val data = withContext(Dispatchers.IO) {
                     dependencies.fonts().loadIfNeeded()
-                    val layouts = dependencies.keyboards().getLayoutsNotFlow()
+                    val layoutsWithModes = dependencies.keyboards().getLayoutsWithInputModesNotFlow()
+                    val layouts = layoutsWithModes.map { it.layout }
+                    val savedInputModes = layoutsWithModes.associate { item ->
+                        item.layout.layoutId to CustomKeyboardInputModeState(
+                            ownerLayoutId = item.layout.layoutId,
+                            lastRomajiMode = item.savedRomajiMode,
+                            lastDirectMode = item.savedDirectMode
+                        )
+                    }
                     val requestedType = if (respectOrientationOverride) requestedKeyboardForOrientation(target.type, landscape,
                         AppPreference.landscape_force_qwerty_preference, AppPreference.landscape_force_qwerty_romaji_preference) else target.type
                     val displayType = if (respectOrientationOverride) resolveKeyboardDisplay(requestedType, AppPreference.keyboard_order).resolvedKeyboard else target.type
@@ -166,7 +175,7 @@ internal class KeyboardPreviewView(
                         dependencies.keyboards().convertLayout(dependencies.keyboards().getFullLayout(it.layoutId).first())
                     }
                     val shortcuts = shortcutsOverride ?: dependencies.shortcuts().getShortcutsForBackup()
-                    PreviewData(layouts, customOverride ?: custom,
+                    PreviewData(layouts, savedInputModes, customOverride ?: custom,
                         dependencies.sumire().observeAllActionOverrides().first(),
                         dependencies.sumire().observeAllPlacementOverrides().first(),
                         (shortcutPrefix + shortcuts).distinct().filter { it != ShortcutType.GEMMA_HANDWRITING ||
@@ -328,9 +337,10 @@ internal class KeyboardPreviewView(
                 if (sumire) setSumireGeometry(geometry.geometry, height, onGeometryHeight)
                 else {
                     val row = data.layouts.firstOrNull(target::matches)
+                    val savedMode = row?.let { data.savedInputModes[it.layoutId] }
                     renderCustomKeyboardToggles(this, CustomKeyboardShiftState.OFF,
-                        target.customDirectMode ?: row?.let { KeyboardRestartPresentation.customDirect(it.layoutId, it.stableId, layout.isDirectMode) } ?: layout.isDirectMode,
-                        target.customRomajiMode ?: row?.let { KeyboardRestartPresentation.customRomaji(it.layoutId, it.stableId, layout.isRomaji) } ?: layout.isRomaji)
+                        target.customDirectMode ?: KeyboardRestartPresentation.customDirect(layout.isDirectMode, savedMode?.lastDirectMode),
+                        target.customRomajiMode ?: KeyboardRestartPresentation.customRomaji(layout.isRomaji, savedMode?.lastRomajiMode))
                 }
             }
             KeyboardType.ADAPTIVE_TENKEY -> binding.inflateAdaptiveTenKeyView().apply {
@@ -637,7 +647,10 @@ internal class KeyboardPreviewView(
             (placement.leftMargin + placement.width) * scale + (width - logicalWidth * scale) / 2f, rect.bottom)
     }
     private data class Surface(val view: View, var height: Int, val body: RectF, val displayType: KeyboardType)
-    private data class PreviewData(val layouts: List<CustomKeyboardLayout>, val custom: KeyboardLayout?,
+    private data class PreviewData(
+        val layouts: List<CustomKeyboardLayout>,
+        val savedInputModes: Map<Long, CustomKeyboardInputModeState>,
+        val custom: KeyboardLayout?,
         val actions: List<com.kazumaproject.markdownhelperkeyboard.sumire_special_key.database.SumireSpecialKeyActionOverrideEntity>,
         val placements: List<com.kazumaproject.markdownhelperkeyboard.sumire_special_key.database.SumireSpecialKeyPlacementOverrideEntity>,
         val shortcuts: List<ShortcutType>, val displayTarget: KeyboardPreviewTarget, val resources: RenderResources)
