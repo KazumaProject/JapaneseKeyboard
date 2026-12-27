@@ -2,6 +2,7 @@
 <com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.BunsetsuCursorGuideView
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/bunsetsu_cursor_guide"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
@@ -39,7 +40,7 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/previous"
             style="@style/Widget.Material3.Button.TonalButton"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
@@ -52,7 +53,7 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/next"
             style="@style/Widget.Material3.Button.TonalButton"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="4dp"
             android:layout_weight="1"

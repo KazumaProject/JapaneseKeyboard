@@ -11,12 +11,18 @@ import android.os.Build
 import android.provider.Settings
 import android.util.AttributeSet
 import android.view.Gravity
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.animation.doOnEnd
+import androidx.core.graphics.withTranslation
 import com.google.android.material.color.MaterialColors
+import com.kazumaproject.android.flexbox.AlignItems
+import com.kazumaproject.android.flexbox.FlexWrap
+import com.kazumaproject.android.flexbox.FlexboxLayout
+import com.kazumaproject.android.flexbox.JustifyContent
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.ViewBunsetsuCursorGuideBinding
 import kotlin.math.abs
@@ -130,7 +136,7 @@ class BunsetsuCursorGuideView(context: Context, attrs: AttributeSet) : LinearLay
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
-    private inner class Example(label: Int) : LinearLayout(this@BunsetsuCursorGuideView.context) {
+    private inner class Example(label: Int) : FlexboxLayout(this@BunsetsuCursorGuideView.context) {
         private val highlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = MaterialColors.getColor(this@BunsetsuCursorGuideView, MaterialR.attr.colorPrimaryContainer)
         }
@@ -141,21 +147,31 @@ class BunsetsuCursorGuideView(context: Context, attrs: AttributeSet) : LinearLay
         var offset = 0f
         val first = word(R.string.bunsetsu_guide_first)
         private val second = word(R.string.bunsetsu_guide_second)
+        private val words = LinearLayout(context).apply {
+            minimumHeight = dp(48)
+            gravity = Gravity.CENTER_VERTICAL
+            addView(first)
+            addView(second)
+        }
 
         init {
             layoutDirection = LAYOUT_DIRECTION_LTR
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(48)
+            alignItems = AlignItems.CENTER
+            flexWrap = FlexWrap.WRAP
+            justifyContent = JustifyContent.CENTER
             setWillNotDraw(false)
-            addView(TextView(context).apply {
+            val mode = TextView(context).apply {
                 setText(label)
                 textSize = 14f
                 setTextColor(normalColor)
                 setPadding(0, dp(4), dp(6), dp(4))
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            addView(first)
-            addView(second)
+            }
+            // Wrap the word pair together when the label would be squeezed below six em.
+            addView(mode, FlexboxLayout.LayoutParams((6 * mode.textSize).roundToInt(), WRAP_CONTENT).apply {
+                flexGrow = 1f
+            })
+            addView(words, FlexboxLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
 
         private fun word(text: Int) = TextView(context).apply {
@@ -182,7 +198,9 @@ class BunsetsuCursorGuideView(context: Context, attrs: AttributeSet) : LinearLay
             val left = first.left + (second.left - first.left) * offset
             val right = first.right + (second.right - first.right) * offset
             val radius = dp(9).toFloat()
-            canvas.drawRoundRect(left, first.top.toFloat(), right, first.bottom.toFloat(), radius, radius, highlight)
+            canvas.withTranslation(words.left.toFloat(), words.top.toFloat()) {
+                drawRoundRect(left, first.top.toFloat(), right, first.bottom.toFloat(), radius, radius, highlight)
+            }
         }
     }
 }

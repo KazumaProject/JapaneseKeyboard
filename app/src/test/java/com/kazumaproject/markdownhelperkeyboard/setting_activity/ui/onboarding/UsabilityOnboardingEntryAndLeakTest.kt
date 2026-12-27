@@ -1,9 +1,12 @@
 package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.onboarding
 
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Looper
 import android.os.Parcel
+import android.view.ContextThemeWrapper
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -54,8 +57,10 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.util.ReflectionHelpers
 import java.lang.ref.WeakReference
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.inject.Provider
@@ -473,6 +478,61 @@ class UsabilityOnboardingEntryAndLeakTest {
             assertTrue(on.contentDescription.contains("橋を"))
             assertFalse(AppPreference.bunsetsu_separation_preference)
             assertFalse(AppPreference.bunsetsu_cursor_move_preference)
+        }
+    }
+
+    @Test
+    fun editingAnotherConversionOptionKeepsTheManuallySelectedGuideExample() {
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val fragment = attachWizard(controller.get())
+            fragment.awaitJob("initJob")
+            val root = fragment.requireView()
+            val pills = root.findViewById<ViewGroup>(R.id.onboarding_step_pills)
+            pills.getChildAt(OnboardingStep.CONVERSION.ordinal).performClick()
+            fun guide() = ViewBunsetsuCursorGuideBinding.bind(
+                root.allViews.filterIsInstance<BunsetsuCursorGuideView>().single(),
+            )
+            val main = shadowOf(Looper.getMainLooper())
+            assertTrue(guide().next.performClick())
+            main.idleFor(1, TimeUnit.SECONDS)
+            assertTrue("箸を" in collectTexts(guide().examples))
+
+            fragment.clickOption(R.string.onboarding_zero_query_title)
+            main.idleFor(5, TimeUnit.SECONDS)
+            assertTrue("箸を" in collectTexts(guide().examples))
+            assertTrue(guide().previous.isEnabled)
+            assertFalse(guide().next.isEnabled)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun conversionGuideKeepsModeLabelsReadableOnNarrowScreensWithLargeText() {
+        for (locale in listOf(Locale.JAPANESE, Locale.ENGLISH)) {
+            val config = Configuration(context.resources.configuration).apply {
+                setLocale(locale)
+                fontScale = 2f
+            }
+            val themed = ContextThemeWrapper(
+                context.createConfigurationContext(config), R.style.Theme_MarkdownKeyboard,
+            )
+            val guide = ViewBunsetsuCursorGuideBinding.inflate(LayoutInflater.from(themed))
+            // A 320dp window with a 16dp outer margin on each side.
+            val width = (288 * themed.resources.displayMetrics.density).toInt()
+            guide.root.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            guide.root.layout(0, 0, width, guide.root.measuredHeight)
+            for (index in 0..1) {
+                val row = guide.examples.getChildAt(index)
+                val label = row.allViews.filterIsInstance<TextView>().first()
+                assertTrue("${label.text} wrapped to ${label.lineCount} lines", label.lineCount in 1..2)
+            }
+            if (locale == Locale.ENGLISH) {
+                assertEquals(1, guide.previous.lineCount)
+                assertEquals(1, guide.next.lineCount)
+            }
         }
     }
 

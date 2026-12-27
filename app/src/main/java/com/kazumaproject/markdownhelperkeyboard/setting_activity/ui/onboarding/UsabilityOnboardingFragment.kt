@@ -727,6 +727,8 @@ class UsabilityOnboardingFragment : Fragment() {
         cancelToggleTester()
         releaseActivePreview()
         val container = binding.onboardingStepContainer
+        // Changing an option rebuilds the step. Keep the guide's selection and one-shot demo.
+        val guideCard = container.findViewById<View>(R.id.bunsetsu_cursor_guide)?.parent as? MaterialCardView
         container.removeAllViews()
 
         // Choosing a preset is explicit. Other edits need the user's actual settings as a base.
@@ -738,7 +740,7 @@ class UsabilityOnboardingFragment : Fragment() {
             OnboardingStep.PRESET -> buildPresetStep(container)
             OnboardingStep.KEYBOARDS -> buildKeyboardsStep(container)
             OnboardingStep.INPUT_FEEL -> buildInputFeelStep(container)
-            OnboardingStep.CONVERSION -> buildConversionStep(container)
+            OnboardingStep.CONVERSION -> buildConversionStep(container, guideCard)
             OnboardingStep.CANDIDATE_BAR -> buildCandidateBarStep(container)
             OnboardingStep.DICTIONARIES -> buildDictionariesStep(container)
             OnboardingStep.FINISH_AND_TRY -> buildFinishAndTryStep(container)
@@ -1432,7 +1434,7 @@ class UsabilityOnboardingFragment : Fragment() {
     // -------------------------------------------------------------------------
     // Step 3: Conversion Style
     // -------------------------------------------------------------------------
-    private fun buildConversionStep(container: LinearLayout) {
+    private fun buildConversionStep(container: LinearLayout, guideCard: MaterialCardView?) {
         val ctx = requireContext()
 
         // Highlighted Live Conversion Card
@@ -1599,8 +1601,9 @@ class UsabilityOnboardingFragment : Fragment() {
         liveCard.addView(liveBox)
         container.addView(liveCard, verticalCardParams(topDp = 0))
 
-        val bunsetsuCard = createOutlinedCard(highlighted = false)
-        layoutInflater.inflate(R.layout.view_bunsetsu_cursor_guide, bunsetsuCard, true)
+        val bunsetsuCard = guideCard ?: createOutlinedCard(highlighted = false).apply {
+            layoutInflater.inflate(R.layout.view_bunsetsu_cursor_guide, this, true)
+        }
         container.addView(bunsetsuCard, verticalCardParams(topDp = 10))
 
         container.addView(
