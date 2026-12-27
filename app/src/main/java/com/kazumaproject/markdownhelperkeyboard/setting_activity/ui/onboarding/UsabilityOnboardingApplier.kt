@@ -162,7 +162,7 @@ internal class UsabilityOnboardingApplier(
                         appPreference.save_last_used_keyboard_position_preference,
                     )
                     appPreference.save_last_used_keyboard_position_preference =
-                        if (draft.selectedPreset in OnboardingPresetId.inputStyles) 0
+                        if (draft.startWithFirstKeyboard) 0
                         else safeOrder.indexOf(previous).coerceAtLeast(0)
                     appPreference.keyboard_order = safeOrder
                 }

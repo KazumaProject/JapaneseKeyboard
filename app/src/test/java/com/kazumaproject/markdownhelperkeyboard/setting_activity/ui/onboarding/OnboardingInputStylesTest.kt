@@ -125,6 +125,23 @@ class OnboardingInputStylesTest {
         }
     }
 
+    @Test
+    fun changingSkinBeforeTrialStillSelectsTheInputStyleKeyboard() {
+        AppPreference.save_last_used_keyboard_enable_preference = true
+        AppPreference.save_last_used_keyboard_position_preference = 0
+        val current = applier.readCurrentDraft(isTablet = false, isNightMode = false, isRerankerSupported = false)
+        val edited = UsabilityOnboardingDraft.preset(OnboardingPresetId.ROMAJI_NUMBER, current = current)
+            .editing(OnboardingOption.SKIN)
+            .copy(skinId = OnboardingSkinChoice.SIMPLE_LIGHT.skinId)
+            .normalized(isTablet = false, isNightMode = false)
+        assertEquals(OnboardingPresetId.CUSTOM, edited.selectedPreset)
+        val restored = UsabilityOnboardingDraft.fromBundle(edited.toBundle(), isTablet = false, isNightMode = false)
+        applier.applyDraft(restored, isTablet = false, isRerankerSupported = false, markCompleted = false)
+
+        val selected = AppPreference.keyboard_order[AppPreference.save_last_used_keyboard_position_preference]
+        assertEquals(restored.primaryKeyboardType(), selected)
+    }
+
     private fun checkTrial(
         id: OnboardingPresetId,
         keyboard: KeyboardType,

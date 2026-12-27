@@ -405,6 +405,8 @@ internal data class UsabilityOnboardingDraft(
     val keepReading: Boolean = false,
     val bunsetsu: Boolean = false,
     val templateShortcuts: Boolean = false,
+    // Customizing a style may change its display name to CUSTOM without changing the intended layout.
+    val startWithFirstKeyboard: Boolean = false,
     val optionsToApply: Set<OnboardingOption> = OnboardingOption.entries.filterTo(mutableSetOf()) { it.inGeneralPreset },
     val packsToApply: Set<OnboardingDictionaryPack> = OnboardingDictionaryPack.entries.toSet(),
 ) {
@@ -487,7 +489,7 @@ internal data class UsabilityOnboardingDraft(
             OnboardingOption.LIVE_CONVERSION,
         )
         val base = copy(
-            selectedPreset = id, keyboards = layoutOrder, candidateColumns = 1,
+            selectedPreset = id, keyboards = layoutOrder, startWithFirstKeyboard = true, candidateColumns = 1,
             skinId = KeyboardSkinId.DEFAULT, liveConversion = false,
             shortcutToolbar = false, toolbarIntegrated = false, templateShortcuts = false,
             optionsToApply = changes, packsToApply = emptySet(),
@@ -596,6 +598,7 @@ internal data class UsabilityOnboardingDraft(
         putBoolean(KEY_KEEP_READING, keepReading)
         putBoolean(KEY_BUNSETSU, bunsetsu)
         putBoolean(KEY_TEMPLATE_SHORTCUTS, templateShortcuts)
+        putBoolean(KEY_START_WITH_FIRST, startWithFirstKeyboard)
         putBoolean(KEY_QWERTY_GLIDE, qwertyGlide)
         putBoolean(KEY_QWERTY_NUMBER_ROW, qwertyNumberRow)
         putBoolean(KEY_SPACE_SWIPE_CURSOR, spaceSwipeCursor)
@@ -652,6 +655,7 @@ internal data class UsabilityOnboardingDraft(
         private const val KEY_KEEP_READING = "draft.keepReading"
         private const val KEY_BUNSETSU = "draft.bunsetsu"
         private const val KEY_TEMPLATE_SHORTCUTS = "draft.templateShortcuts"
+        private const val KEY_START_WITH_FIRST = "draft.startWithFirstKeyboard"
         private const val KEY_QWERTY_GLIDE = "draft.qwertyGlide"
         private const val KEY_QWERTY_NUMBER_ROW = "draft.qwertyNumberRow"
         private const val KEY_SPACE_SWIPE_CURSOR = "draft.spaceSwipeCursor"
@@ -868,6 +872,7 @@ internal data class UsabilityOnboardingDraft(
                 keepReading = bundle.getBoolean(KEY_KEEP_READING, fallback.keepReading),
                 bunsetsu = bundle.getBoolean(KEY_BUNSETSU, fallback.bunsetsu),
                 templateShortcuts = bundle.getBoolean(KEY_TEMPLATE_SHORTCUTS, fallback.templateShortcuts),
+                startWithFirstKeyboard = bundle.getBoolean(KEY_START_WITH_FIRST, presetId in OnboardingPresetId.inputStyles),
                 qwertyGlide = bundle.getBoolean(KEY_QWERTY_GLIDE, fallback.qwertyGlide),
                 qwertyNumberRow = bundle.getBoolean(KEY_QWERTY_NUMBER_ROW, fallback.qwertyNumberRow),
                 spaceSwipeCursor = bundle.getBoolean(KEY_SPACE_SWIPE_CURSOR, fallback.spaceSwipeCursor),
