@@ -9,6 +9,15 @@ sealed class InputMode {
     data object ModeEnglish : InputMode()
     data object ModeNumber : InputMode()
 
+    fun nextTenKeyMode(
+        useThreeStateKeyboard: Boolean,
+        numberReturnTarget: TwoStateNumberReturnTarget,
+    ): InputMode = when (this) {
+        ModeJapanese -> ModeEnglish
+        ModeEnglish -> if (useThreeStateKeyboard) ModeNumber else ModeJapanese
+        ModeNumber -> if (useThreeStateKeyboard) ModeJapanese else numberReturnTarget.toInputMode()
+    }
+
     fun InputMode.next(keyMap: KeyMap, key: Key, isGojuon: Boolean): KeyInfo {
         return when (this) {
             ModeJapanese -> {

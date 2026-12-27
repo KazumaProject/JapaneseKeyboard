@@ -13,7 +13,7 @@
 
     <string name="onboarding_step_preset_short">スタイル</string>
     <string name="onboarding_step_preset_title">使い心地のベースを選ぶ</string>
-    <string name="onboarding_step_preset_subtitle">普段のスタイルに近いものを選ぶと、おすすめ設定がまとめて反映されます。</string>
+    <string name="onboarding_step_preset_subtitle">「フィット」は設定で指の動きに合わせてキーを配置できます。「簡易」は全キーを1回ずつタップ。「高精度」は例文も入力し、12キーではフリックも測ります。</string>
 
     <string name="onboarding_step_keyboards_short">配列</string>
     <string name="onboarding_step_keyboards_title">使うキーボード配列</string>
@@ -44,6 +44,8 @@
     <string name="onboarding_step_complete_subtitle">いつでも設定画面から「使用感のかんたん設定」をやり直せます。</string>
 
     <!-- Input presets -->
+    <string name="onboarding_fit_tag">位置合わせ</string>
+    <string name="onboarding_fit_trial_note">試し打ちや普段の入力ではキーの位置を学習しません。調整するには、設定の「%1$s」で「%2$s」を選びます。</string>
     <string name="onboarding_preset_standard_title">スミレ標準（バランス）</string>
     <string name="onboarding_preset_standard_tag">おすすめ</string>
     <string name="onboarding_preset_standard_desc">迷ったらこれ。フリック＋トグル併用、候補1列、バイブONの扱いやすい基本構成。</string>

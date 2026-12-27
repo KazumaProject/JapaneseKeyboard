@@ -102,6 +102,7 @@ internal object RestartInputModePreference {
     ): KeyboardType? {
         return when (currentKeyboardType) {
             KeyboardType.TENKEY -> KeyboardType.TENKEY
+            KeyboardType.ADAPTIVE_TENKEY -> KeyboardType.ADAPTIVE_TENKEY
             KeyboardType.GOJUON -> KeyboardType.GOJUON
             KeyboardType.SUMIRE -> KeyboardType.SUMIRE
             else -> {
@@ -276,6 +277,7 @@ internal object RestartInputModePreference {
         }
         val presentationPreference = when (type) {
             KeyboardType.TENKEY,
+            KeyboardType.ADAPTIVE_TENKEY,
             KeyboardType.GOJUON -> tenkeyLastInputModePresentationPreference
             KeyboardType.SUMIRE -> sumireLastInputModePresentationPreference
             else -> NATIVE
@@ -373,7 +375,7 @@ internal enum class RestartInputModeQwertyReturnSource {
 }
 
 private val KeyboardType?.isTenkeyRestartFamily: Boolean
-    get() = this == KeyboardType.TENKEY || this == KeyboardType.GOJUON
+    get() = this == KeyboardType.TENKEY || this == KeyboardType.ADAPTIVE_TENKEY || this == KeyboardType.GOJUON
 
 internal data class RestartInputModePersistence(
     val target: KeyboardType,

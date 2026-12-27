@@ -22,10 +22,16 @@
             android:title="@string/english_floating_correction_title"
             app:iconSpaceReserved="false" />
 
+        <Preference
+            android:layout="@layout/view_bunsetsu_cursor_guide"
+            android:persistent="false"
+            android:selectable="false" />
+
         <SwitchPreferenceCompat
             android:defaultValue="false"
             android:key="conversion_bunsetsu_separation_preference"
             android:title="@string/conversion_separation_title"
+            app:iconSpaceReserved="false"
             app:summary="@string/conversion_separation_summary" />
 
         <SwitchPreferenceCompat
@@ -33,6 +39,7 @@
             android:dependency="conversion_bunsetsu_separation_preference"
             android:key="conversion_bunsetsu_cursor_move_preference"
             android:title="@string/conversion_bunsetsu_cursor_move_title"
+            app:iconSpaceReserved="false"
             app:summary="@string/conversion_bunsetsu_cursor_move_summary" />
 
         <SwitchPreferenceCompat

@@ -316,6 +316,42 @@ class RestartInputModePreferenceTest {
     }
 
     @Test
+    fun fitTenkeySharesRestartPreferencesAndKeepsItsNumberReturnTarget() {
+        val type = KeyboardType.ADAPTIVE_TENKEY
+        val state = persistenceState(
+            currentKeyboardType = type,
+            activeTenKeyQwertyMode = TenKeyQWERTYMode.TenKeyQWERTY,
+            previousTenKeyQWERTYMode = TenKeyQWERTYMode.AdaptiveTenKey,
+            qwertyReturnSource = RestartInputModeQwertyReturnSource.TenKeyNumber,
+            currentInputMode = InputMode.ModeNumber,
+            tenkeyTwoStateQwertyNumberReturnTarget = TwoStateNumberReturnTarget.English,
+            isQwertyViewVisible = true,
+            isQwertyNumberLayout = true,
+        )
+        assertEquals(
+            RestartInputModeState(
+                type, InputMode.ModeNumber, RestartInputModePresentation.TenkeyQwertyNumberProxy,
+                TwoStateNumberReturnTarget.English,
+            ),
+            state,
+        )
+        assertEquals(
+            state,
+            RestartInputModePreference.resolveRestoredState(
+                type = type,
+                tenkeyRestoreEnabled = true,
+                sumireRestoreEnabled = false,
+                tenkeyLastInputModePreference = "number",
+                tenkeyLastInputModePresentationPreference = "tenkey_qwerty_number_proxy",
+                tenkeyLastQwertyNumberReturnTargetPreference = "english",
+                sumireLastInputModePreference = "japanese",
+                sumireLastInputModePresentationPreference = "native",
+            ),
+        )
+        assertNull(persistenceValue(target = type, currentInputMode = InputMode.ModeEnglish))
+    }
+
+    @Test
     fun tenkeyRestartRestoreReturnsSavedModeOnlyWhenEnabled() {
         assertEquals(
             InputMode.ModeNumber,

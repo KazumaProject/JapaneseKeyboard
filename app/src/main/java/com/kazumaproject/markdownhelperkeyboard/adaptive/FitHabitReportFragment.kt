@@ -12,9 +12,11 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.fragment.app.Fragment
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
-import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPresentationContext
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveHabitReportView
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
@@ -50,7 +52,8 @@ class FitHabitReportFragment : Fragment() {
         val surface = AdaptivePreferences.currentOrientationSurface(ctx)
         val profile = prefs.activeProfile(layoutKind, surface)
         val settings = prefs.settings(layoutKind)
-        val theme = AdaptiveSkinBridge.resolve(ctx)
+        val keyboardContext = KeyboardPresentationContext.create(ctx)
+        val theme = KeyboardVisualStyle.read(keyboardContext).adaptiveTheme(keyboardContext, layoutKind)
         val density = resources.displayMetrics.density
         fun dp(v: Float) = (v * density).toInt()
 
@@ -61,6 +64,7 @@ class FitHabitReportFragment : Fragment() {
 
         val title = TextView(ctx).apply {
             text = getString(R.string.fit_report_header, profile.name)
+            setTextColor(theme.textColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, 0, dp(4f))
@@ -75,6 +79,12 @@ class FitHabitReportFragment : Fragment() {
         content.addView(privacyNote)
 
         val heatmap = AdaptiveHabitReportView(ctx).apply {
+            keyAppearance = when (layoutKind) {
+                AdaptiveLayoutKind.TENKEY -> KeyboardKeyPresentation.adaptiveTenkeyAppearance(
+                    fitGuide = settings.showFlickGuide,
+                )
+                AdaptiveLayoutKind.QWERTY -> KeyboardKeyPresentation.adaptiveQwertyAppearance()
+            }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(236f),
@@ -89,14 +99,14 @@ class FitHabitReportFragment : Fragment() {
             .filter { it.sizeWeight > 1.03f }
             .sortedByDescending { it.sizeWeight }
             .take(3)
-            .joinToString(" / ") { "${it.label} +${((it.sizeWeight - 1f) * 100f).roundToInt()}%" }
+            .joinToString(" / ") {
+                val label = heatmap.keyAppearance.previewLabel(ctx, layoutKind, it)
+                "$label +${((it.sizeWeight - 1f) * 100f).roundToInt()}%"
+            }
             .ifEmpty { getString(R.string.fit_report_no_expansion) }
 
         val metrics = listOf(
             getString(R.string.fit_report_metric_samples) to getString(R.string.fit_report_count_unit, s.totalSamples),
-            getString(R.string.fit_report_metric_corrections) to getString(R.string.fit_report_count_unit, s.correctionSupervisedUpdates),
-            getString(R.string.fit_report_metric_backspaces) to getString(R.string.fit_report_count_unit, s.backspaceRollbacks),
-            getString(R.string.fit_report_metric_guards) to getString(R.string.fit_report_count_unit, s.guardPreventedCount),
             getString(R.string.fit_report_metric_tilt) to String.format(Locale.US, "%.1f°", s.avgFlickTiltDeg),
             getString(R.string.fit_report_metric_expanded) to topExpanded,
         )

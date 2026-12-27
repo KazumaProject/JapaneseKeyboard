@@ -12,6 +12,7 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfileCodec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSettings
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveVisualStyle
+import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyAppearance
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveLayoutEditorView
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView
 import org.junit.Assert.assertEquals
@@ -53,6 +54,61 @@ class AdaptiveLayoutEditorTest {
     }
 
     @Test
+    fun bothHalvesOfTheTwoStateSideKeyMoveTheSameAnchor() {
+        val tenKey = AdaptiveLayoutKind.TENKEY
+        val profile = AdaptivePresets.builtInProfiles(tenKey).first().copy(keys = AdaptivePresets.createTenkeyBase())
+        val editor = AdaptiveLayoutEditorView(RuntimeEnvironment.getApplication())
+        editor.layout(0, 0, width, height)
+        editor.keyAppearance = AdaptiveKeyAppearance(useThreeStateKeyboard = false)
+        val symbol = requireNotNull(profile.keyById(AdaptivePresets.KEY_ID_SYM))
+        val buttons = editor.keyAppearance.previewKeys(profile)
+        for (id in listOf(AdaptivePresets.KEY_ID_NUMBER, AdaptivePresets.KEY_ID_SYM)) {
+            editor.bind(profile, AdaptiveSettings.defaultFor(tenKey))
+            val key = buttons.single { it.id == id }
+            val destination = key.copy(x = key.x + 0.04f)
+            editor.touch(MotionEvent.ACTION_DOWN, key)
+            assertEquals(symbol.id, editor.selectedKeyId)
+            editor.touch(MotionEvent.ACTION_MOVE, destination)
+            editor.touch(MotionEvent.ACTION_UP, destination)
+            val edited = editor.currentProfile()
+            assertEquals(profile.keys.map { it.id }, edited.keys.map { it.id })
+            assertEquals(symbol.x + 0.04f, requireNotNull(edited.keyById(symbol.id)).x, 0.0001f)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land-mdpi")
+    fun droppingEitherHalfOfTheTwoStateKeyOnMaOrViceVersaSwapsTheSharedAnchor() {
+        val tenKey = AdaptiveLayoutKind.TENKEY
+        val profile = AdaptivePresets.builtInProfiles(tenKey).single { it.id == "builtin_tenkey_standard" }
+        val editor = AdaptiveLayoutEditorView(RuntimeEnvironment.getApplication())
+        editor.layout(0, 0, width, height)
+        editor.keyAppearance = AdaptiveKeyAppearance(useThreeStateKeyboard = false)
+        val keys = editor.keyAppearance.previewKeys(profile).associateBy { it.id }
+        val ma = keys.getValue("ma")
+        val anchor = requireNotNull(profile.keyById(AdaptivePresets.KEY_ID_SYM))
+        for (half in listOf(keys.getValue(AdaptivePresets.KEY_ID_NUMBER), keys.getValue(AdaptivePresets.KEY_ID_SYM))) {
+            for ((from, to) in listOf(half to ma, ma to half)) {
+                editor.bind(profile, AdaptiveSettings.defaultFor(tenKey))
+                var saved = ""
+                editor.onProfileChanged = { saved = AdaptiveProfileCodec.encodeProfile(it) }
+                editor.touch(MotionEvent.ACTION_DOWN, from)
+                editor.touch(MotionEvent.ACTION_MOVE, to)
+                editor.touch(MotionEvent.ACTION_UP, to)
+                val swapped = requireNotNull(AdaptiveProfileCodec.decodeProfile(saved))
+                val message = "${from.id} to ${to.id}"
+                assertEquals(message, ma.x, requireNotNull(swapped.keyById(anchor.id)).x, 0.0001f)
+                assertEquals(message, anchor.x, requireNotNull(swapped.keyById(ma.id)).x, 0.0001f)
+                val displayed = editor.keyAppearance.previewKeys(swapped)
+                for (key in displayed) {
+                    val hit = AdaptiveHitTest.resolve(key.x * width, key.y * height, displayed, width, height, tenKey)
+                    assertEquals(message, key.id, hit?.key?.id)
+                }
+            }
+        }
+    }
+
+    @Test
     fun swappedLabelsMatchTouchTargetsAfterReload() {
         val k = original.keyById("k")!!
         val swapped = dragAndReload(k)
@@ -75,14 +131,11 @@ class AdaptiveLayoutEditorTest {
             val a = moved.keyById("a")!!
             val keyboard = AdaptiveQwertyView(RuntimeEnvironment.getApplication())
             keyboard.layout(0, 0, width, height)
-            keyboard.applyState(moved, listOf(moved), settings)
+            keyboard.applyState(moved, settings)
             keyboard.romajiMode = false
-            var saved: AdaptiveProfile? = null
-            keyboard.onProfileUpdated = { saved = it }
             keyboard.touch(MotionEvent.ACTION_DOWN, a)
             keyboard.touch(MotionEvent.ACTION_UP, a)
-            keyboard.flushPendingProfileUpdate()
-            val after = checkNotNull(saved).keyById("a")!!
+            val after = keyboard.currentProfileForTesting().keyById("a")!!
             assertEquals(a.x, after.x, 0.0001f)
             assertEquals(a.y, after.y, 0.0001f)
         }

@@ -1,6 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.adaptive
 
-import android.graphics.Color
+import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -8,12 +8,11 @@ import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
-import android.text.style.RelativeSizeSpan
-import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
@@ -22,22 +21,27 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.ViewAnimator
 import android.widget.Toast
 import androidx.core.graphics.ColorUtils
 import androidx.core.os.bundleOf
 import androidx.fragment.app.Fragment
-import androidx.navigation.fragment.findNavController
 import com.kazumaproject.adaptive_keyboard.adaptation.CalibrationMode
 import com.kazumaproject.adaptive_keyboard.adaptation.CalibrationSample
 import com.kazumaproject.adaptive_keyboard.adaptation.CalibrationStep
+import com.kazumaproject.adaptive_keyboard.adaptation.CalibrationValidation
 import com.kazumaproject.adaptive_keyboard.adaptation.NaturalTextCalibrator
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveGripTag
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
-import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey
+import com.kazumaproject.adaptive_keyboard.render.AdaptiveRenderTheme
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPresentationContext
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveCalibrationView
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.navigateSafely
 import dagger.hilt.android.AndroidEntryPoint
@@ -46,24 +50,25 @@ import dagger.hilt.android.AndroidEntryPoint
  * Guided calibration screen with multi-layer visual guides:
  * 1. Mini overview keyboard map highlighting the current target key & completed keys
  * 2. 5-way flick cross card (for 12-key) highlighting the exact tap/flick direction
- * 3. Live sentence highlight bar (for Natural Text mode)
+ * 3. Live sentence highlight bar (for Precise mode)
  * 4. Dotted-grid touch canvas with target position ring and animated directional flick guide arrow
  */
 @AndroidEntryPoint
 class FitCalibrationFragment : Fragment() {
 
     private lateinit var layoutKind: AdaptiveLayoutKind
-    private var calibrationMode: CalibrationMode = CalibrationMode.NATURAL_TEXT
+    private lateinit var theme: AdaptiveRenderTheme
+    private var calibrationMode: CalibrationMode = CalibrationMode.QUICK
 
     private var rootScroll: ScrollView? = null
     private var contentContainer: View? = null
     private var progressBar: ProgressBar? = null
     private var counterView: TextView? = null
-    private var sentenceBanner: TextView? = null
+    private var sentenceBanner: ViewAnimator? = null
     private var actionBadge: TextView? = null
     private var instructionView: TextView? = null
     private var targetGlyphView: TextView? = null
-    private var miniMapContainer: GridLayout? = null
+    private var miniMapContainer: LinearLayout? = null
     private var flickCrossContainer: GridLayout? = null
     private var calibrationView: AdaptiveCalibrationView? = null
     private val modeButtons = mutableMapOf<CalibrationMode, Button>()
@@ -81,16 +86,27 @@ class FitCalibrationFragment : Fragment() {
         savedInstanceState: Bundle?,
     ): View {
         val ctx = requireContext()
-        val theme = AdaptiveSkinBridge.resolve(ctx)
+        val keyboardContext = KeyboardPresentationContext.create(ctx)
+        theme = KeyboardVisualStyle.read(keyboardContext).adaptiveTheme(keyboardContext, layoutKind)
+        val accentTint = ColorStateList.valueOf(theme.accentColor)
         val density = resources.displayMetrics.density
         fun dp(v: Float) = (v * density).toInt()
+
+        val prefs = AdaptivePreferences(ctx)
+        val surface = AdaptivePreferences.currentOrientationSurface(ctx)
+        if (!prefs.canSaveCalibration(layoutKind, prefs.calibrationProfileId(layoutKind, surface))) {
+            return TextView(ctx).apply {
+                setPadding(dp(16f), dp(16f), dp(16f), dp(16f))
+                text = getString(R.string.fit_calibration_capacity, AdaptivePreferences.MAX_CUSTOM_PROFILES)
+            }
+        }
 
         val content = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16f), dp(12f), dp(16f), dp(20f))
         }
 
-        // 1. Mode Selector Row (Natural Text / Quick / Precise)
+        // 1. Mode Selector Row (Quick / Precise)
         val modeRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -100,11 +116,7 @@ class FitCalibrationFragment : Fragment() {
             ).apply { bottomMargin = dp(10f) }
         }
         val modeLabels = listOf(
-            CalibrationMode.NATURAL_TEXT to getString(R.string.fit_calibration_mode_natural),
-            CalibrationMode.QUICK to getString(
-                if (layoutKind == AdaptiveLayoutKind.TENKEY) R.string.fit_calibration_mode_quick_tenkey
-                else R.string.fit_calibration_mode_quick_qwerty,
-            ),
+            CalibrationMode.QUICK to getString(R.string.fit_calibration_mode_quick),
             CalibrationMode.PRECISE to getString(
                 if (layoutKind == AdaptiveLayoutKind.TENKEY) R.string.fit_calibration_mode_precise_tenkey
                 else R.string.fit_calibration_mode_precise_qwerty,
@@ -121,6 +133,7 @@ class FitCalibrationFragment : Fragment() {
                     marginEnd = dp(4f)
                 }
                 setOnClickListener {
+                    if (calibrationMode == m) return@setOnClickListener
                     calibrationMode = m
                     restartCalibration()
                 }
@@ -140,6 +153,7 @@ class FitCalibrationFragment : Fragment() {
             ).apply { bottomMargin = dp(4f) }
         }
         val titleHint = TextView(ctx).apply {
+            setTextColor(theme.textColor)
             text = getString(
                 if (layoutKind == AdaptiveLayoutKind.TENKEY) R.string.fit_calibration_header_tenkey
                 else R.string.fit_calibration_header_qwerty,
@@ -149,6 +163,7 @@ class FitCalibrationFragment : Fragment() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val counter = TextView(ctx).apply {
+            setTextColor(theme.textColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.MONOSPACE
         }
@@ -159,6 +174,7 @@ class FitCalibrationFragment : Fragment() {
 
         val pb = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
+            progressTintList = accentTint
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(6f),
@@ -167,11 +183,18 @@ class FitCalibrationFragment : Fragment() {
         progressBar = pb
         content.addView(pb)
 
-        // 3. Natural Text Live Prompt Banner
-        val sentenceTv = TextView(ctx).apply {
+        // Measure both messages up front. Different scripts and wrapping must not move
+        // the touch surface when the prompt ends or the user undoes that step.
+        fun promptLabel() = TextView(ctx).apply {
+            setTextColor(theme.specialTextColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
             gravity = Gravity.CENTER
+        }
+        val banner = ViewAnimator(ctx).apply {
+            measureAllChildren = true
+            addView(promptLabel())
+            addView(promptLabel().apply { setText(R.string.fit_calibration_remaining_keys) })
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
             background = GradientDrawable().apply {
                 setColor(theme.fieldPalette.specialKeyArgb)
                 cornerRadius = 12f * density
@@ -181,8 +204,8 @@ class FitCalibrationFragment : Fragment() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { bottomMargin = dp(10f) }
         }
-        sentenceBanner = sentenceTv
-        content.addView(sentenceTv)
+        sentenceBanner = banner
+        content.addView(banner)
 
         // 4. Visual Guide Card: Mini Overview Map + Flick Cross Guide + Target Action Prompt
         val guideCard = LinearLayout(ctx).apply {
@@ -236,6 +259,8 @@ class FitCalibrationFragment : Fragment() {
         }
         actionBadge = badge
         val inst = TextView(ctx).apply {
+            // Keep the pad at the same height for one- and two-line prompts.
+            minLines = 2
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(theme.textColor)
         }
@@ -269,8 +294,8 @@ class FitCalibrationFragment : Fragment() {
         }
         guideCard.addView(miniMapLabel)
 
-        val miniGrid = GridLayout(ctx).apply {
-            columnCount = if (layoutKind == AdaptiveLayoutKind.TENKEY) 3 else 10
+        val miniGrid = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -290,12 +315,16 @@ class FitCalibrationFragment : Fragment() {
             ).apply { bottomMargin = dp(8f) }
         }
         val chkGuide = CheckBox(ctx).apply {
+            setTextColor(theme.textColor)
+            buttonTintList = accentTint
             text = getString(R.string.fit_calibration_toggle_guide)
             isChecked = true
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setOnCheckedChangeListener { _, checked -> calibrationView?.showPositionGuide = checked }
         }
         val chkOrigin = CheckBox(ctx).apply {
+            setTextColor(theme.textColor)
+            buttonTintList = accentTint
             text = getString(R.string.fit_calibration_toggle_vectors)
             isChecked = true
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -322,6 +351,9 @@ class FitCalibrationFragment : Fragment() {
             onStepChanged = { step, idx, total ->
                 renderGuideForStep(step, idx, total)
             }
+            onStepRejected = {
+                actionBadge?.setText(R.string.fit_calibration_retry)
+            }
             onCalibrationCompleted = { recordedSamples ->
                 handleCalibrationFinished(recordedSamples)
             }
@@ -341,19 +373,22 @@ class FitCalibrationFragment : Fragment() {
     }
 
     private fun restartCalibration() {
-        val ctx = context ?: return
-        val theme = AdaptiveSkinBridge.resolve(ctx)
+        if (context == null) return
         for ((m, btn) in modeButtons) {
             val active = m == calibrationMode
+            btn.isSelected = active
             btn.setBackgroundColor(if (active) theme.accentColor else theme.fieldPalette.specialKeyArgb)
-            btn.setTextColor(if (active) theme.selectedTextColor else theme.textColor)
+            btn.setTextColor(if (active) theme.selectedTextColor else theme.specialTextColor)
         }
-        calibrationView?.startSession(layoutKind, calibrationMode, theme)
+        val appearance = when (layoutKind) {
+            AdaptiveLayoutKind.TENKEY -> KeyboardKeyPresentation.adaptiveTenkeyAppearance()
+            AdaptiveLayoutKind.QWERTY -> KeyboardKeyPresentation.adaptiveQwertyAppearance()
+        }
+        calibrationView?.startSession(layoutKind, calibrationMode, theme, appearance)
     }
 
     private fun renderGuideForStep(step: CalibrationStep, idx: Int, total: Int) {
         val ctx = context ?: return
-        val theme = AdaptiveSkinBridge.resolve(ctx)
         val density = resources.displayMetrics.density
         fun dp(v: Float) = (v * density).toInt()
 
@@ -361,8 +396,16 @@ class FitCalibrationFragment : Fragment() {
         progressBar?.progress = if (total > 0) ((idx * 100) / total) else 0
 
         val spaceLabel = getString(R.string.fit_calibration_space_label)
-        val glyphText = if (step.targetChar == ' ') spaceLabel else step.targetChar.toString()
-        targetGlyphView?.text = glyphText
+        val glyphText = if (step.keyId == AdaptivePresets.KEY_ID_SPACE) spaceLabel else step.targetLabel
+        targetGlyphView?.apply {
+            text = glyphText
+            val size = when (glyphText.codePointCount(0, glyphText.length)) {
+                1 -> 24f
+                2, 3 -> 16f
+                else -> 12f
+            }
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+        }
 
         val (badgeStr, instStr) = when (step.direction) {
             AdaptiveFlickDirection.TAP -> getString(R.string.fit_calibration_badge_tap) to getString(R.string.fit_calibration_inst_tap, step.keyLabel)
@@ -374,14 +417,15 @@ class FitCalibrationFragment : Fragment() {
         actionBadge?.text = badgeStr
         instructionView?.text = instStr
 
-        // Live Sentence Highlight Banner (Natural Text mode)
+        // Live sentence highlight banner (Precise mode)
         val sentence = step.promptSentence
+        val banner = sentenceBanner ?: return
+        banner.visibility = if (calibrationMode == CalibrationMode.PRECISE) View.VISIBLE else View.GONE
         if (sentence != null && step.sentenceCharIndex in sentence.indices) {
-            sentenceBanner?.visibility = View.VISIBLE
             val ssb = SpannableStringBuilder(sentence)
             if (step.sentenceCharIndex > 0) {
                 ssb.setSpan(
-                    ForegroundColorSpan(theme.subTextColor),
+                    ForegroundColorSpan(theme.specialTextColor),
                     0,
                     step.sentenceCharIndex,
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE,
@@ -391,11 +435,10 @@ class FitCalibrationFragment : Fragment() {
             val end = start + 1
             ssb.setSpan(BackgroundColorSpan(theme.accentColor), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
             ssb.setSpan(ForegroundColorSpan(theme.selectedTextColor), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-            ssb.setSpan(StyleSpan(Typeface.BOLD), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-            ssb.setSpan(RelativeSizeSpan(1.25f), start, end, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-            sentenceBanner?.text = ssb
-        } else {
-            sentenceBanner?.visibility = View.GONE
+            (banner.getChildAt(0) as TextView).text = ssb
+            if (banner.displayedChild != 0) banner.displayedChild = 0
+        } else if (banner.displayedChild != 1) {
+            banner.displayedChild = 1
         }
 
         // Update 5-way Flick Cross Card (12-key)
@@ -403,6 +446,7 @@ class FitCalibrationFragment : Fragment() {
         if (cross != null && layoutKind == AdaptiveLayoutKind.TENKEY) {
             cross.removeAllViews()
             val entry = AdaptivePresets.TENKEY_KANA_MAP[step.keyId]
+            cross.visibility = if (entry != null) View.VISIBLE else View.INVISIBLE
             val cells = listOf(
                 null,
                 AdaptiveFlickDirection.TOP to (entry?.top?.toString() ?: ""),
@@ -427,7 +471,7 @@ class FitCalibrationFragment : Fragment() {
                         val isTargetDir = cell.first == step.direction
                         text = cell.second
                         typeface = if (isTargetDir) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                        setTextColor(if (isTargetDir) theme.selectedTextColor else theme.textColor)
+                        setTextColor(if (isTargetDir) theme.selectedTextColor else theme.specialTextColor)
                         background = GradientDrawable().apply {
                             setColor(if (isTargetDir) theme.accentColor else theme.fieldPalette.specialKeyArgb)
                             cornerRadius = 6f * density
@@ -442,44 +486,53 @@ class FitCalibrationFragment : Fragment() {
         val mini = miniMapContainer ?: return
         mini.removeAllViews()
         val recordedIds = calibrationView?.recordedKeyIds().orEmpty()
-        val overviewKeys = if (layoutKind == AdaptiveLayoutKind.TENKEY) {
-            listOf("a" to "あ", "ka" to "か", "sa" to "さ", "ta" to "た", "na" to "な", "ha" to "は", "ma" to "ま", "ya" to "や", "ra" to "ら", "mod" to "小ﾞﾟ", "wa" to "わ", "punc" to "、。")
-        } else {
-            ("qwertyuiopasdfghjklzxcvbnm".map { it.toString() to it.toString() }) + (AdaptivePresets.KEY_ID_SPACE to spaceLabel)
-        }
-        for ((kid, lbl) in overviewKeys) {
-            val isCurrent = kid == step.keyId
-            val isDone = kid in recordedIds && !isCurrent
-            val chip = TextView(ctx).apply {
-                text = if (isDone) "$lbl✓" else lbl
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (layoutKind == AdaptiveLayoutKind.TENKEY) 11f else 9.5f)
-                typeface = if (isCurrent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                setTextColor(
-                    when {
-                        isCurrent -> theme.selectedTextColor
-                        isDone -> theme.accentColor
-                        else -> theme.subTextColor
-                    },
-                )
-                background = GradientDrawable().apply {
-                    setColor(
+        val keys = calibrationView?.guideKeys.orEmpty()
+        val split = keys.any { it.id == AdaptivePresets.KEY_ID_NUMBER }
+        for (rowKeys in keys.groupBy { it.baseY }.toSortedMap().values) {
+            val row = LinearLayout(ctx)
+            for (key in rowKeys.sortedBy { it.baseX }) {
+                val isCurrent = key.id == step.keyId
+                val isDone = key.id in recordedIds && !isCurrent
+                val weight = when {
+                    key.id == AdaptivePresets.KEY_ID_SPACE && layoutKind == AdaptiveLayoutKind.QWERTY -> 4f
+                    split && (key.id == AdaptivePresets.KEY_ID_NUMBER || key.id == AdaptivePresets.KEY_ID_SYM) -> 0.5f
+                    else -> 1f
+                }
+                val chip = TextView(ctx).apply {
+                    val label = when {
+                        key.id == AdaptivePresets.KEY_ID_SPACE -> spaceLabel
+                        isCurrent -> step.keyLabel
+                        else -> key.label
+                    }
+                    text = if (isDone) "$label✓" else label
+                    gravity = Gravity.CENTER
+                    isSingleLine = true
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (layoutKind == AdaptiveLayoutKind.TENKEY) 11f else 9.5f)
+                    typeface = if (isCurrent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    setTextColor(
                         when {
-                            isCurrent -> theme.accentColor
-                            isDone -> ColorUtils.setAlphaComponent(theme.accentColor, 34)
-                            else -> theme.fieldPalette.specialKeyArgb
+                            isCurrent -> theme.selectedTextColor
+                            isDone -> theme.accentColor
+                            else -> theme.specialTextColor
                         },
                     )
-                    cornerRadius = 5f * density
+                    background = GradientDrawable().apply {
+                        setColor(
+                            when {
+                                isCurrent -> theme.accentColor
+                                isDone -> ColorUtils.setAlphaComponent(theme.accentColor, 34)
+                                else -> theme.fieldPalette.specialKeyArgb
+                            },
+                        )
+                        cornerRadius = 5f * density
+                    }
+                    layoutParams = LinearLayout.LayoutParams(0, dp(22f), weight).apply {
+                        setMargins(dp(1.5f), dp(1.5f), dp(1.5f), dp(1.5f))
+                    }
                 }
-                layoutParams = GridLayout.LayoutParams().apply {
-                    width = 0
-                    height = dp(22f)
-                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, if (kid == AdaptivePresets.KEY_ID_SPACE) 3 else 1, 1f)
-                    setMargins(dp(1.5f), dp(1.5f), dp(1.5f), dp(1.5f))
-                }
+                row.addView(chip)
             }
-            mini.addView(chip)
+            mini.addView(row)
         }
     }
 
@@ -487,29 +540,64 @@ class FitCalibrationFragment : Fragment() {
         val ctx = context ?: return
         val prefs = AdaptivePreferences(ctx)
         val surface = AdaptivePreferences.currentOrientationSurface(ctx)
-        val profileName = getString(
+        val calibrationProfileId = prefs.calibrationProfileId(layoutKind, surface)
+        val baseName = getString(
             if (layoutKind == AdaptiveLayoutKind.TENKEY) R.string.fit_calibration_profile_tenkey
             else R.string.fit_calibration_profile_qwerty,
         )
-        val existingCustom = prefs.allProfiles(layoutKind).firstOrNull { !it.builtIn }
-        val targetId = existingCustom?.id ?: "custom_calibrated_${layoutKind.name.lowercase()}"
+        if (!prefs.canSaveCalibration(layoutKind, calibrationProfileId)) {
+            val message = getString(R.string.fit_calibration_capacity, AdaptivePreferences.MAX_CUSTOM_PROFILES)
+            Toast.makeText(ctx, message, Toast.LENGTH_LONG).show()
+            return
+        }
+        val existingCustom = prefs.allProfiles(layoutKind).firstOrNull { it.id == calibrationProfileId }
+        val settings = prefs.settings(layoutKind)
+        val profileName = existingCustom?.name ?: if (settings.separateBySurface) {
+            val orientation = if (surface == AdaptiveSurfaceKey.LANDSCAPE) {
+                R.string.keyboard_size_direct_input_orientation_landscape
+            } else {
+                R.string.keyboard_size_direct_input_orientation_portrait
+            }
+            "$baseName · ${getString(orientation)}"
+        } else baseName
         val generated = NaturalTextCalibrator.buildProfileFromSamples(
             kind = layoutKind,
             samples = recordedSamples,
-            profileId = targetId,
-            profileName = existingCustom?.name ?: profileName,
+            profileId = calibrationProfileId,
+            profileName = profileName,
             gripTag = AdaptiveGripTag.CUSTOM,
         )
+        val pad = calibrationView ?: return
+        val accepted = CalibrationValidation.accepts(
+            previous = prefs.activeProfile(layoutKind, surface),
+            candidate = generated,
+            samples = recordedSamples,
+            promptCount = pad.promptStepCount,
+            settings = settings,
+            width = pad.width,
+            height = pad.height,
+            touchSlopPx = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat().coerceAtLeast(10f),
+        )
+        if (!accepted) {
+            restartCalibration()
+            instructionView?.setText(R.string.fit_calibration_conflict)
+            Toast.makeText(ctx, R.string.fit_calibration_conflict, Toast.LENGTH_LONG).show()
+            return
+        }
         prefs.saveProfile(generated)
         prefs.setActiveProfileId(layoutKind, surface, generated.id)
         Toast.makeText(ctx, getString(R.string.fit_calibration_saved_toast), Toast.LENGTH_SHORT).show()
-        navigateSafely(R.id.fitLayoutEditorFragment, bundleOf(BaseFitPreferenceFragment.ARG_LAYOUT_KIND to layoutKind.name))
+        navigateSafely(
+            R.id.action_fitCalibrationFragment_to_fitLayoutEditorFragment,
+            bundleOf(BaseFitPreferenceFragment.ARG_LAYOUT_KIND to layoutKind.name),
+        )
     }
 
     override fun onDestroyView() {
         ResponsiveSettingsLayout.detach(contentContainer)
         contentContainer = null
         calibrationView?.onStepChanged = null
+        calibrationView?.onStepRejected = null
         calibrationView?.onCalibrationCompleted = null
         calibrationView = null
         modeButtons.clear()

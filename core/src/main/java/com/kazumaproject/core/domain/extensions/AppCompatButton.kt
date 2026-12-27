@@ -1,10 +1,12 @@
 package com.kazumaproject.core.domain.extensions
 
 
+import android.graphics.Typeface
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.AbsoluteSizeSpan
 import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
 import androidx.appcompat.widget.AppCompatButton
@@ -35,6 +37,14 @@ fun getSpannableStringForKigouButtonJapanese(): SpannableString {
     spannable.setSpan(CustomLineHeightSpan(15, 0), 7, 8, 0)
     return spannable
 }
+
+fun qwertyRomajiEnglishSwitchLabel(romaji: Boolean): SpannableString =
+    SpannableString("あa").apply {
+        val flags = Spanned.SPAN_INCLUSIVE_INCLUSIVE
+        setSpan(StyleSpan(if (romaji) Typeface.BOLD else Typeface.NORMAL), 0, 1, flags)
+        setSpan(StyleSpan(if (romaji) Typeface.NORMAL else Typeface.BOLD), 1, 2, flags)
+        if (!romaji) setSpan(RelativeSizeSpan(1.7f), 1, 2, flags)
+    }
 
 fun getSpannableStringForNumberButton(str: String): SpannableString {
     val spannable = SpannableString(str)

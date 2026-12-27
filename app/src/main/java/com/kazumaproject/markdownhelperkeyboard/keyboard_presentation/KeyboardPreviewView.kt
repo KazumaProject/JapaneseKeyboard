@@ -69,6 +69,7 @@ internal class KeyboardPreviewView(
     var customOverride: KeyboardLayout? = null
     var includeCandidates = true
     var qwertyNumberRowOverride: Boolean? = null
+    var fitTenkeyJapaneseGuideOverride: Boolean? = null
     var sumireInputMethodOverride: String? = null
     var sumireKeyboardStyleOverride: String? = null
     var shortcutsOverride: List<ShortcutType>? = null
@@ -248,7 +249,7 @@ internal class KeyboardPreviewView(
             else -> KeyboardInputMode.HIRAGANA
         }
         val englishProxy = inputMode == InputMode.ModeEnglish && when (target.type) {
-            KeyboardType.TENKEY, KeyboardType.GOJUON -> TenkeyEnglishQwertySwitchResolver.shouldSwitchEnglishToQwerty(
+            KeyboardType.TENKEY, KeyboardType.ADAPTIVE_TENKEY, KeyboardType.GOJUON -> TenkeyEnglishQwertySwitchResolver.shouldSwitchEnglishToQwerty(
                 ctx.resources.getBoolean(com.kazumaproject.core.R.bool.isTablet), AppPreference.tablet_tenkey_qwerty_switch_english_layout,
                 AppPreference.tenkey_qwerty_switch_number_layout == true)
             KeyboardType.SUMIRE -> AppPreference.sumire_english_qwerty_preference || (if (target.inputMode != null) target.presentation == com.kazumaproject.markdownhelperkeyboard.ime_service.RestartInputModePreference.SUMIRE_QWERTY_PROXY
@@ -350,18 +351,11 @@ internal class KeyboardPreviewView(
                 val kind = com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind.TENKEY
                 applyState(
                     activeProfile = adaptivePrefs.activeProfile(kind, surface),
-                    allProfiles = adaptivePrefs.allProfiles(kind),
                     newSettings = adaptivePrefs.settings(kind),
                 )
-                val custom = style.mode == "custom"
-                applySkin(
-                    skinId = style.skin,
-                    customColorsEnabled = custom,
-                    backgroundColor = if (custom) style.background else null,
-                    keyColor = if (custom) style.key else null,
-                    specialKeyColor = if (custom) style.special else null,
-                    textColor = if (custom) style.text else null,
-                )
+                this.inputMode = inputMode
+                KeyboardKeyPresentation.adaptiveTenkey(this, japaneseGuideOverride = fitTenkeyJapaneseGuideOverride)
+                style.apply(this)
                 isEnabled = false
             }
             KeyboardType.ADAPTIVE_QWERTY -> binding.inflateAdaptiveQwertyView().apply {
@@ -370,21 +364,13 @@ internal class KeyboardPreviewView(
                 else com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey.PORTRAIT
                 val kind = com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind.QWERTY
                 val adaptiveSettings = adaptivePrefs.settings(kind)
-                romajiMode = adaptiveSettings.qwertyDefaultRomaji
+                romajiMode = target.inputMode?.let { it == InputMode.ModeJapanese } ?: adaptiveSettings.qwertyDefaultRomaji
+                KeyboardKeyPresentation.adaptiveQwerty(this)
                 applyState(
                     activeProfile = adaptivePrefs.activeProfile(kind, surface),
-                    allProfiles = adaptivePrefs.allProfiles(kind),
                     newSettings = adaptiveSettings,
                 )
-                val custom = style.mode == "custom"
-                applySkin(
-                    skinId = style.skin,
-                    customColorsEnabled = custom,
-                    backgroundColor = if (custom) style.background else null,
-                    keyColor = if (custom) style.key else null,
-                    specialKeyColor = if (custom) style.special else null,
-                    textColor = if (custom) style.text else null,
-                )
+                style.apply(this)
                 isEnabled = false
             }
             KeyboardType.MORSE -> binding.inflateMorseView().apply {
