@@ -134,6 +134,91 @@ class IMEServiceCustomKeyboardGuideTest {
     }
 
     @Test
+    fun guideTextSizeAndMaxCharactersSyncLiveWithoutRestartingInput() = runTest {
+        showCustomKeyboardAlongside(KeyboardType.QWERTY)
+
+        assertEquals(9f, currentGuideTextSizeSp(), 0.01f)
+
+        AppPreference.flick_guide_text_size_sp_preference = 15
+        AppPreference.flick_guide_max_characters_preference = 3
+        syncRuntimeInputPreferences()
+
+        assertEquals(15f, currentGuideTextSizeSp(), 0.01f)
+        assertEquals(15f, qButtonGuideTextSizeSp(), 0.01f)
+        assertEquals(3, currentGuideMaxCodePoints())
+
+        AppPreference.flick_guide_text_size_sp_preference = 6
+        syncRuntimeInputPreferences()
+
+        assertEquals(6f, currentGuideTextSizeSp(), 0.01f)
+        assertEquals(6f, qButtonGuideTextSizeSp(), 0.01f)
+    }
+
+    @Test
+    fun preferenceListenerSyncsCustomGuideTextSizeAndKeyTextSizeOnFloatingSurface() = runTest {
+        showCustomKeyboardAlongside(KeyboardType.QWERTY)
+        val floating = com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding.inflate(
+            LayoutInflater.from(ContextThemeWrapper(context, R.style.Theme_MarkdownKeyboard))
+        )
+        try {
+            Reflect.setField(service, "floatingKeyboardBinding", floating)
+            val layout = service.keyboardRepository.getFullLayout(1L).let {
+                val flow = it
+                var result: com.kazumaproject.custom_keyboard.data.KeyboardLayout? = null
+                flow.collect { loaded -> result = loaded }
+                requireNotNull(result)
+            }
+            Reflect.callInstanceMethod<Unit>(
+                service,
+                "setKeyboardWithDeleteKeyFlickPreferences",
+                ClassParameter.from(com.kazumaproject.custom_keyboard.view.FlickKeyboardView::class.java, floating.customLayoutFloating),
+                ClassParameter.from(com.kazumaproject.custom_keyboard.data.KeyboardLayout::class.java, layout),
+                ClassParameter.from(Boolean::class.javaPrimitiveType, true)
+            )
+
+            val listener = Reflect.getField<android.content.SharedPreferences.OnSharedPreferenceChangeListener>(
+                service,
+                "runtimeInputPreferenceListener"
+            )
+            AppPreference.flick_guide_text_size_sp_preference = 13
+            listener.onSharedPreferenceChanged(preferences, AppPreference.FLICK_GUIDE_TEXT_SIZE_SP_KEY)
+            AppPreference.flick_key_text_size_sp = 20f
+            listener.onSharedPreferenceChanged(preferences, AppPreference.FLICK_KEY_TEXT_SIZE_SP_KEY)
+
+            assertEquals(13f, currentGuideTextSizeSp(), 0.01f)
+            assertEquals(13f, Reflect.getField<Float>(floating.customLayoutFloating, "flickGuideTextSizeSp"), 0.01f)
+            assertEquals(20f, Reflect.getField<Float>(binding.inflateCustomLayoutDefault(), "defaultTextSize"), 0.01f)
+            assertEquals(20f, Reflect.getField<Float>(floating.customLayoutFloating, "defaultTextSize"), 0.01f)
+        } finally {
+            floating.keyboardViewFloating.cancelTenKeyScope()
+            Reflect.setField(service, "floatingKeyboardBinding", null)
+        }
+    }
+
+    @Test
+    fun runtimeSyncPreservesSumirePerModeGuideSizeOverride() = runTest {
+        showCustomKeyboardAlongside(KeyboardType.SUMIRE)
+
+        AppPreference.setModeKeySize(
+            "sumire",
+            com.kazumaproject.custom_keyboard.data.KeyboardInputMode.HIRAGANA,
+            guide = true,
+            size = 14f
+        )
+        AppPreference.flick_guide_text_size_sp_preference = 7
+        service.switchNextKeyboard()
+        assertMode(TenKeyQWERTYMode.Sumire)
+
+        syncRuntimeInputPreferences()
+        assertEquals(14f, currentGuideTextSizeSp(), 0.01f)
+
+        service.switchNextKeyboard()
+        awaitCustomLayout()
+        assertMode(TenKeyQWERTYMode.Custom)
+        assertEquals(7f, currentGuideTextSizeSp(), 0.01f)
+    }
+
+    @Test
     fun pendingCustomLayoutDoesNotReplaceSumireAfterAnotherSwitch() = runTest {
         showCustomKeyboardAlongside(KeyboardType.SUMIRE)
 
@@ -170,9 +255,22 @@ class IMEServiceCustomKeyboardGuideTest {
     }
 
     private fun upGuide(): String? {
-        val keyboard = binding.inflateCustomLayoutDefault()
-        val q = (0 until keyboard.childCount).asSequence().map { keyboard.getChildAt(it) }
-            .filterIsInstance<AutoSizeButton>().single { it.text.toString() == "q" }
+        val q = qButton()
         return Reflect.getField<AutoSizeButton.FlickGuideLabels?>(q, "flickGuideLabels")?.up
     }
+
+    private fun qButton(): AutoSizeButton {
+        val keyboard = binding.inflateCustomLayoutDefault()
+        return (0 until keyboard.childCount).asSequence().map { keyboard.getChildAt(it) }
+            .filterIsInstance<AutoSizeButton>().single { it.text.toString() == "q" }
+    }
+
+    private fun currentGuideTextSizeSp(): Float =
+        Reflect.getField(binding.inflateCustomLayoutDefault(), "flickGuideTextSizeSp")
+
+    private fun qButtonGuideTextSizeSp(): Float =
+        requireNotNull(Reflect.getField<Float?>(qButton(), "flickGuideTextSizeSp"))
+
+    private fun currentGuideMaxCodePoints(): Int =
+        Reflect.getField(binding.inflateCustomLayoutDefault(), "flickGuideMaxCodePoints")
 }
