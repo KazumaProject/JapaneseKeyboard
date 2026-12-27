@@ -74,12 +74,11 @@
     <string name="onboarding_preset_reading_flick_desc">候補を送っても、確定するまで入力欄に読みを残します。ライブ変換と文節分割はオフ。</string>
     <string name="onboarding_preset_azookey_title">azooKey風</string>
     <string name="onboarding_preset_azookey_tag">ライブ変換</string>
-    <string name="onboarding_preset_azookey_desc">左のキーで数字・英字・かなを切り替え。1文字目から変換し、定型文やマクロを上部に表示します。</string>
+    <string name="onboarding_preset_azookey_desc">左のキーで数字・英字・かなを切り替え。1文字目から変換し、定型文やマクロを候補欄に表示します。</string>
     <string name="onboarding_highlight_number_row">数字行を常時表示</string>
     <string name="onboarding_highlight_arrows">左右の矢印</string>
     <string name="onboarding_highlight_wide_space">左で全角空白</string>
     <string name="onboarding_highlight_mode_keys">数字・英字・かな</string>
-    <string name="onboarding_highlight_template_bar">定型文バー</string>
     <string name="onboarding_input_styles_heading">操作で選ぶ</string>
     <string name="onboarding_input_styles_note">この5種類は辞書・高さ・音・振動を引き継ぎます。</string>
     <string name="onboarding_shortcuts_first">定型文・マクロ・絵文字を先頭に表示</string>

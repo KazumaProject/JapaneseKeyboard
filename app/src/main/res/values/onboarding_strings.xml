@@ -74,12 +74,11 @@
     <string name="onboarding_preset_reading_flick_desc">Keep kana in the text field until you confirm a candidate. Live conversion and phrase splitting are off.</string>
     <string name="onboarding_preset_azookey_title">azooKey style</string>
     <string name="onboarding_preset_azookey_tag">Live</string>
-    <string name="onboarding_preset_azookey_desc">Switch numbers, letters and kana from the left. Convert from the first character and access templates and macros above the keys.</string>
+    <string name="onboarding_preset_azookey_desc">Switch numbers, letters and kana from the left. Convert from the first character and access templates and macros in the candidate bar.</string>
     <string name="onboarding_highlight_number_row">Number row</string>
     <string name="onboarding_highlight_arrows">Side arrows</string>
     <string name="onboarding_highlight_wide_space">Flick left for full width</string>
     <string name="onboarding_highlight_mode_keys">Mode keys</string>
-    <string name="onboarding_highlight_template_bar">Template bar</string>
     <string name="onboarding_input_styles_heading">Choose by typing style</string>
     <string name="onboarding_input_styles_note">These five styles keep your dictionaries, height, sound and vibration.</string>
     <string name="onboarding_shortcuts_first">Put templates, macros and emoji first</string>

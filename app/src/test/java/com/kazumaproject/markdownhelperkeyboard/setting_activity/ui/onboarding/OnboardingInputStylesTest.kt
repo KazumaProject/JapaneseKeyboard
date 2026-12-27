@@ -88,17 +88,17 @@ class OnboardingInputStylesTest {
     }
 
     @Test
-    fun azooKeyUsesSeparateModeKeysAndToolbarWithImmediateLiveConversion() {
+    fun azooKeyUsesSeparateModeKeysAndIntegratedToolbarWithImmediateLiveConversion() {
         AppPreference.sumire_keyboard_style = "circle"
         AppPreference.shortcut_toolbar_visibility_preference = false
-        AppPreference.shortcut_toolbar_integrated_in_suggestion_preference = true
+        AppPreference.shortcut_toolbar_integrated_in_suggestion_preference = false
         AppPreference.candidate_column_preference = "2"
         AppPreference.live_conversion_start_length_preference = 3
         checkTrial(OnboardingPresetId.AZOOKEY, KeyboardType.SUMIRE) {
             assertEquals("flick", AppPreference.sumire_input_method)
             assertEquals("default", AppPreference.sumire_keyboard_style)
             assertTrue(AppPreference.shortcut_toolbar_visibility_preference)
-            assertFalse(AppPreference.shortcut_toolbar_integrated_in_suggestion_preference)
+            assertTrue(AppPreference.shortcut_toolbar_integrated_in_suggestion_preference)
             assertEquals(true, AppPreference.live_conversion_preference)
             assertEquals(1, AppPreference.live_conversion_start_length_preference)
             assertEquals("1", AppPreference.candidate_column_preference)

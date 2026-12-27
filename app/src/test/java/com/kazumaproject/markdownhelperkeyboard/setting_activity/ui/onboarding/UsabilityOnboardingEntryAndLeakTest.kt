@@ -650,7 +650,9 @@ class UsabilityOnboardingEntryAndLeakTest {
                 } else {
                     assertEquals(KeyAction.SwitchToNumberLayout, keys.single { it.row == 0 && it.column == 0 }.action)
                     assertEquals(KeyAction.SwitchToEnglishLayout, keys.single { it.row == 1 && it.column == 0 }.action)
-                    assertEquals(View.VISIBLE, preview.findViewById<View>(R.id.shortcut_toolbar_recyclerview).visibility)
+                    assertEquals(true, preview.shortcutToolbarIntegratedOverride)
+                    assertEquals(true, preview.shortcutToolbarVisibleOverride)
+                    assertEquals(View.GONE, preview.findViewById<View>(R.id.shortcut_toolbar_recyclerview).visibility)
                 }
                 assertEquals(listOf(KeyboardType.TENKEY), AppPreference.keyboard_order)
                 assertEquals("toggle", AppPreference.sumire_input_method)

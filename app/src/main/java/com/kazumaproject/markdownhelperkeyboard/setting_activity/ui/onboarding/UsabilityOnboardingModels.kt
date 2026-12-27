@@ -151,7 +151,7 @@ internal enum class OnboardingPresetId(
         descriptionRes = R.string.onboarding_preset_azookey_desc,
         highlightResIds = listOf(
             R.string.onboarding_highlight_mode_keys,
-            R.string.onboarding_highlight_template_bar,
+            R.string.onboarding_highlight_toolbar_integrated,
         ),
     ),
     CUSTOM(
@@ -509,7 +509,7 @@ internal data class UsabilityOnboardingDraft(
                 )
                 if (live) kana.copy(
                     liveConversion = true, liveStartLength = 1, liveShowYomi = false,
-                    shortcutToolbar = true, templateShortcuts = true, skinId = KeyboardSkinId.CUPERTINO_CLASSIC,
+                    shortcutToolbar = true, toolbarIntegrated = true, templateShortcuts = true, skinId = KeyboardSkinId.CUPERTINO_CLASSIC,
                     optionsToApply = kana.optionsToApply + OnboardingOption.LIVE_START_LENGTH + OnboardingOption.LIVE_SHOW_YOMI,
                 ) else kana.copy(
                     toggleTimeMs = 700, optionsToApply = kana.optionsToApply + OnboardingOption.TOGGLE_TIME,
