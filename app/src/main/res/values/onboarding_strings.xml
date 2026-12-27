@@ -43,7 +43,7 @@
     <string name="onboarding_step_complete_title">Your keyboard is ready</string>
     <string name="onboarding_step_complete_subtitle">You can reopen Quick setup anytime from Settings.</string>
 
-    <!-- Presets (no third-party proper nouns) -->
+    <!-- Input presets -->
     <string name="onboarding_preset_standard_title">Sumire Standard (Balanced)</string>
     <string name="onboarding_preset_standard_tag">Recommended</string>
     <string name="onboarding_preset_standard_desc">Easy-to-use default setup with flick + toggle typing, 1-row candidates, and haptic feedback.</string>
@@ -59,6 +59,29 @@
     <string name="onboarding_preset_live_fast_title">Fast Live Conversion</string>
     <string name="onboarding_preset_live_fast_tag">Fast Typing</string>
     <string name="onboarding_preset_live_fast_desc">Automatic real-time kanji conversion as you type, flick-only input, and 2-row candidates.</string>
+
+    <string name="onboarding_preset_romaji_number_title">Romaji with numbers</string>
+    <string name="onboarding_preset_romaji_number_tag">Numbers</string>
+    <string name="onboarding_preset_romaji_number_desc">Type dates and numbers without leaving the full keyboard for Japanese or English.</string>
+    <string name="onboarding_preset_cursor_kana_title">Cursor keys</string>
+    <string name="onboarding_preset_cursor_kana_tag">Editing</string>
+    <string name="onboarding_preset_cursor_kana_desc">Move with the arrows on either side of the kana keys. Tap repeatedly to cycle through characters.</string>
+    <string name="onboarding_preset_emoji_flick_title">Emoji and spaces</string>
+    <string name="onboarding_preset_emoji_flick_tag">Chat</string>
+    <string name="onboarding_preset_emoji_flick_desc">Show emoji and kaomoji suggestions. With no text composing, tap for a half-width space or flick left for a full-width one.</string>
+    <string name="onboarding_preset_reading_flick_title">Keep the reading</string>
+    <string name="onboarding_preset_reading_flick_tag">Manual</string>
+    <string name="onboarding_preset_reading_flick_desc">Keep kana in the text field until you confirm a candidate. Live conversion and phrase splitting are off.</string>
+    <string name="onboarding_preset_azookey_title">azooKey style</string>
+    <string name="onboarding_preset_azookey_tag">Live</string>
+    <string name="onboarding_preset_azookey_desc">Switch numbers, letters and kana from the left. Convert from the first character and access templates and macros in the candidate bar.</string>
+    <string name="onboarding_highlight_number_row">Number row</string>
+    <string name="onboarding_highlight_arrows">Side arrows</string>
+    <string name="onboarding_highlight_wide_space">Flick left for full width</string>
+    <string name="onboarding_highlight_mode_keys">Mode keys</string>
+    <string name="onboarding_input_styles_heading">Choose by typing style</string>
+    <string name="onboarding_input_styles_note">These five styles keep your dictionaries, height, sound and vibration.</string>
+    <string name="onboarding_shortcuts_first">Put templates, macros and emoji first</string>
 
     <string name="onboarding_preset_custom_title">Custom configuration</string>
     <string name="onboarding_preset_custom_tag">Custom</string>

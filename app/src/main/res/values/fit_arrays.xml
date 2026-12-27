@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="fit_visual_style_entries">
+        <item>Full Organic (curved Voronoi cells)</item>
+        <item>Soft Fit (subtle ergonomic curves)</item>
+        <item>Stealth Fit (standard look, adapted hitboxes)</item>
+    </string-array>
+    <string-array name="fit_visual_style_values">
+        <item>organic_full</item>
+        <item>soft</item>
+        <item>stealth</item>
+    </string-array>
+</resources>

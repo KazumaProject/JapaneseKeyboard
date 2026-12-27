@@ -159,6 +159,22 @@
         android:layout="@layout/stub_keyboard_morse" />
 
     <ViewStub
+        android:id="@+id/adaptive_tenkey_view_stub"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/keyboard_height"
+        android:layout_gravity="bottom"
+        android:inflatedId="@+id/adaptive_tenkey_view"
+        android:layout="@layout/stub_keyboard_adaptive_tenkey" />
+
+    <ViewStub
+        android:id="@+id/adaptive_qwerty_view_stub"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/keyboard_height"
+        android:layout_gravity="bottom"
+        android:inflatedId="@+id/adaptive_qwerty_view"
+        android:layout="@layout/stub_keyboard_adaptive_qwerty" />
+
+    <ViewStub
         android:id="@+id/voice_view_stub"
         android:layout_width="match_parent"
         android:layout_height="@dimen/keyboard_height"

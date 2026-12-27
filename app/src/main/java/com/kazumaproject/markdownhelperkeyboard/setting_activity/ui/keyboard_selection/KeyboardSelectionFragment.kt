@@ -194,10 +194,12 @@ class KeyboardSelectionFragment : Fragment() {
 
 fun Context.getKeyboardDisplayName(keyboardType: KeyboardType): String = getString(when (keyboardType) {
     KeyboardType.TENKEY -> R.string.settings_keyboard_tenkey
+    KeyboardType.ADAPTIVE_TENKEY -> R.string.fit_tenkey_title
     KeyboardType.MORSE -> R.string.morse_title
     KeyboardType.GOJUON -> R.string.keyboard_type_gojuon
     KeyboardType.QWERTY -> R.string.settings_keyboard_qwerty
     KeyboardType.ROMAJI -> R.string.settings_keyboard_romaji
+    KeyboardType.ADAPTIVE_QWERTY -> R.string.fit_qwerty_title
     KeyboardType.SUMIRE -> R.string.settings_keyboard_sumire
     KeyboardType.CUSTOM -> R.string.category_custom_keyboard_title
     KeyboardType.SPLIT -> R.string.split_keyboard_title
