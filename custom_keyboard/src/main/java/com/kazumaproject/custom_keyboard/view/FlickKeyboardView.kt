@@ -711,7 +711,14 @@ class FlickKeyboardView @JvmOverloads constructor(
 
     fun setCursorMode(enabled: Boolean) {
         isCursorMode = enabled
-        if (enabled) motionTargets.values.forEach(::cancelAssignedLongPress)
+        if (enabled) {
+            motionTargets.values.forEach { target ->
+                cancelAssignedLongPress(target)
+                if (target.activeAssignedLongPress != null) {
+                    finishActiveAssignedLongPress(target, canceled = true)
+                }
+            }
+        }
         if (enabled && independentMultiTouchForCurrentGesture) {
             val ownerView = dynamicKeyMap.values.firstOrNull { it.keyData == longPressOwnerKeyData }?.view
             val owner = motionTargets.entries.firstOrNull { it.value.view === ownerView } ?: motionTargets.entries.firstOrNull()
@@ -722,7 +729,12 @@ class FlickKeyboardView @JvmOverloads constructor(
                 motionTargets.toList().filter { target -> target.first != it.key }.forEach { (id, target) ->
                     motionTargets.remove(id)
                     val time = pointerDownTime.remove(id) ?: SystemClock.uptimeMillis()
-                    cancelPointerTarget(target, time)
+                    cancelAssignedLongPress(target)
+                    if (target.activeAssignedLongPress != null) {
+                        finishActiveAssignedLongPress(target, canceled = true)
+                    } else {
+                        cancelPointerTarget(target, time)
+                    }
                     target.view.isPressed = false
                     independentLastCoordinates.remove(id)
                 }
@@ -3389,7 +3401,13 @@ class FlickKeyboardView @JvmOverloads constructor(
         val keyTop: Int = 0,
     ) {
         var pendingLongPress: PendingLongPress? = null
+        var activeAssignedLongPress: ActiveAssignedLongPress? = null
     }
+
+    private data class ActiveAssignedLongPress(
+        val keyData: KeyData,
+        val action: KeyAction,
+    )
 
     private class PendingLongPress(
         val displayX: Float,
@@ -3463,15 +3481,22 @@ class FlickKeyboardView @JvmOverloads constructor(
         hasLastNonIndependentTouch = false
         hasCursorInitialPoint = false
         cancelTextPreview()
-        if (motionTargets.isEmpty() && pointerDownTime.isEmpty()) return
+        if (motionTargets.isEmpty() && pointerDownTime.isEmpty()) {
+            longPressOwnerKeyData = null
+            return
+        }
 
         val eventTime = SystemClock.uptimeMillis()
         motionTargets.toList().forEach { (trackedPointerId, target) ->
             cancelAssignedLongPress(target)
-            try {
-                cancelPointerTarget(target, pointerDownTime[trackedPointerId] ?: eventTime, eventTime)
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to dispatch ACTION_CANCEL while clearing touch state", e)
+            if (target.activeAssignedLongPress != null) {
+                finishActiveAssignedLongPress(target, canceled = true)
+            } else {
+                try {
+                    cancelPointerTarget(target, pointerDownTime[trackedPointerId] ?: eventTime, eventTime)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to dispatch ACTION_CANCEL while clearing touch state", e)
+                }
             }
 
             try {
@@ -3485,11 +3510,15 @@ class FlickKeyboardView @JvmOverloads constructor(
         }
 
         clearMotionTargets()
+        longPressOwnerKeyData = null
         restorePersistentKeyHighlights()
     }
 
     private fun clearMotionTargets() {
-        motionTargets.values.forEach(::cancelAssignedLongPress)
+        motionTargets.values.forEach { target ->
+            cancelAssignedLongPress(target)
+            finishActiveAssignedLongPress(target, canceled = true)
+        }
         motionTargets.clear()
         pointerDownTime.clear()
     }
@@ -3530,9 +3559,19 @@ class FlickKeyboardView @JvmOverloads constructor(
             }
 
             cancelPointerTarget(target, downTime)
+            independentTextPreviews.remove(keyData)
+            if (isRepeatableAssignedLongPressAction(action)) {
+                target.view.isPressed = true
+                cancelTextPreview()
+                doubleTapActionDispatcher.interrupt()
+                target.activeAssignedLongPress = ActiveAssignedLongPress(keyData, action)
+                longPressOwnerKeyData = keyData
+                listener?.onActionLongPress(action)
+                restoreIndependentTextPreview()
+                return@Runnable
+            }
             target.view.isPressed = false
             restorePersistentKeyHighlights()
-            independentTextPreviews.remove(keyData)
             val previousLongPressOwner = longPressOwnerKeyData
             longPressOwnerKeyData = keyData
             try {
@@ -3550,6 +3589,27 @@ class FlickKeyboardView @JvmOverloads constructor(
         target.pendingLongPress = PendingLongPress(displayX, displayY, config, task)
         // Schedule before forwarding DOWN so this hold wins over the key controller's hold.
         longPressHandler.postDelayed(task, config.longPressTimeoutMillis)
+    }
+
+    private fun isRepeatableAssignedLongPressAction(action: KeyAction): Boolean =
+        action == KeyAction.MoveCursorLeft ||
+            action == KeyAction.MoveCursorRight ||
+            action == KeyAction.Delete
+
+    private fun finishActiveAssignedLongPress(target: MotionTarget, canceled: Boolean) {
+        val active = target.activeAssignedLongPress ?: return
+        target.activeAssignedLongPress = null
+        target.view.isPressed = false
+        restorePersistentKeyHighlights()
+        if (longPressOwnerKeyData === active.keyData) {
+            longPressOwnerKeyData = null
+        }
+        doubleTapActionDispatcher.interrupt()
+        if (canceled) {
+            listener?.onLongPressActionCanceled(active.action)
+        } else {
+            listener?.onActionUpAfterLongPress(active.action)
+        }
     }
 
     private fun cancelAssignedLongPress(target: MotionTarget) {
@@ -3727,6 +3787,19 @@ class FlickKeyboardView @JvmOverloads constructor(
         downTime: Long,
         eventTime: Long = source.eventTime
     ) {
+        if (target.activeAssignedLongPress != null) {
+            when (action) {
+                MotionEvent.ACTION_MOVE -> return
+                MotionEvent.ACTION_UP -> {
+                    finishActiveAssignedLongPress(target, canceled = false)
+                    return
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    finishActiveAssignedLongPress(target, canceled = true)
+                    return
+                }
+            }
+        }
         val displayX = source.displayX(pointerIndex)
         val displayY = source.displayY(pointerIndex)
         when (action) {
@@ -4226,6 +4299,12 @@ class FlickKeyboardView @JvmOverloads constructor(
             listener?.onLongPressActionCanceled(KeyAction.Cancel)
         } else if (changedView == this && visibility == View.VISIBLE) {
             restoreInputControllersIfNeeded()
+        } else if (
+            visibility != View.VISIBLE &&
+            motionTargets.values.any { it.pendingLongPress != null || it.activeAssignedLongPress != null }
+        ) {
+            // Hiding an ancestor can leave the keyboard attached without a final UP or CANCEL.
+            cancelTrackedTouchState()
         }
     }
 

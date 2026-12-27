@@ -5,8 +5,10 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import androidx.recyclerview.widget.AsyncDifferConfig
+import androidx.recyclerview.widget.AsyncListDiffer
 import androidx.recyclerview.widget.DiffUtil
-import androidx.recyclerview.widget.ListAdapter
+import androidx.recyclerview.widget.ListUpdateCallback
 import androidx.recyclerview.widget.RecyclerView
 import com.kazumaproject.core.domain.extensions.dpToPx
 import com.kazumaproject.core.ui.font.KeyboardFontApplicator
@@ -26,15 +28,39 @@ internal class ShortcutIconColorState {
     }
 }
 
-class ShortcutAdapter : ListAdapter<ShortcutType, ShortcutAdapter.ViewHolder>(DiffCallback) {
+class ShortcutAdapter : RecyclerView.Adapter<ShortcutAdapter.ViewHolder>() {
 
     private object ActiveStatePayload
 
-    /**
-     * A listener that gets called when an item is clicked.
-     * The listener receives the resource ID of the clicked item.
-     */
     var onItemClicked: ((ShortcutType) -> Unit)? = null
+    private var onMenuClicked: ((View) -> Unit)? = null
+    private val menuCount get() = if (onMenuClicked == null) 0 else 1
+
+    // Only user shortcuts participate in the diff. The menu stays at the start across reorders.
+    private val differ = AsyncListDiffer(object : ListUpdateCallback {
+        override fun onInserted(position: Int, count: Int) = notifyItemRangeInserted(position + menuCount, count)
+        override fun onRemoved(position: Int, count: Int) = notifyItemRangeRemoved(position + menuCount, count)
+        override fun onMoved(fromPosition: Int, toPosition: Int) =
+            notifyItemMoved(fromPosition + menuCount, toPosition + menuCount)
+        override fun onChanged(position: Int, count: Int, payload: Any?) =
+            notifyItemRangeChanged(position + menuCount, count, payload)
+    }, AsyncDifferConfig.Builder(DiffCallback).build())
+
+    @JvmOverloads
+    fun submitList(items: List<ShortcutType>, onCommitted: Runnable? = null) =
+        differ.submitList(items, onCommitted)
+
+    fun setOnShortcutMenuClickListener(listener: (View) -> Unit) {
+        val insert = onMenuClicked == null
+        onMenuClicked = listener
+        if (insert) notifyItemInserted(0)
+    }
+
+    override fun getItemCount(): Int = menuCount + differ.currentList.size
+
+    override fun getItemViewType(position: Int): Int = if (position < menuCount) 1 else 0
+
+    private fun getItem(position: Int) = differ.currentList[position - menuCount]
 
     private val iconColorState = ShortcutIconColorState()
     private var keyboardFontSnapshot = KeyboardFontApplicator.processSnapshot
@@ -63,9 +89,9 @@ class ShortcutAdapter : ListAdapter<ShortcutType, ShortcutAdapter.ViewHolder>(Di
         init {
             itemView.setOnClickListener {
                 val position = bindingAdapterPosition
-                if (position != RecyclerView.NO_POSITION) {
-                    onItemClicked?.invoke(getItem(position))
-                }
+                if (position == RecyclerView.NO_POSITION) return@setOnClickListener
+                if (position < menuCount) onMenuClicked?.invoke(it)
+                else onItemClicked?.invoke(getItem(position))
             }
         }
     }
@@ -77,6 +103,19 @@ class ShortcutAdapter : ListAdapter<ShortcutType, ShortcutAdapter.ViewHolder>(Di
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+        if (position < menuCount) {
+            val context = holder.itemView.context
+            val size = iconSizePx.takeIf { it > 0 } ?: context.dpToPx(24)
+            val rowHeight = if (floatingPanel) floatingPanelItemHeight(context)
+                else toolbarHeightPx.takeIf { it > 0 } ?: context.dpToPx(36)
+            holder.itemView.layoutParams = holder.itemView.layoutParams.apply {
+                width = if (floatingPanel) ViewGroup.LayoutParams.MATCH_PARENT
+                    else maxOf(context.dpToPx(52), size + context.dpToPx(16))
+                height = rowHeight
+            }
+            holder.imageView.bindShortcutMenuButton(holder.itemView, iconColorState.iconColor, size, rowHeight)
+            return
+        }
         val item = getItem(position)
         holder.itemView.contentDescription = item.description
         applyShortcutToolbarSize(holder)
@@ -88,7 +127,7 @@ class ShortcutAdapter : ListAdapter<ShortcutType, ShortcutAdapter.ViewHolder>(Di
         position: Int,
         payloads: MutableList<Any>,
     ) {
-        if (payloads.isNotEmpty() && payloads.all { it === ActiveStatePayload }) {
+        if (position >= menuCount && payloads.isNotEmpty() && payloads.all { it === ActiveStatePayload }) {
             applyShortcutIcon(holder, getItem(position))
         } else {
             onBindViewHolder(holder, position)
@@ -154,11 +193,11 @@ class ShortcutAdapter : ListAdapter<ShortcutType, ShortcutAdapter.ViewHolder>(Di
         activeShortcutTypes = activeTypes
 
         ((oldActive - activeTypes) + (activeTypes - oldActive)).forEach { type ->
-            val index = currentList.indexOf(type)
+            val index = differ.currentList.indexOf(type)
             if (index >= 0) {
                 // Keep the touched holder while changing its icon, so a close/reopen tap
                 // is not lost when DefaultItemAnimator replaces the item view.
-                notifyItemChanged(index, ActiveStatePayload)
+                notifyItemChanged(index + menuCount, ActiveStatePayload)
             }
         }
     }
