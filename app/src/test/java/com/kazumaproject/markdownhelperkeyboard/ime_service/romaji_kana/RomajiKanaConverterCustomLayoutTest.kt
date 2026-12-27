@@ -450,10 +450,17 @@ class RomajiKanaConverterCustomLayoutTest {
         assertFalse(symbolAndUpperConverter.shouldConvertCustomMultiChar(".B", false, "z"))
         assertFalse(symbolAndUpperConverter.shouldConvertCustomMultiChar(";B", false, ""))
 
-        // Auto-sokuon consonant set parity: RomajiKanaConverter excludes x/y/l from auto-sokuon,
-        // while CustomRomajiScreenConverter respects its autoSokuon flag (including x).
-        val defaultConverterWithXA = RomajiKanaConverter(mapOf("xA" to ("ちゃ" to 2)))
-        assertFalse(defaultConverterWithXA.shouldConvertCustomMultiChar("xxA", false, ""))
+        // Chord detection follows the default converter's active sokuon set.
+        val defaultConverter = RomajiKanaConverter(
+            mapOf("kA" to ("きゃ" to 2), "aA" to ("あ" to 2), "xA" to ("ちゃ" to 2)),
+        )
+        assertTrue(defaultConverter.shouldConvertCustomMultiChar("kkA", false))
+        assertEquals("っきゃ", defaultConverter.convertCustomLayout("kkA"))
+        assertFalse(defaultConverter.shouldConvertCustomMultiChar("aaA", false))
+        assertEquals(
+            defaultConverter.convertCustomLayout("xxA") == "っちゃ",
+            defaultConverter.shouldConvertCustomMultiChar("xxA", false),
+        )
         val customScreenWithXAOn = CustomRomajiScreenConverter(
             rules = mapOf("xA" to ("ちゃ" to 2)),
             autoSokuon = true,
