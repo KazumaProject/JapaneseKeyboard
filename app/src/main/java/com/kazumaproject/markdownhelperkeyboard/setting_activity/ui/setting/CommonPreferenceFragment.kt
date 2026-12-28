@@ -1156,6 +1156,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
     }
 
     private fun syncDeleteLongPressScrubberPreferences() {
+        if (!isAdded || preferenceScreen == null) return
         val useScrubber = appPreference.delete_key_long_press_scrubber_preference
         findPreference<SwitchPreferenceCompat>(AppPreference.DELETE_KEY_LONG_PRESS_SCRUBBER_KEY)?.apply {
             if (isChecked != useScrubber) {

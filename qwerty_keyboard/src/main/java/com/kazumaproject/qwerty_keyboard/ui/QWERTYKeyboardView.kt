@@ -725,6 +725,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         super.onWindowVisibilityChanged(visibility)
         if (visibility != View.VISIBLE) {
             cancelDeleteScrubberMode()
+            lastPointerLocalX.clear()
             dismissKeyPreview(defer = false)
             dismissVariationPopup(defer = false)
         }
