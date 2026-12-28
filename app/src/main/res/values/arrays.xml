@@ -415,6 +415,28 @@
         <item>previous</item>
     </string-array>
 
+    <string-array name="bunsetsu_edit_bar_max_lines_entries">
+        <item>@string/bunsetsu_edit_bar_max_lines_one</item>
+        <item>@string/bunsetsu_edit_bar_max_lines_two</item>
+    </string-array>
+
+    <string-array name="bunsetsu_edit_bar_max_lines_values" translatable="false">
+        <item>1</item>
+        <item>2</item>
+    </string-array>
+
+    <string-array name="committed_preedit_enter_behavior_entries">
+        <item>@string/committed_preedit_enter_behavior_newline</item>
+        <item>@string/committed_preedit_enter_behavior_commit</item>
+        <item>@string/committed_preedit_enter_behavior_swipe</item>
+    </string-array>
+
+    <string-array name="committed_preedit_enter_behavior_values" translatable="false">
+        <item>newline</item>
+        <item>commit</item>
+        <item>swipe</item>
+    </string-array>
+
     <string-array name="flick_threshold_shape_entries">
         <item>@string/flick_threshold_shape_radial</item>
         <item>@string/flick_threshold_shape_elliptical</item>

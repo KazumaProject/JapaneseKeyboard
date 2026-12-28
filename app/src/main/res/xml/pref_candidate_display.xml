@@ -73,6 +73,12 @@
             android:summaryOn="@string/candidate_fullscreen_button_visibility_summary_on"
             android:summaryOff="@string/candidate_fullscreen_button_visibility_summary_off" />
 
+        <Preference
+            android:key="settings_engine_enable_bunsetsu_edit_bar_link"
+            android:title="@string/bunsetsu_edit_bar_title"
+            android:summary="@string/bunsetsu_edit_bar_candidate_display_link_summary"
+            app:iconSpaceReserved="false" />
+
     </PreferenceCategory>
     <PreferenceCategory android:title="@string/candidate_display_text">
         <Preference

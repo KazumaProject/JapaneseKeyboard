@@ -631,6 +631,8 @@ class QWERTYKeyboardView @JvmOverloads constructor(
      */
     private var enableDeleteDownFlick = false
 
+    private var enableReturnDownFlick = false
+
     /**
      * Delete キーの左フリック検知時のリスナー
      */
@@ -645,6 +647,8 @@ class QWERTYKeyboardView @JvmOverloads constructor(
      * Delete キーの下フリック検知時のリスナー
      */
     private var onDeleteDownFlickListener: (() -> Unit)? = null
+
+    private var onReturnDownFlickListener: (() -> Unit)? = null
 
     // Theme Variables (Initialized with defaults)
     private var themeMode: String = "default"
@@ -1586,6 +1590,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         this.enableDeleteDownFlick = enabled
     }
 
+    fun setReturnDownFlickEnabled(enabled: Boolean) {
+        this.enableReturnDownFlick = enabled
+    }
+
     fun setLongPressTimeout(timeoutMillis: Long) {
         longPressTimeout = timeoutMillis.coerceIn(100L, 2000L)
     }
@@ -1600,6 +1608,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
 
     fun setOnDeleteDownFlickListener(listener: () -> Unit) {
         this.onDeleteDownFlickListener = listener
+    }
+
+    fun setOnReturnDownFlickListener(listener: (() -> Unit)?) {
+        this.onReturnDownFlickListener = listener
     }
 
     private fun setMaterialYouTheme(
@@ -3143,6 +3155,14 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                         previousView.id == binding.keyDelete.id -> {
                         applyCommonFlickEffects(pointerId, previousView)
                         onDeleteDownFlickListener?.invoke()
+                        true
+                    }
+
+                    enableReturnDownFlick &&
+                        previousView != null &&
+                        previousView.id == binding.keyReturn.id -> {
+                        applyCommonFlickEffects(pointerId, previousView)
+                        onReturnDownFlickListener?.invoke()
                         true
                     }
 

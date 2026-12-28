@@ -126,7 +126,7 @@ class AdaptiveTenKeyView @JvmOverloads constructor(
             }
         }
         if (key.id == AdaptivePresets.KEY_ID_ENTER) {
-            return if (hasComposingText) "確定" else "↵"
+            return if (hasComposingText && !useEditorEnterWhileComposing) "確定" else "↵"
         }
         if (key.id == AdaptivePresets.KEY_ID_DAKUTEN) {
             return when (inputMode) {
