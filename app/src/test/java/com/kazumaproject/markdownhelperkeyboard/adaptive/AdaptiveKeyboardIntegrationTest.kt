@@ -3,6 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.adaptive
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.widget.CompoundButton
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.core.os.bundleOf
@@ -15,6 +16,7 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfileCodec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveVisualStyle
+import com.kazumaproject.adaptive_keyboard.view.AdaptiveLayoutEditorView
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
 import com.kazumaproject.core.domain.state.InputMode
@@ -86,6 +88,32 @@ class AdaptiveKeyboardIntegrationTest {
                     header.currentTextColor,
                 )
             }
+        }
+    }
+
+    @Test
+    fun editorSwapSwitchDefaultsOnAndPersistsSeparatelyForEachLayout() = withFreshPreferences {
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            activity.setTheme(R.style.Theme_MarkdownKeyboard)
+            fun openEditor(kind: AdaptiveLayoutKind, expected: Boolean): CompoundButton {
+                val fragment = FitLayoutEditorFragment().apply {
+                    ReflectionHelpers.setField(this, "injected", true)
+                    arguments = bundleOf(BaseFitPreferenceFragment.ARG_LAYOUT_KIND to kind.name)
+                }
+                activity.supportFragmentManager.beginTransaction().replace(android.R.id.content, fragment).commitNow()
+                val views = fragment.requireView().allViews
+                val toggle = views.filterIsInstance<CompoundButton>().single()
+                val editor = views.filterIsInstance<AdaptiveLayoutEditorView>().single()
+                assertEquals(expected, toggle.isChecked)
+                assertEquals(expected, editor.swapOnDropEnabled)
+                return toggle
+            }
+
+            openEditor(AdaptiveLayoutKind.TENKEY, expected = true).performClick()
+            openEditor(AdaptiveLayoutKind.QWERTY, expected = true)
+            openEditor(AdaptiveLayoutKind.TENKEY, expected = false).performClick()
+            openEditor(AdaptiveLayoutKind.TENKEY, expected = true)
         }
     }
 

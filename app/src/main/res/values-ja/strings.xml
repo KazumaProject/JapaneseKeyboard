@@ -2363,7 +2363,7 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_settings_start_calibration">キーの位置合わせを開始</string>
     <string name="fit_settings_start_calibration_summary">簡易は全キーをタップ。高精度は例文も入力します。普段の入力では配置を学習しません。</string>
     <string name="fit_settings_open_editor">配置を手動で調整</string>
-    <string name="fit_settings_open_editor_summary">ドラッグ移動・重ねて入れ替え・キーごとの大きさや傾きを調整</string>
+    <string name="fit_settings_open_editor_summary">ドラッグ時のキーの入れ替えや、キーごとの大きさ・傾きを調整</string>
     <string name="fit_settings_open_report">指の癖カルテを見る</string>
     <string name="fit_settings_open_report_summary">保存したタップ位置の分布やキーの傾きを確認</string>
     <string name="fit_settings_active_profile">使用中のプロファイル</string>
@@ -2423,7 +2423,9 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_calibration_profile_tenkey">マイ配置 (12キー)</string>
     <string name="fit_calibration_profile_qwerty">マイ配置 (QWERTY)</string>
     <string name="fit_calibration_saved_toast">位置合わせを保存しました。配置を微調整できます。</string>
-    <string name="fit_editor_hint">キーをタップして選択、ドラッグで移動、他キーに重ねて離すと入れ替えできます。</string>
+    <string name="fit_editor_swap_on_drop">重なったキーを入れ替える</string>
+    <string name="fit_editor_hint">タップで選択、ドラッグで移動します。他のキーに重ねて離すと、位置が入れ替わります。</string>
+    <string name="fit_editor_place_hint">キーの大きさを保ったままドラッグできます。周りのキーは自動で移動して場所を空けます。</string>
     <string name="fit_editor_reset_key">このキーを戻す</string>
     <string name="fit_editor_selected_key">選択中のキー: 「%1$s」</string>
     <string name="fit_editor_size_label">キーの大きさ: %1$d%%</string>
