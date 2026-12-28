@@ -32,11 +32,18 @@ class IndependentKeyboardSizePreferencesTest {
         val store = IndependentKeyboardSizePreferences(prefs)
         val portrait = IndependentKeyboardSize(251, 71, 73, 12, 13, false)
         val landscape = IndependentKeyboardSize(181, 83, 0, 0, 0, true)
-        for (target in IndependentKeyboardSizeTarget.entries.filterNot { it == IndependentKeyboardSizeTarget.ROMAJI }) {
-            assertEquals(portrait, store.read(target, false))
-            assertEquals(landscape, store.read(target, true))
+        for (target in IndependentKeyboardSizeTarget.entries) {
+            when (target) {
+                IndependentKeyboardSizeTarget.ROMAJI, IndependentKeyboardSizeTarget.ADAPTIVE_QWERTY -> {
+                    assertEquals(IndependentKeyboardSize(269, 76), store.read(target, false))
+                    assertEquals(IndependentKeyboardSize(), store.read(target, true))
+                }
+                else -> {
+                    assertEquals(portrait, store.read(target, false))
+                    assertEquals(landscape, store.read(target, true))
+                }
+            }
         }
-        assertEquals(IndependentKeyboardSize(269, 76), store.read(IndependentKeyboardSizeTarget.ROMAJI, false))
         prefs.edit().putInt("keyboard_height_preference", 300).commit()
         val custom = portrait.copy(heightDp = 155)
         store.save(IndependentKeyboardSizeTarget.CUSTOM, false, custom)
@@ -75,6 +82,23 @@ class IndependentKeyboardSizePreferencesTest {
         assertEquals(275, store.read(IndependentKeyboardSizeTarget.ROMAJI, false).heightDp)
         prefs.edit().putInt("keyboard_height_preference", 350).commit()
         assertEquals(245, store.read(IndependentKeyboardSizeTarget.MORSE, false).heightDp)
+    }
+
+    @Test
+    fun fitSizeDefaultsAlsoCoverInstallationsThatAlreadyMigratedV2() {
+        val prefs = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("fit_sizes", Context.MODE_PRIVATE)
+        prefs.edit().clear()
+            .putBoolean("independent_keyboard_size_v2_migrated", true)
+            .putInt("keyboard_height_preference", 245)
+            .putInt("qwerty_keyboard_height_landscape_preference", 178)
+            .putInt("independent_keyboard_size_gojuon_portrait_height", 310)
+            .commit()
+        val store = IndependentKeyboardSizePreferences(prefs)
+        assertEquals(245, store.read(IndependentKeyboardSizeTarget.ADAPTIVE_TENKEY, false).heightDp)
+        assertEquals(178, store.read(IndependentKeyboardSizeTarget.ADAPTIVE_QWERTY, true).heightDp)
+        assertEquals(310, store.read(IndependentKeyboardSizeTarget.GOJUON, false).heightDp)
+        prefs.edit().putInt("keyboard_height_preference", 260).commit()
+        assertEquals(245, store.read(IndependentKeyboardSizeTarget.ADAPTIVE_TENKEY, false).heightDp)
     }
 
     @Test fun restoringAnOldBackupMigratesItAndNewBackupsKeepIndependentSizes() {

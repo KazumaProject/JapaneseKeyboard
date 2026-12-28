@@ -8,10 +8,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.ImageView
+import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
+import com.kazumaproject.core.domain.state.TwoStateNumberReturnTarget
 import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -43,6 +45,7 @@ class SplitKeyboardServiceSyncTest {
         Reflect.callInstanceMethod<Unit>(it, "attachBaseContext", ClassParameter.from(Context::class.java, context))
         AppPreference.init(context)
         it.appPreference = AppPreference
+        Reflect.setField(it, "runtimeInputSharedPreferences", PreferenceManager.getDefaultSharedPreferences(context))
     }).also {
         doReturn(EditorInfo().apply { inputType = 1; imeOptions = EditorInfo.IME_ACTION_SEARCH })
             .`when`(it).getCurrentInputEditorInfo()
@@ -104,6 +107,33 @@ class SplitKeyboardServiceSyncTest {
             }
         }
     }
+    @Test fun fitNumberLayoutsReturnToTheLanguageOfTheirOwnPane() {
+        Reflect.setField(service, "isKeyboardFloatingMode", true)
+        Reflect.setField(service, "tenkeyUseThreeStateKeyboard", false)
+        Reflect.setField(service, "tenkeySwitchNumberToQwertyNumberPreference", true)
+        for (slot in SplitSlot.entries) {
+            install(slot, TenKeyQWERTYMode.AdaptiveTenKey)
+            Reflect.setField(inputs.getValue(slot), "selection", SplitKeyboardSelection(KeyboardType.ADAPTIVE_TENKEY))
+        }
+        fun activate(slot: SplitSlot) {
+            Reflect.callInstanceMethod<Unit>(service, "activateSplitInput", ClassParameter.from(SplitSlot::class.java, slot))
+        }
+        fun returnTarget() = Reflect.getField<TwoStateNumberReturnTarget>(service, "tenkeyTwoStateQwertyNumberReturnTarget")
+
+        activate(SplitSlot.MAIN)
+        call("switchTenkeyTwoStateNumberToQwertyNumber")
+        assertEquals(TwoStateNumberReturnTarget.Japanese, returnTarget())
+        activate(SplitSlot.SUB)
+        Reflect.setField(service, "currentInputModeForSession", InputMode.ModeEnglish)
+        call("switchTenkeyTwoStateNumberToQwertyNumber")
+        assertEquals(TwoStateNumberReturnTarget.English, returnTarget())
+
+        activate(SplitSlot.MAIN)
+        assertEquals(TwoStateNumberReturnTarget.Japanese, returnTarget())
+        activate(SplitSlot.SUB)
+        assertEquals(TwoStateNumberReturnTarget.English, returnTarget())
+    }
+
     @Test fun serviceDispatchUpdatesAll36PairsWithoutChangingTheInputSource() {
         for (left in modes) for (right in modes) {
             install(SplitSlot.MAIN, left); install(SplitSlot.SUB, right)

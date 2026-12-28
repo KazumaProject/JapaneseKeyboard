@@ -45,6 +45,22 @@ object FlickGestureMath {
             RuntimeGestureSettings.MIN_FLICK_SENSITIVITY) - clamped
     }
 
+    fun tenKeyThresholdPx(sensitivity: Int, scaledTouchSlopPx: Int): Float =
+        thresholdPxForSensitivity(
+            sensitivity, scaledTouchSlopPx,
+            sensitiveMultiplier = 1.5f,
+            normalMultiplier = 2.5f,
+            stableMultiplier = 4.25f,
+        )
+
+    fun qwertyThresholdPx(sensitivity: Int, scaledTouchSlopPx: Int): Float =
+        thresholdPxForSensitivity(
+            sensitivity, scaledTouchSlopPx,
+            sensitiveMultiplier = 1.5f,
+            normalMultiplier = 2f,
+            stableMultiplier = 2.5f,
+        )
+
     fun thresholdPxForSensitivity(
         sensitivity: Int,
         scaledTouchSlopPx: Int,

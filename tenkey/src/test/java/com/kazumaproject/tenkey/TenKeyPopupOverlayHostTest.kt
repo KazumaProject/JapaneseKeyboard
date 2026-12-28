@@ -162,7 +162,7 @@ class TenKeyPopupOverlayHostTest {
             skinId = KeyboardSkinId.DEFAULT,
         )
 
-        // All PopupWindows must have OS animations disabled
+        // The guides are visual only, even when they fall back to separate windows.
         for (fieldName in listOf(
             "popupWindowActive",
             "popupWindowLeft",
@@ -173,6 +173,7 @@ class TenKeyPopupOverlayHostTest {
         )) {
             val field = TenKey::class.java.getDeclaredField(fieldName).apply { isAccessible = true }
             val popup = field.get(tenKey) as PopupWindow
+            assertFalse("$fieldName must pass touches to the keyboard", popup.isTouchable)
             assertEquals("$fieldName animationStyle", 0, popup.animationStyle)
             assertNull("$fieldName enterTransition", popup.enterTransition)
             assertNull("$fieldName exitTransition", popup.exitTransition)
