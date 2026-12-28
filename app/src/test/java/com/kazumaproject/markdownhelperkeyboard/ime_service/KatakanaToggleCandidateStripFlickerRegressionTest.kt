@@ -729,10 +729,9 @@ class KatakanaToggleCandidateStripFlickerRegressionTest {
             inputFlow(harness.service).value = "あした"
             assertShowingRetainedCandidatesWithoutShortcuts(harness, button, "integrated toggle extension")
 
-            // 2. Deleting back to shorter reading releases retained row (no stale longer candidate).
+            // 2. Deleting back to shorter reading also retains candidates read-only without flashing shortcuts.
             inputFlow(harness.service).value = "あし"
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(48))
-            assertFalse(harness.adapter.showingRetainedCandidates)
+            assertShowingRetainedCandidatesWithoutShortcuts(harness, button, "backspace shrink")
 
             publishCandidates(harness.service, "あし", "足", "あし")
             layoutHost(harness.container)

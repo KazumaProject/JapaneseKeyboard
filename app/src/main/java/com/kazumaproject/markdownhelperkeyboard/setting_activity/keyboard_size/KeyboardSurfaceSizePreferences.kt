@@ -2,7 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size
 
 import android.content.SharedPreferences
 
-enum class KeyboardSurfaceSizeTarget { TENKEY, QWERTY, GOJUON, CUSTOM, SUMIRE, MORSE, ROMAJI }
+enum class KeyboardSurfaceSizeTarget { TENKEY, QWERTY, GOJUON, CUSTOM, SUMIRE, MORSE, ROMAJI, ADAPTIVE_TENKEY, ADAPTIVE_QWERTY }
 
 class KeyboardSurfaceSizePreferences(private val preferences: SharedPreferences) {
     private val independent = IndependentKeyboardSizePreferences(preferences)
@@ -45,6 +45,8 @@ class KeyboardSurfaceSizePreferences(private val preferences: SharedPreferences)
             KeyboardSurfaceSizeTarget.SUMIRE -> IndependentKeyboardSizeTarget.SUMIRE
             KeyboardSurfaceSizeTarget.MORSE -> IndependentKeyboardSizeTarget.MORSE
             KeyboardSurfaceSizeTarget.ROMAJI -> IndependentKeyboardSizeTarget.ROMAJI
+            KeyboardSurfaceSizeTarget.ADAPTIVE_TENKEY -> IndependentKeyboardSizeTarget.ADAPTIVE_TENKEY
+            KeyboardSurfaceSizeTarget.ADAPTIVE_QWERTY -> IndependentKeyboardSizeTarget.ADAPTIVE_QWERTY
             else -> null
         }
 

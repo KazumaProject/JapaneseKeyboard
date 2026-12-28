@@ -1,0 +1,99 @@
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory android:title="@string/fit_settings_category_profile">
+        <Preference
+            android:key="fit_qwerty_active_profile"
+            android:title="@string/fit_settings_active_profile" />
+        <Preference
+            android:key="fit_qwerty_start_calibration"
+            android:title="@string/fit_settings_start_calibration"
+            android:summary="@string/fit_settings_start_calibration_summary" />
+        <Preference
+            android:key="fit_qwerty_open_editor"
+            android:title="@string/fit_settings_open_editor"
+            android:summary="@string/fit_settings_open_editor_summary" />
+        <SwitchPreferenceCompat
+            android:key="fit_qwerty_qwerty_default_romaji"
+            android:title="@string/fit_settings_qwerty_default_romaji"
+            android:summary="@string/fit_settings_qwerty_default_romaji_summary"
+            android:defaultValue="true" />
+        <SwitchPreferenceCompat
+            android:key="fit_qwerty_separate_by_surface"
+            android:title="@string/fit_settings_separate_surface"
+            android:summary="@string/fit_settings_separate_surface_summary"
+            android:defaultValue="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/fit_settings_category_adaptation">
+        <SwitchPreferenceCompat
+            android:key="fit_qwerty_next_char_boost"
+            android:title="@string/fit_settings_next_char_boost"
+            android:summary="@string/fit_settings_next_char_boost_summary"
+            android:defaultValue="true" />
+        <SwitchPreferenceCompat
+            android:key="fit_qwerty_function_key_guard"
+            android:title="@string/fit_settings_function_guard"
+            android:summary="@string/fit_settings_function_guard_summary"
+            android:defaultValue="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/fit_settings_category_visual">
+        <ListPreference
+            android:key="fit_qwerty_visual_style"
+            android:title="@string/fit_settings_visual_style"
+            android:entries="@array/fit_visual_style_entries"
+            android:entryValues="@array/fit_visual_style_values"
+            android:defaultValue="soft"
+            app:useSimpleSummaryProvider="true" />
+        <SeekBarPreference
+            android:key="fit_qwerty_morph_strength"
+            android:title="@string/fit_settings_morph_strength"
+            android:defaultValue="100"
+            app:min="0"
+            android:max="100"
+            app:seekBarIncrement="5"
+            app:showSeekBarValue="true" />
+        <SeekBarPreference
+            android:key="fit_qwerty_gutter_tenth_dp"
+            android:title="@string/fit_settings_gutter_dp"
+            android:defaultValue="35"
+            app:min="20"
+            android:max="80"
+            app:seekBarIncrement="5"
+            app:showSeekBarValue="true" />
+        <SeekBarPreference
+            android:key="fit_qwerty_corner_radius_dp"
+            android:title="@string/fit_settings_corner_radius"
+            android:defaultValue="9"
+            app:min="3"
+            android:max="18"
+            app:seekBarIncrement="1"
+            app:showSeekBarValue="true" />
+        <SwitchPreferenceCompat
+            android:key="fit_qwerty_rotate_labels"
+            android:title="@string/fit_settings_rotate_labels"
+            android:summary="@string/fit_settings_rotate_labels_summary"
+            android:defaultValue="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/fit_settings_category_data">
+        <Preference
+            android:key="fit_qwerty_open_report"
+            android:title="@string/fit_settings_open_report"
+            android:summary="@string/fit_settings_open_report_summary" />
+        <Preference
+            android:key="fit_qwerty_export_json"
+            android:title="@string/fit_settings_export_json"
+            android:summary="@string/fit_settings_export_json_summary" />
+        <Preference
+            android:key="fit_qwerty_import_json"
+            android:title="@string/fit_settings_import_json"
+            android:summary="@string/fit_settings_import_json_summary" />
+        <Preference
+            android:key="fit_qwerty_reset_all"
+            android:title="@string/fit_settings_reset_all"
+            android:summary="@string/fit_settings_reset_all_summary" />
+    </PreferenceCategory>
+
+</PreferenceScreen>

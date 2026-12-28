@@ -1,88 +1,68 @@
 [
   {
-    "versionName": "1.7.202",
-    "versionCode": 999,
+    "versionName": "1.7.205",
+    "versionCode": 1008,
     "date": "2026-12",
-    "headline": "What's new in v1.7.202",
-    "summary": "Try out your keyboard as you customize it.",
+    "headline": "What's new in v1.7.205",
+    "summary": "Fixed a mismatch between the top prediction and the text shown during live conversion.",
     "items": [
       {
-        "type": "feature",
-        "text": "Choose your layout, input method and conversion settings together during setup or from Settings, then try typing."
-      },
-      {
-        "type": "feature",
-        "text": "A new option keeps the original reading in the text field until you confirm a conversion candidate."
-      },
-      {
         "type": "fix",
-        "text": "Fixed candidate bar flicker when switching to katakana and prevented outdated suggestions from being committed in split mode."
+        "text": "When the top prediction completes a word you are still typing, the editor now shows that completion before you confirm it. Pressing Enter keeps the displayed text."
       }
     ]
   },
   {
-    "versionName": "1.7.201",
-    "versionCode": 996,
+    "versionName": "1.7.204",
+    "versionCode": 1005,
     "date": "2026-12",
-    "headline": "What's new in v1.7.201",
-    "summary": "Improved live conversion and suggestions during rapid typing and updated the Japanese dictionary.",
+    "headline": "What's new in v1.7.204",
+    "summary": "This update fixes dropped characters during fast typing and improves Fit keyboards and phrase conversion.",
     "items": [
       {
-        "type": "feature",
-        "text": "The candidate bar shows shortcuts while you wait for suggestions. Long candidates shrink to fit."
-      },
-      {
-        "type": "feature",
-        "text": "Next-word suggestions now take word meanings and Japanese particles into account."
-      },
-      {
-        "type": "feature",
-        "text": "Japanese dictionary v1.7.296 adds personal names, facility names and terms from manga and anime."
-      },
-      {
         "type": "fix",
-        "text": "Fixed stalls during rapid flick input in long sentences and reduced flicker in the candidate bar."
+        "text": "Fixed missing characters when typing immediately after confirming a long passage or flicking rapidly on the 12-key keyboard."
       },
       {
-        "type": "fix",
-        "text": "Hiragana now takes priority in expressions such as “しろ！” and “しろ？”."
+        "type": "improvement",
+        "text": "Fit now saves key positions for each screen layout and displays themes and flick guides more consistently."
       },
       {
-        "type": "fix",
-        "text": "Key popup sizes now stay the same when you switch themes."
+        "type": "improvement",
+        "text": "You can now try the left and right arrow controls for phrase conversion during setup and in Settings."
       }
     ]
   },
   {
-    "versionName": "1.7.200",
-    "versionCode": 993,
+    "versionName": "1.7.203",
+    "versionCode": 1002,
     "date": "2026-12",
-    "headline": "What's new in v1.7.200",
-    "summary": "Improved next-word suggestions and the candidate bar. You can now choose a romaji map for each custom layout.",
+    "headline": "What's new in v1.7.203",
+    "summary": "Fit keyboards adapt key positions and touch targets to the way you type.",
     "items": [
       {
         "type": "feature",
-        "text": "Choose a separate romaji map for each custom keyboard layout."
+        "text": "Choose Fit (12-Key) or Fit (QWERTY). You can also adjust key positions yourself."
       },
       {
         "type": "feature",
-        "text": "Next-word predictions now use more context from committed text. You can adjust prediction options in Settings."
+        "text": "Try five new typing presets during setup or in Settings, including “Romaji with numbers” and “Cursor keys”."
       },
       {
         "type": "feature",
-        "text": "Landscape settings now make better use of wide screens."
+        "text": "Open the toolbar menu to use a shortcut. Tap the pencil, then press and drag to add, remove or reorder shortcuts."
       },
       {
-        "type": "feature",
-        "text": "Updated dictionary lookup and typo correction during conversion."
+        "type": "improvement",
+        "text": "Reduced flicker in the candidate bar while typing and after confirming part of a conversion."
       },
       {
         "type": "fix",
-        "text": "Fixed clipping that prevented selecting the first candidate. Improved updates in split mode and on the shortcut bar."
+        "text": "Fixed input mode saving, long presses and flick guide text sizing on custom layouts."
       },
       {
         "type": "fix",
-        "text": "Made key vibration more consistent across screens."
+        "text": "Custom romaji layouts now handle a single “n” and mapped uppercase combinations more reliably. You can also choose the English word exactly as you typed it."
       }
     ]
   }

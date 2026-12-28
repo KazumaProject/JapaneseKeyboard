@@ -1,0 +1,1 @@
+-keep class com.kazumaproject.adaptive_keyboard.model.** { *; }
