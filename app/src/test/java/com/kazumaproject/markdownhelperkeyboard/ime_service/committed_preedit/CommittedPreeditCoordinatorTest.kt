@@ -140,6 +140,66 @@ class CommittedPreeditCoordinatorTest {
     }
 
     @Test
+    fun orderedEchoesReturningToEarlierCursorDoNotCloseShorterConversion() {
+        val scheduler = FakeScheduler()
+        val coordinator = CommittedPreeditCoordinator(clockMs = { scheduler.nowMs }, scheduler = scheduler)
+        val bridge = FakeEditorBridge()
+        coordinator.updateOpenPreedit(bridge, "きょ")
+        coordinator.updateOpenPreedit(bridge, "きょう")
+        coordinator.updateOpenPreedit(bridge, "今日")
+        assertEquals(listOf(2, 3, 2), bridge.queuedReports.toList())
+        bridge.drainAllReports(coordinator)
+        assertTrue(coordinator.isOpen)
+        assertEquals(2, coordinator.placedCursor)
+    }
+
+    @Test
+    fun coalescedRewriteReturningToEarlierCursorAcceptsRealTapAfterFinalEcho() {
+        val scheduler = FakeScheduler()
+        val coordinator = CommittedPreeditCoordinator(clockMs = { scheduler.nowMs }, scheduler = scheduler)
+        val bridge = FakeEditorBridge()
+        coordinator.updateOpenPreedit(bridge, "きょ")
+        coordinator.updateOpenPreedit(bridge, "きょう")
+        coordinator.updateOpenPreedit(bridge, "今日")
+
+        // A batching editor reports only the latest final position (2), also used by the first edit.
+        assertEquals("今日", bridge.text.toString())
+        assertEquals(2, bridge.selStart)
+        assertEquals(
+            SelectionEventResult.IgnoredOwnEcho,
+            coordinator.onSelectionUpdated(bridge, 2, 2, -1, -1),
+        )
+        scheduler.advanceAndDrain(200)
+        bridge.selStart = 1
+        bridge.selEnd = 1
+        assertEquals(
+            SelectionEventResult.TapInsideOpenRange(1),
+            coordinator.onSelectionUpdated(bridge, 1, 1, -1, -1),
+        )
+    }
+
+    @Test
+    fun repeatedFinalCursorDistinguishesTapFromLateEchoAtAnEarlierPosition() {
+        for (tap in listOf(false, true)) {
+            val scheduler = FakeScheduler()
+            val coordinator = CommittedPreeditCoordinator(clockMs = { scheduler.nowMs }, scheduler = scheduler)
+            val bridge = FakeEditorBridge()
+            coordinator.updateOpenPreedit(bridge, "きょう")
+            coordinator.updateOpenPreedit(bridge, "今日")
+            coordinator.updateOpenPreedit(bridge, "今日は")
+            assertEquals(listOf(3, 2, 3), bridge.queuedReports.toList())
+            coordinator.onSelectionUpdated(bridge, 3, 3, -1, -1)
+            scheduler.advanceAndDrain(200)
+            if (tap) bridge.setSelection(2, 2)
+            val result = coordinator.onSelectionUpdated(bridge, 2, 2, -1, -1)
+            assertEquals(
+                if (tap) SelectionEventResult.TapInsideOpenRange(2) else SelectionEventResult.IgnoredOwnEcho,
+                result,
+            )
+        }
+    }
+
+    @Test
     fun writesLiveConversionUsingMinimalDiffsWithoutComposingText() {
         val scheduler = FakeScheduler()
         val coordinator = CommittedPreeditCoordinator(clockMs = { scheduler.nowMs }, scheduler = scheduler)

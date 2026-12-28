@@ -103,6 +103,7 @@ class CommittedPreeditCoordinator(
     private var lastSelStart: Int = -1
     private var lastSelEnd: Int = -1
     private var editSeq: Int = 0
+    private var acknowledgedEditSeq: Int = 0
 
     private val expected = ArrayDeque<ExpectedSelection>()
     private val unreported = ArrayDeque<Int>()
@@ -285,7 +286,7 @@ class CommittedPreeditCoordinator(
             pruneExpected(now)
             var hit = expected.firstOrNull { it.expectedCursor == newSelStart }
 
-            if (hit != null && hit.isIntermediate && hit.editSeq != editSeq) {
+            if (hit != null && hit.editSeq != editSeq) {
                 val latestFinal = expected.lastOrNull { !it.isIntermediate && !it.isRecovery }
                 if (
                     latestFinal != null &&
@@ -293,12 +294,25 @@ class CommittedPreeditCoordinator(
                     latestFinal.editSeq > hit.editSeq &&
                     placedCursor == newSelStart
                 ) {
-                    hit = latestFinal
+                    // A coalescing editor can report only the last of several writes at
+                    // the same cursor. Retain earlier final positions for ordered, delayed
+                    // callbacks, but do not let them block subsequent in-sentence taps.
+                    acknowledgedEditSeq = latestFinal.editSeq
+                    if (hit.isIntermediate) hit = latestFinal
                 }
             }
 
             if (hit == null && isOpen && newSelStart == openStart + writtenText.length) {
                 hit = expected.firstOrNull { it.isIntermediate && it.editSeq == editSeq }
+            }
+
+            // An older position can also be a genuine tap. Only bypass the delayed
+            // echo when the editor itself has moved there after the final callback.
+            if (hit != null && hit.editSeq < acknowledgedEditSeq && acknowledgedEditSeq == editSeq &&
+                newSelStart != placedCursor && newSelStart in openStart..(openStart + writtenText.length) &&
+                bridge.getExtractedCursorRange() == EditorCursorRange(newSelStart, newSelEnd)
+            ) {
+                hit = null
             }
 
             var coalescedHit = hit
@@ -348,12 +362,14 @@ class CommittedPreeditCoordinator(
         }
 
         if (newSelStart == newSelEnd && isOpen && newSelStart in openStart..(openStart + writtenText.length)) {
-            val hasPendingRewrite = expected.any { !it.isIntermediate && !it.isOwnSnap }
+            val hasPendingRewrite = expected.any {
+                it.editSeq > acknowledgedEditSeq && !it.isIntermediate && !it.isOwnSnap
+            }
             if (hasPendingRewrite) {
                 return SelectionEventResult.IgnoredOwnEcho
             }
             if (stillInEditor(bridge, newSelStart)) {
-                expected.removeAll { it.isRecovery }
+                expected.removeAll { it.isRecovery || it.editSeq <= acknowledgedEditSeq }
                 placedCursor = newSelStart
                 return SelectionEventResult.TapInsideOpenRange(newSelStart - openStart)
             }
