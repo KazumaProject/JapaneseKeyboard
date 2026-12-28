@@ -111,6 +111,74 @@ class SuggestionAdapterListUpdateTest {
     }
 
     @Test
+    fun menuPrecedesQuickActionsAndDoesNotReplaceTheExpandedRowToggle() {
+        withAttachedStrip { adapter, list ->
+            val menuClicks = mutableListOf<View>()
+            var entryClicks = 0
+            adapter.setOnShortcutMenuClickListener { menuClicks.add(it) }
+            adapter.setOnShortcutEntryClickListener { entryClicks++ }
+            val items = listOf(ShortcutType.SETTINGS)
+            adapter.submitContent(
+                CandidateStripContent.EmptyState(
+                    showShortcutEntry = false,
+                    quickActions = QuickActionsState(false, true, false, false, "あ", ""),
+                    clipboardPreview = null,
+                    shortcutItems = items,
+                    showIntegratedShortcuts = true,
+                )
+            )
+            assertEquals(
+                listOf(
+                    SuggestionAdapter.SuggestionDisplayItemKind.ShortcutMenuItem,
+                    SuggestionAdapter.SuggestionDisplayItemKind.QuickActionsItem,
+                    SuggestionAdapter.SuggestionDisplayItemKind.ShortcutItem,
+                ),
+                adapter.buildDisplayItemKindsForTesting(),
+            )
+            val menu = list.firstItemAfterFrame()
+            menu.performClick()
+            assertEquals(listOf(menu), menuClicks)
+            adapter.submitContent(CandidateStripContent.ExpandedShortcutEntry(items))
+            list.firstItemAfterFrame().performClick()
+            assertEquals(1, entryClicks)
+            val second = requireNotNull(list.findViewHolderForAdapterPosition(1)).itemView
+            second.performClick()
+            assertEquals(listOf(menu, second), menuClicks)
+
+            adapter.submitContent(CandidateStripContent.AwaitingCandidates(items))
+            second.performClick()
+            assertEquals(2, menuClicks.size)
+            assertEquals(1, adapter.itemCount)
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(0))
+        }
+    }
+
+    @Test
+    fun splitStripOpensMenuFromItsOwnViewAndStopsAfterSourceRelease() {
+        withAttachedStrip { split, list ->
+            val source = SuggestionAdapter()
+            val clicks = mutableListOf<View>()
+            source.setOnShortcutMenuClickListener { clicks.add(it) }
+            source.submitContent(
+                CandidateStripContent.EmptyState(
+                    showShortcutEntry = false,
+                    quickActions = QuickActionsState(false, false, false, false, "", ""),
+                    clipboardPreview = null,
+                    shortcutItems = emptyList(),
+                    showIntegratedShortcuts = true,
+                )
+            )
+            split.mirrorSplitContentFrom(source)
+            val menu = list.firstItemAfterFrame()
+            menu.performClick()
+            assertEquals(listOf(menu), clicks)
+            source.release()
+            menu.performClick()
+            assertEquals(1, clicks.size)
+        }
+    }
+
+    @Test
     fun visibleShortcutRejectsClicksAfterCandidateSubmissionAndWorksWhenToolbarReturns() {
         withAttachedStrip { adapter, list ->
             val clicks = mutableListOf<ShortcutType>()
@@ -594,25 +662,40 @@ class SuggestionAdapterListUpdateTest {
             )
         )
 
+        // CustomLayoutPicker, ZeroQuerySuggestions, SelectionActions, and Empty all commit
+        // synchronously so transitioning between strip modes never leaves a 0-item blank frame.
         adapter.submitContent(picker)
-        executor.runAll()
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(1, adapter.itemCount)
-
-        adapter.submitContent(CandidateStripContent.Empty)
-        adapter.submitContent(picker)
-
-        assertEquals(
-            "both sides of Picker -> Empty -> Picker must be submitted while Empty is pending",
-            2,
-            executor.pendingTaskCount
-        )
-
-        executor.runAll()
-        shadowOf(Looper.getMainLooper()).idle()
-
+        assertEquals(0, executor.pendingTaskCount)
         assertEquals(1, adapter.itemCount)
         assertEquals(SuggestionAdapter.VIEW_TYPE_CUSTOM_LAYOUT_PICKER, adapter.getItemViewType(0))
+
+        adapter.submitContent(CandidateStripContent.Empty)
+        assertEquals(0, executor.pendingTaskCount)
+        assertEquals(0, adapter.itemCount)
+
+        adapter.submitContent(picker)
+        assertEquals(0, executor.pendingTaskCount)
+        assertEquals(1, adapter.itemCount)
+        assertEquals(SuggestionAdapter.VIEW_TYPE_CUSTOM_LAYOUT_PICKER, adapter.getItemViewType(0))
+
+        // Verify AsyncListDiffer race guard still protects rapid A -> B -> A transitions on the
+        // async inline-suggestion path.
+        val viewA = View(RuntimeEnvironment.getApplication())
+        val viewB = View(RuntimeEnvironment.getApplication())
+        val inlineA = InlineSuggestionStripState(views = listOf(viewA), showInlineSuggestions = true)
+        val inlineB = InlineSuggestionStripState(views = listOf(viewB), showInlineSuggestions = true)
+        adapter.submitContent(CandidateStripContent.Empty, inlineA)
+        executor.runAll()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, adapter.itemCount)
+
+        adapter.submitContent(CandidateStripContent.Empty, inlineB)
+        adapter.submitContent(CandidateStripContent.Empty, inlineA)
+        assertEquals(2, executor.pendingTaskCount)
+        executor.runAll()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, adapter.itemCount)
+        assertEquals(SuggestionAdapter.VIEW_TYPE_INLINE_SUGGESTION, adapter.getItemViewType(0))
         adapter.release()
     }
 
@@ -620,10 +703,18 @@ class SuggestionAdapterListUpdateTest {
     fun firstCandidatesCommitBeforePendingDiffOnEmptyStrip() {
         val executor = QueuedExecutor()
         val adapter = SuggestionAdapter(executor)
+        val inlineViewA = View(RuntimeEnvironment.getApplication())
+        val inlineViewB = View(RuntimeEnvironment.getApplication())
         adapter.submitContent(
-            CandidateStripContent.CustomLayoutPicker(
-                layouts = listOf(CustomKeyboardLayout(name = "Custom", columnCount = 5, rowCount = 4))
-            )
+            CandidateStripContent.Empty,
+            InlineSuggestionStripState(views = listOf(inlineViewA), showInlineSuggestions = true),
+        )
+        executor.runAll()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        adapter.submitContent(
+            CandidateStripContent.Empty,
+            InlineSuggestionStripState(views = listOf(inlineViewB), showInlineSuggestions = true),
         )
         assertEquals(1, executor.pendingTaskCount)
 

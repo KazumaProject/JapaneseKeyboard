@@ -1,0 +1,104 @@
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory android:title="@string/fit_settings_category_profile">
+        <Preference
+            android:key="fit_tenkey_active_profile"
+            android:title="@string/fit_settings_active_profile" />
+        <Preference
+            android:key="fit_tenkey_start_calibration"
+            android:title="@string/fit_settings_start_calibration"
+            android:summary="@string/fit_settings_start_calibration_summary" />
+        <Preference
+            android:key="fit_tenkey_open_editor"
+            android:title="@string/fit_settings_open_editor"
+            android:summary="@string/fit_settings_open_editor_summary" />
+        <SwitchPreferenceCompat
+            android:key="fit_tenkey_separate_by_surface"
+            android:title="@string/fit_settings_separate_surface"
+            android:summary="@string/fit_settings_separate_surface_summary"
+            android:defaultValue="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/fit_settings_category_adaptation">
+        <SwitchPreferenceCompat
+            android:key="fit_tenkey_skew_flick"
+            android:title="@string/fit_settings_skew_flick"
+            android:summary="@string/fit_settings_skew_flick_summary"
+            android:defaultValue="true" />
+        <SwitchPreferenceCompat
+            android:key="fit_tenkey_function_key_guard"
+            android:title="@string/fit_settings_function_guard"
+            android:summary="@string/fit_settings_function_guard_summary"
+            android:defaultValue="true" />
+        <SwitchPreferenceCompat
+            android:key="fit_tenkey_next_char_boost"
+            android:title="@string/fit_settings_next_char_boost"
+            android:summary="@string/fit_settings_next_char_boost_summary"
+            android:defaultValue="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/fit_settings_category_visual">
+        <ListPreference
+            android:key="fit_tenkey_visual_style"
+            android:title="@string/fit_settings_visual_style"
+            android:entries="@array/fit_visual_style_entries"
+            android:entryValues="@array/fit_visual_style_values"
+            android:defaultValue="organic_full"
+            app:useSimpleSummaryProvider="true" />
+        <SeekBarPreference
+            android:key="fit_tenkey_morph_strength"
+            android:title="@string/fit_settings_morph_strength"
+            android:defaultValue="100"
+            app:min="0"
+            android:max="100"
+            app:seekBarIncrement="5"
+            app:showSeekBarValue="true" />
+        <SeekBarPreference
+            android:key="fit_tenkey_gutter_tenth_dp"
+            android:title="@string/fit_settings_gutter_dp"
+            android:defaultValue="45"
+            app:min="20"
+            android:max="80"
+            app:seekBarIncrement="5"
+            app:showSeekBarValue="true" />
+        <SeekBarPreference
+            android:key="fit_tenkey_corner_radius_dp"
+            android:title="@string/fit_settings_corner_radius"
+            android:defaultValue="11"
+            app:min="3"
+            android:max="18"
+            app:seekBarIncrement="1"
+            app:showSeekBarValue="true" />
+        <SwitchPreferenceCompat
+            android:key="fit_tenkey_rotate_labels"
+            android:title="@string/fit_settings_rotate_labels"
+            android:summary="@string/fit_settings_rotate_labels_summary"
+            android:defaultValue="true" />
+        <SwitchPreferenceCompat
+            android:key="fit_tenkey_show_flick_guide"
+            android:title="@string/fit_settings_show_flick_guide"
+            android:summary="@string/fit_settings_show_flick_guide_summary"
+            android:defaultValue="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/fit_settings_category_data">
+        <Preference
+            android:key="fit_tenkey_open_report"
+            android:title="@string/fit_settings_open_report"
+            android:summary="@string/fit_settings_open_report_summary" />
+        <Preference
+            android:key="fit_tenkey_export_json"
+            android:title="@string/fit_settings_export_json"
+            android:summary="@string/fit_settings_export_json_summary" />
+        <Preference
+            android:key="fit_tenkey_import_json"
+            android:title="@string/fit_settings_import_json"
+            android:summary="@string/fit_settings_import_json_summary" />
+        <Preference
+            android:key="fit_tenkey_reset_all"
+            android:title="@string/fit_settings_reset_all"
+            android:summary="@string/fit_settings_reset_all_summary" />
+    </PreferenceCategory>
+
+</PreferenceScreen>

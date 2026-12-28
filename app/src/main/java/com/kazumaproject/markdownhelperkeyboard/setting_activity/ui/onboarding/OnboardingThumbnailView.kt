@@ -40,13 +40,13 @@ internal class OnboardingPresetThumbnailView(
         val accentColor: Int
         val borderColor: Int
         when (presetId) {
-            OnboardingPresetId.SIMPLE_FLICK -> {
+            OnboardingPresetId.SIMPLE_FLICK, OnboardingPresetId.READING_FLICK, OnboardingPresetId.AZOOKEY -> {
                 bgColor = 0xFFD1D5DB.toInt()
                 keyColor = 0xFFFFFFFF.toInt()
                 accentColor = 0xFF2563EB.toInt()
                 borderColor = 0xFFB6BCC6.toInt()
             }
-            OnboardingPresetId.LIVE_FAST -> {
+            OnboardingPresetId.LIVE_FAST, OnboardingPresetId.EMOJI_FLICK -> {
                 bgColor = 0xFFF3ECFA.toInt()
                 keyColor = 0xFFFFFFFF.toInt()
                 accentColor = 0xFF7C3AED.toInt()
@@ -75,13 +75,13 @@ internal class OnboardingPresetThumbnailView(
 
         val innerW = w - pad * 2f
         val topBarH = when (presetId) {
-            OnboardingPresetId.LIVE_FAST -> 13f * density
+            OnboardingPresetId.LIVE_FAST, OnboardingPresetId.READING_FLICK -> 13f * density
             else -> 8f * density
         }
 
         // Top bar visual cue
         when (presetId) {
-            OnboardingPresetId.TOOLBAR_MULTIFUNCTION -> {
+            OnboardingPresetId.TOOLBAR_MULTIFUNCTION, OnboardingPresetId.AZOOKEY -> {
                 paint.color = accentColor
                 val dotR = 2.2f * density
                 val cy = pad + topBarH / 2f
@@ -90,6 +90,30 @@ internal class OnboardingPresetThumbnailView(
                     paint.alpha = if (i == 0) 255 else 180
                     canvas.drawCircle(pad + step * i + step / 2f, cy, dotR, paint)
                 }
+                paint.alpha = 255
+            }
+            OnboardingPresetId.ROMAJI_NUMBER -> {
+                paint.color = accentColor
+                rect.set(pad, pad, w - pad, pad + topBarH)
+                canvas.drawRoundRect(rect, 2f * density, 2f * density, paint)
+                paint.color = cardColor
+                paint.textAlign = Paint.Align.CENTER
+                paint.textSize = 7f * density
+                for (i in 0 until 10) {
+                    canvas.drawText("1234567890", i, i + 1, pad + innerW * (i + 0.5f) / 10f,
+                        pad + topBarH / 2f - (paint.ascent() + paint.descent()) / 2f, paint)
+                }
+            }
+            OnboardingPresetId.READING_FLICK -> {
+                paint.color = accentColor
+                paint.textAlign = Paint.Align.LEFT
+                paint.textSize = 10f * density
+                canvas.drawText("かな", pad, pad + 9f * density, paint)
+                rect.set(pad, pad + 11f * density, pad + 20f * density, pad + topBarH)
+                canvas.drawRoundRect(rect, density, density, paint)
+                paint.alpha = 120
+                rect.set(pad + 25f * density, pad + 3f * density, w - pad, pad + 9f * density)
+                canvas.drawRoundRect(rect, 2f * density, 2f * density, paint)
                 paint.alpha = 255
             }
             OnboardingPresetId.LIVE_FAST -> {
@@ -113,33 +137,73 @@ internal class OnboardingPresetThumbnailView(
             }
         }
 
-        // 3x3 key grid
+        // Distinguish the number row, the side keys and the kana-only thumbnails.
         val gridTop = pad + topBarH + 3f * density
         val gridBottom = h - pad
-        val gap = 2.5f * density
-        val cols = 3
-        val rows = 3
+        val romaji = presetId == OnboardingPresetId.ROMAJI_NUMBER || presetId == OnboardingPresetId.FIT_QWERTY
+        val sideKeys = presetId == OnboardingPresetId.CURSOR_KANA || presetId == OnboardingPresetId.AZOOKEY ||
+            presetId == OnboardingPresetId.FIT_TENKEY
+        val raised = presetId == OnboardingPresetId.SIMPLE_FLICK || presetId == OnboardingPresetId.READING_FLICK
+        val gap = if (romaji || sideKeys) 1.5f * density else 2.5f * density
+        val cols = when {
+            romaji -> 10
+            sideKeys -> 5
+            else -> 3
+        }
+        val rows = if (sideKeys || romaji) 4 else 3
         val cellW = (innerW - gap * (cols - 1)) / cols
         val cellH = ((gridBottom - gridTop) - gap * (rows - 1)) / rows
-        val keyR = 2.5f * density
+        val keyR = if (romaji) density else 2.5f * density
 
         for (row in 0 until rows) {
-            for (col in 0 until cols) {
-                val left = pad + col * (cellW + gap)
+            val rowCols = if (romaji) when (row) {
+                1 -> 9
+                2 -> 7
+                3 -> 1
+                else -> cols
+            } else cols
+            val keyWidth = if (romaji && row == 3) innerW * 0.6f else cellW
+            val start = (w - (keyWidth + gap) * rowCols + gap) / 2f
+            for (col in 0 until rowCols) {
+                val left = start + col * (keyWidth + gap)
                 val top = gridTop + row * (cellH + gap)
-                if (presetId == OnboardingPresetId.SIMPLE_FLICK) {
+                if (raised) {
                     paint.color = 0x33000000
-                    rect.set(left, top + 1f * density, left + cellW, top + cellH + 1f * density)
+                    rect.set(left, top + density, left + keyWidth, top + cellH + density)
                     canvas.drawRoundRect(rect, keyR, keyR, paint)
                 }
-                paint.color = if (presetId == OnboardingPresetId.TOOLBAR_MULTIFUNCTION && row == 2 && col == 1) {
-                    accentColor
-                } else {
-                    keyColor
+                val label = when {
+                    presetId == OnboardingPresetId.CURSOR_KANA && row == 1 && col == 0 -> "←"
+                    presetId == OnboardingPresetId.CURSOR_KANA && row == 1 && col == 4 -> "→"
+                    presetId == OnboardingPresetId.AZOOKEY && col == 0 && row == 0 -> "1"
+                    presetId == OnboardingPresetId.AZOOKEY && col == 0 && row == 1 -> "A"
+                    presetId == OnboardingPresetId.AZOOKEY && col == 0 && row == 2 -> "あ"
+                    else -> null
                 }
-                rect.set(left, top, left + cellW, top + cellH)
+                val toolbarKey = presetId == OnboardingPresetId.TOOLBAR_MULTIFUNCTION && row == 2 && col == 1
+                paint.color = if (label != null || toolbarKey) accentColor else keyColor
+                rect.set(left, top, left + keyWidth, top + cellH)
                 canvas.drawRoundRect(rect, keyR, keyR, paint)
+                if (label != null) {
+                    paint.color = keyColor
+                    paint.textAlign = Paint.Align.CENTER
+                    paint.textSize = cellH * 0.9f
+                    canvas.drawText(label, rect.centerX(), rect.centerY() - (paint.ascent() + paint.descent()) / 2f, paint)
+                }
             }
+        }
+        if (presetId == OnboardingPresetId.EMOJI_FLICK) {
+            val cx = w / 2f
+            val cy = (gridTop + gridBottom) / 2f
+            paint.color = accentColor
+            canvas.drawCircle(cx, cy, 11f * density, paint)
+            paint.color = keyColor
+            canvas.drawCircle(cx - 3.5f * density, cy - 2f * density, 1.2f * density, paint)
+            canvas.drawCircle(cx + 3.5f * density, cy - 2f * density, 1.2f * density, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.6f * density
+            rect.set(cx - 5f * density, cy - 4f * density, cx + 5f * density, cy + 5f * density)
+            canvas.drawArc(rect, 20f, 140f, false, paint)
         }
     }
 }

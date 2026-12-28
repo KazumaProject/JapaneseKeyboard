@@ -1,0 +1,17 @@
+<resources>
+    <string name="shortcut_menu_open">All shortcuts</string>
+    <string name="shortcut_menu_edit">Edit toolbar</string>
+    <string name="shortcut_menu_save">Save toolbar</string>
+    <string name="shortcut_menu_hint">Touch and hold, then drag to move.</string>
+    <string name="shortcut_menu_left">Move %1$s left</string>
+    <string name="shortcut_menu_right">Move %1$s right</string>
+    <string name="shortcut_menu_template_panel">Template panel</string>
+    <string name="shortcut_menu_clipboard_panel">Clipboard panel</string>
+    <string name="shortcut_menu_adjust_keyboard">Adjust keyboard</string>
+    <string name="shortcut_menu_float_keyboard">Float keyboard</string>
+    <string name="shortcut_menu_direct_input">Direct input</string>
+    <string name="shortcut_menu_pause_learning">Pause learning</string>
+    <string name="shortcut_menu_mushroom">Mushroom</string>
+    <string name="shortcut_menu_ai_handwriting">AI handwriting</string>
+    <string name="shortcut_menu_cursor_panel">Cursor panel</string>
+</resources>
