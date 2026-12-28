@@ -127,6 +127,7 @@ internal class UsabilityOnboardingApplier(
             liveStartLength = (appPreference.live_conversion_start_length_preference ?: 1)
                 .coerceIn(UsabilityOnboardingDraft.MIN_LIVE_START_LEN, UsabilityOnboardingDraft.MAX_LIVE_START_LEN),
             liveShowYomi = appPreference.live_conversion_candidate_yomi_preference == true,
+            conversionCursorResizeRange = appPreference.conversion_cursor_resize_range_preference,
             zeroQuery = appPreference.zero_query_suggestion_preference,
             smartCorrection = smartCorrection,
             rerankerStyle = appPreference.joint_ime_reranker_style_preference,
@@ -219,6 +220,8 @@ internal class UsabilityOnboardingApplier(
                     )
                 }
                 OnboardingOption.LIVE_SHOW_YOMI -> appPreference.live_conversion_candidate_yomi_preference = draft.liveShowYomi
+                OnboardingOption.CONVERSION_CURSOR_RESIZE_RANGE ->
+                    appPreference.conversion_cursor_resize_range_preference = draft.conversionCursorResizeRange
                 OnboardingOption.ZERO_QUERY -> appPreference.zero_query_suggestion_preference = draft.zeroQuery
                 OnboardingOption.SMART_CORRECTION -> {
                     sharedPreferences.edit()

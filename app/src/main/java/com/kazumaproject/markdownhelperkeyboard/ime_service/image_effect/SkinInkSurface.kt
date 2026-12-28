@@ -59,6 +59,7 @@ internal class SkinInkSurface(
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        session?.close()
         val current = Session()
         session = current
         current.attach(surface, screen(width, height))
@@ -70,9 +71,20 @@ internal class SkinInkSurface(
     }
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        closeSession()
+        return true
+    }
+
+    override fun onDetachedFromWindow() {
+        closeSession()
+        super.onDetachedFromWindow()
+    }
+
+    private fun closeSession() {
         session?.close()
         session = null
-        return true
+        pending.clear()
+        main.removeCallbacksAndMessages(null)
     }
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit

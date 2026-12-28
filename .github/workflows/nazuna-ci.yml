@@ -30,7 +30,7 @@ concurrency:
 jobs:
   unit-and-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       AI_RUNTIME_DEBUG_ABIS: x86_64
       ZENZ_DEBUG_NATIVE_ABIS: x86_64
@@ -55,24 +55,21 @@ jobs:
       - name: Install Android API 37 and NDK
         run: sdkmanager "platforms;android-37.0" "ndk;29.0.14206865" "cmake;3.22.1"
 
-      - name: Cache Gradle
+      # Only cache dependencies. Build outputs can contain the private staging GGUF.
+      - name: Cache Gradle dependencies
         uses: actions/cache@v4
         with:
           path: |
-            ~/.gradle/caches
+            ~/.gradle/caches/modules-2
             ~/.gradle/wrapper
           key: ${{ runner.os }}-nazuna-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
           restore-keys: |
             ${{ runner.os }}-nazuna-gradle-
             ${{ runner.os }}-gradle-
 
-      - name: Cache Nazuna model
-        uses: actions/cache@v4
-        with:
-          path: .nazuna-model-cache
-          key: ${{ runner.os }}-nazuna-model-v1-7d0402f19eb824539d49b915a85145c5940190323a38aeaacc0dbb13d440e74b-nazuna-xsmall-q4_k_m.gguf
-
       - name: Run Full Edition Nazuna & Joint IME unit tests
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           ./gradlew :app:testFullStandardDebugUnitTest \
             --tests 'com.kazumaproject.markdownhelperkeyboard.joint_ime.*' \
@@ -127,26 +124,7 @@ jobs:
               print(f'LITE_APK_OK: {apks[0]} | 0 native AI libs / AI models')
           PY
 
-      - name: Upload x86_64 APKs for Nazuna emulator verification
-        uses: actions/upload-artifact@v4
-        with:
-          name: nazuna-ci-apks-${{ github.run_id }}
-          path: |
-            app/build/outputs/apk/fullStandard/debug/*.apk
-            app/build/outputs/apk/androidTest/fullStandard/debug/*.apk
-          retention-days: 1
-
-  nazuna-emulator-test:
-    needs: unit-and-build
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Download x86_64 APKs
-        uses: actions/download-artifact@v4
-        with:
-          name: nazuna-ci-apks-${{ github.run_id }}
-          path: apks
-
+      # Install directly on this runner to keep the bundled model out of public artifacts.
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -171,12 +149,8 @@ jobs:
             -noaudio -no-boot-anim -camera-back none
           script: >-
             bash -euo pipefail -c '
-            APP_APK=$(find apks -name "*.apk" ! -name "*androidTest*" | head -n 1);
-            TEST_APK=$(find apks -name "*androidTest*.apk" | head -n 1);
-            echo "Installing $APP_APK and $TEST_APK";
-            test -n "$APP_APK" && test -n "$TEST_APK";
-            adb install -r -t "$APP_APK";
-            adb install -r -t "$TEST_APK";
+            adb install -r -t app/build/outputs/apk/fullStandard/debug/*.apk;
+            adb install -r -t app/build/outputs/apk/androidTest/fullStandard/debug/*.apk;
             adb logcat -c;
             adb shell am instrument -w -e class com.kazumaproject.markdownhelperkeyboard.joint_ime.NazunaBundledModelInstrumentedTest com.kazumaproject.markdownhelperkeyboard.test/androidx.test.runner.AndroidJUnitRunner | tee nazuna-instrument.log;
             adb logcat -d -s NAZUNA_CI:I;
