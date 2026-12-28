@@ -12,6 +12,8 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
 import com.google.android.material.tabs.TabLayout
 import com.kazumaproject.Louds.with_term_id.LOUDSWithTermId
+import com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView
+import com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
 import com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix
 import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
@@ -26,6 +28,9 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.Luminou
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SprayPaintEffectView
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SuminagashiInkView
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.GeometryCandidateHost
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceKeyboardView
+import com.kazumaproject.morse_keyboard.MorseKeyboardView
+import com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView
 import com.kazumaproject.symbol_keyboard.CustomSymbolKeyboardView
 import com.kazumaproject.tenkey.TenKey
 import org.junit.Assert.assertEquals
@@ -162,6 +167,10 @@ class MemoryLeakCleanupRegressionTest {
         val floatWave = mock(CinematicWaveEffectView::class.java)
         val floatTenKey = mock(TenKey::class.java)
         val floatSymbol = mock(CustomSymbolKeyboardView::class.java)
+        val floatVoice = mock(VoiceKeyboardView::class.java)
+        val floatMorse = mock(MorseKeyboardView::class.java)
+        val floatAdaptiveTenKey = mock(AdaptiveTenKeyView::class.java)
+        val floatAdaptiveQwerty = mock(AdaptiveQwertyView::class.java)
         val floatRoot = InkTouchDispatchFrameLayout(ctx)
 
         val mainBinding = mock(MainLayoutBinding::class.java)
@@ -191,6 +200,11 @@ class MemoryLeakCleanupRegressionTest {
         ReflectionHelpers.setField(floatingBinding, "candidatesRowView", floatingFullRv)
         ReflectionHelpers.setField(floatingBinding, "keyboardViewFloating", floatTenKey)
         ReflectionHelpers.setField(floatingBinding, "floatingSymbolKeyboard", floatSymbol)
+        ReflectionHelpers.setField(floatingBinding, "voiceViewFloating", floatVoice)
+        ReflectionHelpers.setField(floatingBinding, "morseViewFloating", floatMorse)
+        ReflectionHelpers.setField(floatingBinding, "adaptiveTenkeyViewFloating", floatAdaptiveTenKey)
+        ReflectionHelpers.setField(floatingBinding, "adaptiveQwertyViewFloating", floatAdaptiveQwerty)
+        ReflectionHelpers.setField(floatingBinding, "qwertyViewFloating", mock(QWERTYKeyboardView::class.java))
         ReflectionHelpers.setField(floatingBinding, "floatingSuminagashiInkView", floatInk)
         ReflectionHelpers.setField(floatingBinding, "floatingLiquidRippleEffectView", floatRipple)
         ReflectionHelpers.setField(floatingBinding, "floatingSprayPaintEffectView", floatSpray)
@@ -254,6 +268,10 @@ class MemoryLeakCleanupRegressionTest {
         verify(mainSymbol).release()
         verify(floatTenKey).cancelTenKeyScope()
         verify(floatSymbol).release()
+        verify(floatVoice).listener = null
+        verify(floatMorse).clearCallbacks()
+        verify(floatAdaptiveTenKey).releaseResources()
+        verify(floatAdaptiveQwerty).releaseResources()
 
         // Root touch fallback cleared, geometry hosts / popups cleared, and CupertinoClassicCandidateChrome entry removed.
         assertNull(mainRoot.fallbackTouchTargetProvider)
