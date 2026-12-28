@@ -100,6 +100,7 @@ internal class UsabilityOnboardingApplier(
         }
         val currentHeightDp = surfaceSizePreferences.read(primaryHeightTarget, landscape = false).heightDp
 
+        val sensitivity = (appPreference.flick_sensitivity_preference ?: 100).coerceIn(1, 200)
         return UsabilityOnboardingDraft(
             selectedPreset = OnboardingPresetId.CUSTOM,
             keyboards = currentKeyboards,
@@ -107,10 +108,8 @@ internal class UsabilityOnboardingApplier(
             flickOnly = appPreference.flick_input_only_preference == true,
             toggleTimeMs = (appPreference.time_same_pronounce_typing_preference ?: 700)
                 .coerceIn(UsabilityOnboardingDraft.MIN_TOGGLE_MS, UsabilityOnboardingDraft.MAX_TOGGLE_MS),
-            flickSensitivity = OnboardingFlickSensitivity.fromPreferenceValue(
-                appPreference.flick_sensitivity_preference ?: 100,
-            ),
-            flickSensitivityValue = null,
+            flickSensitivity = OnboardingFlickSensitivity.fromPreferenceValue(sensitivity),
+            flickSensitivityValue = sensitivity,
             flickThresholdShape = com.kazumaproject.core.domain.flick.FlickThresholdShape.fromPreferenceValue(
                 appPreference.flick_threshold_shape_preference,
             ),

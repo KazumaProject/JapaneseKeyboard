@@ -460,8 +460,15 @@ internal data class UsabilityOnboardingDraft(
     fun hasQwertyFamily(): Boolean =
         keyboards.any { it == KeyboardType.QWERTY || it == KeyboardType.ROMAJI } || tenkeyEnglishQwerty
 
-    fun effectiveFlickSensitivity(): Int =
-        (flickSensitivityValue ?: flickSensitivity.preferenceValue).coerceIn(1, 200)
+    fun effectiveFlickSensitivity(): Int {
+        // A legacy preset edit can replace just the category while retaining the old slider value.
+        val exact = flickSensitivityValue?.coerceIn(1, 200)
+        return if (exact != null && OnboardingFlickSensitivity.fromPreferenceValue(exact) == flickSensitivity) {
+            exact
+        } else {
+            flickSensitivity.preferenceValue
+        }
+    }
 
     fun snappedToggleTimeMs(): Int =
         (((toggleTimeMs + TOGGLE_STEP_MS / 2) / TOGGLE_STEP_MS) * TOGGLE_STEP_MS)
@@ -592,7 +599,7 @@ internal data class UsabilityOnboardingDraft(
             if (flickOnly != other.flickOnly) return false
             if (!flickOnly && toggleTimeMs != other.toggleTimeMs) return false
             if (flickSensitivity != other.flickSensitivity) return false
-            if (flickSensitivityValue != null && flickSensitivityValue != other.effectiveFlickSensitivity()) return false
+            if (effectiveFlickSensitivity() != other.effectiveFlickSensitivity()) return false
             if (flickThresholdShape != other.flickThresholdShape) return false
             if (flickGestureProfile != other.flickGestureProfile) return false
             if (keymapGuide != other.keymapGuide) return false
