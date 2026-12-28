@@ -209,7 +209,10 @@ class AdaptiveQwertyView @JvmOverloads constructor(
                     activePopupChar = null
                     mainHandler.removeCallbacks(longPressRunnable)
                     activeGesture = gestureSettings.snapshot()
-                    flickThresholdPx = FlickGestureMath.qwertyThresholdPx(activeGesture.flickSensitivity, touchSlop)
+                    flickThresholdPx = FlickGestureMath.qwertyThresholdPx(
+                        activeGesture.qwertyFlickSettings.sensitivity,
+                        touchSlop,
+                    )
                     // Only these keys have long-press actions on Fit. The ordinary QWERTY
                     // space cursor gesture requires QWERTYKeyboardView.
                     if (coreKey == QWERTYKey.QWERTYKeyDelete || coreKey == QWERTYKey.QWERTYKeySwitchDefaultLayout) {
@@ -257,7 +260,11 @@ class AdaptiveQwertyView @JvmOverloads constructor(
 
         val (dx, dy) = KeyboardGeometryMath.localDelta(x - downX, y - downY, key.angleDeg)
         val direction = FlickGestureMath.cardinalDirection(
-            dx, dy, flickThresholdPx, activeGesture.flickThresholdShape,
+            dx,
+            dy,
+            flickThresholdPx,
+            activeGesture.qwertyFlickSettings.thresholdShape,
+            activeGesture.qwertyFlickSettings.profile,
         )
         if (key.id == AdaptivePresets.KEY_ID_SPACE) {
             if (direction != FlickDirection.Top) return null

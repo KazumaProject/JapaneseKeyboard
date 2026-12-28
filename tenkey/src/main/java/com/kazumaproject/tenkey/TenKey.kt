@@ -68,6 +68,8 @@ import com.kazumaproject.core.domain.state.toTwoStateNumberReturnTargetOrNull
 import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.domain.flick.FlickDirection as CoreFlickDirection
 import com.kazumaproject.core.domain.flick.FlickGestureMath
+import com.kazumaproject.core.domain.flick.FlickGestureProfile
+import com.kazumaproject.core.domain.flick.FlickGestureTracker
 import com.kazumaproject.core.domain.flick.FlickTextPreviewEmitter
 import com.kazumaproject.core.domain.flick.FlickTextPreviewListener
 import com.kazumaproject.core.domain.flick.FlickTextSelection
@@ -216,13 +218,14 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             hitTest = ::pressedKeyByMotionEvent,
             threshold = { flickThresholdPx },
             thresholdShape = { flickThresholdShape },
+            gestureProfile = { flickGestureProfile },
             longPressTimeout = { longPressTimeout },
             isExclusiveKey = ::isIndependentExclusiveKey,
             isExclusiveMode = { isCursorMode },
             dispatch = { session, event ->
                 withIndependentSession(session) {
                     if (event.actionMasked == MotionEvent.ACTION_UP && !isCursorMode) {
-                        flickTextPreviewEmitter.begin(resolveTextSelection(session.key, getGestureType(event)))
+                        flickTextPreviewEmitter.begin(resolveTextSelection(session.key, getGestureType(event, isRelease = true)))
                     }
                     onTouchLegacy(this, event)
                     if (event.actionMasked == MotionEvent.ACTION_UP) releasePointerPopups(session.pointerId)
@@ -267,6 +270,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     private var flickSensitivity: Int = 100
     private var flickThresholdPx: Float = resolveFlickThresholdPx(flickSensitivity)
     private var flickThresholdShape: FlickThresholdShape = FlickThresholdShape.Radial
+    private var flickGestureProfile: FlickGestureProfile = FlickGestureProfile.DEFAULT
+    private val primaryGestureTracker = FlickGestureTracker()
+    private var activeGestureTracker: FlickGestureTracker = primaryGestureTracker
     private var longPressTimeout: Long = ViewConfiguration.getLongPressTimeout().toLong()
 
     private var keySizeDelta = 0
@@ -1834,6 +1840,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
 
                     val (initialX, initialY) = getRawCoordinates(event, event.actionIndex)
                     pressedKey = PressedKey(key = key, pointer = 0, initialX = initialX, initialY = initialY)
+                    activeGestureTracker.reset(0f, 0f, event.eventTime)
 
                     if (isCursorMode) {
                         flickTextPreviewEmitter.cancel()
@@ -1880,7 +1887,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
 
                     // Priority #1: resolve gesture and dispatch character to IME before UI cleanup.
                     if (pressedKey.pointer == event.getPointerId(event.actionIndex)) {
-                        val gestureType = getGestureType(event)
+                        val gestureType = getGestureType(event, isRelease = true)
                         dispatchResolvedGesture(pressedKey.key, gestureType)
                     }
                     dismissAboveKeyFlickPopup()
@@ -2000,7 +2007,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                         val pointer = event.getPointerId(event.actionIndex)
                         val key = pressedKeyByMotionEvent(event, pointer)
                         val gestureType2 = getGestureType(
-                            event, if (pointer == 0) 1 else 0
+                            event, if (pointer == 0) 1 else 0, isRelease = true
                         )
                         if (pressedKey.key == Key.KeyDakutenSmall && currentInputMode.value == InputMode.ModeNumber) {
                             setNumberSmallKeyPresentation()
@@ -2013,6 +2020,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                         pressedKey = pressedKey.copy(
                             key = key, pointer = pointer, initialX = initialX, initialY = initialY
                         )
+                        activeGestureTracker.reset(0f, 0f, event.eventTime)
                         setKeyPressed()
                         showAboveKeyFlickPopup(GestureType.Tap)
                         flickTextPreviewEmitter.begin(
@@ -2037,7 +2045,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                             resetLongPressAction()
                             if (isCursorMode) return true
                             val gestureType = getGestureType(
-                                event, event.getPointerId(event.actionIndex)
+                                event, event.getPointerId(event.actionIndex), isRelease = true
                             )
                             Log.d("TenKey: ACTION_POINTER_UP", "called [${pressedKey.key}]")
                             dispatchResolvedGesture(pressedKey.key, gestureType)
@@ -2187,12 +2195,16 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         usePopups(popups)
         val previousThreshold = flickThresholdPx
         val previousShape = flickThresholdShape
+        val previousProfile = flickGestureProfile
+        val previousTracker = activeGestureTracker
         val previousTimeout = longPressTimeout
         pressedKey = session.pressedKey
         longPressJob = session.longPressJob
         isLongPressed = session.isLongPressed
         flickThresholdPx = session.thresholdPx
         flickThresholdShape = session.thresholdShape
+        flickGestureProfile = session.gestureProfile
+        activeGestureTracker = session.gestureTracker
         longPressTimeout = session.longPressTimeoutMillis
         try {
             action()
@@ -2202,6 +2214,8 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             session.isLongPressed = isLongPressed
             flickThresholdPx = previousThreshold
             flickThresholdShape = previousShape
+            flickGestureProfile = previousProfile
+            activeGestureTracker = previousTracker
             longPressTimeout = previousTimeout
             popups.guide = skinGuide
             usePopups(previousPopups)
@@ -2269,6 +2283,10 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
 
     fun setFlickThresholdShape(shape: FlickThresholdShape) {
         flickThresholdShape = shape
+    }
+
+    fun setFlickGestureProfile(profile: FlickGestureProfile) {
+        flickGestureProfile = profile.normalized()
     }
 
     fun setLongPressTimeout(timeoutMillis: Long) {
@@ -2649,7 +2667,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         touchScreenCoordinates(event, pointer)
 
     /** Determine whether the movement is a tap or a flick in a direction **/
-    private fun getGestureType(event: MotionEvent, pointer: Int = 0): GestureType {
+    private fun getGestureType(event: MotionEvent, pointer: Int = 0, isRelease: Boolean = false): GestureType {
         val (finalX, finalY) = getRawCoordinates(event, pointer)
         val anchor = (getButtonFromKey(pressedKey.key) as? View) ?: binding.sideKeySymbolModeContainer
         val (distanceX, distanceY) = KeyboardGeometryMath.localDelta(
@@ -2657,14 +2675,38 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         )
         lastGestureDeltaX = distanceX
         lastGestureDeltaY = distanceY
-        return when (
+        val direction = if (
+            flickGestureProfile.isDefault &&
+            (flickThresholdShape == FlickThresholdShape.Radial || flickThresholdShape == FlickThresholdShape.Rectangular)
+        ) {
             FlickGestureMath.cardinalDirection(
                 deltaX = distanceX,
                 deltaY = distanceY,
                 thresholdPx = flickThresholdPx,
                 thresholdShape = flickThresholdShape
             )
-        ) {
+        } else if (isRelease) {
+            activeGestureTracker.resolveRelease(
+                deltaX = distanceX,
+                deltaY = distanceY,
+                eventTimeMillis = event.eventTime,
+                baseThresholdPx = flickThresholdPx,
+                thresholdShape = flickThresholdShape,
+                profile = flickGestureProfile,
+                densityPxPerDp = resources.displayMetrics.density,
+            ).direction
+        } else {
+            activeGestureTracker.update(
+                deltaX = distanceX,
+                deltaY = distanceY,
+                eventTimeMillis = event.eventTime,
+                baseThresholdPx = flickThresholdPx,
+                thresholdShape = flickThresholdShape,
+                profile = flickGestureProfile,
+                densityPxPerDp = resources.displayMetrics.density,
+            ).direction
+        }
+        return when (direction) {
             CoreFlickDirection.Tap -> GestureType.Tap
             CoreFlickDirection.Left -> GestureType.FlickLeft
             CoreFlickDirection.Top -> GestureType.FlickTop

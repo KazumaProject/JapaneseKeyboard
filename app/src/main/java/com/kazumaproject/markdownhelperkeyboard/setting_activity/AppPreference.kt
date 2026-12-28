@@ -9,7 +9,9 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.data.clicked_symbol.SymbolMode
+import com.kazumaproject.core.domain.flick.FlickGestureProfile
 import com.kazumaproject.core.domain.flick.FlickThresholdShape
+import com.kazumaproject.core.domain.flick.RuntimeGestureSettings
 import com.kazumaproject.core.domain.flick.TfbiDiagonalRecognitionMode
 import com.kazumaproject.core.data.popup.TfbiFlickStartPositionMode
 import com.kazumaproject.core.data.popup.TfbiPopupPresentationMode
@@ -199,6 +201,26 @@ object AppPreference {
         "gemma_handwriting_pen_color_preference"
     const val FLICK_SENSITIVITY_KEY = "flick_sensitivity_preference"
     const val FLICK_THRESHOLD_SHAPE_KEY = "flick_threshold_shape_preference"
+    const val FLICK_UP_SCALE_PERCENT_KEY = "flick_threshold_up_scale_percent_preference"
+    const val FLICK_DOWN_SCALE_PERCENT_KEY = "flick_threshold_down_scale_percent_preference"
+    const val FLICK_LEFT_SCALE_PERCENT_KEY = "flick_threshold_left_scale_percent_preference"
+    const val FLICK_RIGHT_SCALE_PERCENT_KEY = "flick_threshold_right_scale_percent_preference"
+    const val FLICK_TILT_ANGLE_DEGREES_KEY = "flick_tilt_angle_degrees_preference"
+    const val FLICK_HORIZONTAL_SECTOR_DEGREES_KEY = "flick_horizontal_sector_degrees_preference"
+    const val FLICK_RETURN_HYSTERESIS_PERCENT_KEY = "flick_return_hysteresis_percent_preference"
+    const val FLICK_DIRECTION_LOCK_DEGREES_KEY = "flick_direction_lock_degrees_preference"
+    const val FLICK_FAST_ASSIST_KEY = "flick_fast_assist_preference"
+    const val QWERTY_FLICK_SENSITIVITY_KEY = "qwerty_flick_sensitivity_preference"
+    const val QWERTY_FLICK_THRESHOLD_SHAPE_KEY = "qwerty_flick_threshold_shape_preference"
+    const val QWERTY_FLICK_UP_SCALE_PERCENT_KEY = "qwerty_flick_threshold_up_scale_percent_preference"
+    const val QWERTY_FLICK_DOWN_SCALE_PERCENT_KEY = "qwerty_flick_threshold_down_scale_percent_preference"
+    const val QWERTY_FLICK_LEFT_SCALE_PERCENT_KEY = "qwerty_flick_threshold_left_scale_percent_preference"
+    const val QWERTY_FLICK_RIGHT_SCALE_PERCENT_KEY = "qwerty_flick_threshold_right_scale_percent_preference"
+    const val QWERTY_FLICK_TILT_ANGLE_DEGREES_KEY = "qwerty_flick_tilt_angle_degrees_preference"
+    const val QWERTY_FLICK_HORIZONTAL_SECTOR_DEGREES_KEY = "qwerty_flick_horizontal_sector_degrees_preference"
+    const val QWERTY_FLICK_RETURN_HYSTERESIS_PERCENT_KEY = "qwerty_flick_return_hysteresis_percent_preference"
+    const val QWERTY_FLICK_DIRECTION_LOCK_DEGREES_KEY = "qwerty_flick_direction_lock_degrees_preference"
+    const val QWERTY_FLICK_FAST_ASSIST_KEY = "qwerty_flick_fast_assist_preference"
     const val TFBI_DIAGONAL_RECOGNITION_MODE_KEY = "tfbi_diagonal_recognition_mode_preference"
     const val SUMIRE_FLICK_ROTATION_KEY = "sumire_flick_rotation_preference"
     const val SUMIRE_MODE_KEY_HIGHLIGHT_KEY = "sumire_mode_key_highlight_preference"
@@ -1164,6 +1186,19 @@ object AppPreference {
             SAVE_LAST_USED_KEYBOARD_POSITION.first, KEYBOARD_ORDER.first,
             TENKEY_SWITCH_QWERTY_PREFERENCE.first, TABLET_TENKEY_SWITCH_QWERTY_PREFERENCE.first,
             FLICK_INPUT_ONLY.first, TIME_SAME_PRONOUNCE_TYPING.first, FLICK_SENSITIVITY.first,
+            FLICK_THRESHOLD_SHAPE_KEY,
+            FLICK_UP_SCALE_PERCENT_KEY, FLICK_DOWN_SCALE_PERCENT_KEY,
+            FLICK_LEFT_SCALE_PERCENT_KEY, FLICK_RIGHT_SCALE_PERCENT_KEY,
+            FLICK_TILT_ANGLE_DEGREES_KEY, FLICK_HORIZONTAL_SECTOR_DEGREES_KEY,
+            FLICK_RETURN_HYSTERESIS_PERCENT_KEY, FLICK_DIRECTION_LOCK_DEGREES_KEY,
+            FLICK_FAST_ASSIST_KEY,
+            QWERTY_FLICK_SENSITIVITY_KEY,
+            QWERTY_FLICK_THRESHOLD_SHAPE_KEY,
+            QWERTY_FLICK_UP_SCALE_PERCENT_KEY, QWERTY_FLICK_DOWN_SCALE_PERCENT_KEY,
+            QWERTY_FLICK_LEFT_SCALE_PERCENT_KEY, QWERTY_FLICK_RIGHT_SCALE_PERCENT_KEY,
+            QWERTY_FLICK_TILT_ANGLE_DEGREES_KEY, QWERTY_FLICK_HORIZONTAL_SECTOR_DEGREES_KEY,
+            QWERTY_FLICK_RETURN_HYSTERESIS_PERCENT_KEY, QWERTY_FLICK_DIRECTION_LOCK_DEGREES_KEY,
+            QWERTY_FLICK_FAST_ASSIST_KEY,
             TENKEY_KEYMAP_GUIDE_PREFERENCE.first, SUMIRE_KEYMAP_GUIDE_JAPANESE_PREFERENCE.first,
             NEW_SUMIRE_STYLE_KEY, SUMIRE_ENGLISH_QWERTY_PREFERENCE.first,
             SPACE_HANKAKU_ENABLE.first, "tenkey_space_flick_preference",
@@ -2232,6 +2267,233 @@ object AppPreference {
                 FLICK_THRESHOLD_SHAPE.first,
                 FlickThresholdShape.fromPreferenceValue(value).preferenceValue
             )
+        }
+
+    var flick_threshold_up_scale_percent_preference: Int
+        get() = preferences.getInt(
+            FLICK_UP_SCALE_PERCENT_KEY,
+            FlickGestureProfile.DEFAULT_SCALE_PERCENT
+        ).coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_UP_SCALE_PERCENT_KEY,
+                value.coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+            )
+        }
+
+    var flick_threshold_down_scale_percent_preference: Int
+        get() = preferences.getInt(
+            FLICK_DOWN_SCALE_PERCENT_KEY,
+            FlickGestureProfile.DEFAULT_SCALE_PERCENT
+        ).coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_DOWN_SCALE_PERCENT_KEY,
+                value.coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+            )
+        }
+
+    var flick_threshold_left_scale_percent_preference: Int
+        get() = preferences.getInt(
+            FLICK_LEFT_SCALE_PERCENT_KEY,
+            FlickGestureProfile.DEFAULT_SCALE_PERCENT
+        ).coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_LEFT_SCALE_PERCENT_KEY,
+                value.coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+            )
+        }
+
+    var flick_threshold_right_scale_percent_preference: Int
+        get() = preferences.getInt(
+            FLICK_RIGHT_SCALE_PERCENT_KEY,
+            FlickGestureProfile.DEFAULT_SCALE_PERCENT
+        ).coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_RIGHT_SCALE_PERCENT_KEY,
+                value.coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+            )
+        }
+
+    var flick_tilt_angle_degrees_preference: Int
+        get() = preferences.getInt(
+            FLICK_TILT_ANGLE_DEGREES_KEY,
+            FlickGestureProfile.DEFAULT_TILT_DEGREES
+        ).coerceIn(FlickGestureProfile.MIN_TILT_DEGREES, FlickGestureProfile.MAX_TILT_DEGREES)
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_TILT_ANGLE_DEGREES_KEY,
+                value.coerceIn(FlickGestureProfile.MIN_TILT_DEGREES, FlickGestureProfile.MAX_TILT_DEGREES)
+            )
+        }
+
+    var flick_horizontal_sector_degrees_preference: Int
+        get() = preferences.getInt(
+            FLICK_HORIZONTAL_SECTOR_DEGREES_KEY,
+            FlickGestureProfile.DEFAULT_HORIZONTAL_SECTOR_DEGREES
+        ).coerceIn(
+            FlickGestureProfile.MIN_HORIZONTAL_SECTOR_DEGREES,
+            FlickGestureProfile.MAX_HORIZONTAL_SECTOR_DEGREES
+        )
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_HORIZONTAL_SECTOR_DEGREES_KEY,
+                value.coerceIn(
+                    FlickGestureProfile.MIN_HORIZONTAL_SECTOR_DEGREES,
+                    FlickGestureProfile.MAX_HORIZONTAL_SECTOR_DEGREES
+                )
+            )
+        }
+
+    var flick_return_hysteresis_percent_preference: Int
+        get() = preferences.getInt(
+            FLICK_RETURN_HYSTERESIS_PERCENT_KEY,
+            FlickGestureProfile.DEFAULT_HYSTERESIS_PERCENT
+        ).coerceIn(
+            FlickGestureProfile.MIN_HYSTERESIS_PERCENT,
+            FlickGestureProfile.MAX_HYSTERESIS_PERCENT
+        )
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_RETURN_HYSTERESIS_PERCENT_KEY,
+                value.coerceIn(
+                    FlickGestureProfile.MIN_HYSTERESIS_PERCENT,
+                    FlickGestureProfile.MAX_HYSTERESIS_PERCENT
+                )
+            )
+        }
+
+    var flick_direction_lock_degrees_preference: Int
+        get() = preferences.getInt(
+            FLICK_DIRECTION_LOCK_DEGREES_KEY,
+            FlickGestureProfile.DEFAULT_DIRECTION_LOCK_DEGREES
+        ).coerceIn(
+            FlickGestureProfile.MIN_DIRECTION_LOCK_DEGREES,
+            FlickGestureProfile.MAX_DIRECTION_LOCK_DEGREES
+        )
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_DIRECTION_LOCK_DEGREES_KEY,
+                value.coerceIn(
+                    FlickGestureProfile.MIN_DIRECTION_LOCK_DEGREES,
+                    FlickGestureProfile.MAX_DIRECTION_LOCK_DEGREES
+                )
+            )
+        }
+
+    var flick_fast_assist_preference: Boolean
+        get() = preferences.getBoolean(FLICK_FAST_ASSIST_KEY, false)
+        set(value) = preferences.edit {
+            it.putBoolean(FLICK_FAST_ASSIST_KEY, value)
+        }
+
+    var flickGestureProfile: FlickGestureProfile
+        get() = FlickGestureProfile(
+            upScalePercent = flick_threshold_up_scale_percent_preference,
+            downScalePercent = flick_threshold_down_scale_percent_preference,
+            leftScalePercent = flick_threshold_left_scale_percent_preference,
+            rightScalePercent = flick_threshold_right_scale_percent_preference,
+            tiltAngleDegrees = flick_tilt_angle_degrees_preference,
+            horizontalSectorDegrees = flick_horizontal_sector_degrees_preference,
+            returnHysteresisPercent = flick_return_hysteresis_percent_preference,
+            directionLockDegrees = flick_direction_lock_degrees_preference,
+            fastFlickAssistEnabled = flick_fast_assist_preference,
+        ).normalized()
+        set(value) {
+            val normalized = value.normalized()
+            preferences.edit {
+                it.putInt(FLICK_UP_SCALE_PERCENT_KEY, normalized.upScalePercent)
+                it.putInt(FLICK_DOWN_SCALE_PERCENT_KEY, normalized.downScalePercent)
+                it.putInt(FLICK_LEFT_SCALE_PERCENT_KEY, normalized.leftScalePercent)
+                it.putInt(FLICK_RIGHT_SCALE_PERCENT_KEY, normalized.rightScalePercent)
+                it.putInt(FLICK_TILT_ANGLE_DEGREES_KEY, normalized.tiltAngleDegrees)
+                it.putInt(FLICK_HORIZONTAL_SECTOR_DEGREES_KEY, normalized.horizontalSectorDegrees)
+                it.putInt(FLICK_RETURN_HYSTERESIS_PERCENT_KEY, normalized.returnHysteresisPercent)
+                it.putInt(FLICK_DIRECTION_LOCK_DEGREES_KEY, normalized.directionLockDegrees)
+                it.putBoolean(FLICK_FAST_ASSIST_KEY, normalized.fastFlickAssistEnabled)
+            }
+        }
+
+    var qwerty_flick_sensitivity_preference: Int
+        get() = preferences.getInt(
+            QWERTY_FLICK_SENSITIVITY_KEY,
+            RuntimeGestureSettings.DEFAULT_FLICK_SENSITIVITY
+        ).coerceIn(
+            RuntimeGestureSettings.MIN_FLICK_SENSITIVITY,
+            RuntimeGestureSettings.MAX_FLICK_SENSITIVITY
+        )
+        set(value) = preferences.edit {
+            it.putInt(
+                QWERTY_FLICK_SENSITIVITY_KEY,
+                value.coerceIn(
+                    RuntimeGestureSettings.MIN_FLICK_SENSITIVITY,
+                    RuntimeGestureSettings.MAX_FLICK_SENSITIVITY
+                )
+            )
+        }
+
+    var qwerty_flick_threshold_shape_preference: String
+        get() = preferences.getString(
+            QWERTY_FLICK_THRESHOLD_SHAPE_KEY,
+            FlickThresholdShape.Radial.preferenceValue
+        ) ?: FlickThresholdShape.Radial.preferenceValue
+        set(value) = preferences.edit {
+            it.putString(
+                QWERTY_FLICK_THRESHOLD_SHAPE_KEY,
+                FlickThresholdShape.fromPreferenceValue(value).preferenceValue
+            )
+        }
+
+    var qwertyFlickGestureProfile: FlickGestureProfile
+        get() = FlickGestureProfile(
+            upScalePercent = preferences.getInt(QWERTY_FLICK_UP_SCALE_PERCENT_KEY, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+            downScalePercent = preferences.getInt(QWERTY_FLICK_DOWN_SCALE_PERCENT_KEY, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+            leftScalePercent = preferences.getInt(QWERTY_FLICK_LEFT_SCALE_PERCENT_KEY, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+            rightScalePercent = preferences.getInt(QWERTY_FLICK_RIGHT_SCALE_PERCENT_KEY, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+            tiltAngleDegrees = preferences.getInt(QWERTY_FLICK_TILT_ANGLE_DEGREES_KEY, FlickGestureProfile.DEFAULT_TILT_DEGREES),
+            horizontalSectorDegrees = preferences.getInt(QWERTY_FLICK_HORIZONTAL_SECTOR_DEGREES_KEY, FlickGestureProfile.DEFAULT_HORIZONTAL_SECTOR_DEGREES),
+            returnHysteresisPercent = preferences.getInt(QWERTY_FLICK_RETURN_HYSTERESIS_PERCENT_KEY, FlickGestureProfile.DEFAULT_HYSTERESIS_PERCENT),
+            directionLockDegrees = preferences.getInt(QWERTY_FLICK_DIRECTION_LOCK_DEGREES_KEY, FlickGestureProfile.DEFAULT_DIRECTION_LOCK_DEGREES),
+            fastFlickAssistEnabled = preferences.getBoolean(QWERTY_FLICK_FAST_ASSIST_KEY, false),
+        ).normalized()
+        set(value) {
+            val normalized = value.normalized()
+            preferences.edit {
+                it.putInt(QWERTY_FLICK_UP_SCALE_PERCENT_KEY, normalized.upScalePercent)
+                it.putInt(QWERTY_FLICK_DOWN_SCALE_PERCENT_KEY, normalized.downScalePercent)
+                it.putInt(QWERTY_FLICK_LEFT_SCALE_PERCENT_KEY, normalized.leftScalePercent)
+                it.putInt(QWERTY_FLICK_RIGHT_SCALE_PERCENT_KEY, normalized.rightScalePercent)
+                it.putInt(QWERTY_FLICK_TILT_ANGLE_DEGREES_KEY, normalized.tiltAngleDegrees)
+                it.putInt(QWERTY_FLICK_HORIZONTAL_SECTOR_DEGREES_KEY, normalized.horizontalSectorDegrees)
+                it.putInt(QWERTY_FLICK_RETURN_HYSTERESIS_PERCENT_KEY, normalized.returnHysteresisPercent)
+                it.putInt(QWERTY_FLICK_DIRECTION_LOCK_DEGREES_KEY, normalized.directionLockDegrees)
+                it.putBoolean(QWERTY_FLICK_FAST_ASSIST_KEY, normalized.fastFlickAssistEnabled)
+            }
+        }
+
+    var qwertyFlickSettings: com.kazumaproject.core.domain.flick.FlickSurfaceSettings
+        get() = com.kazumaproject.core.domain.flick.FlickSurfaceSettings(
+            sensitivity = qwerty_flick_sensitivity_preference,
+            thresholdShape = FlickThresholdShape.fromPreferenceValue(qwerty_flick_threshold_shape_preference),
+            profile = qwertyFlickGestureProfile,
+        ).normalized()
+        set(value) {
+            val normalized = value.normalized()
+            preferences.edit {
+                it.putInt(QWERTY_FLICK_SENSITIVITY_KEY, normalized.sensitivity)
+                it.putString(QWERTY_FLICK_THRESHOLD_SHAPE_KEY, normalized.thresholdShape.preferenceValue)
+                it.putInt(QWERTY_FLICK_UP_SCALE_PERCENT_KEY, normalized.profile.upScalePercent)
+                it.putInt(QWERTY_FLICK_DOWN_SCALE_PERCENT_KEY, normalized.profile.downScalePercent)
+                it.putInt(QWERTY_FLICK_LEFT_SCALE_PERCENT_KEY, normalized.profile.leftScalePercent)
+                it.putInt(QWERTY_FLICK_RIGHT_SCALE_PERCENT_KEY, normalized.profile.rightScalePercent)
+                it.putInt(QWERTY_FLICK_TILT_ANGLE_DEGREES_KEY, normalized.profile.tiltAngleDegrees)
+                it.putInt(QWERTY_FLICK_HORIZONTAL_SECTOR_DEGREES_KEY, normalized.profile.horizontalSectorDegrees)
+                it.putInt(QWERTY_FLICK_RETURN_HYSTERESIS_PERCENT_KEY, normalized.profile.returnHysteresisPercent)
+                it.putInt(QWERTY_FLICK_DIRECTION_LOCK_DEGREES_KEY, normalized.profile.directionLockDegrees)
+                it.putBoolean(QWERTY_FLICK_FAST_ASSIST_KEY, normalized.profile.fastFlickAssistEnabled)
+            }
         }
 
     var tfbi_diagonal_recognition_mode_preference: TfbiDiagonalRecognitionMode

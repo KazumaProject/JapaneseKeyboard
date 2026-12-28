@@ -76,6 +76,8 @@ import com.kazumaproject.core.domain.extensions.setMarginStart
 import com.kazumaproject.core.domain.extensions.toZenkaku
 import com.kazumaproject.core.domain.flick.FlickDirection as CoreFlickDirection
 import com.kazumaproject.core.domain.flick.FlickGestureMath
+import com.kazumaproject.core.domain.flick.FlickGestureProfile
+import com.kazumaproject.core.domain.flick.FlickGestureTracker
 import com.kazumaproject.core.domain.flick.FlickThresholdShape
 import com.kazumaproject.core.domain.listener.QWERTYKeyListener
 import com.kazumaproject.core.domain.listener.KeyTouchCancelReason
@@ -582,6 +584,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     private var independentMultiTouchEnabled = false
     private var independentFlickThreshold = 0f
     private var independentFlickThresholdShape = FlickThresholdShape.Radial
+    private var independentFlickGestureProfile = FlickGestureProfile.DEFAULT
     private var cursorPointerId: Int? = null
     private var independentMultiTouchForCurrentGesture = false
 
@@ -600,6 +603,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
 
     /** Each pointer's local coordinates when its key gesture began. */
     private val pointerStartCoords = SparseArray<Pair<Float, Float>>()
+    private val pointerGestureTrackers = SparseArray<FlickGestureTracker>()
 
     /**
      * 上フリックジェスチャー中として「ロック」されたポインターIDのセット
@@ -610,6 +614,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     private var flickSensitivity = 100
     private var flickThreshold = resolveFlickThresholdPx(flickSensitivity)
     private var flickThresholdShape = FlickThresholdShape.Radial
+    private var flickGestureProfile = FlickGestureProfile.DEFAULT
 
     /**
      * Delte キーの左フリックを有効にするフラグ
@@ -1555,6 +1560,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         flickThresholdShape = shape
     }
 
+    fun setFlickGestureProfile(profile: FlickGestureProfile) {
+        flickGestureProfile = profile.normalized()
+    }
+
     fun setNumberKeyFlickUpChars(map: Map<String, String>) {
         numberKeyFlickUpChars = map
         updateNumberKeyFlickGuides()
@@ -1916,6 +1925,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             independentMultiTouchForCurrentGesture = independentMultiTouchEnabled
             independentFlickThreshold = flickThreshold
             independentFlickThresholdShape = flickThresholdShape
+            independentFlickGestureProfile = flickGestureProfile
         }
 
         if (isCursorMode) {
@@ -2037,6 +2047,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                             cancelLongPressForPointer(pid)
                             pointerButtonMap.remove(pid)
                             pointerStartCoords.remove(pid)
+                            pointerGestureTrackers.remove(pid)
                             independentlyLockedPointers.remove(pid)
                             flickLockedPointers.remove(pid)
                             if (longPressedPointerId == pid) dismissVariationPopup()
@@ -2054,7 +2065,8 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                             finishTrackedPointer(
                                 pointerId = pointerId,
                                 x = event.getX(pointerIndex),
-                                y = event.getY(pointerIndex)
+                                y = event.getY(pointerIndex),
+                                eventTimeMillis = event.eventTime
                             )
                         }
                     }
@@ -2099,7 +2111,8 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                 finishTrackedPointer(
                     pointerId = pointerId,
                     x = event.getX(pointerIndex),
-                    y = event.getY(pointerIndex)
+                    y = event.getY(pointerIndex),
+                    eventTimeMillis = event.eventTime
                 )
             }
 
@@ -2116,7 +2129,8 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                     finishTrackedPointer(
                         pointerId = liftedId,
                         x = event.getX(event.actionIndex),
-                        y = event.getY(event.actionIndex)
+                        y = event.getY(event.actionIndex),
+                        eventTimeMillis = event.eventTime
                     )
                 }
                 clearAllPressed(clearSuppressedPointers = false, preserveReleasedPopups = true)
@@ -2636,6 +2650,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         val y = event.getY(pointerIndex)
 
         pointerStartCoords.put(pid, Pair(x, y))
+        val tracker = pointerGestureTrackers[pid] ?: FlickGestureTracker().also {
+            pointerGestureTrackers.put(pid, it)
+        }
+        tracker.reset(0f, 0f, event.eventTime)
         flickLockedPointers.remove(pid)
 
         val view = findButtonUnder(x.toInt(), y.toInt())
@@ -2686,21 +2704,30 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     private fun finishTrackedPointer(
         pointerId: Int,
         x: Float,
-        y: Float
+        y: Float,
+        eventTimeMillis: Long = 0L
     ) {
         if (suppressedPointerIds.remove(pointerId)) {
             pointerButtonMap.remove(pointerId)
             pointerStartCoords.remove(pointerId)
+            pointerGestureTrackers.remove(pointerId)
             flickLockedPointers.remove(pointerId)
             cancelLongPressForPointer(pointerId)
             return
         }
 
         if (!flickLockedPointers.contains(pointerId)) {
-            tryHandleFlickAt(pointerId = pointerId, x = x, y = y)
+            tryHandleFlickAt(
+                pointerId = pointerId,
+                x = x,
+                y = y,
+                eventTimeMillis = eventTimeMillis,
+                isRelease = true
+            )
         }
         val wasFlick = flickLockedPointers.contains(pointerId)
         pointerStartCoords.remove(pointerId)
+        pointerGestureTrackers.remove(pointerId)
 
         if (!wasFlick) {
             pointerButtonMap[pointerId]?.let { view ->
@@ -2737,6 +2764,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         cancelLongPressForPointer(pointerId)
         pointerButtonMap.remove(pointerId)
         pointerStartCoords.remove(pointerId)
+        pointerGestureTrackers.remove(pointerId)
         flickLockedPointers.remove(pointerId)
         if (lockedPointerId == pointerId) {
             lockedPointerId = null
@@ -2804,18 +2832,58 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     private enum class FlickDirection { NONE, UP, DOWN, LEFT }
 
     private fun detectFlickDirection(
-        x: Float, y: Float, startX: Float, startY: Float, threshold: Float
+        x: Float,
+        y: Float,
+        startX: Float,
+        startY: Float,
+        threshold: Float,
+        pointerId: Int? = null,
+        eventTimeMillis: Long = 0L,
+        isRelease: Boolean = false
     ): FlickDirection {
         val dx = x - startX
         val dy = y - startY
-        return when (
+        val effectiveThreshold =
+            if (independentMultiTouchForCurrentGesture) independentFlickThreshold else threshold
+        val effectiveShape =
+            if (independentMultiTouchForCurrentGesture) independentFlickThresholdShape else flickThresholdShape
+        val effectiveProfile =
+            if (independentMultiTouchForCurrentGesture) independentFlickGestureProfile else flickGestureProfile
+        val tracker = pointerId?.let(pointerGestureTrackers::get)
+        val coreDirection = if (tracker != null && !effectiveProfile.isDefault) {
+            val density = resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+            val eval = if (isRelease) {
+                tracker.resolveRelease(
+                    deltaX = dx,
+                    deltaY = dy,
+                    eventTimeMillis = eventTimeMillis,
+                    baseThresholdPx = effectiveThreshold,
+                    thresholdShape = effectiveShape,
+                    profile = effectiveProfile,
+                    densityPxPerDp = density
+                )
+            } else {
+                tracker.update(
+                    deltaX = dx,
+                    deltaY = dy,
+                    eventTimeMillis = eventTimeMillis,
+                    baseThresholdPx = effectiveThreshold,
+                    thresholdShape = effectiveShape,
+                    profile = effectiveProfile,
+                    densityPxPerDp = density
+                )
+            }
+            eval.direction
+        } else {
             FlickGestureMath.cardinalDirection(
                 deltaX = dx,
                 deltaY = dy,
-                thresholdPx = if (independentMultiTouchForCurrentGesture) independentFlickThreshold else threshold,
-                thresholdShape = if (independentMultiTouchForCurrentGesture) independentFlickThresholdShape else flickThresholdShape
+                thresholdPx = effectiveThreshold,
+                thresholdShape = effectiveShape,
+                profile = effectiveProfile
             )
-        ) {
+        }
+        return when (coreDirection) {
             CoreFlickDirection.Left -> FlickDirection.LEFT
             CoreFlickDirection.Top -> FlickDirection.UP
             CoreFlickDirection.Bottom -> FlickDirection.DOWN
@@ -2913,13 +2981,23 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             if (start == null) return
             // Keep a vertical cursor gesture on its original key even after crossing its bounds.
             // Like independent multi-touch, it is classified once at release.
-            if (detectFlickDirection(dx, dy, 0f, 0f, flickThreshold) != FlickDirection.NONE) {
+            if (detectFlickDirection(
+                    x = dx,
+                    y = dy,
+                    startX = 0f,
+                    startY = 0f,
+                    threshold = flickThreshold,
+                    pointerId = pointerId,
+                    eventTimeMillis = event.eventTime,
+                    isRelease = false
+                ) != FlickDirection.NONE
+            ) {
                 cancelLongPressForPointer(pointerId)
             }
             return
         }
 
-        if (tryHandleFlickAt(pointerId, x, y)) {
+        if (tryHandleFlickAt(pointerId, x, y, eventTimeMillis = event.eventTime, isRelease = false)) {
             return
         }
 
@@ -2939,6 +3017,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                 // Long-press variation popup selection is handled separately when variationPopup is showing.
                 pointerButtonMap.remove(pointerId)
                 pointerStartCoords.remove(pointerId)
+                pointerGestureTrackers.remove(pointerId)
                 suppressedPointerIds.add(pointerId)
             }
             return
@@ -2955,6 +3034,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                 it.isPressed = true
                 pointerButtonMap.put(pointerId, it)
                 pointerStartCoords.put(pointerId, Pair(x, y))
+                val tracker = pointerGestureTrackers[pointerId] ?: FlickGestureTracker().also { t ->
+                    pointerGestureTrackers.put(pointerId, t)
+                }
+                tracker.reset(0f, 0f, event.eventTime)
 
                 if (!isSpaceKey(it) &&
                     it.id != binding.keyDelete.id &&
@@ -2972,6 +3055,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             } ?: run {
                 pointerButtonMap.remove(pointerId)
                 pointerStartCoords.remove(pointerId)
+                pointerGestureTrackers.remove(pointerId)
                 cancelLongPressForPointer(pointerId)
             }
         }
@@ -2980,14 +3064,29 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     private fun isCursorKey(view: View?): Boolean =
         view === binding.cursorLeft || view === binding.cursorRight
 
-    private fun tryHandleFlickAt(pointerId: Int, x: Float, y: Float): Boolean {
+    private fun tryHandleFlickAt(
+        pointerId: Int,
+        x: Float,
+        y: Float,
+        eventTimeMillis: Long = 0L,
+        isRelease: Boolean = false
+    ): Boolean {
         if (suppressedPointerIds.contains(pointerId) || isPointerLocked(pointerId)) return false
         if (flickLockedPointers.contains(pointerId)) return true
 
         val (startX, startY) = pointerStartCoords[pointerId] ?: return false
         val previousView = pointerButtonMap[pointerId]
         val (dx, dy) = KeyboardGeometryMath.localDelta(x - startX, y - startY, previousView?.rotation ?: 0f)
-        val direction = detectFlickDirection(dx, dy, 0f, 0f, flickThreshold)
+        val direction = detectFlickDirection(
+            x = dx,
+            y = dy,
+            startX = 0f,
+            startY = 0f,
+            threshold = flickThreshold,
+            pointerId = pointerId,
+            eventTimeMillis = eventTimeMillis,
+            isRelease = isRelease
+        )
         if (previousView != null && isCursorKey(previousView)) {
             val gesture = when (direction) {
                 FlickDirection.UP -> GestureType.FlickTop
@@ -3083,6 +3182,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         }
         pointerButtonMap.clear()
         pointerStartCoords.clear()
+        pointerGestureTrackers.clear()
         flickLockedPointers.clear()
         dismissKeyPreview(defer = preserveReleasedPopups)
         if (clearSuppressedPointers) {

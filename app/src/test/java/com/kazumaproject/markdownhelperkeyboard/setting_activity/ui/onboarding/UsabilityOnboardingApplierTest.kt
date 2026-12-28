@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.core.domain.flick.FlickThresholdShape
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.ClassifiedDictionaries
@@ -171,6 +172,24 @@ class UsabilityOnboardingApplierTest {
         assertTrue(store.isOptionalBundledEnabled(DictionaryCategory.CLASSIFIED_FACILITY_HERITAGE_CASTLE))
         assertTrue(store.isOptionalBundledEnabled(DictionaryCategory.CLASSIFIED_PLACE))
         assertFalse(store.isOptionalBundledEnabled(DictionaryCategory.CLASSIFIED_STATION))
+    }
+
+    @Test
+    fun editingOnlyTheFlickShapePreservesTheExactStudioSensitivity() {
+        AppPreference.flick_sensitivity_preference = 55
+        val initial = applier.readCurrentDraft(false, false, true)
+        val draft = UsabilityOnboardingDraft.fromBundle(initial.toBundle(), false, false)
+        assertEquals(55, draft.effectiveFlickSensitivity())
+
+        val edited = draft.editing(OnboardingOption.FLICK_SENSITIVITY)
+            .editing(OnboardingOption.FLICK_CUSTOMIZATION)
+            .copy(
+                flickSensitivityValue = draft.effectiveFlickSensitivity(),
+                flickThresholdShape = FlickThresholdShape.Diamond,
+            )
+        applier.applyDraft(edited, isTablet = false, isRerankerSupported = true, markCompleted = true)
+        assertEquals(55, AppPreference.flick_sensitivity_preference)
+        assertEquals(FlickThresholdShape.Diamond.preferenceValue, AppPreference.flick_threshold_shape_preference)
     }
 
     @Test

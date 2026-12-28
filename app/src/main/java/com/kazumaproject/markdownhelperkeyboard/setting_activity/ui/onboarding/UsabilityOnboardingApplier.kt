@@ -100,6 +100,7 @@ internal class UsabilityOnboardingApplier(
         }
         val currentHeightDp = surfaceSizePreferences.read(primaryHeightTarget, landscape = false).heightDp
 
+        val sensitivity = (appPreference.flick_sensitivity_preference ?: 100).coerceIn(1, 200)
         return UsabilityOnboardingDraft(
             selectedPreset = OnboardingPresetId.CUSTOM,
             keyboards = currentKeyboards,
@@ -107,9 +108,13 @@ internal class UsabilityOnboardingApplier(
             flickOnly = appPreference.flick_input_only_preference == true,
             toggleTimeMs = (appPreference.time_same_pronounce_typing_preference ?: 700)
                 .coerceIn(UsabilityOnboardingDraft.MIN_TOGGLE_MS, UsabilityOnboardingDraft.MAX_TOGGLE_MS),
-            flickSensitivity = OnboardingFlickSensitivity.fromPreferenceValue(
-                appPreference.flick_sensitivity_preference ?: 100,
+            flickSensitivity = OnboardingFlickSensitivity.fromPreferenceValue(sensitivity),
+            flickSensitivityValue = sensitivity,
+            flickThresholdShape = com.kazumaproject.core.domain.flick.FlickThresholdShape.fromPreferenceValue(
+                appPreference.flick_threshold_shape_preference,
             ),
+            flickGestureProfile = appPreference.flickGestureProfile,
+            qwertyFlickSettings = appPreference.qwertyFlickSettings,
             keymapGuide = appPreference.tenkey_keymap_guide_layout == true,
             sumireInputMethod = appPreference.sumire_input_method,
             sumireStyle = appPreference.sumire_keyboard_style,
@@ -185,7 +190,11 @@ internal class UsabilityOnboardingApplier(
                     )
                 }
                 OnboardingOption.FLICK_SENSITIVITY ->
-                    appPreference.flick_sensitivity_preference = draft.flickSensitivity.preferenceValue
+                    appPreference.flick_sensitivity_preference = draft.effectiveFlickSensitivity()
+                OnboardingOption.FLICK_CUSTOMIZATION -> {
+                    appPreference.flick_threshold_shape_preference = draft.flickThresholdShape.preferenceValue
+                    appPreference.flickGestureProfile = draft.flickGestureProfile
+                }
                 OnboardingOption.KEYMAP_GUIDE -> {
                     appPreference.tenkey_keymap_guide_layout = draft.keymapGuide
                     if (KeyboardType.SUMIRE in safeOrder) {
@@ -210,6 +219,8 @@ internal class UsabilityOnboardingApplier(
                     appPreference.qwerty_glide_input_preference = draft.qwertyGlide
                 }
                 OnboardingOption.QWERTY_NUMBER_ROW -> appPreference.qwerty_show_number_buttons = draft.qwertyNumberRow
+                OnboardingOption.QWERTY_FLICK_SENSITIVITY ->
+                    appPreference.qwertyFlickSettings = draft.qwertyFlickSettings
                 OnboardingOption.SPACE_SWIPE_CURSOR ->
                     appPreference.conversion_key_swipe_cursor_move_preference = draft.spaceSwipeCursor
                 OnboardingOption.DELETE_LEFT_FLICK -> appPreference.delete_key_left_flick_preference = draft.deleteLeftFlick
