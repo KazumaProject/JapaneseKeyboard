@@ -64,6 +64,7 @@ import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.I
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSizePreferences
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSizeTarget
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_selection.getKeyboardDisplayName
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ConversionCursorRangePreviewView
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingsLoadStage
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.settingsIo
@@ -106,6 +107,7 @@ class UsabilityOnboardingFragment : Fragment() {
     private var applyJob: Job? = null
     private var toggleTestJob: Job? = null
     private var toggleBarAnimator: ValueAnimator? = null
+    private var conversionCursorRangePreviewView: ConversionCursorRangePreviewView? = null
     private var activePreviewView: KeyboardPreviewView? = null
     private var activePreviewContainer: FrameLayout? = null
     private var activeExitDialog: AlertDialog? = null
@@ -289,6 +291,7 @@ class UsabilityOnboardingFragment : Fragment() {
         pendingPillScrollRunnable = null
         cancelToggleTester()
         releaseActivePreview()
+        releaseConversionCursorRangePreview()
         initJob?.cancel()
         initJob = null
         applyJob?.cancel()
@@ -319,6 +322,11 @@ class UsabilityOnboardingFragment : Fragment() {
         activePreviewView = null
         activePreviewContainer?.removeAllViews()
         activePreviewContainer = null
+    }
+
+    private fun releaseConversionCursorRangePreview() {
+        conversionCursorRangePreviewView?.clearCallbacks()
+        conversionCursorRangePreviewView = null
     }
 
     private fun handleBackNavigation() {
@@ -371,6 +379,7 @@ class UsabilityOnboardingFragment : Fragment() {
     private fun goToStep(step: OnboardingStep) {
         if (currentStep != step) {
             if (currentStep == OnboardingStep.INPUT_FEEL) cancelToggleTester()
+            if (currentStep == OnboardingStep.CONVERSION) releaseConversionCursorRangePreview()
             if (currentStep == OnboardingStep.FINISH_AND_TRY) releaseActivePreview()
             currentStep = step
         }
@@ -729,6 +738,7 @@ class UsabilityOnboardingFragment : Fragment() {
     private fun renderStepContent() {
         cancelToggleTester()
         releaseActivePreview()
+        releaseConversionCursorRangePreview()
         val container = binding.onboardingStepContainer
         // Changing an option rebuilds the step. Keep the guide's selection and one-shot demo.
         val guideCard = container.findViewById<View>(R.id.bunsetsu_cursor_guide)?.parent as? MaterialCardView
@@ -1609,6 +1619,75 @@ class UsabilityOnboardingFragment : Fragment() {
         }
         container.addView(bunsetsuCard, verticalCardParams(topDp = 10))
 
+        // Conversion cursor range resize card with interactive preview
+        releaseConversionCursorRangePreview()
+        val cursorResizeCard = createOutlinedCard(highlighted = false).apply {
+            if (draft.conversionCursorResizeRange) {
+                strokeColor = resolveColor(AppCompatR.attr.colorPrimary)
+            }
+        }
+        val cursorResizeBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+        }
+        val cursorTopRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val cursorTitleStack = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        cursorTitleStack.addView(
+            TextView(ctx).apply {
+                setText(R.string.onboarding_conversion_cursor_resize_title)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(resolveColor(MaterialR.attr.colorOnSurface))
+            },
+        )
+        cursorTitleStack.addView(
+            TextView(ctx).apply {
+                setText(R.string.onboarding_conversion_cursor_resize_desc)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                setTextColor(resolveColor(MaterialR.attr.colorOnSurfaceVariant))
+                setPadding(0, dp(2), 0, 0)
+            },
+        )
+        val cursorResizeSwitch = MaterialSwitch(ctx).apply {
+            isChecked = draft.conversionCursorResizeRange
+            setOnCheckedChangeListener { _, checked ->
+                updateDraft(OnboardingOption.CONVERSION_CURSOR_RESIZE_RANGE) {
+                    it.copy(conversionCursorResizeRange = checked)
+                }
+            }
+        }
+        cursorTopRow.setOnClickListener { cursorResizeSwitch.toggle() }
+        cursorTopRow.addView(
+            cursorTitleStack,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            },
+        )
+        cursorTopRow.addView(cursorResizeSwitch)
+        cursorResizeBox.addView(cursorTopRow)
+
+        val previewView = ConversionCursorRangePreviewView(ctx).apply {
+            showTryRealKeyboardButton = false
+            updateOptions(
+                cursorResizeRangeEnabled = draft.conversionCursorResizeRange,
+                keepComposingTextOnConversion = draft.keepReading && !draft.liveConversion && !draft.bunsetsu,
+                bunsetsuCursorMoveTakesPriority = draft.bunsetsu,
+            )
+        }
+        conversionCursorRangePreviewView = previewView
+        cursorResizeBox.addView(
+            previewView,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(10) },
+        )
+        cursorResizeCard.addView(cursorResizeBox)
+        container.addView(cursorResizeCard, verticalCardParams(topDp = 10))
+
         container.addView(
             createSwitchCard(
                 title = getString(R.string.onboarding_zero_query_title),
@@ -2162,6 +2241,9 @@ class UsabilityOnboardingFragment : Fragment() {
                     getString(R.string.onboarding_summary_live_off)
                 },
             )
+            if (draft.conversionCursorResizeRange) {
+                add(getString(R.string.onboarding_summary_cursor_resize_part))
+            }
             if (draft.keepReading && !draft.liveConversion && !draft.bunsetsu) {
                 add(getString(R.string.conversion_keep_composing_text_title))
             }

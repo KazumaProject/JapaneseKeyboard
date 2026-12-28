@@ -376,7 +376,7 @@ internal enum class OnboardingOption(val inGeneralPreset: Boolean = true) {
     KEYBOARDS, TENKEY_ENGLISH_QWERTY, FLICK_ONLY, TOGGLE_TIME, FLICK_SENSITIVITY,
     KEYMAP_GUIDE, SUMIRE_INPUT_METHOD, QWERTY_GLIDE, QWERTY_NUMBER_ROW,
     SPACE_SWIPE_CURSOR, DELETE_LEFT_FLICK, LIVE_CONVERSION, LIVE_START_LENGTH,
-    LIVE_SHOW_YOMI, ZERO_QUERY, SMART_CORRECTION, RERANKER_STYLE, CANDIDATE_COLUMNS,
+    LIVE_SHOW_YOMI, CONVERSION_CURSOR_RESIZE_RANGE, ZERO_QUERY, SMART_CORRECTION, RERANKER_STYLE, CANDIDATE_COLUMNS,
     CANDIDATE_TABS, SHORTCUT_TOOLBAR, TOOLBAR_INTEGRATED, EMOJI_EMOTICON,
     VIBRATION, KEY_SOUND, HEIGHT, SKIN,
     SUMIRE_STYLE(false), SUMIRE_ENGLISH_QWERTY(false), SPACE_HALF_WIDTH(false),
@@ -399,6 +399,7 @@ internal data class UsabilityOnboardingDraft(
     val liveConversion: Boolean,
     val liveStartLength: Int,
     val liveShowYomi: Boolean,
+    val conversionCursorResizeRange: Boolean = false,
     val zeroQuery: Boolean,
     val smartCorrection: Boolean,
     val rerankerStyle: String,
@@ -594,6 +595,7 @@ internal data class UsabilityOnboardingDraft(
             if (liveStartLength != other.liveStartLength) return false
             if (liveShowYomi != other.liveShowYomi) return false
         }
+        if (conversionCursorResizeRange != other.conversionCursorResizeRange) return false
         if (zeroQuery != other.zeroQuery) return false
         if (smartCorrection != other.smartCorrection) return false
         if (smartCorrection && isRerankerSupported && rerankerStyle != other.rerankerStyle) return false
@@ -634,6 +636,7 @@ internal data class UsabilityOnboardingDraft(
         putBoolean(KEY_LIVE_CONVERSION, liveConversion)
         putInt(KEY_LIVE_START_LEN, liveStartLength)
         putBoolean(KEY_LIVE_SHOW_YOMI, liveShowYomi)
+        putBoolean(KEY_CONVERSION_CURSOR_RESIZE_RANGE, conversionCursorResizeRange)
         putBoolean(KEY_ZERO_QUERY, zeroQuery)
         putBoolean(KEY_SMART_CORRECTION, smartCorrection)
         putString(KEY_RERANKER_STYLE, rerankerStyle)
@@ -693,6 +696,7 @@ internal data class UsabilityOnboardingDraft(
         private const val KEY_LIVE_CONVERSION = "draft.liveConversion"
         private const val KEY_LIVE_START_LEN = "draft.liveStartLen"
         private const val KEY_LIVE_SHOW_YOMI = "draft.liveShowYomi"
+        private const val KEY_CONVERSION_CURSOR_RESIZE_RANGE = "draft.conversionCursorResizeRange"
         private const val KEY_ZERO_QUERY = "draft.zeroQuery"
         private const val KEY_SMART_CORRECTION = "draft.smartCorrection"
         private const val KEY_RERANKER_STYLE = "draft.rerankerStyle"
@@ -912,6 +916,10 @@ internal data class UsabilityOnboardingDraft(
                 liveStartLength = bundle.getInt(KEY_LIVE_START_LEN, fallback.liveStartLength)
                     .coerceIn(MIN_LIVE_START_LEN, MAX_LIVE_START_LEN),
                 liveShowYomi = bundle.getBoolean(KEY_LIVE_SHOW_YOMI, fallback.liveShowYomi),
+                conversionCursorResizeRange = bundle.getBoolean(
+                    KEY_CONVERSION_CURSOR_RESIZE_RANGE,
+                    fallback.conversionCursorResizeRange,
+                ),
                 zeroQuery = bundle.getBoolean(KEY_ZERO_QUERY, fallback.zeroQuery),
                 smartCorrection = bundle.getBoolean(KEY_SMART_CORRECTION, fallback.smartCorrection),
                 rerankerStyle = bundle.getString(KEY_RERANKER_STYLE, fallback.rerankerStyle),
