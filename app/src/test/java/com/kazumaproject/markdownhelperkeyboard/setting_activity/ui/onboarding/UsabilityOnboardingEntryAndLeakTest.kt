@@ -30,6 +30,7 @@ import com.kazumaproject.custom_keyboard.data.KeyType
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.ViewBunsetsuCursorGuideBinding
 import com.kazumaproject.markdownhelperkeyboard.databinding.ViewBunsetsuEditBarGuideBinding
+import com.kazumaproject.markdownhelperkeyboard.databinding.ViewCommittedPreeditGuideBinding
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideStore
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideValidator
@@ -42,6 +43,7 @@ import com.kazumaproject.markdownhelperkeyboard.setting_activity.navigation.Sett
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.enable_keyboard_setting.EnableKeyboardFragment
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.BunsetsuCursorGuideView
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.BunsetsuEditBarGuideView
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CommittedPreeditGuideView
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingDestinations
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingSearchIndex
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingsLoadDiagnostics
@@ -563,6 +565,27 @@ class UsabilityOnboardingEntryAndLeakTest {
             fragment.clickOption(R.string.onboarding_committed_preedit_title)
             val updatedDraft = ReflectionHelpers.getField<UsabilityOnboardingDraft>(fragment, "draft")
             assertTrue(updatedDraft.committedPreeditInput)
+            assertFalse(AppPreference.committed_preedit_input_preference)
+
+            fun committedGuide() = ViewCommittedPreeditGuideBinding.bind(
+                root.allViews.filterIsInstance<CommittedPreeditGuideView>().single(),
+            )
+            assertTrue(committedGuide().btnStepReplace.performClick())
+            main.idleFor(1, TimeUnit.SECONDS)
+            assertEquals(
+                fragment.getString(R.string.committed_preedit_guide_caption_replace),
+                committedGuide().committedDemoCaption.text.toString(),
+            )
+
+            // Rebuilding conversion step preserves the committed-preedit preview selection.
+            fragment.clickOption(R.string.onboarding_zero_query_title)
+            main.idleFor(1, TimeUnit.SECONDS)
+            assertEquals(
+                fragment.getString(R.string.committed_preedit_guide_caption_replace),
+                committedGuide().committedDemoCaption.text.toString(),
+            )
+            assertFalse(committedGuide().btnStepReplace.isEnabled)
+            assertFalse(AppPreference.committed_preedit_input_preference)
             assertFalse(AppPreference.committed_preedit_input_preference)
 
             // Leaving view destroys and cancels running animator on guide cleanly.
