@@ -10,6 +10,8 @@ import android.view.MotionEvent
 import android.view.View
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptiveHitTest
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
+import com.kazumaproject.adaptive_keyboard.geometry.CapsuleVoronoiField
+import com.kazumaproject.adaptive_keyboard.geometry.PreparedKeyGeometry
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
@@ -64,6 +66,8 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
     private var origNormX: Float = 0f
     private var origNormY: Float = 0f
     private var splitKeyOffsetX = 0f
+    private var movingKeys = emptyList<PreparedKeyGeometry>()
+    private var otherKeys = emptyList<PreparedKeyGeometry>()
     private var dragging: Boolean = false
     private var swapTargetId: String? = null
 
@@ -105,12 +109,14 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
-                val hit = AdaptiveHitTest.resolve(
+                val geometry = CapsuleVoronoiField.prepare(
+                    keyAppearance.previewKeys(profile), width, height, profile.layoutKind,
+                )
+                val hit = AdaptiveHitTest.resolvePrepared(
                     px = event.x,
                     py = event.y,
-                    keys = keyAppearance.previewKeys(profile),
+                    prepared = geometry,
                     widthPx = width,
-                    heightPx = height,
                     layoutKind = profile.layoutKind,
                     functionKeyGuardEnabled = false,
                 ) ?: return false
@@ -127,6 +133,12 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                 origNormX = anchor.x
                 origNormY = anchor.y
                 splitKeyOffsetX = hit.key.x - anchor.x
+                val (moving, others) = geometry.partition {
+                    it.spec.id == anchor.id ||
+                        (anchor.id == AdaptivePresets.KEY_ID_SYM && it.spec.id == AdaptivePresets.KEY_ID_NUMBER)
+                }
+                movingKeys = moving
+                otherKeys = others
                 dragging = false
                 swapTargetId = null
 
@@ -145,8 +157,7 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                     dragging = true
                 }
                 if (dragging) {
-                    val nx = dragX(x)
-                    val ny = dragY(y)
+                    val (nx, ny) = dragPosition(x, y)
                     swapTargetId = if (swapOnDropEnabled) findSwapTarget(nx, ny) else null
 
                     val nextKeys = profile.keys.map { k ->
@@ -178,7 +189,8 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                                 key.placedAt(target?.x ?: key.x, target?.y ?: key.y)
                             } else {
                                 // The release can land beyond the last MOVE event.
-                                key.placedAt(dragX(event.x), dragY(event.y))
+                                val (nx, ny) = dragPosition(event.x, event.y)
+                                key.placedAt(nx, ny)
                             }
                             targetSwap -> key.placedAt(origNormX, origNormY)
                             else -> key
@@ -213,8 +225,59 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
         return super.onTouchEvent(event)
     }
 
-    private fun dragX(x: Float) = (x / width - splitKeyOffsetX).coerceIn(0.05f, 0.95f)
-    private fun dragY(y: Float) = (y / height).coerceIn(0.07f, 0.93f)
+    private fun dragPosition(x: Float, y: Float): Pair<Float, Float> {
+        val nx = (x / width - splitKeyOffsetX).coerceIn(0.05f, 0.95f)
+        val ny = (y / height).coerceIn(0.07f, 0.93f)
+        if (swapOnDropEnabled) return nx to ny
+
+        // Use the same visible centers and capsule segments as hit testing, including
+        // both halves of the number/symbol key and the full length of the space bar.
+        val tenKey = profile.layoutKind == AdaptiveLayoutKind.TENKEY
+        val density = resources.displayMetrics.density
+        val clearance = minOf(
+            (settings.gutterDp + if (tenKey) 18f else 13f) * density,
+            width * (if (tenKey) 0.08f else 0.048f),
+            height * 0.1f,
+        )
+        val scratch = FloatArray(3)
+        fun fits(px: Float, py: Float): Boolean {
+            if (px !in 0.05f..0.95f || py !in 0.07f..0.93f) return false
+            val dx = (px - origNormX) * width
+            val dy = (py - origNormY) * height
+            for (key in movingKeys) for (other in otherKeys) {
+                CapsuleVoronoiField.evalDistAndGrad(other, key.cx + dx, key.cy + dy, scratch)
+                if (scratch[0] + other.effectiveRadiusPx < clearance) return false
+                if (key.hasSegment) {
+                    CapsuleVoronoiField.evalDistAndGrad(key, other.cx - dx, other.cy - dy, scratch)
+                    if (scratch[0] + key.effectiveRadiusPx < clearance) return false
+                }
+            }
+            return true
+        }
+        if (fits(nx, ny)) return nx to ny
+
+        // Slide around the obstruction instead of jumping through its center. Search
+        // across the drag path in 1 dp steps and stay on the side used by the preview.
+        val previous = requireNotNull(profile.keyById(selectedKeyId))
+        val dx = (nx - origNormX) * width
+        val dy = (ny - origNormY) * height
+        val length = hypot(dx, dy)
+        if (length == 0f) return origNormX to origNormY
+        val stepX = -dy / length * density / width
+        val stepY = dx / length * density / height
+        val maxSteps = (clearance * 2 / density).toInt() + 1
+        fun firstFree(direction: Int): Pair<Float, Float>? {
+            for (i in 1..maxSteps) {
+                val px = nx + i * direction * stepX
+                val py = ny + i * direction * stepY
+                if (fits(px, py)) return px to py
+            }
+            return null
+        }
+        return listOfNotNull(firstFree(1), firstFree(-1)).minByOrNull { (px, py) ->
+            hypot((px - previous.x) * width, (py - previous.y) * height)
+        } ?: (previous.x to previous.y)
+    }
 
     private fun findSwapTarget(nx: Float, ny: Float): String? {
         val tenKey = profile.layoutKind == AdaptiveLayoutKind.TENKEY

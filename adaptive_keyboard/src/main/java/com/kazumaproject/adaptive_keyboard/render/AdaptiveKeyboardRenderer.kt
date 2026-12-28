@@ -29,6 +29,7 @@ import com.kazumaproject.core.ui.skin.SkinKeyRole
 import com.kazumaproject.core.ui.skin.spaceConvertKeyStyle
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
@@ -395,8 +396,25 @@ class AdaptiveKeyboardRenderer(context: Context) {
             )) {
                 if (validDirs != null && dir !in validDirs) continue
                 val v = activeVecs.forDirection(dir) ?: continue
-                val ex = g.cx + v.dx * widthPx * lenFactor
-                val ey = g.cy + v.dy * widthPx * lenFactor
+                val dx = v.dx * widthPx * lenFactor
+                val dy = v.dy * widthPx * lenFactor
+                var scale = 1f
+                if (selectedKeyId != null) {
+                    // In the editor a dragged key can be narrower than its flick arrow.
+                    // Stop at the rendered cell boundary, before the neighboring label.
+                    val length = hypot(dx, dy)
+                    while (scale * length > arrowHead) {
+                        val x = ((g.cx + dx * scale) * cachedWidth / dstRect.width()).toInt()
+                        val y = ((g.cy + dy * scale) * cachedHeight / dstRect.height()).toInt()
+                        if (x in 0 until cachedWidth && y in 0 until cachedHeight &&
+                            pixelOwners[y * cachedWidth + x].toInt() == g.index
+                        ) break
+                        scale -= density / length
+                    }
+                    if (scale * length <= arrowHead) continue
+                }
+                val ex = g.cx + dx * scale
+                val ey = g.cy + dy * scale
                 canvas.drawLine(g.cx, g.cy, ex, ey, guidePaint)
                 val ang = atan2((ey - g.cy).toDouble(), (ex - g.cx).toDouble())
                 canvas.drawLine(
