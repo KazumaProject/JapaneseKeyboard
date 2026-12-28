@@ -4,43 +4,142 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginHorizontal="8dp"
-    android:layout_marginVertical="6dp">
-
-    <com.google.android.material.imageview.ShapeableImageView
-        android:id="@+id/clipboard_image_view"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:scaleType="centerInside"
-        android:visibility="gone"
-        app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.Corner.Large"
-        tools:srcCompat="@tools:sample/avatars" />
+    android:padding="3dp">
 
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/clipboard_text_card_view"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:visibility="gone"
-        app:cardCornerRadius="12dp"
+        android:clickable="false"
+        android:focusable="false"
+        app:cardCornerRadius="14dp"
         app:cardElevation="0dp"
-        app:strokeColor="?attr/colorOutline"
-        app:strokeWidth="1dp"
-        tools:visibility="visible">
+        app:strokeWidth="1dp">
 
-        <com.google.android.material.textview.MaterialTextView
-            android:id="@+id/clipboard_text_view"
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="5"
-            android:padding="8dp"
-            android:textAlignment="center"
-            android:textColor="?attr/colorOnSurface"
-            android:textSize="14sp"
-            tools:text="これはクリップボードのテキストサンプルです。複数行にわたる長いテキストの場合の表示を確認します。" />
+            android:layout_height="wrap_content">
 
+            <LinearLayout
+                android:id="@+id/clipboard_text_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="8dp">
+
+                <LinearLayout
+                    android:id="@+id/clipboard_meta_row"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingEnd="26dp"
+                    android:paddingBottom="4dp">
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/clipboard_type_chip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:includeFontPadding="false"
+                        android:paddingHorizontal="6dp"
+                        android:paddingVertical="2dp"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:visibility="gone"
+                        tools:text="URL"
+                        tools:visibility="visible" />
+
+                    <ImageView
+                        android:id="@+id/clipboard_pin_indicator"
+                        android:layout_width="14dp"
+                        android:layout_height="14dp"
+                        android:contentDescription="@string/symbol_clipboard_pinned_badge"
+                        android:src="@drawable/ic_clipboard_pin_24"
+                        android:visibility="gone"
+                        tools:visibility="visible" />
+                </LinearLayout>
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/clipboard_text_view"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:gravity="start"
+                    android:includeFontPadding="false"
+                    android:lineSpacingMultiplier="1.15"
+                    android:maxLines="3"
+                    android:textAlignment="viewStart"
+                    android:textSize="13sp"
+                    tools:text="これはクリップボードのテキストサンプルです。複数行にわたる長いテキストの場合の表示を確認します。" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:id="@+id/clipboard_image_container"
+                android:layout_width="match_parent"
+                android:layout_height="96dp"
+                android:visibility="gone">
+
+                <com.google.android.material.imageview.ShapeableImageView
+                    android:id="@+id/clipboard_image_view"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:contentDescription="@string/symbol_clipboard_type_image"
+                    android:scaleType="centerCrop"
+                    tools:srcCompat="@tools:sample/avatars" />
+
+                <ImageView
+                    android:id="@+id/clipboard_image_pin_badge"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_gravity="top|start"
+                    android:layout_margin="8dp"
+                    android:contentDescription="@string/symbol_clipboard_pinned_badge"
+                    android:padding="4dp"
+                    android:src="@drawable/ic_clipboard_pin_24"
+                    android:visibility="gone" />
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/clipboard_image_type_badge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom|end"
+                    android:layout_margin="8dp"
+                    android:includeFontPadding="false"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="2dp"
+                    android:text="@string/symbol_clipboard_type_image"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <ImageView
+                android:id="@+id/clipboard_card_menu_button"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:layout_gravity="top|end"
+                android:layout_margin="6dp"
+                android:clickable="true"
+                android:contentDescription="@string/symbol_clipboard_card_menu"
+                android:focusable="false"
+                android:padding="5dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_clipboard_more_horiz_24" />
+
+            <ImageView
+                android:id="@+id/clipboard_card_check_badge"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="top|end"
+                android:layout_margin="8dp"
+                android:contentDescription="@null"
+                android:padding="3dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/baseline_check_24"
+                android:visibility="gone" />
+        </FrameLayout>
     </com.google.android.material.card.MaterialCardView>
 
 </FrameLayout>

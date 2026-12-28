@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto">
     <PreferenceCategory android:title="@string/settings_input_scope">
+        <com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.flick_sensitivity.FlickSensitivityPreviewPreference
+            android:key="flick_sensitivity_studio_preference"
+            android:title="@string/flick_sensitivity_studio_title"
+            android:summary="@string/flick_sensitivity_studio_summary" />
         <SeekBarPreference android:key="flick_sensitivity_preference" android:title="@string/flick_sensitivity_title"
             android:defaultValue="100" app:min="1" android:max="200" app:seekBarIncrement="5" app:showSeekBarValue="true" />
         <SeekBarPreference android:key="long_press_timeout_preference" android:title="@string/long_press_timeout_preference_title"

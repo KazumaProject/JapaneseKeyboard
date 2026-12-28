@@ -15,7 +15,9 @@ import androidx.core.graphics.drawable.toDrawable
 import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.ui.skin.AboveKeyFlickPopup
 import com.kazumaproject.core.domain.flick.FixedGestureSessionConfigSource
+import com.kazumaproject.core.domain.flick.FlickDirection as CoreFlickDirection
 import com.kazumaproject.core.domain.flick.FlickGestureMath
+import com.kazumaproject.core.domain.flick.FlickGestureTracker
 import com.kazumaproject.core.domain.flick.GestureSessionConfig
 import com.kazumaproject.core.domain.flick.GestureSessionConfigSource
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
@@ -68,6 +70,7 @@ class StandardFlickInputController(
     private var initialTouchX = 0f
     private var initialTouchY = 0f
     private var activeGestureConfig: GestureSessionConfig? = null
+    private val gestureTracker = FlickGestureTracker()
     private var inputTextTransform: (String) -> String = { it }
     private var skinGuidePopup: SkinGuidePopup? = null
     private var registeredGuideRoot: ViewGroup? = null
@@ -149,6 +152,7 @@ class StandardFlickInputController(
             MotionEvent.ACTION_DOWN -> {
                 dismissOtherSkinGuide(view)
                 activeGestureConfig = gestureConfigSource.snapshot()
+                gestureTracker.reset(0f, 0f, event.eventTime)
                 anchorView = view
                 initialTouchX = event.rawX
                 initialTouchY = event.rawY
@@ -164,7 +168,7 @@ class StandardFlickInputController(
                 val (dx, dy) = KeyboardGeometryMath.localDelta(
                     event.rawX - initialTouchX, event.rawY - initialTouchY, anchorView?.rotation ?: 0f
                 )
-                val direction = calculateDirection(dx, dy)
+                val direction = calculateDirection(dx, dy, event.eventTime, isRelease = false)
                 segmentedDrawable?.highlightDirection = direction
                 if (activeGestureConfig?.showFlickPopup == true) showPopup(direction)
                 listener?.onSelectionChanged(
@@ -179,7 +183,7 @@ class StandardFlickInputController(
                 val (dx, dy) = KeyboardGeometryMath.localDelta(
                     event.rawX - initialTouchX, event.rawY - initialTouchY, anchorView?.rotation ?: 0f
                 )
-                val finalDirection = calculateDirection(dx, dy)
+                val finalDirection = calculateDirection(dx, dy, event.eventTime, isRelease = true)
                 characterMap[finalDirection]?.let {
                     if (it.isNotEmpty()) {
                         listener?.onFlick(it)
@@ -349,14 +353,51 @@ class StandardFlickInputController(
         unregisterSkinGuide()
     }
 
-    private fun calculateDirection(dx: Float, dy: Float): FlickDirection {
+    private fun calculateDirection(
+        dx: Float,
+        dy: Float,
+        eventTimeMillis: Long = 0L,
+        isRelease: Boolean = false,
+    ): FlickDirection {
         val config = activeGestureConfig ?: gestureConfigSource.snapshot()
+        val profile = config.flickGestureProfile
+        if (!profile.isDefault) {
+            val evaluated = if (isRelease) {
+                gestureTracker.resolveRelease(
+                    deltaX = dx,
+                    deltaY = dy,
+                    eventTimeMillis = eventTimeMillis,
+                    baseThresholdPx = config.flickThresholdPx,
+                    thresholdShape = config.flickThresholdShape,
+                    profile = profile,
+                    densityPxPerDp = context.resources.displayMetrics.density,
+                )
+            } else {
+                gestureTracker.update(
+                    deltaX = dx,
+                    deltaY = dy,
+                    eventTimeMillis = eventTimeMillis,
+                    baseThresholdPx = config.flickThresholdPx,
+                    thresholdShape = config.flickThresholdShape,
+                    profile = profile,
+                    densityPxPerDp = context.resources.displayMetrics.density,
+                )
+            }
+            return when (evaluated.direction) {
+                CoreFlickDirection.Tap -> FlickDirection.TAP
+                CoreFlickDirection.Right -> FlickDirection.UP_RIGHT_FAR
+                CoreFlickDirection.Bottom -> FlickDirection.DOWN
+                CoreFlickDirection.Top -> FlickDirection.UP
+                CoreFlickDirection.Left -> FlickDirection.UP_LEFT_FAR
+            }
+        }
         if (
             !FlickGestureMath.isThresholdCrossed(
                 deltaX = dx,
                 deltaY = dy,
                 thresholdPx = config.flickThresholdPx,
-                thresholdShape = config.flickThresholdShape
+                thresholdShape = config.flickThresholdShape,
+                profile = profile
             )
         ) {
             return FlickDirection.TAP
@@ -375,6 +416,7 @@ class StandardFlickInputController(
     fun cancel() {
         listener?.onCanceled()
         activeGestureConfig = null
+        gestureTracker.reset()
         dismissPopup()
         anchorView = null
     }

@@ -102,6 +102,20 @@
             android:layout_height="wrap_content"
             app:layout_constraintBottom_toTopOf="@+id/floating_keyboard_container">
 
+            <com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberPreviewBarView
+                android:id="@+id/delete_scrubber_preview_bar"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:clickable="false"
+                android:elevation="4dp"
+                android:focusable="false"
+                android:minHeight="36dp"
+                android:visibility="gone"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/voice_input_bar_container" />
+
             <FrameLayout
                 android:id="@+id/voice_input_bar_container"
                 android:layout_width="0dp"
@@ -110,6 +124,23 @@
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toTopOf="parent" />
+
+            <FrameLayout
+                android:id="@+id/bunsetsu_edit_bar_container"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:visibility="gone"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/voice_input_bar_container">
+
+                <ViewStub
+                    android:id="@+id/bunsetsu_edit_bar_stub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:inflatedId="@+id/bunsetsu_edit_bar"
+                    android:layout="@layout/stub_bunsetsu_edit_bar" />
+            </FrameLayout>
 
             <!-- RecyclerView for Suggestions -->
 
@@ -125,7 +156,7 @@
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toStartOf="@+id/suggestion_visibility"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/voice_input_bar_container" />
+                app:layout_constraintTop_toBottomOf="@+id/bunsetsu_edit_bar_container" />
 
             <!-- Visibility Toggle Button -->
             <com.google.android.material.imageview.ShapeableImageView
@@ -139,7 +170,7 @@
                 android:visibility="gone"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/voice_input_bar_container" />
+                app:layout_constraintTop_toBottomOf="@+id/bunsetsu_edit_bar_container" />
         </androidx.constraintlayout.widget.ConstraintLayout>
 
         <FrameLayout

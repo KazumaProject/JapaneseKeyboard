@@ -14,7 +14,7 @@ class PopupMapVisibility(val settings: GestureSessionConfig, private val downX: 
         else if(longPressReached) expanded else settings.showFlickPopup
     fun move(x: Float, y: Float) {
         if(!expanded && FlickGestureMath.isThresholdCrossed(x-downX,y-downY,
-                settings.flickThresholdPx*.5f,settings.flickThresholdShape)) longPressEligible=false
+                settings.flickThresholdPx*.5f,settings.flickThresholdShape,settings.flickGestureProfile)) longPressEligible=false
     }
     fun longPress(isTap: Boolean): Boolean {
         if(above) return false

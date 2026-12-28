@@ -1,14 +1,12 @@
 package com.kazumaproject.core.ui.skin
 
-import android.animation.ValueAnimator
 import android.graphics.Canvas
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
-import android.os.Build
+import android.os.SystemClock
 import android.view.View
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import com.kazumaproject.core.R
 import kotlin.math.abs
@@ -20,7 +18,9 @@ internal class NatureKeySpring(
     private val dp: Float,
     private val gummy: Boolean,
 ) {
-    private var animator: ValueAnimator? = null
+    private var animating = false
+    private var startedAt = 0L
+    private var duration = 0L
     private var pressing = false
     private var compression = 0f
     var releaseOpacity = 0f
@@ -30,6 +30,14 @@ internal class NatureKeySpring(
     private var startY = 0f
     private var dragX = 0f
     private var dragY = 0f
+    private val frame = Runnable { key.invalidateSelf() }
+
+    private fun hostView(): View? {
+        // Custom layouts can wrap the cap and a separate label in a LayerDrawable.
+        var owner = key.callback
+        while (owner is Drawable) owner = owner.callback
+        return owner as? View
+    }
 
     fun press(down: Boolean) {
         finish(down)
@@ -38,10 +46,7 @@ internal class NatureKeySpring(
             dragX = 0f
             dragY = 0f
         }
-        // Custom layouts can wrap the cap and a separate label in a LayerDrawable.
-        var owner = key.callback
-        while (owner is Drawable) owner = owner.callback
-        val view = owner as? View ?: return
+        val view = hostView() ?: return
         if (!key.isVisible || !view.isAttachedToWindow || !view.isShown) return
         val feedback = view.rootView.getTag(R.id.skin_key_feedback) as? SkinKeyFeedback
         strength = when (feedback?.strength) {
@@ -51,33 +56,53 @@ internal class NatureKeySpring(
         }
         // Gummy keys rebound independently of bubble visibility and legacy clipping settings.
         if (!gummy && (down || feedback?.inside == false)) return
-        if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) return
-        val motion = animator ?: ValueAnimator.ofFloat(0f, 1f).apply {
-            interpolator = LinearInterpolator()
-            addUpdateListener {
-                val t = it.animatedFraction
-                compression = when {
-                    pressing -> .5f + squeeze.getInterpolation(t) * .5f
-                    gummy -> 1f - rebound.getInterpolation(t)
-                    else -> {
-                        releaseOpacity = 1f - t
-                        1f - ink.getInterpolation(t)
-                    }
-                }
-                key.invalidateSelf()
-            }
-            animator = this
-        }
-        motion.duration = when {
+        val now = SystemClock.uptimeMillis()
+        startedAt = now
+        duration = when {
             down -> 65L
             gummy -> 520L
             else -> 208L
         }
-        motion.start()
+        animating = true
+        applyFraction(0f)
+        key.invalidateSelf()
+        key.scheduleSelf(frame, now + FRAME_INTERVAL_MS)
+    }
+
+    fun advance(now: Long = SystemClock.uptimeMillis()) {
+        if (!animating) return
+        val view = hostView()
+        if (view == null || !key.isVisible || !view.isAttachedToWindow || !view.isShown) {
+            finish(pressing)
+            return
+        }
+        val elapsed = (now - startedAt).coerceAtLeast(0L)
+        if (elapsed >= duration) {
+            finish(pressing)
+            return
+        }
+        applyFraction(elapsed.toFloat() / duration)
+        // The host can redraw a cap more than once between two scheduled frames.
+        key.unscheduleSelf(frame)
+        key.scheduleSelf(frame, now + FRAME_INTERVAL_MS)
+    }
+
+    private fun applyFraction(t: Float) {
+        compression = when {
+            pressing -> .5f + squeeze.getInterpolation(t) * .5f
+            gummy -> 1f - rebound.getInterpolation(t)
+            else -> {
+                releaseOpacity = 1f - t
+                1f - ink.getInterpolation(t)
+            }
+        }
     }
 
     fun finish(down: Boolean) {
-        animator?.cancel()
+        animating = false
+        startedAt = 0L
+        duration = 0L
+        key.unscheduleSelf(frame)
         pressing = down
         releaseOpacity = 0f
         compression = if (down) 1f else 0f
@@ -128,6 +153,7 @@ internal class NatureKeySpring(
     }
 
     private companion object {
+        const val FRAME_INTERVAL_MS = 16L
         val squeeze = DecelerateInterpolator()
         // 0 is fully pressed, 1 is at rest. Smooth peaks preserve the direction of a flick.
         val rebound = PathInterpolator(Path().apply {

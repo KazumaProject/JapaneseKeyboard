@@ -129,6 +129,17 @@ data class AdaptiveFlickVectors(
     }
 }
 
+/** Distances from a manually placed anchor to its cell edges, before the gutter. */
+data class ManualKeyFrame(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    fun isValid(): Boolean =
+        left > 0f && right > 0f && top > 0f && bottom > 0f && left + right < 1f && top + bottom < 1f
+}
+
 data class AdaptiveKeySpec(
     val id: String,
     val label: String,
@@ -145,6 +156,7 @@ data class AdaptiveKeySpec(
     val flickVectors: AdaptiveFlickVectors? = null,
     val sampleCount: Int = 0,
     val varianceNormSq: Float = 0f,
+    val manualFrame: ManualKeyFrame? = null,
 ) {
     fun sanitized(): AdaptiveKeySpec {
         val bx = baseX.finiteOr(0.5f).coerceIn(0.03f, 0.97f)
@@ -161,6 +173,7 @@ data class AdaptiveKeySpec(
             flickScale = flickScale.finiteOr(1.0f).coerceIn(0.60f, 1.50f),
             flickVectors = flickVectors?.sanitized(),
             sampleCount = sampleCount.coerceAtLeast(0),
+            manualFrame = manualFrame?.takeIf { it.isValid() },
             varianceNormSq = varianceNormSq.finiteOr(0f).coerceIn(0f, 0.1f),
         )
     }

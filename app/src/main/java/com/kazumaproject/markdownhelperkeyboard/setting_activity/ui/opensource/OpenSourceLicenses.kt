@@ -102,9 +102,9 @@ internal class OpenSourceLicenses(private val context: Context) {
             val models = listOf(
                 LicenseItem("nazuna-model", "Nazuna（なずな）XSmall", text(R.string.license_nazuna_summary)) {
                     document("Nazuna（なずな）XSmall", text(R.string.license_nazuna_overview),
-                        link("https://huggingface.co/KazumaNaka/nazuna"),
-                        "v1.0 · Q4_K_M",
-                        text(R.string.license_nazuna_changes), "Apache License 2.0",
+                        link("https://huggingface.co/KazumaNaka/nazuna-semantic-k16-models/tree/e56b9a6e3dc7d6b4d7f8268d9f2b94c37bc3b418/staging/v4_3/xsmall/gguf"),
+                        "Semantic K16 v4_3 · Q4_K_M",
+                        text(R.string.license_nazuna_changes), text(R.string.license_nazuna_summary),
                         original("software-licenses/nazuna-model-card.txt") +
                             original("licenses/sources/apache-2.txt"))
                 },

@@ -5,6 +5,7 @@ import com.kazumaproject.custom_keyboard.data.FlickAction
 import com.kazumaproject.custom_keyboard.data.KeyAction
 import com.kazumaproject.custom_keyboard.data.KeyIconRef
 import com.kazumaproject.custom_keyboard.data.KeyIconType
+import com.kazumaproject.custom_keyboard.data.VoiceInputType
 
 private fun iconRefFromDb(iconType: String?, iconValue: String?): KeyIconRef? {
     val type = KeyIconType.fromDbValue(iconType) ?: return null
@@ -26,6 +27,7 @@ private fun KeyAction.circularLabel(actionValue: String?): String? {
             actionValue ?: CircularFlickSlotActionMapper.EMOJI_KEYBOARD_LABEL
 
         is KeyAction.MoveToCustomKeyboard -> null
+        is KeyAction.VoiceInput -> null
         else -> actionValue
     }
 }
@@ -84,7 +86,7 @@ fun FlickMapping.toFlickAction(): FlickAction {
         "DeleteAfterCursor" -> KeyAction.DeleteAfterCursor
         "UndoLastDelete" -> KeyAction.UndoLastDelete
         "SwitchKatakana" -> KeyAction.ToggleKatakana
-        "VoiceInput" -> KeyAction.VoiceInput
+        "VoiceInput" -> KeyAction.VoiceInput(VoiceInputType.fromSerializedValue(this.actionValue))
         "ShiftKey" -> KeyAction.ShiftKey
         "CapLockKey" -> KeyAction.CapLockKey
         "SwitchRomajiEnglish" -> KeyAction.SwitchRomajiEnglish
@@ -155,7 +157,7 @@ fun CircularFlickMapping.toFlickAction(): FlickAction {
         "DeleteAfterCursor" -> KeyAction.DeleteAfterCursor
         "UndoLastDelete" -> KeyAction.UndoLastDelete
         "SwitchKatakana" -> KeyAction.ToggleKatakana
-        "VoiceInput" -> KeyAction.VoiceInput
+        "VoiceInput" -> KeyAction.VoiceInput(VoiceInputType.fromSerializedValue(this.actionValue))
         "ShiftKey" -> KeyAction.ShiftKey
         "CapLockKey" -> KeyAction.CapLockKey
         "ForceNewLine" -> KeyAction.ForceNewLine
@@ -232,7 +234,7 @@ fun FlickAction.toDbStrings(): Pair<String, String?> {
             KeyAction.DeleteAfterCursor -> "DeleteAfterCursor" to null
             KeyAction.UndoLastDelete -> "UndoLastDelete" to null
             KeyAction.ToggleKatakana -> "SwitchKatakana" to null
-            KeyAction.VoiceInput -> "VoiceInput" to null
+            is KeyAction.VoiceInput -> "VoiceInput" to action.type.serializedValue
             KeyAction.ShiftKey -> "ShiftKey" to null
             KeyAction.CapLockKey -> "CapLockKey" to null
             KeyAction.SwitchDirectMode -> "SwitchDirectMode" to null

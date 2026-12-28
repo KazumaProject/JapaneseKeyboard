@@ -137,6 +137,23 @@ internal fun syncKeepComposingTextPrioritySummary(
     }
 }
 
+internal fun syncConversionCursorResizeRangeSummary(
+    preference: SwitchPreferenceCompat?,
+    preferences: SharedPreferences,
+    context: Context,
+) {
+    preference ?: return
+    val bunsetsuCursorMoveActive =
+        preferences.getBoolean("conversion_bunsetsu_separation_preference", false) &&
+            preferences.getBoolean("conversion_bunsetsu_cursor_move_preference", false)
+    preference.summaryOff = context.getString(R.string.conversion_cursor_resize_range_summary_off)
+    preference.summaryOn = if (bunsetsuCursorMoveActive) {
+        context.getString(R.string.conversion_cursor_resize_range_summary_on_bunsetsu_priority)
+    } else {
+        context.getString(R.string.conversion_cursor_resize_range_summary_on)
+    }
+}
+
 private fun resolveNazunaRerankerSummary(context: Context): String {
     val model = CandidateRerankerProvider.findInstalledModel(context)
     if (model != null) {
@@ -538,7 +555,9 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
             key == "enable_ai_conversion_zenz_preference" ||
             key == "live_conversion_preference" ||
             key == "conversion_bunsetsu_separation_preference" ||
-            key == com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.CONVERSION_KEEP_COMPOSING_TEXT_KEY
+            key == "conversion_bunsetsu_cursor_move_preference" ||
+            key == com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.CONVERSION_KEEP_COMPOSING_TEXT_KEY ||
+            key == com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.CONVERSION_CURSOR_RESIZE_RANGE_KEY
         ) {
             syncDictionaryDependencies()
         }
@@ -554,6 +573,12 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
         PreferenceManager.getDefaultSharedPreferences(requireContext())
             .unregisterOnSharedPreferenceChangeListener(dictionaryListener)
         super.onStop()
+    }
+
+    override fun onDestroyView() {
+        findPreference<ConversionCursorRangePreviewPreference>(ConversionCursorRangePreviewPreference.KEY)
+            ?.clearPreview()
+        super.onDestroyView()
     }
 
     private fun syncDictionaryDependencies() {
@@ -618,6 +643,43 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
             preferences = preferences,
             context = ctx,
         )
+        syncConversionCursorResizeRangeSummary(
+            preference = findPreference(
+                com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.CONVERSION_CURSOR_RESIZE_RANGE_KEY
+            ),
+            preferences = preferences,
+            context = ctx,
+        )
+        findPreference<ConversionCursorRangePreviewPreference>(ConversionCursorRangePreviewPreference.KEY)?.apply {
+            val resizeEnabled = preferences.getBoolean(
+                com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.CONVERSION_CURSOR_RESIZE_RANGE_KEY,
+                false,
+            )
+            val keepComposing = preferences.getBoolean(
+                com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.CONVERSION_KEEP_COMPOSING_TEXT_KEY,
+                false,
+            )
+            val bunsetsuCursorPriority =
+                preferences.getBoolean("conversion_bunsetsu_separation_preference", false) &&
+                    preferences.getBoolean("conversion_bunsetsu_cursor_move_preference", false)
+            updateOptions(
+                cursorResizeRangeEnabled = resizeEnabled,
+                keepComposingTextOnConversion = keepComposing,
+                bunsetsuCursorMoveTakesPriority = bunsetsuCursorPriority,
+            )
+            if (isAdded && view != null && onTryRealKeyboard == null) {
+                onTryRealKeyboard = {
+                    if (isAdded && view != null) {
+                        viewLifecycleOwner.lifecycleScope.launch {
+                            com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardTrialDialog.show(
+                                childFragmentManager,
+                                com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.currentKeyboardPreviewTarget(requireContext()),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

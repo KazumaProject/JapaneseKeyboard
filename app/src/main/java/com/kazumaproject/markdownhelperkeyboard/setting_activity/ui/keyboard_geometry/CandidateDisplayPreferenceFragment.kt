@@ -139,6 +139,13 @@ class CandidateDisplayPreferenceFragment : CommonPreferenceFragment() {
         findPreference<Preference>("settings_theme_enable_live_conversion_link")?.setOnPreferenceClickListener {
             navigateSafely(R.id.conversionEnginePreferenceFragment, bundleOf(ARG_HIGHLIGHT_PREFERENCE_KEY to "live_conversion_preference")); true
         }
+        findPreference<Preference>("settings_engine_enable_bunsetsu_edit_bar_link")?.setOnPreferenceClickListener {
+            navigateSafely(
+                R.id.conversionEnginePreferenceFragment,
+                bundleOf(ARG_HIGHLIGHT_PREFERENCE_KEY to AppPreference.BUNSETSU_EDIT_BAR_KEY)
+            )
+            true
+        }
         findPreference<Preference>("candidate_display_enable_colors")?.setOnPreferenceClickListener {
             if (AppPreference.keyboardSkin != KeyboardSkinId.DEFAULT) navigateSafely(R.id.keyboardSkinSelectionFragment)
             else navigateSafely(R.id.keyboardThemeFragment, bundleOf(ARG_HIGHLIGHT_PREFERENCE_KEY to "theme_custom"))

@@ -97,7 +97,8 @@ class QwertyKeyInputController(
                         }
                     } else gesture?.let { config ->
                         if (FlickGestureMath.isThresholdCrossed(event.rawX - initialX,
-                                event.rawY - initialY, config.flickThresholdPx, config.flickThresholdShape)) {
+                                event.rawY - initialY, config.flickThresholdPx, config.flickThresholdShape,
+                                config.flickGestureProfile)) {
                             view.removeCallbacks(longPress)
                         }
                         if (event.x < -config.flickThresholdPx || event.x > view.width + config.flickThresholdPx ||

@@ -42,6 +42,8 @@ object KeyIconBuiltInDrawable {
         BuiltInKeyIcon("input_mode_number_select_custom", com.kazumaproject.core.R.drawable.input_mode_number_select_custom),
         BuiltInKeyIcon("katakana", com.kazumaproject.core.R.drawable.katakana),
         BuiltInKeyIcon("settings_voice_24px", com.kazumaproject.core.R.drawable.settings_voice_24px),
+        BuiltInKeyIcon("settings_voice_ja_24px", com.kazumaproject.core.R.drawable.settings_voice_ja_24px),
+        BuiltInKeyIcon("settings_voice_en_24px", com.kazumaproject.core.R.drawable.settings_voice_en_24px),
         BuiltInKeyIcon("backspace_24px_until_symbol", com.kazumaproject.core.R.drawable.backspace_24px_until_symbol),
         BuiltInKeyIcon("backspace_24px_after_cursor", com.kazumaproject.core.R.drawable.backspace_24px_after_cursor),
         BuiltInKeyIcon("language_japanese_kana_left_24px", com.kazumaproject.core.R.drawable.language_japanese_kana_left_24px),

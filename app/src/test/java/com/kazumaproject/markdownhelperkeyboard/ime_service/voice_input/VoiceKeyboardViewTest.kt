@@ -30,6 +30,7 @@ class VoiceKeyboardViewTest {
         var consumeDeleteHold = false
         override fun onMicToggleClick() { events += "mic" }
         override fun onLanguageToggleClick() { events += "lang" }
+        override fun onLanguageSelected(languageTag: String) { events += "lang_select:$languageTag" }
         override fun onEngineToggleClick() { events += "engine" }
         override fun onSettingsClick() { events += "settings" }
         override fun onUndoClick() { events += "undo" }
@@ -494,5 +495,116 @@ class VoiceKeyboardViewTest {
             ),
             listener.hapticConstants,
         )
+    }
+
+    @Test
+    fun optionASplitPillAndInlinePicker_workWithoutPopupOrViewGrowth() {
+        val view = VoiceKeyboardView(context)
+        val listener = RecordingListener()
+        view.listener = listener
+        view.render(
+            VoiceKeyboardRenderState(
+                readiness = VoiceKeyboardReadiness.Ready,
+                recognitionLanguage = "ja-JP",
+                quickLanguages = listOf("ja-JP", "en-US", "ko-KR"),
+                showLanguageSelector = true,
+            ),
+        )
+
+        assertTrue(view.languagePillContainer.isVisible)
+        assertEquals("日本語", view.languageChip.text.toString())
+        assertTrue(view.deckContentContainer.isVisible)
+        assertFalse(view.inlineLanguagePickerContainer.isVisible)
+
+        // Left tap cycles favorite; dropdown tap expands inline picker.
+        view.languageChip.performClick()
+        assertEquals(listOf("lang"), listener.events)
+
+        view.languageDropdownButton.performClick()
+        assertTrue(view.languagePickerExpanded)
+        assertFalse(view.deckContentContainer.isVisible)
+        assertTrue(view.inlineLanguagePickerContainer.isVisible)
+
+        // First 3 entries in picker must be ★ favorites in order.
+        val firstRow = view.languagePickerGrid.getChildAt(0) as android.widget.LinearLayout
+        val secondRow = view.languagePickerGrid.getChildAt(1) as android.widget.LinearLayout
+        val jaItem = firstRow.getChildAt(0) as android.widget.TextView
+        val enItem = firstRow.getChildAt(1) as android.widget.TextView
+        val koItem = secondRow.getChildAt(0) as android.widget.TextView
+        assertTrue(jaItem.text.toString().startsWith("★ ") && jaItem.text.toString().contains("✓"))
+        assertTrue(enItem.text.toString().startsWith("★ "))
+        assertTrue(koItem.text.toString().startsWith("★ "))
+
+        // Selecting a language closes picker and emits onLanguageSelected.
+        koItem.performClick()
+        assertFalse(view.languagePickerExpanded)
+        assertTrue(view.deckContentContainer.isVisible)
+        assertEquals(listOf("lang", "lang_select:ko-KR"), listener.events)
+
+        // Long-press on languageChip opens picker; Back closes it.
+        view.languageChip.performLongClick()
+        assertTrue(view.languagePickerExpanded)
+        view.languagePickerBackButton.performClick()
+        assertFalse(view.languagePickerExpanded)
+
+        // Edit in settings closes picker and invokes onSettingsClick.
+        listener.events.clear()
+        view.languageDropdownButton.performClick()
+        view.languagePickerSettingsButton.performClick()
+        assertFalse(view.languagePickerExpanded)
+        assertEquals(listOf("settings"), listener.events)
+
+        // Hiding selector hides pill AND auto-closes expanded picker.
+        view.languageDropdownButton.performClick()
+        assertTrue(view.languagePickerExpanded)
+        view.render(
+            VoiceKeyboardRenderState(
+                readiness = VoiceKeyboardReadiness.Ready,
+                recognitionLanguage = "ko-KR",
+                showLanguageSelector = false,
+            ),
+        )
+        assertFalse(view.languagePillContainer.isVisible)
+        assertFalse(view.languagePickerExpanded)
+
+        // Re-enable, open picker, verify switching-language status & detach cleanup.
+        view.render(
+            VoiceKeyboardRenderState(
+                readiness = VoiceKeyboardReadiness.Ready,
+                systemState = SystemVoiceUiState(phase = SystemVoiceInputPhase.PREPARING),
+                recognitionLanguage = "ko-KR",
+                showLanguageSelector = true,
+                isSwitchingLanguage = true,
+            ),
+        )
+        assertEquals(
+            context.getString(R.string.voice_input_status_switching_language),
+            view.statusText.text.toString(),
+        )
+        val allTextViewsField = VoiceKeyboardView::class.java.getDeclaredField("allTextViews").apply { isAccessible = true }
+        val initialStaticCount = (allTextViewsField.get(view) as List<*>).size
+        repeat(5) {
+            view.languageDropdownButton.performClick()
+            view.render(
+                VoiceKeyboardRenderState(
+                    readiness = VoiceKeyboardReadiness.Ready,
+                    recognitionLanguage = if (it % 2 == 0) "ja-JP" else "en-US",
+                    showLanguageSelector = true,
+                ),
+            )
+            view.languagePickerBackButton.performClick()
+        }
+        assertEquals(
+            "Dynamic picker items must not accumulate inside allTextViews",
+            initialStaticCount,
+            (allTextViewsField.get(view) as List<*>).size,
+        )
+
+        view.languageDropdownButton.performClick()
+        assertTrue(view.languagePickerExpanded)
+        val detach = android.view.View::class.java.getDeclaredMethod("onDetachedFromWindow").apply { isAccessible = true }
+        detach.invoke(view)
+        assertFalse(view.languagePickerExpanded)
+        assertEquals(0, view.languagePickerGrid.childCount)
     }
 }

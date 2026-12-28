@@ -16,6 +16,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.fragment.app.Fragment
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveGripTag
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
@@ -35,7 +36,7 @@ import kotlin.math.roundToInt
  * Interactive manual layout editor screen:
  * - Switch between grip profiles or align back to standard grid
  * - Drag keys to move and reshape surrounding Voronoi cells in real time
- * - Drop a key onto another key to swap positions
+ * - Choose whether overlapping keys swap positions
  * - Tune per-key size, tilt angle and flick distance sensitivity
  */
 @AndroidEntryPoint
@@ -80,8 +81,16 @@ class FitLayoutEditorFragment : Fragment() {
             setPadding(dp(16f), dp(12f), dp(16f), dp(24f))
         }
 
+        val swapSwitch = MaterialSwitch(ctx).apply {
+            setText(R.string.fit_editor_swap_on_drop)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(theme.textColor)
+            minHeight = dp(48f)
+            isChecked = prefs.swapOnDropEnabled(layoutKind)
+        }
+        content.addView(swapSwitch)
+
         val hint = TextView(ctx).apply {
-            text = getString(R.string.fit_editor_hint)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTextColor(theme.subTextColor)
             setPadding(0, 0, 0, dp(8f))
@@ -114,6 +123,15 @@ class FitLayoutEditorFragment : Fragment() {
             swapHintText = getString(R.string.fit_editor_drop_to_swap)
             onKeySelected = { key -> syncControlsFromKey(key) }
             onProfileChanged = { updated -> prefs.saveProfile(updated) }
+        }
+        fun updateDropMode(swap: Boolean) {
+            editor.swapOnDropEnabled = swap
+            hint.setText(if (swap) R.string.fit_editor_hint else R.string.fit_editor_place_hint)
+        }
+        updateDropMode(swapSwitch.isChecked)
+        swapSwitch.setOnCheckedChangeListener { _, checked ->
+            updateDropMode(checked)
+            prefs.setSwapOnDropEnabled(layoutKind, checked)
         }
         editorView = editor
         content.addView(editor)

@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.repository
 
+import android.database.sqlite.SQLiteException
 import com.kazumaproject.core.data.clipboard.ClipboardItem
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardFileStore
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardHistoryDao
@@ -73,6 +74,14 @@ class ClipboardHistoryRepository @Inject constructor(
         dao.setPinned(id, isPinned)
     }
 
+    suspend fun setPinnedByIds(ids: List<Long>, isPinned: Boolean) = withContext(Dispatchers.IO) {
+        val validIds = ids.filter { it > 0L }.distinct()
+        if (validIds.isEmpty()) return@withContext
+        validIds.chunked(SQLITE_BIND_BATCH_SIZE).forEach { chunk ->
+            dao.setPinnedByIds(chunk, isPinned)
+        }
+    }
+
     /**
      * 本文テキストの取得
      */
@@ -81,6 +90,15 @@ class ClipboardHistoryRepository @Inject constructor(
         return@withContext fileStore.readText(item.contentPath) ?: item.preview
     }
 
+    data class ClipboardUndoRecord(
+        val itemType: ItemType,
+        val preview: String,
+        val textContent: String?,
+        val stagedImagePath: String?,
+        val timestamp: Long,
+        val isPinned: Boolean,
+    )
+
     /**
      * 本文テキストの編集・更新（ファイル上書き + DBプレビュー更新）
      */
@@ -88,7 +106,6 @@ class ClipboardHistoryRepository @Inject constructor(
         withContext(Dispatchers.IO) {
             if (item.itemType != ItemType.TEXT) return@withContext
 
-            fileStore.deleteFile(item.contentPath)
             val newPath = fileStore.saveText(newFullText)
 
             val updatedItem = item.copy(
@@ -96,8 +113,41 @@ class ClipboardHistoryRepository @Inject constructor(
                 contentPath = newPath,
                 timestamp = System.currentTimeMillis()
             )
-            dao.update(updatedItem)
+            try {
+                dao.update(updatedItem)
+            } catch (error: SQLiteException) {
+                fileStore.deleteFile(newPath)
+                throw error
+            }
+            fileStore.deleteFile(item.contentPath)
         }
+
+    suspend fun updateTextContentById(
+        id: Long,
+        newFullText: String,
+        isPinned: Boolean? = null,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (id <= 0L) return@withContext false
+        val existing = dao.getById(id) ?: return@withContext false
+        if (existing.itemType != ItemType.TEXT) return@withContext false
+
+        val newPath = fileStore.saveText(newFullText)
+        try {
+            dao.update(
+                existing.copy(
+                    preview = createTextPreview(newFullText),
+                    contentPath = newPath,
+                    timestamp = System.currentTimeMillis(),
+                    isPinned = isPinned ?: existing.isPinned,
+                )
+            )
+        } catch (error: Throwable) {
+            fileStore.deleteFile(newPath)
+            throw error
+        }
+        fileStore.deleteFile(existing.contentPath)
+        true
+    }
 
     /**
      * 履歴のメタデータから実データを読み出します（貼り付け時などに使用）。
@@ -156,17 +206,108 @@ class ClipboardHistoryRepository @Inject constructor(
      */
     suspend fun deleteById(id: Long) = withContext(Dispatchers.IO) {
         val path = dao.getContentPathById(id)
-        fileStore.deleteFile(path)
         dao.deleteById(id)
+        fileStore.deleteFile(path)
     }
+
+    suspend fun deleteByIds(ids: List<Long>) = withContext(Dispatchers.IO) {
+        val validIds = ids.filter { it > 0L }.distinct()
+        if (validIds.isEmpty()) return@withContext
+        validIds.chunked(SQLITE_BIND_BATCH_SIZE).forEach { chunk ->
+            val paths = dao.getContentPathsByIds(chunk)
+            dao.deleteByIds(chunk)
+            paths.forEach { path -> fileStore.deleteFile(path) }
+        }
+    }
+
+    suspend fun deleteByIdsWithUndo(ids: List<Long>): List<ClipboardUndoRecord> =
+        withContext(Dispatchers.IO) {
+            val validIds = ids.filter { it > 0L }.distinct()
+            if (validIds.isEmpty()) return@withContext emptyList()
+            val entities = validIds.chunked(SQLITE_BIND_BATCH_SIZE).flatMap { dao.getByIds(it) }
+            val records = mutableListOf<ClipboardUndoRecord>()
+            var committed = false
+            try {
+                for (entity in entities) {
+                    val text = if (entity.itemType == ItemType.TEXT) {
+                        fileStore.readText(entity.contentPath) ?: entity.preview
+                    } else null
+                    val staged = if (entity.itemType == ItemType.IMAGE) {
+                        fileStore.stageFileForUndo(entity.contentPath) ?: return@withContext emptyList()
+                    } else null
+                    records.add(
+                        ClipboardUndoRecord(
+                            itemType = entity.itemType,
+                            preview = entity.preview,
+                            textContent = text,
+                            stagedImagePath = staged,
+                            timestamp = entity.timestamp,
+                            isPinned = entity.isPinned,
+                        )
+                    )
+                }
+                dao.deleteForUndo(entities.map { it.id }.chunked(SQLITE_BIND_BATCH_SIZE))
+                committed = true
+            } finally {
+                if (!committed) records.forEach { fileStore.deleteStagedFile(it.stagedImagePath) }
+            }
+            entities.forEach { fileStore.deleteFile(it.contentPath) }
+            records
+        }
+
+    suspend fun restoreUndoRecords(records: List<ClipboardUndoRecord>): Int =
+        withContext(Dispatchers.IO) {
+            var restored = 0
+            records.forEach { record ->
+                when (record.itemType) {
+                    ItemType.TEXT -> {
+                        val content = record.textContent ?: record.preview
+                        val path = fileStore.saveText(content)
+                        dao.insert(
+                            ClipboardHistoryItem(
+                                itemType = ItemType.TEXT,
+                                preview = createTextPreview(content),
+                                contentPath = path,
+                                timestamp = record.timestamp,
+                                isPinned = record.isPinned,
+                            )
+                        )
+                        restored++
+                    }
+
+                    ItemType.IMAGE -> {
+                        val stagedPath = record.stagedImagePath ?: return@forEach
+                        val restoredPath = fileStore.restoreStagedImage(stagedPath) ?: return@forEach
+                        dao.insert(
+                            ClipboardHistoryItem(
+                                itemType = ItemType.IMAGE,
+                                preview = record.preview,
+                                contentPath = restoredPath,
+                                timestamp = record.timestamp,
+                                isPinned = record.isPinned,
+                            )
+                        )
+                        restored++
+                    }
+                }
+            }
+            restored
+        }
+
+    suspend fun discardUndoRecords(records: List<ClipboardUndoRecord>) =
+        withContext(Dispatchers.IO) {
+            records.forEach { record ->
+                fileStore.deleteStagedFile(record.stagedImagePath)
+            }
+        }
 
     suspend fun deleteExpiredUnpinnedItems(retentionHours: Int): Int = withContext(Dispatchers.IO) {
         val retentionMillis = retentionHours.coerceIn(1, 72) * 60L * 60L * 1000L
         val threshold = System.currentTimeMillis() - retentionMillis
         val expiredItems = dao.getExpiredUnpinnedItems(threshold)
         expiredItems.forEach { item ->
-            fileStore.deleteFile(item.contentPath)
             dao.deleteById(item.id)
+            fileStore.deleteFile(item.contentPath)
         }
         return@withContext expiredItems.size
     }
@@ -175,8 +316,10 @@ class ClipboardHistoryRepository @Inject constructor(
      * すべての履歴とファイルを削除します。
      */
     suspend fun deleteAll() = withContext(Dispatchers.IO) {
-        fileStore.deleteAllFiles()
-        dao.deleteAll()
+        // An incoming clip can already have a file while its insert is still pending.
+        val paths = dao.deleteAllAndGetPaths()
+        fileStore.clearThumbnailCache()
+        paths.forEach { fileStore.deleteFile(it) }
     }
 
     /**
@@ -201,5 +344,9 @@ class ClipboardHistoryRepository @Inject constructor(
             .replace(Regex("[\\n\\r\\s]+"), " ")
             .trim()
             .let { if (text.length > 150) "$it..." else it }
+    }
+
+    companion object {
+        private const val SQLITE_BIND_BATCH_SIZE = 500
     }
 }

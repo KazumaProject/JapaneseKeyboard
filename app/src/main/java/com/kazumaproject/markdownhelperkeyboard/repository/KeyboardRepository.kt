@@ -1282,7 +1282,7 @@ class KeyboardRepository internal constructor(
             KeyAction.ToggleDakutenOnly -> com.kazumaproject.core.R.drawable.custom_key_kana_case_24
             KeyAction.ToggleHandakutenOnly -> com.kazumaproject.core.R.drawable.custom_key_kana_case_24
             KeyAction.ToggleKatakana -> com.kazumaproject.core.R.drawable.katakana
-            KeyAction.VoiceInput -> com.kazumaproject.core.R.drawable.settings_voice_24px
+            is KeyAction.VoiceInput -> KeyActionMapper.iconResIdForAction(action)
             KeyAction.DeleteUntilSymbol -> com.kazumaproject.core.R.drawable.backspace_24px_until_symbol
             KeyAction.DeleteAfterCursorUntilSymbol -> com.kazumaproject.core.R.drawable.backspace_24px_after_cursor
             KeyAction.DeleteAfterCursor -> com.kazumaproject.core.R.drawable.backspace_24px_after_cursor
