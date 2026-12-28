@@ -142,6 +142,7 @@ class SystemVoiceInputSessionController(
     private var consecutiveNetworkErrors: Int = 0
     private var consecutiveBusyErrors: Int = 0
     private var consecutiveServerDisconnects: Int = 0
+    private var awaitingLanguageSwitchReady = false
     private var lastActivityMs: Long = 0L
     private var cancelScheduledRestart: (() -> Unit)? = null
     private var cancelStopTimeout: (() -> Unit)? = null
@@ -296,6 +297,7 @@ class SystemVoiceInputSessionController(
         sessionId += 1L
         invalidateCurrentAttempt()
         teardownRecognizer()
+        awaitingLanguageSwitchReady = true
         activeLanguage = language
         activeSettings = settings
         userRequestedStop = false
@@ -465,6 +467,7 @@ class SystemVoiceInputSessionController(
                 ),
             )
             if (stale || uiState.phase == SystemVoiceInputPhase.STOPPING) return
+            awaitingLanguageSwitchReady = false
             // Do not reset consecutiveServerDisconnects / consecutiveNetworkErrors /
             // consecutiveBusyErrors here: recognizers can invoke onReadyForSpeech on every retry
             // immediately before failing again without producing any recognition result.
@@ -636,7 +639,9 @@ class SystemVoiceInputSessionController(
 
                 SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> {
                     consecutiveServerDisconnects += 1
-                    if (settings.continuousListening && canAutoRestart() && consecutiveServerDisconnects == 1) {
+                    if ((settings.continuousListening || awaitingLanguageSwitchReady) &&
+                        canAutoRestart() && consecutiveServerDisconnects == 1
+                    ) {
                         invalidateCurrentAttempt()
                         runCatching { recreateRecognizer() }
                         if (canAutoRestart()) {
@@ -1169,6 +1174,7 @@ class SystemVoiceInputSessionController(
     private fun transitionToIdle() {
         clearTimers()
         invalidateCurrentAttempt()
+        awaitingLanguageSwitchReady = false
         // Silence and empty results can also end a session. Protect the next start
         // from late callbacks on the old recognizer before publishing IDLE.
         if (isActive) releaseRecognizerOnce()

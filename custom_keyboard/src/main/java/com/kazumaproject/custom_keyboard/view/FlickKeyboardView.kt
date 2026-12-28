@@ -1719,7 +1719,7 @@ class FlickKeyboardView @JvmOverloads constructor(
                 isFocusable = false
                 elevation = 0f
                 KeyIconResolver.setImage(this, keyData)
-                contentDescription = KeyIconResolver.resolvedLabelForRendering(keyData, context)
+                contentDescription = KeyIconResolver.contentDescriptionForKey(keyData, context)
                 scaleType = android.widget.ImageView.ScaleType.MATRIX
 
                 applyImageButtonSizing(this, keyData)

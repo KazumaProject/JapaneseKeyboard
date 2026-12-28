@@ -489,6 +489,40 @@ class SystemVoiceInputSessionControllerTest {
     }
 
     @Test
+    fun singleShotLanguageSwitchAllowsOneInitialTransientRetry() {
+        val singleShot = VoiceInputSettings(continuousListening = false)
+
+        // Normal single-shot starts do not retry a disconnect. Busy always has its own retry.
+        val normal = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(normal.controller.start("en-US", singleShot))
+        normal.lastListener!!.onError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
+        assertEquals(SystemVoiceInputPhase.IDLE, normal.controller.uiState.phase)
+        assertTrue(normal.pendingTasks.isEmpty())
+        assertEquals(listOf(SpeechRecognizer.ERROR_SERVER_DISCONNECTED), normal.errors)
+
+        // After a language switch recreate, single-shot allows one transient retry and reaches LISTENING
+        for (code in listOf(
+            SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+        )) {
+            val switched = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+            assertTrue(switched.controller.start("ja-JP", singleShot))
+            assertTrue(switched.controller.restartForLanguageChange("en-US", singleShot))
+            switched.runNextScheduled()
+            switched.lastListener!!.onError(code)
+            assertEquals(1, switched.pendingTasks.size)
+            switched.runNextScheduled()
+            switched.lastListener!!.onReadyForSpeech(Bundle())
+            assertEquals(SystemVoiceInputPhase.LISTENING, switched.controller.uiState.phase)
+            assertTrue(switched.errors.isEmpty())
+            switched.lastListener!!.onError(code)
+            assertEquals(SystemVoiceInputPhase.IDLE, switched.controller.uiState.phase)
+            assertEquals(listOf(code), switched.errors)
+            assertTrue(switched.pendingTasks.isEmpty())
+        }
+    }
+
+    @Test
     fun emptyOnSegmentResultsRestoresPausedPhaseAfterPreviousSegment() {
         val harness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
         val settings = VoiceInputSettings(continuousListening = true)

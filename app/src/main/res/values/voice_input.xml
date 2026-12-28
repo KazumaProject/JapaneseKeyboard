@@ -80,6 +80,8 @@
     <string name="keyboard_preview_voice_description">Dedicated 5-column voice keyboard with continuous listening, cursor keys, slide space bar, and quick punctuation.</string>
     <string name="voice_input_keyboard_auto_start_title">Auto-start listening on Voice keyboard</string>
     <string name="voice_input_keyboard_auto_start_summary">Start listening automatically when you switch to the Voice keyboard. Stays idle when returning to an app.</string>
+    <string name="voice_input_switch_language_on_key_press_title">Switch language with another voice key</string>
+    <string name="voice_input_switch_language_on_key_press_summary">When pressing a voice key for another language while listening, switch to that language and keep listening. When off, stops listening.</string>
     <string name="voice_keyboard_tap_to_start">Tap microphone to start</string>
     <string name="voice_keyboard_tap_to_start_sub">Speak naturally — pauses stay active</string>
     <string name="voice_keyboard_lang_ja">日本語</string>

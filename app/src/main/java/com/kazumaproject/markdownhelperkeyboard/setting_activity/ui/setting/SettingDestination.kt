@@ -602,6 +602,7 @@ object SettingDestinations {
         "voice_input_continuous_listening",
         "voice_input_reading_candidates_enabled",
         "voice_input_keyboard_auto_start",
+        "voice_input_switch_language_on_key_press",
         "voice_input_show_language_selector",
         "voice_input_language",
         "voice_input_quick_languages",

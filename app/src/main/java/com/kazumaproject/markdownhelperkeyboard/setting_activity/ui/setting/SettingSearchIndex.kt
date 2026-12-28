@@ -720,6 +720,7 @@ object SettingSearchIndex {
                 add(AppPreference.VOICE_INPUT_CONTINUOUS_LISTENING_KEY)
                 add(AppPreference.VOICE_INPUT_READING_CANDIDATES_ENABLED_KEY)
                 add(AppPreference.VOICE_INPUT_KEYBOARD_AUTO_START_KEY)
+                add(AppPreference.VOICE_INPUT_SWITCH_LANGUAGE_ON_KEY_PRESS_KEY)
                 add(AppPreference.VOICE_INPUT_SHOW_LANGUAGE_SELECTOR_KEY)
                 add(AppPreference.VOICE_INPUT_LANGUAGE_KEY)
                 add(AppPreference.VOICE_INPUT_QUICK_LANGUAGES_KEY)

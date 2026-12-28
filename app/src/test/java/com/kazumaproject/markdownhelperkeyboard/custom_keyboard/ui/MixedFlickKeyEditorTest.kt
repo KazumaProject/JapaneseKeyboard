@@ -17,6 +17,7 @@ import com.kazumaproject.custom_keyboard.data.KeyData
 import com.kazumaproject.custom_keyboard.data.KeyIconRef
 import com.kazumaproject.custom_keyboard.data.KeyIconType
 import com.kazumaproject.custom_keyboard.data.KeyType
+import com.kazumaproject.custom_keyboard.data.VoiceInputType
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentKeyEditorBinding
@@ -119,6 +120,40 @@ class MixedFlickKeyEditorTest {
         assertEquals(MixedFlickSlot.Text("center"), draft.slots[FlickDirection.TAP])
         assertEquals(MixedFlickSlot.Text("left"), draft.slots[FlickDirection.UP_LEFT])
         assertEquals(MixedFlickSlot.Text("right"), draft.slots[FlickDirection.UP_RIGHT])
+    }
+
+    @Test
+    fun voiceInputTypePerCellSurvivesSavingTheDraftAndUpdatesIcon() {
+        val draft = MixedFlickEditorState.fromKey(blankKey, emptyMap())
+        val (fragment, binding) = editor(draft)
+        val voiceLabel = KeyActionMapper.getDisplayActions(binding.root.context)
+            .first { it.action is KeyAction.VoiceInput }.displayName
+        val jaLabel = KeyActionMapper.displayNameForVoiceInputType(binding.root.context, VoiceInputType.JAPANESE)
+        val enLabel = KeyActionMapper.displayNameForVoiceInputType(binding.root.context, VoiceInputType.ENGLISH)
+
+        binding.chipMixedAction.performClick()
+        binding.specialFlickMappingsRecyclerView.select(voiceLabel)
+        assertTrue(binding.mixedFlickVoiceInputTypeLayout.isVisible)
+        binding.mixedFlickVoiceInputTypeSpinner.select(jaLabel)
+        assertEquals(MixedFlickSlot.Action(KeyAction.VoiceInput(VoiceInputType.JAPANESE)), draft.slots[FlickDirection.TAP])
+
+        binding.flickGridEditorView.onCellSelected?.invoke(CellMode.SpecialFlick(FlickDirection.UP))
+        binding.chipMixedAction.performClick()
+        binding.specialFlickMappingsRecyclerView.select(voiceLabel)
+        binding.mixedFlickVoiceInputTypeSpinner.select(enLabel)
+        assertEquals(MixedFlickSlot.Action(KeyAction.VoiceInput(VoiceInputType.ENGLISH)), draft.slots[FlickDirection.UP])
+
+        val cellIcons = ReflectionHelpers.getField<Map<*, Int?>>(binding.flickGridEditorView, "cellIconResId")
+        assertTrue(cellIcons.values.contains(com.kazumaproject.core.R.drawable.settings_voice_ja_24px))
+        assertTrue(cellIcons.values.contains(com.kazumaproject.core.R.drawable.settings_voice_en_24px))
+
+        val saved = Bundle()
+        fragment.onSaveInstanceState(saved)
+        val restored = MixedFlickEditorState.fromBundle(requireNotNull(saved.getBundle("mixedFlickDraft")))
+        val (_, restoredBinding) = editor(restored)
+        assertEquals(enLabel, restoredBinding.mixedFlickVoiceInputTypeSpinner.text.toString())
+        assertEquals(MixedFlickSlot.Action(KeyAction.VoiceInput(VoiceInputType.JAPANESE)), restored.slots[FlickDirection.TAP])
+        assertEquals(MixedFlickSlot.Action(KeyAction.VoiceInput(VoiceInputType.ENGLISH)), restored.slots[FlickDirection.UP])
     }
 
     private fun editor(draft: MixedFlickEditorState): Pair<KeyEditorFragment, FragmentKeyEditorBinding> {

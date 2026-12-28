@@ -35,6 +35,7 @@ data class VoiceInputSettings(
     val continuousListening: Boolean = true,
     val readingCandidatesEnabled: Boolean = true,
     val voiceKeyboardAutoStart: Boolean = true,
+    val switchLanguageOnDifferentKeyPress: Boolean = true,
     val showLanguageSelector: Boolean = true,
     val preferredLanguage: String = VoiceInputLanguage.DEFAULT_TAG,
     val quickLanguages: List<String> = VoiceInputLanguage.DEFAULT_QUICK_TAGS,

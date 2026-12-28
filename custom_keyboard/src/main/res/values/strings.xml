@@ -39,6 +39,10 @@
     <string name="action_delete_after_cursor">Delete after cursor to word/separator boundary</string>
     <string name="action_delete_after_cursor_one">Delete one character after cursor (Delete)</string>
     <string name="voice_input">Voice Input</string>
+    <string name="voice_input_with_type">Voice Input (%1$s)</string>
+    <string name="voice_input_type_auto">Auto (Default)</string>
+    <string name="voice_input_type_japanese">Japanese</string>
+    <string name="voice_input_type_english">English</string>
     <string name="action_switch_romaji_english">Romaji / English Switch</string>
     <string name="action_switch_to_hiragana_mode">Switch to Hiragana Mode</string>
     <string name="action_tab">Tab</string>

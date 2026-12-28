@@ -54,6 +54,8 @@
     <string name="keyboard_preview_voice_description">連続聞き取り・カーソルキー・スライド空白バー・句読点を備えた5列の音声入力専用キーボードです。</string>
     <string name="voice_input_keyboard_auto_start_title">音声キーボード切替時に自動で聞き取り開始</string>
     <string name="voice_input_keyboard_auto_start_summary">音声キーボードへ明示的に切り替えたときに自動で聞き取りを開始します。アプリ復帰時は誤録音防止のため待機します。</string>
+    <string name="voice_input_switch_language_on_key_press_title">聞き取り中に別言語の音声キーで切替</string>
+    <string name="voice_input_switch_language_on_key_press_summary">聞き取り中に別の言語の音声入力キーを押したとき、その言語へ切り替えて聞き取りを続けます。オフの場合は停止します。</string>
     <string name="voice_keyboard_tap_to_start">タップして音声入力</string>
     <string name="voice_keyboard_tap_to_start_sub">間を置いても続けて話せます</string>
     <string name="voice_keyboard_lang_ja">日本語</string>

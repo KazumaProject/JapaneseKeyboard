@@ -193,6 +193,7 @@ class VoiceInputStatusViewController(
         val micBadge: FrameLayout,
         val micIcon: ImageView,
         val titleText: TextView,
+        val languageBadge: TextView,
         val continuousBadge: TextView,
         val meter: VoiceVolumeMeterView,
         val stopButton: TextView,
@@ -209,6 +210,7 @@ class VoiceInputStatusViewController(
         val languageStripScroll: HorizontalScrollView,
         val languageStripRow: LinearLayout,
         val titleText: TextView,
+        val languageBadge: TextView,
         val subText: TextView,
         val rippleView: View,
         val micButton: FrameLayout,
@@ -390,6 +392,17 @@ class VoiceInputStatusViewController(
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
+        val languageBadge = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTypeface(Typeface.DEFAULT_BOLD)
+            maxLines = 1
+            setPadding(dp(5), dp(1), dp(5), dp(1))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(6).toFloat()
+            }
+            isVisible = false
+        }
         val continuousBadge = TextView(context).apply {
             setText(R.string.voice_input_continuous_badge)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
@@ -402,16 +415,24 @@ class VoiceInputStatusViewController(
         labelColumn.addView(
             titleText,
             LinearLayout.LayoutParams(
+                0,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f,
             ),
+        )
+        labelColumn.addView(
+            languageBadge,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(4) },
         )
         labelColumn.addView(
             continuousBadge,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { marginStart = dp(6) },
+            ).apply { marginStart = dp(4) },
         )
         statusRow.addView(
             labelColumn,
@@ -514,6 +535,7 @@ class VoiceInputStatusViewController(
             micBadge = micBadge,
             micIcon = micIcon,
             titleText = titleText,
+            languageBadge = languageBadge,
             continuousBadge = continuousBadge,
             meter = meter,
             stopButton = stopButton,
@@ -593,6 +615,24 @@ class VoiceInputStatusViewController(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ),
+        )
+        val languageBadge = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTypeface(Typeface.DEFAULT_BOLD)
+            maxLines = 1
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(8).toFloat()
+            }
+            isVisible = false
+        }
+        root.addView(
+            languageBadge,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(4) },
         )
 
         val micHolder = FrameLayout(context).apply {
@@ -699,6 +739,7 @@ class VoiceInputStatusViewController(
             languageStripScroll = languageStripScroll,
             languageStripRow = languageStripRow,
             titleText = titleText,
+            languageBadge = languageBadge,
             subText = subText,
             rippleView = rippleView,
             micButton = micButton,
@@ -715,6 +756,8 @@ class VoiceInputStatusViewController(
     private fun applyPaletteToBar(views: BarViews, p: VoiceInputPalette) {
         views.root.setBackgroundColor(p.barBackground)
         views.titleText.setTextColor(p.primaryText)
+        views.languageBadge.setTextColor(p.badgeText)
+        (views.languageBadge.background as? GradientDrawable)?.setColor(p.badgeBg)
         views.continuousBadge.setTextColor(p.badgeText)
         (views.continuousBadge.background as? GradientDrawable)?.setColor(p.badgeBg)
         views.meter.setColors(active = p.activeAccent, paused = p.pausedAccent, idle = p.secondaryText)
@@ -729,6 +772,8 @@ class VoiceInputStatusViewController(
     private fun applyPaletteToOverlay(views: OverlayViews, p: VoiceInputPalette) {
         views.root.setBackgroundColor(p.overlayBackground)
         views.titleText.setTextColor(p.primaryText)
+        views.languageBadge.setTextColor(p.badgeText)
+        (views.languageBadge.background as? GradientDrawable)?.setColor(p.badgeBg)
         views.subText.setTextColor(p.secondaryText)
         (views.rippleView.background as? GradientDrawable)?.setColor(p.rippleColor)
         views.meter.setColors(active = p.activeAccent, paused = p.pausedAccent, idle = p.secondaryText)
@@ -748,6 +793,7 @@ class VoiceInputStatusViewController(
         (views.micBadge.background as? GradientDrawable)?.setColor(micCircleColor)
         views.micIcon.setColorFilter(VoiceInputPalette.iconColorOn(micCircleColor))
         views.titleText.setText(titleResFor(state.phase))
+        bindLanguageBadge(views.languageBadge, state)
         views.continuousBadge.isVisible = state.continuous
         views.stopButton.isEnabled = state.phase != SystemVoiceInputPhase.STOPPING
         views.meter.update(state.phase, state.rmsNormalized)
@@ -797,6 +843,7 @@ class VoiceInputStatusViewController(
         views.rippleView.scaleX = rippleScale
         views.rippleView.scaleY = rippleScale
         views.titleText.setText(titleResFor(state.phase))
+        bindLanguageBadge(views.languageBadge, state)
         views.subText.setText(subtitleResFor(state.phase))
         views.stopButton.isEnabled = state.phase != SystemVoiceInputPhase.STOPPING
         views.meter.update(state.phase, state.rmsNormalized)
@@ -939,6 +986,12 @@ class VoiceInputStatusViewController(
                 listOf(normalizedActive) + normalizedQuick
             }
         }
+    }
+
+    private fun bindLanguageBadge(badge: TextView, state: SystemVoiceUiState) {
+        // The selector already marks the active language when visible.
+        badge.isVisible = !state.showLanguageSelector && state.activeLanguage.isNotBlank()
+        if (badge.isVisible) badge.text = VoiceInputLanguage.shortLabelFor(state.activeLanguage)
     }
 
     private fun titleResFor(phase: SystemVoiceInputPhase): Int = when (phase) {

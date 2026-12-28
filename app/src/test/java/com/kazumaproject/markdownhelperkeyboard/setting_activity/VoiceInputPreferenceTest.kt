@@ -45,6 +45,7 @@ class VoiceInputPreferenceTest {
         AppPreference.VOICE_INPUT_CONTINUOUS_LISTENING_KEY,
         AppPreference.VOICE_INPUT_READING_CANDIDATES_ENABLED_KEY,
         AppPreference.VOICE_INPUT_KEYBOARD_AUTO_START_KEY,
+        AppPreference.VOICE_INPUT_SWITCH_LANGUAGE_ON_KEY_PRESS_KEY,
         AppPreference.VOICE_INPUT_SHOW_LANGUAGE_SELECTOR_KEY,
         AppPreference.VOICE_INPUT_LANGUAGE_KEY,
         AppPreference.VOICE_INPUT_QUICK_LANGUAGES_KEY,
@@ -71,6 +72,7 @@ class VoiceInputPreferenceTest {
         assertTrue(AppPreference.voice_input_settings.continuousListening)
         assertTrue(AppPreference.voice_input_settings.readingCandidatesEnabled)
         assertTrue(AppPreference.voice_input_settings.voiceKeyboardAutoStart)
+        assertTrue(AppPreference.voice_input_settings.switchLanguageOnDifferentKeyPress)
         assertTrue(AppPreference.voice_input_settings.showLanguageSelector)
         assertEquals("ja-JP", AppPreference.voice_input_settings.preferredLanguage)
         assertEquals(listOf("ja-JP", "en-US"), AppPreference.voice_input_settings.quickLanguages)
@@ -82,6 +84,7 @@ class VoiceInputPreferenceTest {
         AppPreference.voice_input_continuous_listening = false
         AppPreference.voice_input_reading_candidates_enabled = false
         AppPreference.voice_input_keyboard_auto_start = false
+        AppPreference.voice_input_switch_language_on_key_press = false
         AppPreference.voice_input_show_language_selector = false
         AppPreference.voice_input_language = "ko-KR"
         AppPreference.voice_input_quick_languages = "ko-KR,ja-JP,en-GB"

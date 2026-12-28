@@ -69,6 +69,11 @@
         android:summary="@string/voice_input_keyboard_auto_start_summary"
         android:defaultValue="true" />
     <SwitchPreferenceCompat
+        android:key="voice_input_switch_language_on_key_press"
+        android:title="@string/voice_input_switch_language_on_key_press_title"
+        android:summary="@string/voice_input_switch_language_on_key_press_summary"
+        android:defaultValue="true" />
+    <SwitchPreferenceCompat
         android:key="voice_input_space_replacement_enabled"
         android:title="@string/voice_input_space_replacement_enabled_title"
         android:summary="@string/voice_input_space_replacement_enabled_summary"

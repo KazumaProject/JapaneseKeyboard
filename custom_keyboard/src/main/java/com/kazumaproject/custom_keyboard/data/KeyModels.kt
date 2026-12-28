@@ -99,7 +99,27 @@ sealed class KeyAction {
     data object ForceHalfWidthSpace : KeyAction()
     data object ForceFullWidthSpace : KeyAction()
 
-    data object VoiceInput : KeyAction()
+    data class VoiceInput(val type: VoiceInputType = VoiceInputType.AUTO) : KeyAction()
+}
+
+enum class VoiceInputType(
+    val serializedValue: String?,
+    val recognitionLanguage: String?
+) {
+    AUTO(serializedValue = null, recognitionLanguage = null),
+    JAPANESE(serializedValue = "ja-JP", recognitionLanguage = "ja-JP"),
+    ENGLISH(serializedValue = "en-US", recognitionLanguage = "en-US");
+
+    companion object {
+        fun fromSerializedValue(value: String?): VoiceInputType {
+            val normalized = value?.trim()?.lowercase() ?: return AUTO
+            return when (normalized) {
+                "ja", "ja-jp", "japanese" -> JAPANESE
+                "en", "en-us", "en-ca", "english" -> ENGLISH
+                else -> AUTO
+            }
+        }
+    }
 }
 
 enum class KeyIconType(val dbValue: String) {
