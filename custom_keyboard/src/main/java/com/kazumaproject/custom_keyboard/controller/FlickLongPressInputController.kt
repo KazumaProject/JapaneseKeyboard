@@ -109,6 +109,9 @@ class FlickLongPressInputController(
         normalMap: Map<TfbiFlickDirection, String>,
         longPressMap: Map<TfbiFlickDirection, String>
     ) {
+        clearLongPressCallback()
+        resetState()
+        attachedView?.setOnTouchListener(null)
         attachedView = view
         this.normalMap = normalMap
         this.longPressMap = longPressMap
@@ -120,6 +123,9 @@ class FlickLongPressInputController(
         resetState()
         attachedView?.setOnTouchListener(null)
         attachedView = null
+        listener = null
+        popupWindowAnchorProvider = null
+        inputTextTransform = { it }
         normalMap = emptyMap()
         longPressMap = emptyMap()
     }
@@ -152,6 +158,7 @@ class FlickLongPressInputController(
     }
 
     private fun handleTouchMove(event: MotionEvent) {
+        if (!isTouchActive) return
         val dx = event.x - initialTouchX
         val dy = event.y - initialTouchY
         val nextDirection = resolveDirection(dx, dy)
@@ -167,6 +174,7 @@ class FlickLongPressInputController(
     }
 
     private fun handleTouchUp() {
+        if (!isTouchActive) return
         val direction = currentDirection
         val output = if (direction == null) {
             ""
