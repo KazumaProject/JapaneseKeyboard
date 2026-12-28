@@ -2001,26 +2001,31 @@ if (nazunaLocalPropsFile.exists()) {
 def configuredNazunaModelPath = providers.gradleProperty("nazunaModelPath")
         .orElse(nazunaLocalProps.getProperty("nazunaModelPath") ?: System.getenv("NAZUNA_MODEL_PATH") ?: "")
         .get()
+def nazunaRevision = "e56b9a6e3dc7d6b4d7f8268d9f2b94c37bc3b418"
+def nazunaModelFile = "staging/v4_3/xsmall/gguf/nazuna-xsmall-q4_k_m.gguf"
+def bundledNazunaUrl = "https://huggingface.co/KazumaNaka/nazuna-semantic-k16-models/resolve/${nazunaRevision}/${nazunaModelFile}".toString()
 def nazunaModelUrl = providers.gradleProperty("nazunaModelUrl")
         .orElse(nazunaLocalProps.getProperty("nazunaModelUrl")
                 ?: System.getenv("NAZUNA_MODEL_URL")
-                ?: "https://huggingface.co/KazumaNaka/nazuna/resolve/main/gguf/nazuna-xsmall-q4_k_m.gguf")
+                ?: bundledNazunaUrl)
         .get()
 def nazunaModelSha256 = providers.gradleProperty("nazunaModelSha256")
         .orElse(nazunaLocalProps.getProperty("nazunaModelSha256")
                 ?: System.getenv("NAZUNA_MODEL_SHA256")
-                ?: "7d0402f19eb824539d49b915a85145c5940190323a38aeaacc0dbb13d440e74b")
+                ?: "dca66f01e3d1ea430ce4ff4e5c9c277baca79232f74a7f81b101c29ef4dc17a1")
         .get()
 def nazunaModelCacheDir = providers.gradleProperty("nazunaModelCacheDir")
         .orElse(nazunaLocalProps.getProperty("nazunaModelCacheDir")
                 ?: System.getenv("NAZUNA_MODEL_CACHE_DIR")
                 ?: rootProject.layout.projectDirectory.dir(".gradle/nazuna-model-cache").asFile.absolutePath)
         .get()
+def nazunaHubCache = System.getenv("HF_HUB_CACHE") ?: new File(
+        System.getenv("HF_HOME") ?: new File(System.getProperty("user.home"), ".cache/huggingface").absolutePath, "hub")
 def nazunaModelCandidates = [
-        configuredNazunaModelPath ? new File(configuredNazunaModelPath) : null,
+        new File(nazunaHubCache, "models--KazumaNaka--nazuna-semantic-k16-models/snapshots/${nazunaRevision}/${nazunaModelFile}"),
         new File(System.getProperty("user.home"), "JapaneseReranker/artifacts/gguf/nazuna-xsmall-q4_k_m.gguf"),
         new File(nazunaModelCacheDir, "nazuna-xsmall-q4_k_m.gguf"),
-].findAll { it != null }
+]
 def nazunaOutputDir = layout.buildDirectory.dir("generated/assets/nazunaModel/full/nazuna")
 
 def prepareNazunaModel = tasks.register("prepareNazunaModel") {
@@ -2029,13 +2034,14 @@ def prepareNazunaModel = tasks.register("prepareNazunaModel") {
     def outFile = nazunaOutputDir.map { it.file("nazuna-xsmall-q4_k_m.gguf").asFile }.get()
     def outDir = nazunaOutputDir.get().asFile
     def cacheFile = new File(nazunaModelCacheDir, "nazuna-xsmall-q4_k_m.gguf")
-    def candidatePaths = nazunaModelCandidates.collect { it.absolutePath }
+    def candidates = nazunaModelCandidates
+    def explicitModel = configuredNazunaModelPath ? new File(configuredNazunaModelPath) : null
     def downloadUrl = nazunaModelUrl
     def expectedSha256 = nazunaModelSha256
 
     inputs.property("nazunaModelUrl", downloadUrl)
     inputs.property("nazunaModelSha256", expectedSha256)
-    inputs.property("configuredNazunaModelPath", configuredNazunaModelPath)
+    if (explicitModel) inputs.file(explicitModel)
     outputs.file(outFile)
 
     doLast {
@@ -2051,12 +2057,23 @@ def prepareNazunaModel = tasks.register("prepareNazunaModel") {
             md.digest().collect { String.format("%02x", it) }.join("")
         }
 
-        File sourceFile = candidatePaths.collect { new File(it) }.find { it.isFile() && it.length() > 0L }
+        // The previous Q4 has the same filename. Only reuse a matching local artifact.
+        def matchesModel = { File f ->
+            f.isFile() && f.length() > 0L && (!expectedSha256 || computeSha256(f).equalsIgnoreCase(expectedSha256))
+        }
+        if (explicitModel && !matchesModel(explicitModel)) {
+            throw new GradleException("prepareNazunaModel: invalid nazunaModelPath or SHA-256 mismatch: ${explicitModel}")
+        }
+        File sourceFile = explicitModel ?: candidates.find(matchesModel)
         if (sourceFile == null) {
             cacheFile.parentFile.mkdirs()
             def tmp = new File(cacheFile.parentFile, "nazuna-xsmall-q4_k_m.gguf.tmp")
             logger.lifecycle("prepareNazunaModel: downloading {} -> {}", downloadUrl, cacheFile.absolutePath)
             def conn = new URL(downloadUrl).openConnection()
+            // Never forward a Hugging Face credential to a configured mirror.
+            if (downloadUrl == bundledNazunaUrl && System.getenv("HF_TOKEN")) {
+                conn.setRequestProperty("Authorization", "Bearer " + System.getenv("HF_TOKEN"))
+            }
             conn.setInstanceFollowRedirects(true)
             conn.setConnectTimeout(30_000)
             conn.setReadTimeout(120_000)
@@ -2079,7 +2096,7 @@ def prepareNazunaModel = tasks.register("prepareNazunaModel") {
 
         outDir.mkdirs()
         outDir.listFiles()?.findAll { it.name.endsWith(".gguf") && it.name != outFile.name }?.each { it.delete() }
-        if (!outFile.isFile() || outFile.length() != sourceFile.length()) {
+        if (!expectedSha256 || !matchesModel(outFile)) {
             java.nio.file.Files.copy(sourceFile.toPath(), outFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         }
     }
