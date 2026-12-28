@@ -80,7 +80,8 @@ class AiVoiceInputController(
     @Volatile private var recording = false
     @Volatile private var recorder: AudioRecord? = null
     private var job: Job? = null
-    private var drainingJob: Job? = null
+    private val drainingJobsLock = Any()
+    private val drainingJobs = mutableListOf<Job>()
     private var revision = 0L
     val isActive: Boolean get() = job?.isActive == true
 
@@ -100,7 +101,13 @@ class AiVoiceInputController(
             onMessage(context.getString(R.string.gemma_audio_permission_settings_hint))
             return
         }
-        val previousJob = job ?: drainingJob
+        val previousJobs = synchronized(drainingJobsLock) {
+            drainingJobs.removeAll { it.isCompleted }
+            buildList {
+                job?.takeIf { !it.isCompleted }?.let(::add)
+                drainingJobs.forEach { if (it !in this) add(it) }
+            }
+        }
         val token = ++revision
         val inputSession = sessionId()
         val directory = File(context.cacheDir, "voice-input").apply { mkdirs() }
@@ -122,8 +129,8 @@ class AiVoiceInputController(
         onStateChanged?.invoke(true, false)
         val newJob = scope.launch {
             try {
-                // Ensure the previous AudioRecord session fully stops and releases before opening a new one.
-                previousJob?.join()
+                // Ensure all previous AudioRecord sessions fully stop and release before opening a new one.
+                previousJobs.forEach { it.join() }
                 if (token != revision) return@launch
                 withContext(Dispatchers.IO) {
                     val bufferSize = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -172,14 +179,18 @@ class AiVoiceInputController(
                     onBusy(false)
                     onStateChanged?.invoke(false, false)
                 }
-                if (drainingJob === coroutineContext[Job]) {
-                    drainingJob = null
-                }
             }
         }
         job = newJob
-        if (newJob.isActive) {
-            drainingJob = newJob
+        synchronized(drainingJobsLock) {
+            if (!newJob.isCompleted) {
+                drainingJobs.add(newJob)
+            }
+        }
+        newJob.invokeOnCompletion {
+            synchronized(drainingJobsLock) {
+                drainingJobs.remove(newJob)
+            }
         }
     }
 
@@ -194,7 +205,16 @@ class AiVoiceInputController(
         manager.cancel()
         val currentJob = job
         if (currentJob != null) {
-            drainingJob = currentJob
+            synchronized(drainingJobsLock) {
+                if (!currentJob.isCompleted && currentJob !in drainingJobs) {
+                    drainingJobs.add(currentJob)
+                }
+            }
+            currentJob.invokeOnCompletion {
+                synchronized(drainingJobsLock) {
+                    drainingJobs.remove(currentJob)
+                }
+            }
             currentJob.cancel()
         }
         job = null

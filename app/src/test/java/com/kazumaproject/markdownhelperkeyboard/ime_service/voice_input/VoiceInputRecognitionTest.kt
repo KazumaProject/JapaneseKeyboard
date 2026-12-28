@@ -2041,12 +2041,38 @@ class VoiceInputRecognitionTest {
         controller.attachTo(host)
         val stop = org.robolectric.util.ReflectionHelpers.getField<android.widget.Button>(controller, "stop")
         val cancelButton = org.robolectric.util.ReflectionHelpers.getField<android.widget.Button>(controller, "cancelButton")
-        val pending = kotlinx.coroutines.Job()
-        org.robolectric.util.ReflectionHelpers.setField(controller, "job", pending)
+        val gate1 = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val gate2 = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val pendingFirst = scope.launch {
+            try {
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { gate1.await() }
+            }
+        }
+        val pendingSecond = scope.launch {
+            try {
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { gate2.await() }
+            }
+        }
+        org.robolectric.util.ReflectionHelpers.setField(controller, "job", pendingFirst)
 
         controller.cancel()
-        assertEquals(pending, org.robolectric.util.ReflectionHelpers.getField<kotlinx.coroutines.Job?>(controller, "drainingJob"))
-        assertTrue(pending.isCancelled)
+        @Suppress("UNCHECKED_CAST")
+        val drainingJobs = org.robolectric.util.ReflectionHelpers.getField<MutableList<kotlinx.coroutines.Job>>(controller, "drainingJobs")
+        // Cancelling a second overlapping job must NOT evict the first still-draining job.
+        org.robolectric.util.ReflectionHelpers.setField(controller, "job", pendingSecond)
+        controller.cancel()
+        assertTrue(pendingFirst.isCancelled && !pendingFirst.isCompleted && !pendingFirst.isActive)
+        assertTrue(pendingSecond.isCancelled && !pendingSecond.isCompleted && !pendingSecond.isActive)
+        assertTrue(pendingFirst in drainingJobs)
+        assertTrue(pendingSecond in drainingJobs)
+        // Pruning predicate must retain Cancelling jobs until truly completed.
+        drainingJobs.removeAll { it.isCompleted }
+        assertTrue(pendingFirst in drainingJobs)
+        assertTrue(pendingSecond in drainingJobs)
         assertEquals(null, org.robolectric.util.ReflectionHelpers.getField<kotlinx.coroutines.Job?>(controller, "job"))
 
         assertTrue(stop.hasOnClickListeners())
@@ -2055,7 +2081,11 @@ class VoiceInputRecognitionTest {
         assertEquals(0, host.childCount)
         assertFalse(stop.hasOnClickListeners())
         assertFalse(cancelButton.hasOnClickListeners())
-        pending.complete()
+        gate1.complete(Unit)
+        gate2.complete(Unit)
+        assertTrue(pendingFirst.isCompleted)
+        assertTrue(pendingSecond.isCompleted)
+        assertTrue(drainingJobs.isEmpty())
     }
 
     private fun createAttachedService(fakeIc: android.view.inputmethod.InputConnection): IMEService {
