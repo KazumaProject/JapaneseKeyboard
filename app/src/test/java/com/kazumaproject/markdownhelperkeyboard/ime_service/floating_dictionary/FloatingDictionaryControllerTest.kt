@@ -23,6 +23,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowPausedLooper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -160,6 +162,38 @@ class FloatingDictionaryControllerTest {
         }
     }
 
+    @Test fun inlineRegistrationPreservesHiddenToolbarDraftOnCancelAndHide() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val store = mock<FloatingDictionaryStore>()
+        DictionaryKind.entries.forEach { whenever(store.observe(it)).thenReturn(flowOf(emptyList())) }
+        val controller = FloatingDictionaryController(activity, store,
+            { CandidatePanelColors(-1, -1, -16777216, -1, -16777216, -1) }, {}, {})
+        try {
+            controller.toggle(DictionaryKind.USER)
+            val root = root(controller, DictionaryKind.USER)
+            fun clickText(id: Int) = descendants(root).filterIsInstance<TextView>()
+                .first { it.text == activity.getString(id) }.performClick()
+            fun reading() = descendants(root).filterIsInstance<EditText>()
+                .firstOrNull { it.contentDescription == activity.getString(R.string.floating_dictionary_reading) }
+            clickText(R.string.floating_dictionary_add)
+            requireNotNull(reading()).setText("みほぞん")
+            for (cancel in listOf(true, false)) {
+                controller.toggle(DictionaryKind.USER)
+                assertTrue(controller.openAddForm(DictionaryKind.USER, "きもの", "着物", closeOnDone = true))
+                assertEquals("きもの", reading()?.text.toString())
+                if (cancel) clickText(R.string.cancel_string) else controller.toggle(DictionaryKind.USER)
+                assertFalse(DictionaryKind.USER.shortcut in controller.activeShortcuts)
+                controller.toggle(DictionaryKind.USER)
+                assertEquals("みほぞん", reading()?.text?.toString())
+            }
+        } finally {
+            controller.destroy()
+            shadowOf(Looper.getMainLooper()).idle()
+            activity.finish()
+        }
+    }
+
+    @LooperMode(LooperMode.Mode.PAUSED)
     @Test fun openAddFormPrefillsFieldsFocusesWordOmitsDeleteAndClosesOnSave() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         PreferenceManager.getDefaultSharedPreferences(activity).edit().clear().commit()
@@ -201,7 +235,15 @@ class FloatingDictionaryControllerTest {
             descendants(root).filterIsInstance<TextView>()
                 .first { it.text == activity.getString(R.string.save_string) }.performClick()
             val persisted = requireNotNull(saved.poll(5, TimeUnit.SECONDS))
-            shadowOf(Looper.getMainLooper()).idle()
+            // The mock reports the write on IO before the save coroutine resumes on Main.
+            val main = shadowOf(Looper.getMainLooper()) as ShadowPausedLooper
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (callbackEntries.isEmpty()) {
+                val remaining = deadline - System.nanoTime()
+                assertTrue("Timed out waiting for onSaved", remaining > 0)
+                main.poll(TimeUnit.NANOSECONDS.toMillis(remaining).coerceAtLeast(1))
+                main.idle()
+            }
             assertEquals(true, persisted.second)
             assertEquals("きものを", persisted.first.reading)
             assertEquals("着物を", persisted.first.word)
