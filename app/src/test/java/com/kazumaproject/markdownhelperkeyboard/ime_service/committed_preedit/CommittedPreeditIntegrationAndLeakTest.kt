@@ -328,6 +328,113 @@ class CommittedPreeditIntegrationAndLeakTest {
         assertFalse(source.contains("!(cursorPreviewGesture != null && !committedPreeditCoordinator.isOpen)"))
         assertTrue(source.contains("!(cursorNativeComposingRange != null && !committedPreeditCoordinator.isOpen)"))
         assertTrue(source.contains("followPreeditBoundary && !composingTextArbiter.isPreviewVisible() && !isHenkan.get()"))
+        assertTrue(source.contains("AppPreference.COMMITTED_PREEDIT_ENTER_BEHAVIOR_KEY"))
+        assertTrue(source.contains("AppPreference.COMMITTED_PREEDIT_HOLD_ON_DELETE_KEY"))
+        assertTrue(source.contains("CommittedPreeditEnterPolicy.shouldDispatchEditorEnterAfterCommit("))
+        assertTrue(source.contains("CommittedPreeditEnterPolicy.shouldUseEditorEnterPresentationWhileOpen("))
+        assertTrue(source.contains("qwertyViewOrNull?.setOnReturnDownFlickListener(null)"))
+        assertTrue(source.contains("qwertyViewFloating.setOnReturnDownFlickListener(null)"))
+        assertTrue(source.contains("committedPreeditDeleteHoldActive"))
+        assertTrue(source.contains("refreshActiveEnterKeyPresentation()"))
+        assertTrue(source.contains("useEditorEnterWhileComposing"))
+        val deleteLongPressSection = source.substringAfter("private fun deleteLongPress()")
+            .substringBefore("private fun requestFinalDeleteLongPressRefresh()")
+        assertTrue(deleteLongPressSection.contains("shouldArmCommittedPreeditDeleteHold()"))
+        assertTrue(deleteLongPressSection.contains("committedPreeditDeleteHoldActive = true"))
+    }
+
+    @Test
+    fun adaptiveAndSplitEnterPresentationRespectEditorEnterWhileComposing() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+
+        val adaptiveQwerty = com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView(context)
+        adaptiveQwerty.romajiMode = true
+        adaptiveQwerty.editorEnterLabel = "検索"
+        adaptiveQwerty.hasComposingText = true
+        adaptiveQwerty.useEditorEnterWhileComposing = true
+        assertEquals(
+            "検索",
+            adaptiveQwerty.resolveKeyLabelForTesting(
+                com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets.KEY_ID_ENTER,
+            ),
+        )
+        adaptiveQwerty.useEditorEnterWhileComposing = false
+        assertEquals(
+            "確定",
+            adaptiveQwerty.resolveKeyLabelForTesting(
+                com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets.KEY_ID_ENTER,
+            ),
+        )
+        adaptiveQwerty.releaseResources()
+
+        val adaptiveTenKey = com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView(context)
+        adaptiveTenKey.hasComposingText = true
+        adaptiveTenKey.useEditorEnterWhileComposing = true
+        assertEquals(
+            "↵",
+            adaptiveTenKey.resolveKeyLabelForTesting(
+                com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets.KEY_ID_ENTER,
+            ),
+        )
+        adaptiveTenKey.useEditorEnterWhileComposing = false
+        assertEquals(
+            "確定",
+            adaptiveTenKey.resolveKeyLabelForTesting(
+                com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets.KEY_ID_ENTER,
+            ),
+        )
+        adaptiveTenKey.releaseResources()
+
+        val editorEnterState = 3
+        val withEditorEnter = com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.SplitKeyboardPresentation.resolve(
+            mode = com.kazumaproject.core.domain.state.TenKeyQWERTYMode.Sumire,
+            inputMode = com.kazumaproject.core.domain.state.InputMode.ModeJapanese,
+            text = "あいう",
+            hasTail = false,
+            converting = false,
+            showIme = true,
+            editorEnter = editorEnterState,
+            useEditorEnterWhileComposing = true,
+        )
+        assertEquals(editorEnterState, withEditorEnter.enter)
+        assertTrue(withEditorEnter.useEditorEnterWhileComposing)
+
+        val withConfirmEnter = com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.SplitKeyboardPresentation.resolve(
+            mode = com.kazumaproject.core.domain.state.TenKeyQWERTYMode.Sumire,
+            inputMode = com.kazumaproject.core.domain.state.InputMode.ModeJapanese,
+            text = "あいう",
+            hasTail = false,
+            converting = false,
+            showIme = true,
+            editorEnter = editorEnterState,
+            useEditorEnterWhileComposing = false,
+        )
+        assertEquals(5, withConfirmEnter.enter)
+        assertFalse(withConfirmEnter.useEditorEnterWhileComposing)
+    }
+
+    @Test
+    fun qwertyAndAdaptiveReturnDownFlickListenersClearCleanlyOnTeardown() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val qwerty = com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView(context)
+        var fired = 0
+        qwerty.setReturnDownFlickEnabled(true)
+        qwerty.setOnReturnDownFlickListener { fired++ }
+        val field = com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView::class.java
+            .getDeclaredField("onReturnDownFlickListener").apply { isAccessible = true }
+        assertNotNull(field.get(qwerty))
+        qwerty.setOnReturnDownFlickListener(null)
+        assertNull(field.get(qwerty))
+
+        val adaptive = com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView(context)
+        adaptive.setReturnDownFlickEnabled(true)
+        adaptive.setOnReturnDownFlickListener { fired++ }
+        val adaptiveField = com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView::class.java
+            .getDeclaredField("onReturnDownFlickListener").apply { isAccessible = true }
+        assertNotNull(adaptiveField.get(adaptive))
+        adaptive.releaseResources()
+        assertNull(adaptiveField.get(adaptive))
+        assertEquals(0, fired)
     }
 
     @Test

@@ -106,12 +106,37 @@
             android:title="@string/bunsetsu_edit_bar_highlight_uncertain_title"
             app:iconSpaceReserved="false" />
 
+        <Preference
+            android:layout="@layout/view_committed_preedit_guide"
+            android:persistent="false"
+            android:selectable="false" />
+
         <SwitchPreferenceCompat
             android:defaultValue="false"
             android:key="committed_preedit_input_preference"
             android:summaryOff="@string/committed_preedit_input_summary_off"
             android:summaryOn="@string/committed_preedit_input_summary_on"
             android:title="@string/committed_preedit_input_title"
+            app:iconSpaceReserved="false" />
+
+        <ListPreference
+            android:defaultValue="newline"
+            android:dependency="committed_preedit_input_preference"
+            android:dialogTitle="@string/committed_preedit_enter_behavior_title"
+            android:entries="@array/committed_preedit_enter_behavior_entries"
+            android:entryValues="@array/committed_preedit_enter_behavior_values"
+            android:key="committed_preedit_enter_behavior"
+            android:title="@string/committed_preedit_enter_behavior_title"
+            app:iconSpaceReserved="false"
+            app:useSimpleSummaryProvider="true" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:dependency="committed_preedit_input_preference"
+            android:key="committed_preedit_hold_on_delete_preference"
+            android:summaryOff="@string/committed_preedit_hold_on_delete_summary_off"
+            android:summaryOn="@string/committed_preedit_hold_on_delete_summary_on"
+            android:title="@string/committed_preedit_hold_on_delete_title"
             app:iconSpaceReserved="false" />
 
     </com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CollapsiblePreferenceCategory>
