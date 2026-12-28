@@ -52,7 +52,7 @@ class AiVoiceInputManager @Inject constructor(
     suspend fun transcribe(audioPath: String, language: String, settings: VoiceInputSettings): String {
         require(File(audioPath).isFile) { "Recorded audio is missing." }
         val model = config(settings)
-        val prompt = "Transcribe the speech in this audio in ${if (language.startsWith("ja")) "Japanese" else "English"}. " +
+        val prompt = "Transcribe the speech in this audio in ${VoiceInputLanguage.promptLanguageNameFor(language)}. " +
             "Return only the spoken words. Do not translate or add commentary."
         return runtime.runVoiceModel(model, prompt, audioPath).trim().also {
             check(it.isNotBlank()) { "No speech was recognized." }

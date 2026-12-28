@@ -27,6 +27,7 @@ object FreeFlickPreferences {
                 android.view.ViewConfiguration.get(context).scaledTouchSlop,1.5f,3.5f,4.25f),
             (p.long_press_timeout_preference ?: 300).toLong().coerceIn(100L,2000L),
             com.kazumaproject.core.domain.flick.FlickThresholdShape.fromPreferenceValue(p.flick_threshold_shape_preference),
+            flickGestureProfile=p.flickGestureProfile,
             showFlickPopup=p.sumire_show_flick_popup_preference,
             showLongPressPopup=p.sumire_show_long_press_popup_preference)
     }

@@ -14,6 +14,11 @@ class CustomRomajiScreenConverter(
         .filter { it.length >= 2 }
         .flatMap { key -> (1 until key.length).asSequence().map { key.substring(0, it) } }
         .toSet()
+    private val ruleStartChars: Set<Char> = rules.keys
+        .asSequence()
+        .filter { it.isNotEmpty() }
+        .map { it[0] }
+        .toSet()
 
     internal fun shouldConvertCustomMultiChar(
         text: String,
@@ -25,10 +30,12 @@ class CustomRomajiScreenConverter(
         existingInput = existingInput,
         rules = rules,
         multiCharRulePrefixes = multiCharRulePrefixes,
+        ruleStartChars = ruleStartChars,
         maxCarryLength = maxOf(maxKeyLength - 1, 1),
         maxKeyLength = maxKeyLength,
         allowAutoSokuon = autoSokuon,
         allowAutoN = autoN,
+        autoNMode = CustomMultiCharAutoNMode.CUSTOM_SCREEN,
         normalizeFullWidthLowercase = false,
     )
 
@@ -61,13 +68,26 @@ class CustomRomajiScreenConverter(
         var index = 0
         while (index < text.length) {
             val current = text[index].asciiLetter()
-            val next = text.getOrNull(index + 1)?.asciiLetter()
+            val rawNext = text.getOrNull(index + 1)
+            val next = rawNext?.asciiLetter()
             if (autoSokuon && current in SOKUON_CONSONANTS && current == next) {
                 append("っ")
                 index++
                 continue
             }
-            if (autoN && current == 'n' && next != null && next in 'a'..'z' && next !in "aiueoyn") {
+            val isAutoNTarget = rawNext != null && next != null && (
+                (next in 'a'..'z' && next !in "aiueoyn") ||
+                ((rawNext in 'A'..'Z' || rawNext in 'Ａ'..'Ｚ') &&
+                    rawNext in ruleStartChars &&
+                    !hasPendingOrMatchingCustomRomajiRuleAt(
+                        text = text,
+                        index = index,
+                        rules = rules,
+                        multiCharRulePrefixes = multiCharRulePrefixes,
+                        maxKeyLength = maxKeyLength,
+                    ))
+            )
+            if (autoN && current == 'n' && isAutoNTarget) {
                 append("ん")
                 index++
                 continue

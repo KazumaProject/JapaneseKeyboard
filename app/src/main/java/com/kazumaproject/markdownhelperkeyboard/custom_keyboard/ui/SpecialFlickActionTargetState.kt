@@ -2,12 +2,14 @@ package com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui
 
 import com.kazumaproject.custom_keyboard.data.FlickDirection
 import com.kazumaproject.custom_keyboard.data.KeyAction
+import com.kazumaproject.custom_keyboard.data.VoiceInputType
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.adapter.DisplayActionUi
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.adapter.SpecialFlickMappingItem
 
 internal fun DisplayActionUi.matchesAction(action: KeyAction): Boolean {
     return when (action) {
         is KeyAction.MoveToCustomKeyboard -> this.action is KeyAction.MoveToCustomKeyboard
+        is KeyAction.VoiceInput -> this.action is KeyAction.VoiceInput
         else -> this.action == action
     }
 }
@@ -21,6 +23,10 @@ internal fun resolveSpecialFlickSelectedAction(
     selectedTargetStableId: String?,
     validTargetStableIds: Set<String>
 ): KeyAction? {
+    if (selectedAction is KeyAction.VoiceInput) {
+        val type = (currentAction as? KeyAction.VoiceInput)?.type ?: VoiceInputType.AUTO
+        return KeyAction.VoiceInput(type)
+    }
     if (selectedAction !is KeyAction.MoveToCustomKeyboard) return selectedAction
 
     val stableId = (currentAction as? KeyAction.MoveToCustomKeyboard)
@@ -71,3 +77,20 @@ internal fun List<SpecialFlickMappingItem>.moveToCustomKeyboardStableIdForDirect
     direction: FlickDirection
 ): String? =
     (firstOrNull { it.direction == direction }?.action as? KeyAction.MoveToCustomKeyboard)?.stableId
+
+internal fun List<SpecialFlickMappingItem>.withVoiceInputTypeForDirection(
+    direction: FlickDirection,
+    type: VoiceInputType
+): List<SpecialFlickMappingItem> =
+    map { item ->
+        if (item.direction == direction && item.action is KeyAction.VoiceInput) {
+            item.copy(action = KeyAction.VoiceInput(type))
+        } else {
+            item
+        }
+    }
+
+internal fun List<SpecialFlickMappingItem>.voiceInputTypeForDirection(
+    direction: FlickDirection
+): VoiceInputType? =
+    (firstOrNull { it.direction == direction }?.action as? KeyAction.VoiceInput)?.type

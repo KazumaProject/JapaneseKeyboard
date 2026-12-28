@@ -18,9 +18,11 @@ class IndependentKeyTouchSession(
     var pressedKey: PressedKey,
     val thresholdPx: Float,
     val thresholdShape: FlickThresholdShape,
+    val gestureProfile: FlickGestureProfile = FlickGestureProfile.DEFAULT,
     val longPressTimeoutMillis: Long,
     var lastEvent: MotionEvent
 ) {
+    val gestureTracker: FlickGestureTracker = FlickGestureTracker()
     var longPressJob: Job? = null
     var isLongPressed = false
 }
@@ -36,6 +38,7 @@ class IndependentKeyTouchDispatcher(
     private val hitTest: (MotionEvent, Int) -> Key,
     private val threshold: () -> Float,
     private val thresholdShape: () -> FlickThresholdShape,
+    private val gestureProfile: () -> FlickGestureProfile = { FlickGestureProfile.DEFAULT },
     private val longPressTimeout: () -> Long,
     private val isExclusiveKey: (Key) -> Boolean,
     private val isExclusiveMode: () -> Boolean,
@@ -105,9 +108,11 @@ class IndependentKeyTouchDispatcher(
             pointerId = event.getPointerId(index), key = key,
             pressedKey = PressedKey(key, 0, x, y),
             thresholdPx = threshold(), thresholdShape = thresholdShape(),
+            gestureProfile = gestureProfile().normalized(),
             longPressTimeoutMillis = longPressTimeout(),
             lastEvent = singlePointerEvent(event, index, MotionEvent.ACTION_DOWN, event.eventTime)
         )
+        session.gestureTracker.reset(0f, 0f, event.eventTime)
         sessions[session.pointerId] = session
         focusedPointerId = session.pointerId
         dispatchSession(session)

@@ -56,6 +56,29 @@ class IndependentKeyboardTouchTest {
         val dispatch: (MotionEvent) -> Unit
     )
 
+    @Test fun legacyGojuonAcceptsANonzeroFirstPointerId() {
+        val k = keyboard(Kind.GOJUON, enabled = false)
+        val a = pointer(3, k.keys[0])
+        send(k, MotionEvent.ACTION_DOWN, 0, a, realDispatch = true)
+        send(k, MotionEvent.ACTION_UP, 0, a, realDispatch = true)
+        assertEquals(k.names.take(1), k.committed)
+    }
+
+    @Test fun legacyGojuonTracksSparsePointerIdsWhenIndicesAndReleaseOrderChange() {
+        for (secondFirst in listOf(false, true)) {
+            val k = keyboard(Kind.GOJUON, enabled = false)
+            val a = pointer(3, k.keys[0])
+            val ka = pointer(9, k.keys[1])
+            send(k, MotionEvent.ACTION_DOWN, 0, a, realDispatch = true)
+            send(k, MotionEvent.ACTION_POINTER_DOWN, 1, a, ka, realDispatch = true)
+            assertEquals(k.names.take(1), k.committed)
+            send(k, MotionEvent.ACTION_MOVE, 0, ka, a, realDispatch = true)
+            send(k, MotionEvent.ACTION_POINTER_UP, if (secondFirst) 0 else 1, ka, a, realDispatch = true)
+            send(k, MotionEvent.ACTION_UP, 0, if (secondFirst) a else ka, realDispatch = true)
+            assertEquals(k.names.take(2), k.committed)
+        }
+    }
+
     @Test fun disabledAndDefaultKeepEagerCommitOnSecondFingerDown() {
         Kind.entries.forEach { kind ->
             for (explicitOff in listOf(false, true)) {

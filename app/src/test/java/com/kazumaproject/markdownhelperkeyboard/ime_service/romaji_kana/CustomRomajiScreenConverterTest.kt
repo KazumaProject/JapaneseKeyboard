@@ -127,4 +127,90 @@ class CustomRomajiScreenConverterTest {
             assertEquals(expected, state)
         }
     }
+
+    @Test fun autoNConvertsBeforeMappedUppercaseWhileRespectingRulesAndUnmappedLetters() {
+        val uppercaseRules = rules + mapOf(
+            "A" to ("や" to 1),
+            "x" to ("っ" to 1),
+            "ca" to ("か" to 2),
+            "cA" to ("きゃ" to 2),
+        )
+        val converter = CustomRomajiScreenConverter(uppercaseRules, autoSokuon = true, autoN = true)
+        assertEquals("んや", converter.convert("nA"))
+        assertEquals("んや", converter.convertAppend("n", "A"))
+        assertEquals("んやっ", converter.convert("nAx"))
+        assertEquals("んやっ", converter.convertAppend("n", "Ax"))
+        assertEquals("んきゃっ", converter.convert("ncAx"))
+        assertEquals("んきゃっ", converter.convertAppend(converter.convertAppend("n", "c"), "Ax"))
+
+        // Unmapped uppercase and non-rule boundaries remain literal; unmapped multi-char snippets stay literal.
+        for (literal in listOf("nB", "nBPI", "n ", "n!", "n1", "nあ")) {
+            assertEquals(literal, converter.convert(literal))
+        }
+        assertFalse(converter.shouldConvertCustomMultiChar("nAPI", false))
+
+        // autoN = false keeps 'n' untouched before mapped uppercase rules.
+        val autoNOff = CustomRomajiScreenConverter(uppercaseRules, autoSokuon = true, autoN = false)
+        assertEquals("nや", autoNOff.convert("nA"))
+        assertEquals("nやっ", autoNOff.convertAppend("n", "Ax"))
+
+        // Explicit n + uppercase rule keeps priority over autoN.
+        val explicitRuleConverter = CustomRomajiScreenConverter(
+            uppercaseRules + ("nA" to ("にゃ" to 2)),
+            autoSokuon = true,
+            autoN = true,
+        )
+        assertEquals("にゃ", explicitRuleConverter.convert("nA"))
+        assertEquals("にゃ", explicitRuleConverter.convertAppend("n", "A"))
+        assertEquals("にゃっ", explicitRuleConverter.convert("nAx"))
+        assertEquals("にゃっ", explicitRuleConverter.convertAppend("n", "Ax"))
+
+        // Longer n + uppercase prefix stays pending while extendable (when 'A' is not a standalone rule),
+        // and falls back to autoN when the following sequence mismatches.
+        val prefixRuleConverter = CustomRomajiScreenConverter(
+            rules + mapOf("nAb" to ("にゃぶ" to 3), "Ax" to ("やっ" to 2)),
+            autoSokuon = true,
+            autoN = true,
+        )
+        assertEquals("nA", prefixRuleConverter.convert("nA"))
+        assertEquals("nA", prefixRuleConverter.convertAppend("n", "A"))
+        assertEquals("にゃぶ", prefixRuleConverter.convert("nAb"))
+        assertEquals("にゃぶ", prefixRuleConverter.convertAppend(prefixRuleConverter.convertAppend("n", "A"), "b"))
+        assertEquals("んやっ", prefixRuleConverter.convert("nAx"))
+        assertEquals("んやっ", prefixRuleConverter.convertAppend("n", "Ax"))
+        assertEquals("んやっ", prefixRuleConverter.convertAppend(prefixRuleConverter.convertAppend("n", "A"), "x"))
+
+        // When standalone 'A' IS a rule alongside 'nAb', typing 'n' + 'A' converts cleanly to 'んや'
+        // instead of stranding 'n' as 'nや', while exact multi-char 'nAb' still produces 'にゃぶ'.
+        val overlappingPrefixConverter = CustomRomajiScreenConverter(
+            uppercaseRules + ("nAb" to ("にゃぶ" to 3)),
+            autoSokuon = true,
+            autoN = true,
+        )
+        assertEquals("んや", overlappingPrefixConverter.convert("nA"))
+        assertEquals("んや", overlappingPrefixConverter.convertAppend("n", "A"))
+        assertEquals("にゃぶ", overlappingPrefixConverter.convert("nAb"))
+        assertEquals("んやっ", overlappingPrefixConverter.convert("nAx"))
+        assertEquals("んやっ", overlappingPrefixConverter.convertAppend("n", "Ax"))
+
+        // If a deeper character in a pending prefix matches a rule on its own, autoN still fires instead of stranding 'n'.
+        val deeperOverlapConverter = CustomRomajiScreenConverter(
+            mapOf("nAbc" to ("にゃぶく" to 4), "Ax" to ("やっ" to 2), "b" to ("ぶ" to 1)),
+            autoSokuon = true,
+            autoN = true,
+        )
+        assertEquals("nA", deeperOverlapConverter.convert("nA"))
+        assertEquals("んAぶ", deeperOverlapConverter.convert("nAb"))
+        assertEquals("にゃぶく", deeperOverlapConverter.convert("nAbc"))
+
+        // Full-width mapped uppercase rules follow the same autoN contract.
+        val fullWidthConverter = CustomRomajiScreenConverter(
+            mapOf("Ａ" to ("や" to 1), "ｘ" to ("っ" to 1), "ｃＡ" to ("きゃ" to 2)),
+            autoSokuon = true,
+            autoN = true,
+        )
+        assertEquals("んや", fullWidthConverter.convert("ｎＡ"))
+        assertEquals("んやっ", fullWidthConverter.convertAppend("ｎ", "Ａｘ"))
+        assertEquals("ｎＢ", fullWidthConverter.convert("ｎＢ"))
+    }
 }

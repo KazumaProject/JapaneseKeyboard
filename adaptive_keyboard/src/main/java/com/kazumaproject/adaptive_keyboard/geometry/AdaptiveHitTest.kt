@@ -77,8 +77,18 @@ object AdaptiveHitTest {
         var secondIdx = -1
         var secondF = Float.MAX_VALUE
 
+        var frameIdx = -1
+        var frameDistance = Float.NEGATIVE_INFINITY
         for (i in prepared.indices) {
             val g = prepared[i]
+            if (g.frame != null) {
+                val distance = g.frame.distance(px, py, 0f)
+                if (distance > frameDistance) {
+                    frameIdx = i
+                    frameDistance = distance
+                }
+                continue
+            }
             CapsuleVoronoiField.evalDistAndGrad(g, px, py, tmp)
             val baseF = tmp[0]
             if (baseF < rawBestF) {
@@ -101,6 +111,23 @@ object AdaptiveHitTest {
             }
         }
 
+        // Measure the closest fixed key against its boundary, while still
+        // applying the same guard and prediction adjustments as for free keys.
+        if (frameIdx >= 0) {
+            val key = prepared[frameIdx].spec
+            val guard = if (key.role != AdaptiveKeyRole.CHAR) guardPenaltyPx else 0f
+            val score = rawBestF - frameDistance + guard - (dynamicBoostPx[key.id] ?: 0f)
+            if (frameDistance >= 0f || rawBestF == Float.MAX_VALUE) rawBestIdx = frameIdx
+            if (score < bestF || rawBestF == Float.MAX_VALUE) {
+                secondIdx = bestIdx
+                secondF = bestF
+                bestIdx = frameIdx
+                bestF = score
+            } else if (score < secondF) {
+                secondIdx = frameIdx
+                secondF = score
+            }
+        }
         val winner = prepared[bestIdx].spec
         val runnerUp = if (secondIdx >= 0) prepared[secondIdx].spec else null
         val marginPx = if (secondIdx >= 0) (secondF - bestF).coerceAtLeast(0f) else Float.MAX_VALUE

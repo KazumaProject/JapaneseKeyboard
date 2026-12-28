@@ -2,11 +2,25 @@ package com.kazumaproject.core.ui.skin
 
 import android.content.res.Resources
 import android.graphics.Color
+import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+
+/** Resolved key geometry for single-canvas keyboards (e.g. Fit adaptive layouts). */
+data class GestureKeyHit(
+    val bounds: RectF,
+    val role: SkinKeyRole,
+    val isDelete: Boolean,
+    val flavor: Int,
+)
+
+/** Allows single-canvas keyboard views to participate in key-gesture themes. */
+interface GestureKeySurface {
+    fun findGestureKey(x: Float, y: Float): GestureKeyHit?
+}
 
 /** The gesture overlay follows actual caps, including keys with separate label layers. */
 interface GestureKeyFace {

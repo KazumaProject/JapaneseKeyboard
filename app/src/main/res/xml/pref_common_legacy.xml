@@ -140,6 +140,11 @@
             app:seekBarIncrement="5"
             app:showSeekBarValue="true" />
 
+        <com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.flick_sensitivity.FlickSensitivityPreviewPreference
+            android:key="flick_sensitivity_studio_preference"
+            android:title="@string/flick_sensitivity_studio_title"
+            android:summary="@string/flick_sensitivity_studio_summary" />
+
         <SeekBarPreference
             android:defaultValue="100"
             android:key="flick_sensitivity_preference"

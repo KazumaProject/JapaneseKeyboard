@@ -102,6 +102,8 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
     lateinit var localFontRepositoryProvider: javax.inject.Provider<LocalFontRepository>
 
     private lateinit var packageInfo: android.content.pm.PackageInfo
+    private var flickPrefChangeListener: android.content.SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var flickObservedPreferences: android.content.SharedPreferences? = null
 
     override suspend fun preparePreferenceData(context: android.content.Context) {
         packageInfo = settingsIo(SettingsLoadStage.PACKAGE_INFO) {
@@ -921,28 +923,27 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
         }
         syncDefaultEmojiSkinTonePreference()
 
-        findPreference<SeekBarPreference>("flick_sensitivity_preference")?.apply {
-            summary = when (this.value) {
-                in 0..50 -> getString(R.string.sensitivity_very_high)
-                in 51..90 -> getString(R.string.sensitivity_high)
-                in 91..110 -> getString(R.string.sensitivity_normal)
-                in 111..150 -> getString(R.string.sensitivity_less)
-                in 151..200 -> getString(R.string.sensitivity_low)
-                else -> ""
+        findPreference<com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.flick_sensitivity.FlickSensitivityPreviewPreference>(
+            "flick_sensitivity_studio_preference"
+        )?.apply {
+            onOpenStudio = { navigateSafely(R.id.flickSensitivityStudioFragment) }
+            setOnPreferenceClickListener {
+                navigateSafely(R.id.flickSensitivityStudioFragment)
+                true
             }
+        }
+        syncFlickSensitivitySummary(
+            findPreference<SeekBarPreference>("flick_sensitivity_preference")
+        )
+        registerFlickPreferenceListener()
+
+        findPreference<SeekBarPreference>("flick_sensitivity_preference")?.apply {
             setOnPreferenceChangeListener { pref, newValue ->
                 val sbp = pref as SeekBarPreference
                 val raw = (newValue as Int)
                 val inc = sbp.seekBarIncrement
                 val rounded = (raw + inc / 2) / inc * inc
-                summary = when (rounded) {
-                    in 0..50 -> getString(R.string.sensitivity_very_high)
-                    in 51..90 -> getString(R.string.sensitivity_high)
-                    in 91..110 -> getString(R.string.sensitivity_normal)
-                    in 111..150 -> getString(R.string.sensitivity_less)
-                    in 151..200 -> getString(R.string.sensitivity_low)
-                    else -> ""
-                }
+                syncFlickSensitivitySummary(sbp, rounded)
                 return@setOnPreferenceChangeListener if (rounded != raw) {
                     sbp.value = rounded
                     false
@@ -1134,6 +1135,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
             syncCandidateReadingSizePreference()
         }
         syncDefaultEmojiSkinTonePreference()
+        syncFlickPreferencesFromStorage()
         updateCursorMoveTargetPairsSummary()
         syncVibrationPreferenceSummary()
         syncDeleteLongPressScrubberPreferences()
@@ -1171,8 +1173,19 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
             ?.setSelectedMode(useScrubber)
     }
 
-    // リーク対策: RecyclerViewの参照を断ち切る
+    // リーク対策: RecyclerViewの参照とリスナーを断ち切る
     override fun onDestroyView() {
+        flickPrefChangeListener?.let { listener ->
+            flickObservedPreferences?.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+        flickPrefChangeListener = null
+        flickObservedPreferences = null
+        findPreference<com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.flick_sensitivity.FlickSensitivityPreviewPreference>(
+            "flick_sensitivity_studio_preference"
+        )?.apply {
+            onOpenStudio = null
+            clearPreview()
+        }
         try {
             listView.adapter = null
         } catch (e: Exception) {
@@ -1181,6 +1194,63 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
         findPreference<DeleteLongPressPreviewPreference>("delete_key_long_press_scrubber_preview")
             ?.clearPreviewReference()
         super.onDestroyView()
+    }
+
+    private fun syncFlickSensitivitySummary(
+        preference: SeekBarPreference?,
+        valueOverride: Int? = null,
+    ) {
+        preference ?: return
+        if (!isAdded || context == null) return
+        val targetValue = valueOverride ?: preference.value
+        preference.summary = when (targetValue) {
+            in 0..50 -> getString(R.string.sensitivity_very_high)
+            in 51..90 -> getString(R.string.sensitivity_high)
+            in 91..110 -> getString(R.string.sensitivity_normal)
+            in 111..150 -> getString(R.string.sensitivity_less)
+            in 151..200 -> getString(R.string.sensitivity_low)
+            else -> ""
+        }
+    }
+
+    private fun syncFlickPreferencesFromStorage() {
+        if (!isAdded || context == null) return
+        val storedSensitivity = (appPreference.flick_sensitivity_preference ?: 100).coerceIn(1, 200)
+        findPreference<SeekBarPreference>("flick_sensitivity_preference")?.apply {
+            if (value != storedSensitivity) value = storedSensitivity
+            syncFlickSensitivitySummary(this, storedSensitivity)
+        }
+        val storedShape = com.kazumaproject.core.domain.flick.FlickThresholdShape.fromPreferenceValue(
+            appPreference.flick_threshold_shape_preference
+        ).preferenceValue
+        findPreference<ListPreference>("flick_threshold_shape_preference")?.apply {
+            if (value != storedShape) value = storedShape
+        }
+        findPreference<com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.flick_sensitivity.FlickSensitivityPreviewPreference>(
+            "flick_sensitivity_studio_preference"
+        )?.refreshFromPreferences()
+    }
+
+    private fun registerFlickPreferenceListener() {
+        flickPrefChangeListener?.let { listener ->
+            flickObservedPreferences?.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+        flickPrefChangeListener = null
+        flickObservedPreferences = null
+        val hasFlickControls =
+            findPreference<Preference>("flick_sensitivity_studio_preference") != null ||
+                findPreference<Preference>("flick_sensitivity_preference") != null
+        if (!hasFlickControls) return
+        val prefs = preferenceManager?.sharedPreferences ?: return
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (!isAdded || context == null || view == null) return@OnSharedPreferenceChangeListener
+            if (key == null || key.startsWith("flick_")) {
+                syncFlickPreferencesFromStorage()
+            }
+        }
+        flickObservedPreferences = prefs
+        flickPrefChangeListener = listener
+        prefs.registerOnSharedPreferenceChangeListener(listener)
     }
 
     private fun syncCandidateReadingSizePreference() {

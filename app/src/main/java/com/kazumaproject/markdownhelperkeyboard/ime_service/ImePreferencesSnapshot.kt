@@ -1,8 +1,10 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
+import com.kazumaproject.core.domain.flick.FlickGestureProfile
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.core.data.clicked_symbol.SymbolMode
+import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.CommittedPreeditEnterBehavior
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.CandidateTab
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
@@ -19,6 +21,21 @@ import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSettings
 import com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig
+
+/** Grouped configuration for the interactive bunsetsu editing bar. */
+data class BunsetsuEditBarConfig(
+    val enabled: Boolean = false,
+    val hideCandidatesUntilFocus: Boolean = true,
+    val maxLines: Int = 1,
+    val highlightUncertain: Boolean = true,
+)
+
+/** Grouped configuration for underline-free committed-state live input. */
+data class CommittedPreeditConfig(
+    val enabled: Boolean = false,
+    val enterBehavior: CommittedPreeditEnterBehavior = CommittedPreeditEnterBehavior.NEWLINE,
+    val holdOnDelete: Boolean = false,
+)
 
 /** Appearance settings are grouped to keep snapshot copy/default calls within DEX's 255-word limit. */
 data class ImeKeyboardAppearance(
@@ -107,6 +124,9 @@ data class ImePreferencesSnapshot(
     val predictionConfig: PredictionConfig,
     val flickSensitivityPreferenceValue: Int,
     val flickThresholdShapePreferenceValue: String,
+    val flickGestureProfile: FlickGestureProfile = FlickGestureProfile.DEFAULT,
+    val qwertyFlickSettings: com.kazumaproject.core.domain.flick.FlickSurfaceSettings =
+        com.kazumaproject.core.domain.flick.FlickSurfaceSettings.DEFAULT,
     val tfbiDiagonalRecognitionModePreferenceValue: String,
     val tfbiFlickRotationPreferenceValue: String,
     val sumireModeKeyHighlight: Boolean,
@@ -201,7 +221,10 @@ data class ImePreferencesSnapshot(
     val keyboardCornerBottomRight: Boolean,
     val bunsetsuSeparation: Boolean,
     val bunsetsuCursorMove: Boolean,
+    val conversionCursorResizeRange: Boolean = false,
     val keepComposingTextOnConversion: Boolean = false,
+    val bunsetsuEditBarConfig: BunsetsuEditBarConfig = BunsetsuEditBarConfig(),
+    val committedPreeditConfig: CommittedPreeditConfig = CommittedPreeditConfig(),
     val reconversionEnabled: Boolean,
     val conversionKeySwipePreference: Boolean,
     val physicalKeyboardInputMode: String,
@@ -470,6 +493,8 @@ data class ImePreferencesSnapshot(
                 flickSensitivityPreferenceValue = appPreference.flick_sensitivity_preference ?: 100,
                 flickThresholdShapePreferenceValue =
                     appPreference.flick_threshold_shape_preference,
+                flickGestureProfile = appPreference.flickGestureProfile,
+                qwertyFlickSettings = appPreference.qwertyFlickSettings,
                 tfbiDiagonalRecognitionModePreferenceValue =
                     appPreference.tfbi_diagonal_recognition_mode_preference.preferenceValue,
                 tfbiFlickRotationPreferenceValue =
@@ -615,8 +640,24 @@ data class ImePreferencesSnapshot(
                 keyboardCornerBottomRight = appPreference.keyboard_corner_bottom_right_preference,
                 bunsetsuSeparation = appPreference.bunsetsu_separation_preference,
                 bunsetsuCursorMove = appPreference.bunsetsu_cursor_move_preference,
+                conversionCursorResizeRange =
+                    appPreference.conversion_cursor_resize_range_preference,
                 keepComposingTextOnConversion =
                     appPreference.conversion_keep_composing_text_preference,
+                bunsetsuEditBarConfig = BunsetsuEditBarConfig(
+                    enabled = appPreference.bunsetsu_edit_bar_preference,
+                    hideCandidatesUntilFocus = appPreference.bunsetsu_edit_bar_hide_candidates_preference,
+                    maxLines = appPreference.bunsetsu_edit_bar_max_lines_preference
+                        .toIntOrNull()?.coerceIn(1, 2) ?: 1,
+                    highlightUncertain = appPreference.bunsetsu_edit_bar_highlight_uncertain_preference,
+                ),
+                committedPreeditConfig = CommittedPreeditConfig(
+                    enabled = appPreference.committed_preedit_input_preference,
+                    enterBehavior = CommittedPreeditEnterBehavior.fromPreferenceValue(
+                        appPreference.committed_preedit_enter_behavior,
+                    ),
+                    holdOnDelete = appPreference.committed_preedit_hold_on_delete_preference,
+                ),
                 reconversionEnabled = appPreference.reconversion_preference,
                 conversionKeySwipePreference =
                     appPreference.conversion_key_swipe_cursor_move_preference,

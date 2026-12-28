@@ -28,7 +28,15 @@ data class PreparedKeyGeometry(
     val effectiveRadiusPx: Float,
     val cosNegAngle: Float,
     val sinNegAngle: Float,
+    val frame: KeyFramePx? = null,
 )
+
+/** Positive inside. Both the renderer and hit tester reserve the same cell. */
+data class KeyFramePx(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    fun distance(x: Float, y: Float, corner: Float): Float = CapsuleVoronoiField.smin(
+        min(x - left, right - x), min(y - top, bottom - y), corner,
+    )
+}
 
 /**
  * Color palette (ARGB integers) used by [CapsuleVoronoiField.renderToPixels].
@@ -61,6 +69,7 @@ data class FieldRenderPalette(
  */
 object CapsuleVoronoiField {
 
+    internal const val AA_PX = 1.15f
     const val SAFE_RADIUS_NEIGHBOR_RATIO = 0.28f
 
     /**
@@ -136,6 +145,12 @@ object CapsuleVoronoiField {
                 effectiveRadiusPx = clampedR,
                 cosNegAngle = cosA,
                 sinNegAngle = -sinA,
+                frame = k.manualFrame?.let {
+                    KeyFramePx(
+                        rawCx[i] - it.left * w, rawCy[i] - it.top * h,
+                        rawCx[i] + it.right * w, rawCy[i] + it.bottom * h,
+                    )
+                },
             )
         }
         return result
@@ -198,7 +213,7 @@ object CapsuleVoronoiField {
         val symbolIndex = prepared.indexOfFirst { it.spec.id == AdaptivePresets.KEY_ID_SYM }
         val pairGapAdjustment = (numberSymbolKeyGapPx - gutterPx) * 0.5f
         val cornerK = cornerRadiusPx.coerceAtLeast(0f)
-        val aa = 1.15f
+        val aa = AA_PX
         val inflateT = inflateProgress.coerceIn(0f, 1f)
         val isInflating = inflateT < 0.999f
         val inflateEase = inflateT * inflateT * (3f - 2f * inflateT)
@@ -237,6 +252,8 @@ object CapsuleVoronoiField {
         val rows = (height + tileSize - 1) / tileSize
         val tileMargin = tileSize * 1.45f + cornerK * 2.2f + halfGap * 2f + 14f
 
+        val framed = prepared.filter { it.frame != null }
+        val tileFrames = IntArray(framed.size)
         val tmp = FloatArray(3)
         val tileF = FloatArray(n)
         val candIdx = IntArray(n)
@@ -286,8 +303,18 @@ object CapsuleVoronoiField {
                 val x1 = min(x0 + tileSize, width)
                 val cxTile = (x0 + x1) * 0.5f
 
+                // Free cells fill the space outside the placed keys. Their original
+                // bisectors must not cut through a key as the finger moves past them.
+                var frameCount = 0
+                for (g in framed) {
+                    val frame = requireNotNull(g.frame)
+                    if (frame.distance(cxTile, cyTile, 0f) >= -tileMargin) {
+                        tileFrames[frameCount++] = g.index
+                    }
+                }
                 var minTileF = Float.MAX_VALUE
                 for (i in 0 until n) {
+                    if (prepared[i].frame != null) continue
                     evalDistAndGrad(prepared[i], cxTile, cyTile, tmp)
                     tileF[i] = tmp[0]
                     if (tmp[0] < minTileF) minTileF = tmp[0]
@@ -295,7 +322,7 @@ object CapsuleVoronoiField {
                 val cutoff = minTileF + tileMargin
                 var candCount = 0
                 for (i in 0 until n) {
-                    if (tileF[i] <= cutoff) {
+                    if (prepared[i].frame == null && tileF[i] <= cutoff) {
                         candIdx[candCount++] = i
                     }
                 }
@@ -323,7 +350,7 @@ object CapsuleVoronoiField {
                             }
                         }
 
-                        val owner = candIdx[bestLocal]
+                        var owner = candIdx[bestLocal]
                         val u1x = uxArr[bestLocal]
                         val u1y = uyArr[bestLocal]
 
@@ -342,6 +369,23 @@ object CapsuleVoronoiField {
                                 (owner == symbolIndex && other == numberIndex)
                             ) pairGapAdjustment else 0f
                             d = smin(d, hDist - gapAdjustment, cornerK)
+                        }
+
+                        if (candCount == 0) d = -aa
+                        for (i in 0 until frameCount) {
+                            val idx = tileFrames[i]
+                            val frame = requireNotNull(prepared[idx].frame)
+                            val edge = frame.distance(xf, yf, cornerK)
+                            if (edge >= 0f) {
+                                owner = idx
+                                d = edge
+                                if (numberIndex >= 0 && symbolIndex >= 0) {
+                                    if (idx == numberIndex) d = min(d, frame.right - xf - pairGapAdjustment)
+                                    if (idx == symbolIndex) d = min(d, xf - frame.left - pairGapAdjustment)
+                                }
+                                break
+                            }
+                            d = smin(d, -edge, cornerK)
                         }
 
                         var sdf = d - halfGap

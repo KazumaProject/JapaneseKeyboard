@@ -80,6 +80,8 @@
     <string name="keyboard_preview_voice_description">Dedicated 5-column voice keyboard with continuous listening, cursor keys, slide space bar, and quick punctuation.</string>
     <string name="voice_input_keyboard_auto_start_title">Auto-start listening on Voice keyboard</string>
     <string name="voice_input_keyboard_auto_start_summary">Start listening automatically when you switch to the Voice keyboard. Stays idle when returning to an app.</string>
+    <string name="voice_input_switch_language_on_key_press_title">Switch language with another voice key</string>
+    <string name="voice_input_switch_language_on_key_press_summary">When pressing a voice key for another language while listening, switch to that language and keep listening. When off, stops listening.</string>
     <string name="voice_keyboard_tap_to_start">Tap microphone to start</string>
     <string name="voice_keyboard_tap_to_start_sub">Speak naturally — pauses stay active</string>
     <string name="voice_keyboard_lang_ja">日本語</string>
@@ -113,4 +115,31 @@
     <string name="voice_keyboard_permission_granted_toast">Microphone permission granted</string>
     <string name="voice_keyboard_permission_denied_toast">Microphone permission is required for Voice keyboard</string>
     <string name="voice_keyboard_only_voice_warning">Keep at least one text keyboard enabled alongside Voice keyboard for passwords and numbers.</string>
+    <string name="voice_input_language_category_title">Voice input languages</string>
+    <string name="voice_input_show_language_selector_title">Show language selector</string>
+    <string name="voice_input_show_language_selector_summary">Show the language chip on the Voice keyboard and the language strip on the candidate bar and overlay.</string>
+    <string name="voice_input_language_title">Voice input language</string>
+    <string name="voice_input_quick_languages_title">Quick-switch languages</string>
+    <string name="voice_input_quick_languages_summary">Languages shown for one-tap cycling and in the candidate bar / overlay strip.</string>
+    <string name="voice_input_quick_languages_min_one">Keep at least one quick-switch language selected.</string>
+    <string name="voice_input_language_mode_title">Language selection on normal keyboards</string>
+    <string name="voice_input_language_mode_follow_keyboard">Follow keyboard mode (JP ⇔ EN)</string>
+    <string name="voice_input_language_mode_fixed">Always use selected voice language</string>
+    <string-array name="voice_input_language_mode_entries">
+        <item>@string/voice_input_language_mode_follow_keyboard</item>
+        <item>@string/voice_input_language_mode_fixed</item>
+    </string-array>
+    <string-array name="voice_input_language_mode_values" translatable="false">
+        <item>follow_keyboard</item>
+        <item>fixed</item>
+    </string-array>
+    <string name="voice_input_support_on_device">On-device</string>
+    <string name="voice_input_support_online">Online</string>
+    <string name="voice_input_status_switching_language">Switching language…</string>
+    <string name="voice_keyboard_open_language_picker_cd">Choose voice input language</string>
+    <string name="voice_keyboard_language_picker_title">Voice input language</string>
+    <string name="voice_keyboard_language_picker_back">Back</string>
+    <string name="voice_keyboard_language_picker_hint">★ = 1-tap cycle</string>
+    <string name="voice_keyboard_language_picker_edit">Edit in settings</string>
+    <string name="voice_input_more_languages_cd">More languages</string>
 </resources>

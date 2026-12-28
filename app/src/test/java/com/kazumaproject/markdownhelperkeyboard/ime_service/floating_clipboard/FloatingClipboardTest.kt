@@ -137,4 +137,67 @@ class FloatingClipboardTest {
         assertEquals(320f, preferences.getFloat("floating_clipboard_portrait_width", 0f))
         activity.finish()
     }
+
+    @Test fun typeChipsPausedBannerAdaptiveGridAndRecycledBitmapSafety() {
+        val activity = activity()
+        val recycled = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        recycled.recycle()
+        val view = FloatingClipboardView(activity, {}, {}, {}, {}) { _, _ -> }
+        view.updateHistoryEnabled(false)
+        view.updateUnpinnedRetentionHours(2)
+        view.updateItems(
+            listOf(
+                ClipboardItem.Text(1L, "https://developer.android.com", isPinned = true),
+                ClipboardItem.Text(2L, "user@example.jp", isPinned = false),
+                ClipboardItem.Image(3L, recycled, isPinned = false),
+            )
+        )
+        // Paused banner visible when saving is off with existing items
+        assertTrue(
+            descendants(view).filterIsInstance<TextView>().any {
+                it.text == activity.getString(com.kazumaproject.symbol_keyboard.R.string.symbol_clipboard_paused_banner_message) &&
+                    (it.parent as? View)?.visibility == View.VISIBLE
+            }
+        )
+        // Type chip rendered on URL card
+        val urlRow = row(view, 1)
+        assertTrue(
+            descendants(urlRow).filterIsInstance<TextView>().any {
+                it.text == "URL" && it.visibility == View.VISIBLE
+            }
+        )
+        // Recent header displays retention subtitle
+        val recentHeader = row(view, 2)
+        assertTrue(
+            descendants(recentHeader).filterIsInstance<TextView>().any {
+                it.text.toString().contains("2")
+            }
+        )
+        // Recycled bitmap does not crash and leaves image drawable null
+        val imageRow = row(view, 4)
+        assertTrue(descendants(imageRow).filterIsInstance<android.widget.ImageView>().any { it.drawable == null })
+
+        // Adaptive grid: narrow (240dp) = 1 col, wide (360dp) = 2 cols
+        val recycler = descendants(view).filterIsInstance<RecyclerView>().single()
+        val lm = recycler.layoutManager as androidx.recyclerview.widget.StaggeredGridLayoutManager
+        val density = view.resources.displayMetrics.density
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec((240 * density).toInt(), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec((360 * density).toInt(), View.MeasureSpec.EXACTLY),
+        )
+        view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+        assertEquals(1, lm.spanCount)
+
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec((360 * density).toInt(), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec((360 * density).toInt(), View.MeasureSpec.EXACTLY),
+        )
+        view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+        assertEquals(2, lm.spanCount)
+
+        // release() clears adapter items and dismisses popup
+        view.release()
+        assertEquals(0, recycler.adapter?.itemCount ?: -1)
+        activity.finish()
+    }
 }

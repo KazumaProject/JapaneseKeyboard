@@ -55,6 +55,15 @@ object KeyIconResolver {
         }
     }
 
+    fun contentDescriptionForKey(keyData: KeyData, context: Context? = null): String {
+        val action = keyData.action
+        if (action is KeyAction.VoiceInput) {
+            return context?.let { KeyActionMapper.displayNameForAction(it, action) }
+                ?: KeyActionMapper.fromKeyAction(action).orEmpty()
+        }
+        return resolvedLabelForRendering(keyData, context)
+    }
+
     fun shouldTintIcon(icon: KeyIconRef?, fallbackResId: Int?): Boolean {
         return when (icon?.type) {
             KeyIconType.USER_IMAGE_FILE -> false

@@ -66,6 +66,7 @@ import com.kazumaproject.core.domain.extensions.setDrawableAlpha
 import com.kazumaproject.core.domain.extensions.setDrawableSolidColor
 import com.kazumaproject.core.domain.flick.DelegatingRuntimeGestureSettingsSource
 import com.kazumaproject.core.domain.flick.FlickGestureMath
+import com.kazumaproject.core.domain.flick.FlickGestureProfile
 import com.kazumaproject.core.domain.flick.FlickThresholdShape
 import com.kazumaproject.core.domain.flick.GestureSessionConfig
 import com.kazumaproject.core.domain.flick.GestureSessionConfigSource
@@ -324,6 +325,25 @@ class FlickKeyboardView @JvmOverloads constructor(
             flickThresholdPx = resolvedFlickThresholdPx(settings.flickSensitivity),
             longPressTimeoutMillis = settings.longPressTimeoutMillis,
             flickThresholdShape = settings.flickThresholdShape,
+            flickGestureProfile = settings.flickGestureProfile,
+            tfbiDiagonalRecognitionMode = settings.tfbiDiagonalRecognitionMode,
+            showFlickPopup = showFlickPopup,
+            showLongPressPopup = showLongPressPopup
+        )
+    }
+    private val qwertyGestureSessionConfigSource = GestureSessionConfigSource {
+        val settings = runtimeGestureSettings.snapshot()
+        val qwerty = settings.qwertyFlickSettings.normalized()
+        GestureSessionConfig(
+            settingsRevision = settings.revision,
+            flickSensitivity = qwerty.sensitivity,
+            flickThresholdPx = FlickGestureMath.qwertyThresholdPx(
+                sensitivity = qwerty.sensitivity,
+                scaledTouchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.coerceAtLeast(1)
+            ),
+            longPressTimeoutMillis = settings.longPressTimeoutMillis,
+            flickThresholdShape = qwerty.thresholdShape,
+            flickGestureProfile = qwerty.profile,
             tfbiDiagonalRecognitionMode = settings.tfbiDiagonalRecognitionMode,
             showFlickPopup = showFlickPopup,
             showLongPressPopup = showLongPressPopup
@@ -617,6 +637,10 @@ class FlickKeyboardView @JvmOverloads constructor(
 
     fun setFlickThresholdShape(shape: FlickThresholdShape) {
         localRuntimeGestureSettings.update(flickThresholdShape = shape)
+    }
+
+    fun setFlickGestureProfile(profile: FlickGestureProfile) {
+        localRuntimeGestureSettings.update(flickGestureProfile = profile)
     }
 
     /**
@@ -1840,7 +1864,7 @@ class FlickKeyboardView @JvmOverloads constructor(
                 isFocusable = false
                 elevation = 0f
                 KeyIconResolver.setImage(this, keyData)
-                contentDescription = KeyIconResolver.resolvedLabelForRendering(keyData, context)
+                contentDescription = KeyIconResolver.contentDescriptionForKey(keyData, context)
                 scaleType = android.widget.ImageView.ScaleType.MATRIX
 
                 applyImageButtonSizing(this, keyData)
@@ -2100,7 +2124,7 @@ class FlickKeyboardView @JvmOverloads constructor(
                     label = keyData.label
                 ))
                 return QwertyKeyInputController(
-                    gestureSessionConfigSource,
+                    qwertyGestureSessionConfigSource,
                     layerProvider = { config.layer(keyCharacterCase) },
                     styleProvider = { qwertyPopupStyle },
                     fontProvider = { keyboardFontSnapshot },
@@ -3540,7 +3564,8 @@ class FlickKeyboardView @JvmOverloads constructor(
             deltaX = x - displayX,
             deltaY = y - displayY,
             thresholdPx = config.flickThresholdPx,
-            thresholdShape = config.flickThresholdShape
+            thresholdShape = config.flickThresholdShape,
+            profile = config.flickGestureProfile
         )
     }
 
