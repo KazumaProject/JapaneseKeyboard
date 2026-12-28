@@ -3239,6 +3239,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ).also { clipboardFloat = it }
         panel.attach(host)
         panel.updateHistoryEnabled(isClipboardHistoryFeatureEnabled)
+        panel.updateUnpinnedRetentionHours(currentClipboardUnpinnedRetentionHoursOrNull())
         panel.updateItems(currentClipboardItems)
         panel.toggle()
         if (panel.visible) {
@@ -25502,6 +25503,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun syncClipboardRetentionToSymbolViews() {
         val retentionHours = currentClipboardUnpinnedRetentionHoursOrNull()
+        clipboardFloat?.updateUnpinnedRetentionHours(retentionHours)
         mainLayoutBinding?.keyboardSymbolViewOrNull?.setClipboardUnpinnedRetentionHours(retentionHours)
         (splitInputs.values.map { it.binding.floatingSymbolKeyboard } +
             listOfNotNull(floatingKeyboardBinding?.floatingSymbolKeyboard)).distinct()

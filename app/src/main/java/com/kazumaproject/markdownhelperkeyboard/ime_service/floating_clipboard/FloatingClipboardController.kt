@@ -43,6 +43,7 @@ internal class FloatingClipboardController(
     private var font = KeyboardFontApplicator.processSnapshot
     private var items = emptyList<ClipboardItem>()
     private var historyEnabled = false
+    private var unpinnedRetentionHours: Int? = null
     var visible = false
         private set
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { refresh() }
@@ -87,11 +88,15 @@ internal class FloatingClipboardController(
         onStateChanged()
     }
 
-    fun destroy() { hide(); view = null; items = emptyList() }
+    fun destroy() { hide(); view?.release(); view = null; items = emptyList() }
 
     fun setKeyboardFont(snapshot: KeyboardFontSnapshot) { font = snapshot; view?.setKeyboardFont(snapshot) }
     fun updateItems(value: List<ClipboardItem>) { items = value; view?.updateItems(value) }
     fun updateHistoryEnabled(value: Boolean) { historyEnabled = value; view?.updateHistoryEnabled(value) }
+    fun updateUnpinnedRetentionHours(hours: Int?) {
+        unpinnedRetentionHours = hours?.coerceIn(1, 72)
+        view?.updateUnpinnedRetentionHours(unpinnedRetentionHours)
+    }
 
     fun refresh() {
         val host = anchor
@@ -112,6 +117,7 @@ internal class FloatingClipboardController(
             coordinates.observeLegacyOrigin(it, { window }, ::refresh)
             it.setKeyboardFont(font)
             it.updateHistoryEnabled(historyEnabled)
+            it.updateUnpinnedRetentionHours(unpinnedRetentionHours)
             it.updateItems(items)
         }
         root.applicationWindowView = host.rootView
