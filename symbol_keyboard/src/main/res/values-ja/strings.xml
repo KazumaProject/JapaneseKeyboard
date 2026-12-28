@@ -30,6 +30,12 @@
     <string name="symbol_clipboard_type_phone">電話</string>
     <string name="symbol_clipboard_type_command">コマンド</string>
     <string name="symbol_clipboard_type_image">画像</string>
+    <string name="symbol_clipboard_add_new">クリップを追加</string>
+    <string name="symbol_clipboard_action_edit">編集</string>
+    <string name="symbol_clipboard_action_unpin_short">解除</string>
+    <string name="symbol_clipboard_deleted_single">1件を削除しました</string>
+    <string name="symbol_clipboard_deleted_multiple">%1$d件を削除しました</string>
+    <string name="symbol_clipboard_undo">元に戻す</string>
     <string name="emoji_category_smileys_emotion">顔文字、気分</string>
     <string name="emoji_category_people_body">人々</string>
     <string name="emoji_category_animals_nature">動物、自然</string>

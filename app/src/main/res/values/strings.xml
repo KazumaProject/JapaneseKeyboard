@@ -2172,4 +2172,9 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="custom_free_flick_edit">Edit maps and try input</string>
     <string name="custom_keyboard_romaji_map_follow_global">Follow global setting</string>
     <string name="custom_keyboard_romaji_map_follow_global_with_name">Follow global setting (%1$s)</string>
+    <string name="clipboard_editor_add_title">Add new clip</string>
+    <string name="clipboard_editor_edit_title">Edit clip</string>
+    <string name="clipboard_editor_hint">Enter text or snippet…</string>
+    <string name="clipboard_editor_empty_error">Enter text to save.</string>
+    <string name="clipboard_editor_pin_checkbox">Pin this clip</string>
 </resources>

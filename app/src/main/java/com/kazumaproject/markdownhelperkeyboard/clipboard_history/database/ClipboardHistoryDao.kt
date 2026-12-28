@@ -27,6 +27,9 @@ interface ClipboardHistoryDao {
     @Query("SELECT * FROM clipboard_history WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): ClipboardHistoryItem?
 
+    @Query("SELECT * FROM clipboard_history WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<Long>): List<ClipboardHistoryItem>
+
     @Query("UPDATE clipboard_history SET isPinned = :isPinned WHERE id = :id")
     suspend fun setPinned(id: Long, isPinned: Boolean)
 
