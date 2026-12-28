@@ -25,6 +25,7 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
     private val prefs by lazy { PreferenceManager.getDefaultSharedPreferences(host.context) }
     private val points = SparseArray<FloatArray>()
     private val board = Rect()
+    private val overlay = Rect()
     private val origin = IntArray(2)
     private var popup: PopupWindow? = null
     private var flow: SkinFlowView? = null
@@ -58,6 +59,7 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
         popup?.dismiss()
         popup = null
         flow = null
+        overlay.setEmpty()
         lastInkTime = 0L
         points.clear()
     }
@@ -94,9 +96,7 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
             board.offset(origin[0], origin[1])
             if (!board.contains(event.rawX.toInt(), event.rawY.toInt())) return
             val overlayBounds = resolveOverlayBounds().apply { union(board) }
-            if (flow != null && (popup?.isShowing != true ||
-                    popup?.width != overlayBounds.width() || popup?.height != overlayBounds.height())
-            ) {
+            if (flow != null && (popup?.isShowing != true || overlay != overlayBounds)) {
                 dismiss()
             }
             if (flow == null) {
@@ -130,6 +130,7 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
                 }
                 popup = window
                 flow = layer
+                overlay.set(overlayBounds)
             }
         }
         val layer = flow ?: return
