@@ -20,6 +20,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.TextView
@@ -28,6 +29,7 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.doOnLayout
+import androidx.core.widget.ImageViewCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.paging.Pager
@@ -35,9 +37,11 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import com.google.android.material.imageview.ShapeableImageView
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.google.android.material.tabs.TabLayout
+import com.google.android.material.textview.MaterialTextView
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.KeyFaceDrawable
 import com.kazumaproject.core.ui.font.KeyboardFontAware
@@ -56,6 +60,7 @@ import com.kazumaproject.data.symbol.Symbol
 import com.kazumaproject.data.symbol.SymbolCategory
 import com.kazumaproject.domain.EmojiSkinToneSupport
 import com.kazumaproject.listeners.ClipboardHistoryToggleListener
+import com.kazumaproject.listeners.ClipboardItemAction
 import com.kazumaproject.listeners.ClipboardItemLongClickListener
 import com.kazumaproject.listeners.DeleteButtonSymbolViewClickListener
 import com.kazumaproject.listeners.DeleteButtonSymbolViewLongClickListener
@@ -80,6 +85,40 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
     private val symbolAdapter = SymbolAdapter()
     private val clipboardAdapter = ClipboardAdapter()
     private val gridLM = GridLayoutManager(context, 3, RecyclerView.HORIZONTAL, false)
+    private val clipboardLayoutManager = StaggeredGridLayoutManager(
+        2,
+        StaggeredGridLayoutManager.VERTICAL,
+    ).apply {
+        gapStrategy = StaggeredGridLayoutManager.GAP_HANDLING_MOVE_ITEMS_BETWEEN_SPANS
+    }
+
+    // Clipboard header & empty state views
+    private val clipboardHeaderContainer: View
+    private val clipboardHeaderDivider: View
+    private val clipboardHeaderNormal: View
+    private val clipboardHeaderEdit: View
+    private val clipboardHeaderIcon: ImageView
+    private val clipboardHeaderTitle: MaterialTextView
+    private val clipboardHeaderCount: MaterialTextView
+    private val clipboardAddButton: ImageView
+    private val clipboardEditButton: ImageView
+    private val clipboardHistorySwitch: SwitchMaterial
+    private val clipboardEditCloseButton: ImageView
+    private val clipboardEditCountText: MaterialTextView
+    private val clipboardEditSelectAllButton: MaterialTextView
+    private val clipboardEditPinButton: ImageView
+    private val clipboardEditDeleteButton: ImageView
+    private val clipboardEmptyStateContainer: View
+    private val clipboardEmptyIcon: ImageView
+    private val clipboardEmptyTitle: MaterialTextView
+    private val clipboardEmptyMessage: MaterialTextView
+    private val clipboardEmptyCtaButton: MaterialTextView
+    private val clipboardPausedBanner: View
+    private val clipboardPausedBannerText: MaterialTextView
+    private val clipboardPausedBannerCta: MaterialTextView
+    private val clipboardUndoBar: View
+    private val clipboardUndoMessage: MaterialTextView
+    private val clipboardUndoActionButton: MaterialTextView
 
     // View References for functional keys
     private val returnButton: ShapeableImageView
@@ -91,6 +130,8 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
     private var themeSelectedIconColor: Int = Color.BLUE
     private var themeKeyBackgroundColor: Int = Color.LTGRAY
     private var keyAlpha = 255
+    private var isLiquidGlassEnabled = false
+    private var clipboardColors: ClipboardUiColors = ClipboardUiColors.defaultLight()
 
     // Flag to check if custom theme is applied
     private var isCustomThemeApplied = false
@@ -113,6 +154,10 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         keyboardFontSnapshot = snapshot
         KeyboardFontApplicator.applyToTextViews(modeTab, snapshot) { true }
         KeyboardFontApplicator.applyToTextViews(categoryTab, snapshot) { true }
+        KeyboardFontApplicator.applyToTextViews(clipboardHeaderContainer, snapshot) { true }
+        KeyboardFontApplicator.applyToTextViews(clipboardPausedBanner, snapshot) { true }
+        KeyboardFontApplicator.applyToTextViews(clipboardEmptyStateContainer, snapshot) { true }
+        KeyboardFontApplicator.applyToTextViews(clipboardUndoBar, snapshot) { true }
         symbolAdapter.setKeyboardFont(snapshot, currentMode != SymbolMode.EMOJI)
         clipboardAdapter.setKeyboardFont(snapshot)
         KeyboardFontGlyphDrawable.setImageResource(
@@ -136,13 +181,32 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
     private var imageItemClickListener: ImageItemClickListener? = null
     private var clipboardItemClickListener: ((ClipboardItem) -> Unit)? = null
     private var clipboardItemLongClickListener: ClipboardItemLongClickListener? = null
+    private var clipboardBatchActionListener: ((List<ClipboardItem>, ClipboardItemAction) -> Unit)? = null
+    private var clipboardAddClickListener: (() -> Unit)? = null
+    private var clipboardUndoDeleteListener: (() -> Unit)? = null
+    private var clipboardUndoDismissedListener: (() -> Unit)? = null
     private var clipboardHistoryToggleListener: ClipboardHistoryToggleListener? = null
     private var defaultEmojiSkinToneChangeListener: ((String) -> Unit)? = null
     private var modeSelectedListener: ((SymbolMode) -> Unit)? = null
     private var isClipboardHistoryEnabled: Boolean = false
+    private var isUpdatingClipboardSwitch: Boolean = false
+    private var isClipboardEditMode: Boolean = false
+    private val selectedClipboardIds = LinkedHashSet<Long>()
+    private var clipboardUnpinnedRetentionHours: Int? = null
+    private var showClipboardTypeChips: Boolean = true
     private var onDeleteFingerUpListener: (() -> Unit)? = null
     private val deleteLongPressHandler = Handler(Looper.getMainLooper())
     private var deleteLongPressRunnable: Runnable? = null
+    private val clipboardUndoHandler = Handler(Looper.getMainLooper())
+    private var clipboardUndoHideRunnable: Runnable? = null
+    private var isViewInitialized = false
+    private val clipboardPopupScrollListener = object : RecyclerView.OnScrollListener() {
+        override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+            if (newState != RecyclerView.SCROLL_STATE_IDLE) {
+                clipboardAdapter.dismissActivePopupMenu()
+            }
+        }
+    }
 
     init {
         inflate(context, R.layout.symbol_keyboard_main_layout, this)
@@ -152,6 +216,32 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         recycler = findViewById(R.id.symbol_candidate_recycler_view)
         returnButton = findViewById(R.id.return_jp_keyboard_button)
         deleteButton = findViewById(R.id.symbol_keyboard_delete_key)
+        clipboardHeaderContainer = findViewById(R.id.clipboard_header_container)
+        clipboardHeaderDivider = findViewById(R.id.clipboard_header_divider)
+        clipboardHeaderNormal = findViewById(R.id.clipboard_header_normal)
+        clipboardHeaderEdit = findViewById(R.id.clipboard_header_edit)
+        clipboardHeaderIcon = findViewById(R.id.clipboard_header_icon)
+        clipboardHeaderTitle = findViewById(R.id.clipboard_header_title)
+        clipboardHeaderCount = findViewById(R.id.clipboard_header_count)
+        clipboardAddButton = findViewById(R.id.clipboard_add_button)
+        clipboardEditButton = findViewById(R.id.clipboard_edit_button)
+        clipboardHistorySwitch = findViewById(R.id.clipboard_tab_switch)
+        clipboardEditCloseButton = findViewById(R.id.clipboard_edit_close_button)
+        clipboardEditCountText = findViewById(R.id.clipboard_edit_count_text)
+        clipboardEditSelectAllButton = findViewById(R.id.clipboard_edit_select_all_button)
+        clipboardEditPinButton = findViewById(R.id.clipboard_edit_pin_button)
+        clipboardEditDeleteButton = findViewById(R.id.clipboard_edit_delete_button)
+        clipboardEmptyStateContainer = findViewById(R.id.clipboard_empty_state_container)
+        clipboardEmptyIcon = findViewById(R.id.clipboard_empty_icon)
+        clipboardEmptyTitle = findViewById(R.id.clipboard_empty_title)
+        clipboardEmptyMessage = findViewById(R.id.clipboard_empty_message)
+        clipboardEmptyCtaButton = findViewById(R.id.clipboard_empty_cta_button)
+        clipboardPausedBanner = findViewById(R.id.clipboard_paused_banner)
+        clipboardPausedBannerText = findViewById(R.id.clipboard_paused_banner_text)
+        clipboardPausedBannerCta = findViewById(R.id.clipboard_paused_banner_cta)
+        clipboardUndoBar = findViewById(R.id.clipboard_undo_bar)
+        clipboardUndoMessage = findViewById(R.id.clipboard_undo_message)
+        clipboardUndoActionButton = findViewById(R.id.clipboard_undo_action_button)
         KeyboardFontGlyphDrawable.setImageResource(
             returnButton,
             com.kazumaproject.core.R.drawable.language_japanese_kana_24px,
@@ -170,11 +260,14 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
             layoutManager = gridLM
             adapter = symbolAdapter
             itemAnimator = null
+            addOnScrollListener(clipboardPopupScrollListener)
         }
 
         symbolAdapter.setOnItemClickListener { str ->
             itemClickListener?.onClick(ClickedSymbol(mode = currentMode, symbol = str))
         }
+
+        clipboardAdapter.setShowTypeChips(showClipboardTypeChips)
 
         clipboardAdapter.setOnItemClickListener { item ->
             clipboardItemClickListener?.invoke(item)
@@ -183,6 +276,87 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         clipboardAdapter.setOnItemActionListener { item, action ->
             clipboardItemLongClickListener?.onAction(item, action)
         }
+
+        clipboardAdapter.setOnSelectionToggleListener { item ->
+            toggleClipboardSelection(item)
+        }
+
+        clipboardAdapter.setOnEnterSelectionModeListener { item ->
+            enterClipboardEditMode(initialItem = item)
+        }
+
+        clipboardHistorySwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (isUpdatingClipboardSwitch) return@setOnCheckedChangeListener
+            isClipboardHistoryEnabled = isChecked
+            clipboardHistoryToggleListener?.onToggled(isChecked)
+            if (currentMode == SymbolMode.CLIPBOARD) {
+                renderClipboardState(resetScroll = false)
+            }
+        }
+
+        clipboardAddButton.setOnClickListener {
+            clipboardAdapter.dismissActivePopupMenu()
+            clipboardAddClickListener?.invoke()
+        }
+
+        clipboardUndoActionButton.setOnClickListener {
+            hideClipboardUndoBar(notifyDismissed = false)
+            clipboardUndoDeleteListener?.invoke()
+        }
+
+        clipboardEditButton.setOnClickListener {
+            if (visibleClipboardItems().isNotEmpty()) {
+                enterClipboardEditMode(initialItem = null)
+            }
+        }
+
+        clipboardEditCloseButton.setOnClickListener {
+            exitClipboardEditMode()
+        }
+
+        clipboardEditSelectAllButton.setOnClickListener {
+            val visible = visibleClipboardItems()
+            if (visible.isEmpty()) return@setOnClickListener
+            val visibleIds = visible.map { ClipboardAdapter.clipboardItemId(it) }.toSet()
+            if (selectedClipboardIds.size == visibleIds.size && selectedClipboardIds.containsAll(visibleIds)) {
+                selectedClipboardIds.clear()
+            } else {
+                selectedClipboardIds.clear()
+                selectedClipboardIds.addAll(visibleIds)
+            }
+            renderClipboardState(resetScroll = false)
+        }
+
+        clipboardEditPinButton.setOnClickListener {
+            val selectedItems = selectedClipboardItems()
+            if (selectedItems.isEmpty()) return@setOnClickListener
+            val action = if (selectedItems.all { it.isPinned() }) {
+                ClipboardItemAction.UNPIN
+            } else {
+                ClipboardItemAction.PIN
+            }
+            dispatchClipboardBatchAction(selectedItems, action)
+            exitClipboardEditMode()
+        }
+
+        clipboardEditDeleteButton.setOnClickListener {
+            val selectedItems = selectedClipboardItems()
+            if (selectedItems.isEmpty()) return@setOnClickListener
+            dispatchClipboardBatchAction(selectedItems, ClipboardItemAction.DELETE)
+            exitClipboardEditMode()
+        }
+
+        clipboardEmptyCtaButton.setOnClickListener {
+            setClipboardHistoryEnabled(true)
+            clipboardHistoryToggleListener?.onToggled(true)
+        }
+
+        clipboardPausedBannerCta.setOnClickListener {
+            setClipboardHistoryEnabled(true)
+            clipboardHistoryToggleListener?.onToggled(true)
+        }
+
+        applyClipboardTheme()
 
         symbolAdapter.setOnItemLongClickListener { str, pos, anchor ->
             if (
@@ -225,6 +399,9 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         }
 
         returnButton.setOnClickListener {
+            skinTonePopup?.dismiss()
+            skinTonePopup = null
+            clipboardAdapter.dismissActivePopupMenu()
             returnListener?.onClick()
         }
 
@@ -270,7 +447,9 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
                 currentMode = SymbolMode.entries[tab?.position ?: 0]
                 symbolAdapter.setKeyboardFont(keyboardFontSnapshot, currentMode != SymbolMode.EMOJI)
                 buildCategoryTabs()
-                categoryTab.getTabAt(0)?.select()
+                if (categoryTab.tabCount > 0) {
+                    categoryTab.getTabAt(0)?.select()
+                }
                 updateSymbolsForCategory(0)
                 modeSelectedListener?.invoke(currentMode)
             }
@@ -287,6 +466,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
             override fun onTabUnselected(tab: TabLayout.Tab?) {}
             override fun onTabReselected(tab: TabLayout.Tab?) {}
         })
+        isViewInitialized = true
     }
 
     /**
@@ -332,6 +512,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         skinTonePopup?.dismiss()
         keyboardSkinId = KeyboardSkinId.DEFAULT
         isCustomThemeApplied = false
+        isLiquidGlassEnabled = false
         keyAlpha = 255
         originalAppearance.entries.toList().forEach { entry ->
             val view = entry.key ?: return@forEach
@@ -343,6 +524,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         themeSelectedIconColor = ContextCompat.getColor(context, com.kazumaproject.core.R.color.enter_key_bg)
         themeKeyBackgroundColor = ContextCompat.getColor(context, com.kazumaproject.core.R.color.keyboard_bg)
         symbolAdapter.setThemeColors(null, null)
+        applyClipboardTheme()
         // Rebuild selection colors using the same path as a fresh Default view.
         val mode = currentMode
         buildModeTabs()
@@ -371,6 +553,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         this.themeSelectedIconColor = selectedIconColor
         this.themeKeyBackgroundColor = keyBackgroundColor
         this.isCustomThemeApplied = true
+        this.isLiquidGlassEnabled = liquidGlassEnable
         this.keyAlpha = if (liquidGlassEnable) keyAlpha.coerceIn(0, 255) else 255
 
         // 1. 全体の背景色
@@ -428,9 +611,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         returnButton.setColorFilter(iconColor, PorterDuff.Mode.SRC_IN)
         deleteButton.setColorFilter(iconColor, PorterDuff.Mode.SRC_IN)
 
-        if (currentMode == SymbolMode.CLIPBOARD) {
-            buildCategoryTabs()
-        }
+        applyClipboardTheme()
 
         symbolAdapter.setThemeColors(
             textColor = iconColor,
@@ -611,10 +792,12 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
     )
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        val loc = IntArray(2).also { recycler.getLocationOnScreen(it) }
-        val y = ev.rawY
-        if (y >= loc[1] && y <= loc[1] + recycler.height) {
-            gestureDetector.onTouchEvent(ev)
+        if (currentMode != SymbolMode.CLIPBOARD) {
+            val loc = IntArray(2).also { recycler.getLocationOnScreen(it) }
+            val y = ev.rawY
+            if (y >= loc[1] && y <= loc[1] + recycler.height) {
+                gestureDetector.onTouchEvent(ev)
+            }
         }
         return super.dispatchTouchEvent(ev)
     }
@@ -655,20 +838,110 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         clipboardItemLongClickListener = l
     }
 
-    fun updateClipboardItems(newItems: List<ClipboardItem>) {
-        this.clipBoardItems = newItems
+    fun setOnClipboardBatchActionListener(listener: ((List<ClipboardItem>, ClipboardItemAction) -> Unit)?) {
+        clipboardBatchActionListener = listener
+    }
+
+    fun setOnClipboardAddClickListener(listener: (() -> Unit)?) {
+        clipboardAddClickListener = listener
+    }
+
+    fun setOnClipboardEditItemListener(listener: ((ClipboardItem.Text) -> Unit)?) {
+        clipboardAdapter.setOnEditItemListener(listener)
+    }
+
+    fun setOnClipboardUndoDeleteListener(listener: (() -> Unit)?) {
+        clipboardUndoDeleteListener = listener
+    }
+
+    fun setOnClipboardUndoDismissedListener(listener: (() -> Unit)?) {
+        clipboardUndoDismissedListener = listener
+    }
+
+    fun showClipboardUndoBar(deletedCount: Int, durationMs: Long = UNDO_BAR_TIMEOUT_MS) {
+        if (deletedCount <= 0 || currentMode != SymbolMode.CLIPBOARD) return
+        clipboardUndoHideRunnable?.let(clipboardUndoHandler::removeCallbacks)
+        clipboardUndoMessage.text = if (deletedCount == 1) {
+            resources.getString(R.string.symbol_clipboard_deleted_single)
+        } else {
+            resources.getString(R.string.symbol_clipboard_deleted_multiple, deletedCount)
+        }
+        clipboardUndoBar.visibility = View.VISIBLE
+        val runnable = Runnable {
+            hideClipboardUndoBar(notifyDismissed = true)
+        }
+        clipboardUndoHideRunnable = runnable
+        clipboardUndoHandler.postDelayed(runnable, durationMs)
+    }
+
+    fun hideClipboardUndoBar(notifyDismissed: Boolean = false) {
+        clipboardUndoHideRunnable?.let(clipboardUndoHandler::removeCallbacks)
+        clipboardUndoHideRunnable = null
+        val wasVisible = clipboardUndoBar.visibility == View.VISIBLE
+        clipboardUndoBar.visibility = View.GONE
+        if (notifyDismissed && wasVisible) {
+            clipboardUndoDismissedListener?.invoke()
+        }
+    }
+
+    fun setClipboardUnpinnedRetentionHours(hours: Int?) {
+        val normalized = hours?.coerceIn(1, 72)
+        if (clipboardUnpinnedRetentionHours == normalized) return
+        clipboardUnpinnedRetentionHours = normalized
         if (currentMode == SymbolMode.CLIPBOARD) {
-            updateSymbolsForCategory(categoryTab.selectedTabPosition)
+            renderClipboardState(resetScroll = false)
+        }
+    }
+
+    fun setShowClipboardTypeChips(enabled: Boolean) {
+        if (showClipboardTypeChips == enabled) return
+        showClipboardTypeChips = enabled
+        clipboardAdapter.setShowTypeChips(enabled)
+    }
+
+    fun dismissClipboardPopupMenu() {
+        clipboardAdapter.dismissActivePopupMenu()
+    }
+
+    fun exitClipboardEditMode() {
+        exitClipboardEditMode(render = true)
+    }
+
+    private fun exitClipboardEditMode(render: Boolean) {
+        if (!isClipboardEditMode && selectedClipboardIds.isEmpty()) return
+        isClipboardEditMode = false
+        selectedClipboardIds.clear()
+        if (render && currentMode == SymbolMode.CLIPBOARD) {
+            renderClipboardState(resetScroll = false)
+        } else {
+            clipboardAdapter.setSelectionState(false, emptySet())
+        }
+    }
+
+    fun updateClipboardItems(newItems: List<ClipboardItem>) {
+        val visible = newItems.filter { it !== ClipboardItem.Empty }
+        this.clipBoardItems = visible
+        val validIds = visible.map { ClipboardAdapter.clipboardItemId(it) }.toSet()
+        selectedClipboardIds.retainAll(validIds)
+        if (isClipboardEditMode && visible.isEmpty()) {
+            isClipboardEditMode = false
+            selectedClipboardIds.clear()
+        }
+        if (currentMode == SymbolMode.CLIPBOARD) {
+            renderClipboardState(resetScroll = false)
         }
     }
 
     fun setClipboardHistoryEnabled(isEnabled: Boolean) {
         this.isClipboardHistoryEnabled = isEnabled
+        isUpdatingClipboardSwitch = true
+        try {
+            clipboardHistorySwitch.isChecked = isEnabled
+        } finally {
+            isUpdatingClipboardSwitch = false
+        }
         if (currentMode == SymbolMode.CLIPBOARD) {
-            categoryTab.getTabAt(0)?.customView?.let {
-                val switch = it.findViewById<SwitchMaterial>(R.id.clipboard_tab_switch)
-                switch?.isChecked = isEnabled
-            }
+            renderClipboardState(resetScroll = false)
         }
     }
 
@@ -708,7 +981,13 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         defaultEmojiSkinTone: String = EmojiSkinToneSupport.DEFAULT_SKIN_TONE
     ) {
         this.symbolsHistory = symbolsHistory
-        this.clipBoardItems = clipBoardItems
+        this.clipBoardItems = clipBoardItems.filter { it !== ClipboardItem.Empty }
+        val validIds = this.clipBoardItems.map { ClipboardAdapter.clipboardItemId(it) }.toSet()
+        selectedClipboardIds.retainAll(validIds)
+        if (this.clipBoardItems.isEmpty() || symbolMode != SymbolMode.CLIPBOARD) {
+            isClipboardEditMode = false
+            selectedClipboardIds.clear()
+        }
         this.defaultEmojiSkinTone =
             if (EmojiSkinToneSupport.isSupportedSkinToneValue(defaultEmojiSkinTone)) {
                 defaultEmojiSkinTone
@@ -743,7 +1022,9 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         buildModeTabs()
         buildCategoryTabs()
         modeTab.getTabAt(symbolMode.ordinal)?.select()
-        categoryTab.getTabAt(0)?.select()
+        if (categoryTab.tabCount > 0) {
+            categoryTab.getTabAt(0)?.select()
+        }
         updateSymbolsForCategory(0)
     }
 
@@ -857,18 +1138,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
             }
 
             SymbolMode.CLIPBOARD -> {
-                val tab = categoryTab.newTab().setCustomView(R.layout.custom_tab_clipboard)
-                categoryTab.addTab(tab)
-                tab.customView?.let { customView ->
-                    val switch = customView.findViewById<SwitchMaterial>(R.id.clipboard_tab_switch)
-                    switch.isChecked = isClipboardHistoryEnabled
-                    switch.setOnCheckedChangeListener { _, isChecked ->
-                        isClipboardHistoryEnabled = isChecked
-                        clipboardHistoryToggleListener?.onToggled(isChecked)
-                    }
-                    customView.findViewById<TextView>(R.id.clipboard_tab_text)
-                        .setTextColor(normalColor)
-                }
+                // Clipboard uses clipboardHeaderContainer instead of categoryTab.
             }
         }
 
@@ -895,18 +1165,268 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         }
     }
 
+    private fun visibleClipboardItems(): List<ClipboardItem> =
+        clipBoardItems.filter { it !== ClipboardItem.Empty }
+
+    private fun selectedClipboardItems(): List<ClipboardItem> =
+        visibleClipboardItems().filter { selectedClipboardIds.contains(ClipboardAdapter.clipboardItemId(it)) }
+
+    private fun enterClipboardEditMode(initialItem: ClipboardItem?) {
+        clipboardAdapter.dismissActivePopupMenu()
+        if (visibleClipboardItems().isEmpty()) return
+        isClipboardEditMode = true
+        selectedClipboardIds.clear()
+        if (initialItem != null && initialItem !== ClipboardItem.Empty) {
+            selectedClipboardIds.add(ClipboardAdapter.clipboardItemId(initialItem))
+        }
+        renderClipboardState(resetScroll = false)
+    }
+
+    private fun toggleClipboardSelection(item: ClipboardItem) {
+        if (item === ClipboardItem.Empty) return
+        val id = ClipboardAdapter.clipboardItemId(item)
+        if (!selectedClipboardIds.remove(id)) {
+            selectedClipboardIds.add(id)
+        }
+        renderClipboardState(resetScroll = false)
+    }
+
+    private fun dispatchClipboardBatchAction(items: List<ClipboardItem>, action: ClipboardItemAction) {
+        val batchListener = clipboardBatchActionListener
+        if (batchListener != null) {
+            batchListener.invoke(items, action)
+        } else {
+            val singleListener = clipboardItemLongClickListener
+            if (singleListener != null) {
+                items.forEach { singleListener.onAction(it, action) }
+            }
+        }
+    }
+
     private fun buildClipboardListItems(items: List<ClipboardItem>): List<ClipboardListItem> {
-        val pinned = items.filter { it.isPinned() }
-        val unpinned = items.filterNot { it.isPinned() }
+        val visible = items.filter { it !== ClipboardItem.Empty }
+        val pinned = visible.filter { it.isPinned() }
+        val unpinned = visible.filterNot { it.isPinned() }
+        val retentionSubtitle = clipboardUnpinnedRetentionHours?.let {
+            resources.getString(R.string.symbol_clipboard_retention_hours, it)
+        }
         return buildList {
             if (pinned.isNotEmpty()) {
-                add(ClipboardListItem.Header(resources.getString(R.string.symbol_clipboard_section_pinned)))
+                add(
+                    ClipboardListItem.Header(
+                        kind = ClipboardListItem.HeaderKind.PINNED,
+                        title = resources.getString(R.string.symbol_clipboard_section_pinned),
+                        count = pinned.size,
+                    )
+                )
                 addAll(pinned.map { ClipboardListItem.Content(it) })
             }
             if (unpinned.isNotEmpty()) {
-                add(ClipboardListItem.Header(resources.getString(R.string.symbol_clipboard_section_unpinned)))
+                add(
+                    ClipboardListItem.Header(
+                        kind = ClipboardListItem.HeaderKind.RECENT,
+                        title = resources.getString(R.string.symbol_clipboard_section_recent),
+                        count = unpinned.size,
+                        subtitle = retentionSubtitle,
+                    )
+                )
                 addAll(unpinned.map { ClipboardListItem.Content(it) })
             }
+        }
+    }
+
+    private fun renderClipboardState(resetScroll: Boolean) {
+        val visibleItems = visibleClipboardItems()
+        isUpdatingClipboardSwitch = true
+        try {
+            clipboardHistorySwitch.isChecked = isClipboardHistoryEnabled
+        } finally {
+            isUpdatingClipboardSwitch = false
+        }
+
+        if (isClipboardEditMode && visibleItems.isEmpty()) {
+            isClipboardEditMode = false
+            selectedClipboardIds.clear()
+        }
+
+        clipboardHeaderNormal.visibility = if (isClipboardEditMode) View.GONE else View.VISIBLE
+        clipboardHeaderEdit.visibility = if (isClipboardEditMode) View.VISIBLE else View.GONE
+
+        clipboardHeaderCount.text = visibleItems.size.toString()
+        val canEdit = visibleItems.isNotEmpty()
+        clipboardEditButton.isEnabled = canEdit
+        clipboardEditButton.alpha = if (canEdit) 1f else 0.4f
+
+        if (isClipboardEditMode) {
+            val selectedItems = selectedClipboardItems()
+            val selectedCount = selectedItems.size
+            val allSelected = visibleItems.isNotEmpty() && selectedCount == visibleItems.size
+            val hasSelection = selectedCount > 0
+
+            clipboardEditCountText.text = resources.getString(
+                R.string.symbol_clipboard_selected_count,
+                selectedCount,
+            )
+            clipboardEditSelectAllButton.setText(
+                if (allSelected) R.string.symbol_clipboard_clear_selection
+                else R.string.symbol_clipboard_select_all
+            )
+            clipboardEditSelectAllButton.setTextColor(
+                if (allSelected) clipboardColors.accentSoftInk else clipboardColors.textPrimary
+            )
+            clipboardEditSelectAllButton.background = roundedRectDrawable(
+                if (allSelected) clipboardColors.accentSoft else clipboardColors.keySurface,
+                dpToPx(999).toFloat(),
+            )
+
+            clipboardEditPinButton.isEnabled = hasSelection
+            clipboardEditPinButton.alpha = if (hasSelection) 1f else 0.4f
+            val allSelectedPinned = hasSelection && selectedItems.all { it.isPinned() }
+            clipboardEditPinButton.contentDescription = resources.getString(
+                if (allSelectedPinned) R.string.symbol_clipboard_action_unpin
+                else R.string.symbol_clipboard_action_pin
+            )
+
+            clipboardEditDeleteButton.isEnabled = hasSelection
+            clipboardEditDeleteButton.alpha = if (hasSelection) 1f else 0.4f
+        }
+
+        clipboardAdapter.setSelectionState(isClipboardEditMode, selectedClipboardIds)
+
+        if (visibleItems.isEmpty()) {
+            clipboardPausedBanner.visibility = View.GONE
+            clipboardEmptyStateContainer.visibility = View.VISIBLE
+            recycler.visibility = View.GONE
+            if (!isClipboardHistoryEnabled) {
+                clipboardEmptyIcon.setImageResource(R.drawable.ic_clipboard_off_48)
+                clipboardEmptyTitle.setText(R.string.symbol_clipboard_history_off_title)
+                clipboardEmptyMessage.setText(R.string.symbol_clipboard_history_off_message)
+                clipboardEmptyCtaButton.visibility = View.VISIBLE
+            } else {
+                clipboardEmptyIcon.setImageResource(com.kazumaproject.core.R.drawable.clip_board)
+                clipboardEmptyTitle.setText(R.string.symbol_clipboard_empty_title)
+                clipboardEmptyMessage.setText(R.string.symbol_clipboard_empty_message)
+                clipboardEmptyCtaButton.visibility = View.GONE
+            }
+            clipboardAdapter.submitList(emptyList())
+            return
+        }
+
+        clipboardEmptyStateContainer.visibility = View.GONE
+        clipboardPausedBanner.visibility = if (isClipboardHistoryEnabled) View.GONE else View.VISIBLE
+        recycler.visibility = View.VISIBLE
+        val listItems = buildClipboardListItems(visibleItems)
+        clipboardAdapter.submitList(listItems) {
+            if (currentMode == SymbolMode.CLIPBOARD) {
+                clipboardLayoutManager.invalidateSpanAssignments()
+                if (resetScroll) {
+                    recycler.scrollToPosition(0)
+                }
+            }
+        }
+    }
+
+    private fun applyClipboardTheme() {
+        val colors = ClipboardUiColors.resolve(
+            context = context,
+            isCustomTheme = isCustomThemeApplied,
+            backgroundColor = themeBackgroundColor,
+            iconColor = themeIconColor,
+            selectedIconColor = themeSelectedIconColor,
+            keyBackgroundColor = themeKeyBackgroundColor,
+            liquidGlassEnable = isLiquidGlassEnabled,
+            keyAlpha = keyAlpha,
+        )
+        clipboardColors = colors
+        clipboardHeaderContainer.setBackgroundColor(colors.headerBackground)
+        clipboardHeaderDivider.setBackgroundColor(colors.headerDivider)
+
+        ImageViewCompat.setImageTintList(clipboardHeaderIcon, ColorStateList.valueOf(colors.accent))
+        clipboardHeaderTitle.setTextColor(colors.textPrimary)
+        clipboardHeaderCount.setTextColor(colors.accentSoftInk)
+        clipboardHeaderCount.background = roundedRectDrawable(colors.accentSoft, dpToPx(999).toFloat())
+
+        val iconButtonBg = { bg: Int ->
+            android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(colors.rippleColor),
+                roundedRectDrawable(bg, dpToPx(999).toFloat()),
+                null,
+            )
+        }
+        clipboardAddButton.background = iconButtonBg(colors.keySurface)
+        ImageViewCompat.setImageTintList(clipboardAddButton, ColorStateList.valueOf(colors.iconPrimary))
+
+        clipboardEditButton.background = iconButtonBg(colors.keySurface)
+        ImageViewCompat.setImageTintList(clipboardEditButton, ColorStateList.valueOf(colors.iconPrimary))
+
+        clipboardEditCloseButton.background = iconButtonBg(colors.keySurface)
+        ImageViewCompat.setImageTintList(clipboardEditCloseButton, ColorStateList.valueOf(colors.iconPrimary))
+
+        clipboardEditCountText.setTextColor(colors.textPrimary)
+
+        clipboardEditPinButton.background = iconButtonBg(colors.keySurface)
+        ImageViewCompat.setImageTintList(clipboardEditPinButton, ColorStateList.valueOf(colors.iconPrimary))
+
+        clipboardEditDeleteButton.background = iconButtonBg(colors.dangerBackground)
+        ImageViewCompat.setImageTintList(clipboardEditDeleteButton, ColorStateList.valueOf(colors.dangerText))
+
+        val switchStates = arrayOf(
+            intArrayOf(android.R.attr.state_checked),
+            intArrayOf(-android.R.attr.state_checked),
+        )
+        clipboardHistorySwitch.trackTintList = ColorStateList(
+            switchStates,
+            intArrayOf(colors.accent, colors.switchTrackOff),
+        )
+        clipboardHistorySwitch.thumbTintList = ColorStateList(
+            switchStates,
+            intArrayOf(colors.onAccent, colors.switchThumbOff),
+        )
+
+        ImageViewCompat.setImageTintList(clipboardEmptyIcon, ColorStateList.valueOf(colors.iconMuted))
+        clipboardEmptyTitle.setTextColor(colors.textPrimary)
+        clipboardEmptyMessage.setTextColor(colors.textSecondary)
+        clipboardEmptyCtaButton.setTextColor(colors.onAccent)
+        clipboardEmptyCtaButton.background = android.graphics.drawable.RippleDrawable(
+            ColorStateList.valueOf(colors.rippleColor),
+            roundedRectDrawable(colors.accent, dpToPx(999).toFloat()),
+            null,
+        )
+
+        clipboardPausedBanner.setBackgroundColor(colors.accentSoft)
+        clipboardPausedBannerText.setTextColor(colors.accentSoftInk)
+        clipboardPausedBannerCta.setTextColor(colors.onAccent)
+        clipboardPausedBannerCta.background = android.graphics.drawable.RippleDrawable(
+            ColorStateList.valueOf(colors.rippleColor),
+            roundedRectDrawable(colors.accent, dpToPx(999).toFloat()),
+            null,
+        )
+
+        clipboardUndoBar.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpToPx(14).toFloat()
+            setColor(colors.popoverBackground)
+            setStroke(dpToPx(1), colors.popoverBorder)
+        }
+        clipboardUndoMessage.setTextColor(colors.textPrimary)
+        clipboardUndoActionButton.setTextColor(colors.accentSoftInk)
+        clipboardUndoActionButton.background = android.graphics.drawable.RippleDrawable(
+            ColorStateList.valueOf(colors.rippleColor),
+            roundedRectDrawable(colors.accentSoft, dpToPx(999).toFloat()),
+            null,
+        )
+
+        clipboardAdapter.setThemeColors(colors)
+        if (currentMode == SymbolMode.CLIPBOARD && isClipboardEditMode) {
+            renderClipboardState(resetScroll = false)
+        }
+    }
+
+    private fun roundedRectDrawable(@ColorInt fillColor: Int, radiusPx: Float): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            setColor(fillColor)
         }
     }
 
@@ -921,115 +1441,131 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
     private fun updateSymbolsForCategory(index: Int) {
         KeyboardFontApplicator.applyToTextViews(modeTab, keyboardFontSnapshot) { true }
         KeyboardFontApplicator.applyToTextViews(categoryTab, keyboardFontSnapshot) { true }
+        KeyboardFontApplicator.applyToTextViews(clipboardHeaderContainer, keyboardFontSnapshot) { true }
+        KeyboardFontApplicator.applyToTextViews(clipboardPausedBanner, keyboardFontSnapshot) { true }
+        KeyboardFontApplicator.applyToTextViews(clipboardEmptyStateContainer, keyboardFontSnapshot) { true }
+        KeyboardFontApplicator.applyToTextViews(clipboardUndoBar, keyboardFontSnapshot) { true }
         symbolAdapter.setKeyboardFont(keyboardFontSnapshot, currentMode != SymbolMode.EMOJI)
         clipboardAdapter.setKeyboardFont(keyboardFontSnapshot)
         skinTonePopup?.dismiss()
         pagingJob?.cancel()
+
+        if (currentMode == SymbolMode.CLIPBOARD) {
+            categoryTab.visibility = View.GONE
+            clipboardHeaderContainer.visibility = View.VISIBLE
+            clipboardLayoutManager.spanCount =
+                if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) 2 else 3
+            if (recycler.layoutManager !== clipboardLayoutManager) {
+                recycler.layoutManager = clipboardLayoutManager
+            }
+            if (recycler.adapter !== clipboardAdapter) {
+                recycler.adapter = clipboardAdapter
+            }
+            recycler.setPadding(dpToPx(4), dpToPx(2), dpToPx(4), dpToPx(4))
+            recycler.clipToPadding = false
+            renderClipboardState(resetScroll = true)
+            return
+        }
+
+        exitClipboardEditMode(render = false)
+        hideClipboardUndoBar(notifyDismissed = true)
+        clipboardAdapter.dismissActivePopupMenu()
+        clipboardHeaderContainer.visibility = View.GONE
+        clipboardPausedBanner.visibility = View.GONE
+        clipboardEmptyStateContainer.visibility = View.GONE
+        categoryTab.visibility = View.VISIBLE
+        recycler.visibility = View.VISIBLE
+        recycler.setPadding(0, 0, 0, 0)
+        recycler.clipToPadding = true
+        if (recycler.layoutManager !== gridLM) {
+            recycler.layoutManager = gridLM
+        }
+        if (recycler.adapter !== symbolAdapter) {
+            recycler.adapter = symbolAdapter
+        }
+
         lifecycleOwner?.let { owner ->
             pagingJob = owner.lifecycleScope.launch {
                 symbolAdapter.submitData(PagingData.empty())
-                clipboardAdapter.submitData(PagingData.empty())
                 recycler.scrollToPosition(0)
 
-                when (currentMode) {
-                    SymbolMode.CLIPBOARD -> {
-                        recycler.adapter = clipboardAdapter
-                        gridLM.spanCount =
-                            if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) 2 else 4
-                        gridLM.orientation = RecyclerView.VERTICAL
-                        gridLM.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-                            override fun getSpanSize(position: Int): Int {
-                                return if (clipboardAdapter.isHeader(position)) gridLM.spanCount else 1
-                            }
+                gridLM.spanSizeLookup = GridLayoutManager.DefaultSpanSizeLookup()
+                val listForPaging = when (currentMode) {
+                    SymbolMode.EMOJI -> {
+                        val hasHistory = historyEmojiList.isNotEmpty()
+                        if (hasHistory && index == 0) historyEmojiList
+                        else {
+                            val adj = index - if (hasHistory) 1 else 0
+                            emojiMap.keys.elementAtOrNull(adj)
+                                ?.let {
+                                    emojiMap[it]?.map { e ->
+                                        EmojiSkinToneSupport.withSkinTone(
+                                            e.symbol,
+                                            this@CustomSymbolKeyboardView.defaultEmojiSkinTone
+                                        )
+                                    }
+                                } ?: emptyList()
                         }
-                        val clipboardListItems = buildClipboardListItems(clipBoardItems)
-                        Pager(
-                            config = PagingConfig(pageSize = 20, enablePlaceholders = false),
-                            pagingSourceFactory = { ClipboardPagingSource(clipboardListItems) }
-                        ).flow.collectLatest { clipboardAdapter.submitData(it) }
                     }
 
-                    else -> {
-                        recycler.adapter = symbolAdapter
-                        gridLM.spanSizeLookup = GridLayoutManager.DefaultSpanSizeLookup()
-                        val listForPaging = when (currentMode) {
-                            SymbolMode.EMOJI -> {
-                                val hasHistory = historyEmojiList.isNotEmpty()
-                                if (hasHistory && index == 0) historyEmojiList
-                                else {
-                                    val adj = index - if (hasHistory) 1 else 0
-                                    emojiMap.keys.elementAtOrNull(adj)
-                                        ?.let {
-                                            emojiMap[it]?.map { e ->
-                                                EmojiSkinToneSupport.withSkinTone(
-                                                    e.symbol,
-                                                    this@CustomSymbolKeyboardView.defaultEmojiSkinTone
-                                                )
-                                            }
-                                        } ?: emptyList()
-                                }
-                            }
-
-                            SymbolMode.EMOTICON -> {
-                                val hasHistory = historyEmoticonList.isNotEmpty()
-                                if (hasHistory && index == 0) historyEmoticonList
-                                else {
-                                    val adj = index - if (hasHistory) 1 else 0
-                                    val orderedKeys = EmoticonCategory.entries
-                                        .filter { emoticonMap.containsKey(it) }
-                                    orderedKeys.elementAtOrNull(adj)?.let { emoticonMap[it] }
-                                        ?: emptyList()
-                                }
-                            }
-
-                            SymbolMode.SYMBOL -> {
-                                val hasHistory = historySymbolList.isNotEmpty()
-                                if (hasHistory && index == 0) historySymbolList
-                                else {
-                                    val adj = index - if (hasHistory) 1 else 0
-                                    val orderedKeys = SymbolCategory.entries
-                                        .filter { symbolMap.containsKey(it) }
-                                    orderedKeys.elementAtOrNull(adj)?.let { symbolMap[it] }
-                                        ?: emptyList()
-                                }
-                            }
-
-                            else -> emptyList()
+                    SymbolMode.EMOTICON -> {
+                        val hasHistory = historyEmoticonList.isNotEmpty()
+                        if (hasHistory && index == 0) historyEmoticonList
+                        else {
+                            val adj = index - if (hasHistory) 1 else 0
+                            val orderedKeys = EmoticonCategory.entries
+                                .filter { emoticonMap.containsKey(it) }
+                            orderedKeys.elementAtOrNull(adj)?.let { emoticonMap[it] }
+                                ?: emptyList()
                         }
-
-                        when (currentMode) {
-                            SymbolMode.EMOTICON -> symbolAdapter.setItemMargins(10, 8, context)
-                            SymbolMode.SYMBOL -> symbolAdapter.setItemMargins(14, 8, context)
-                            else -> symbolAdapter.setItemMargins(4, 3, context)
-                        }
-
-                        symbolAdapter.showSkinToneIndicators =
-                            currentMode == SymbolMode.EMOJI && !isHistoryCategorySelected()
-
-                        symbolAdapter.symbolTextSize = when (currentMode) {
-                            SymbolMode.EMOJI -> {
-                                if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) 36f else 30f
-                            }
-
-                            SymbolMode.EMOTICON -> 14f
-                            SymbolMode.SYMBOL -> 13f
-                            SymbolMode.CLIPBOARD -> 16f
-                        }
-
-                        gridLM.spanCount = when (currentMode) {
-                            SymbolMode.EMOJI -> 7
-                            SymbolMode.EMOTICON -> 3
-                            SymbolMode.SYMBOL -> 5
-                            else -> 5
-                        }
-                        gridLM.orientation = RecyclerView.VERTICAL
-
-                        Pager(
-                            config = PagingConfig(pageSize = 100, enablePlaceholders = false),
-                            pagingSourceFactory = { SymbolPagingSource(listForPaging) }
-                        ).flow.collectLatest { symbolAdapter.submitData(it) }
                     }
+
+                    SymbolMode.SYMBOL -> {
+                        val hasHistory = historySymbolList.isNotEmpty()
+                        if (hasHistory && index == 0) historySymbolList
+                        else {
+                            val adj = index - if (hasHistory) 1 else 0
+                            val orderedKeys = SymbolCategory.entries
+                                .filter { symbolMap.containsKey(it) }
+                            orderedKeys.elementAtOrNull(adj)?.let { symbolMap[it] }
+                                ?: emptyList()
+                        }
+                    }
+
+                    else -> emptyList()
                 }
+
+                when (currentMode) {
+                    SymbolMode.EMOTICON -> symbolAdapter.setItemMargins(10, 8, context)
+                    SymbolMode.SYMBOL -> symbolAdapter.setItemMargins(14, 8, context)
+                    else -> symbolAdapter.setItemMargins(4, 3, context)
+                }
+
+                symbolAdapter.showSkinToneIndicators =
+                    currentMode == SymbolMode.EMOJI && !isHistoryCategorySelected()
+
+                symbolAdapter.symbolTextSize = when (currentMode) {
+                    SymbolMode.EMOJI -> {
+                        if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) 36f else 30f
+                    }
+
+                    SymbolMode.EMOTICON -> 14f
+                    SymbolMode.SYMBOL -> 13f
+                    SymbolMode.CLIPBOARD -> 16f
+                }
+
+                gridLM.spanCount = when (currentMode) {
+                    SymbolMode.EMOJI -> 7
+                    SymbolMode.EMOTICON -> 3
+                    SymbolMode.SYMBOL -> 5
+                    else -> 5
+                }
+                gridLM.orientation = RecyclerView.VERTICAL
+
+                Pager(
+                    config = PagingConfig(pageSize = 100, enablePlaceholders = false),
+                    pagingSourceFactory = { SymbolPagingSource(listForPaging) }
+                ).flow.collectLatest { symbolAdapter.submitData(it) }
             }
         }
     }
@@ -1149,10 +1685,49 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         return Color.argb(a, r, g, b)
     }
 
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (!isViewInitialized) return
+        if (visibility != View.VISIBLE) {
+            skinTonePopup?.dismiss()
+            skinTonePopup = null
+            clipboardAdapter.dismissActivePopupMenu()
+            hideClipboardUndoBar(notifyDismissed = true)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        skinTonePopup?.dismiss()
+        skinTonePopup = null
+        clipboardAdapter.dismissActivePopupMenu()
+        val targetSpanCount =
+            if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) 2 else 3
+        if (clipboardLayoutManager.spanCount != targetSpanCount) {
+            clipboardLayoutManager.spanCount = targetSpanCount
+            clipboardLayoutManager.invalidateSpanAssignments()
+        }
+        if (!isCustomThemeApplied) {
+            applyClipboardTheme()
+        }
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != View.VISIBLE) {
+            skinTonePopup?.dismiss()
+            skinTonePopup = null
+            clipboardAdapter.dismissActivePopupMenu()
+            hideClipboardUndoBar(notifyDismissed = true)
+        }
+    }
+
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         deleteLongPressRunnable?.let(deleteLongPressHandler::removeCallbacks)
         deleteLongPressHandler.removeCallbacksAndMessages(null)
+        hideClipboardUndoBar(notifyDismissed = true)
+        clipboardUndoHandler.removeCallbacksAndMessages(null)
         skinTonePopup?.dismiss()
         skinTonePopup = null
         clipboardAdapter.dismissActivePopupMenu()
@@ -1161,9 +1736,15 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
     fun release() {
         deleteLongPressRunnable?.let(deleteLongPressHandler::removeCallbacks)
         deleteLongPressHandler.removeCallbacksAndMessages(null)
+        hideClipboardUndoBar(notifyDismissed = true)
+        clipboardUndoHandler.removeCallbacksAndMessages(null)
         skinTonePopup?.dismiss()
         skinTonePopup = null
-        clipboardAdapter.dismissActivePopupMenu()
+        clipboardAdapter.release()
+        recycler.removeOnScrollListener(clipboardPopupScrollListener)
+        clipBoardItems = emptyList()
+        isClipboardEditMode = false
+        selectedClipboardIds.clear()
         originalAppearance.clear()
         pagingJob?.cancel()
         pagingJob = null
@@ -1177,6 +1758,10 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         imageItemClickListener = null
         clipboardItemClickListener = null
         clipboardItemLongClickListener = null
+        clipboardBatchActionListener = null
+        clipboardAddClickListener = null
+        clipboardUndoDeleteListener = null
+        clipboardUndoDismissedListener = null
         clipboardHistoryToggleListener = null
         defaultEmojiSkinToneChangeListener = null
         modeSelectedListener = null
@@ -1219,21 +1804,14 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
     private val categoryOrder = compareBy<EmojiCategory> { it.ordinal }
 
     fun switchToClipboardMode(selectCategoryIndex: Int = 0) {
-        // Modeを切り替え
         currentMode = SymbolMode.CLIPBOARD
-
-        // ModeTab / CategoryTab を作り直す（CLIPBOARD用タブを生成するため）
         buildModeTabs()
         buildCategoryTabs()
-
-        // UI上の選択状態も同期
         modeTab.getTabAt(SymbolMode.CLIPBOARD.ordinal)?.select()
-
-        // CLIPBOARDのカテゴリは基本1つなので 0 を選択
-        categoryTab.getTabAt(selectCategoryIndex.coerceIn(0, categoryTab.tabCount - 1))?.select()
-
-        // Recycler表示更新
-        updateSymbolsForCategory(categoryTab.selectedTabPosition)
+        if (categoryTab.tabCount > 0) {
+            categoryTab.getTabAt(selectCategoryIndex.coerceIn(0, categoryTab.tabCount - 1))?.select()
+        }
+        updateSymbolsForCategory(0)
     }
 
     fun switchToSymbolMode(mode: SymbolMode, selectCategoryIndex: Int = 0) {
@@ -1241,8 +1819,14 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         buildModeTabs()
         buildCategoryTabs()
         modeTab.getTabAt(mode.ordinal)?.select()
-        categoryTab.getTabAt(selectCategoryIndex.coerceIn(0, categoryTab.tabCount - 1))?.select()
-        updateSymbolsForCategory(categoryTab.selectedTabPosition)
+        if (categoryTab.tabCount > 0) {
+            categoryTab.getTabAt(selectCategoryIndex.coerceIn(0, categoryTab.tabCount - 1))?.select()
+        }
+        updateSymbolsForCategory(categoryTab.selectedTabPosition.coerceAtLeast(0))
+    }
+
+    companion object {
+        const val UNDO_BAR_TIMEOUT_MS = 5000L
     }
 
 }
