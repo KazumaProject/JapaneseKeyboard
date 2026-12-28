@@ -31231,6 +31231,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun processInputString(
         string: String, mainView: MainLayoutBinding,
     ) {
+        // Enter can arrive before the next conversion snapshot. A manual edit or focused
+        // segment belongs to the previous reading and cannot be reused after another key.
+        if (bunsetsuEditBarConfig.enabled) {
+            val bar = bunsetsuEditBarController.currentState()
+            if (bar.reading != string && (bar.manualEdited || bar.focusedIndex >= 0)) {
+                resetBunsetsuEditBarSession(hideUi = true)
+            }
+        }
         val matchedEditorBoundary = pendingEditorBoundaryInputState == (string to stringInTail.get())
         pendingEditorBoundaryInputState = null
         if (!matchedEditorBoundary) {
@@ -32151,7 +32159,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             !keyboardSymbolViewState.value.isShown &&
             !isSystemVoiceBarActive() &&
             !isBunsetsuCursorMoveSessionActive() &&
-            bunsetsuEditBarController.currentState().isActive
+            bunsetsuEditBarController.currentState().let { it.isActive && it.reading == inputString.value }
 
     private fun shouldHideBottomCandidatesForBunsetsuBar(): Boolean =
         shouldHideCandidateStripForBunsetsuBar(
@@ -32595,6 +32603,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun commitBunsetsuEditBarAll() {
+        if (!shouldShowBunsetsuEditBar()) return
         val state = bunsetsuEditBarController.currentState()
         val tail = stringInTail.get()
         val textToCommit = state.composedSurfaceText() + tail
