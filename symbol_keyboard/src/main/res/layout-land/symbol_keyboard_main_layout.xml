@@ -72,9 +72,21 @@
                 android:layout_weight="1" />
 
             <ImageView
+                android:id="@+id/clipboard_add_button"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:clickable="true"
+                android:contentDescription="@string/symbol_clipboard_add_new"
+                android:focusable="false"
+                android:padding="8dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_clipboard_add_24" />
+
+            <ImageView
                 android:id="@+id/clipboard_edit_button"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
+                android:layout_marginStart="6dp"
                 android:clickable="true"
                 android:contentDescription="@string/symbol_clipboard_edit_mode"
                 android:focusable="false"
@@ -285,6 +297,49 @@
             android:textSize="12sp"
             android:textStyle="bold"
             android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- 削除直後の元に戻すバー -->
+    <LinearLayout
+        android:id="@+id/clipboard_undo_bar"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="10dp"
+        android:layout_marginBottom="8dp"
+        android:elevation="6dp"
+        android:gravity="center_vertical"
+        android:minHeight="40dp"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="6dp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toTopOf="@id/bottom_bar"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/clipboard_undo_message"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/clipboard_undo_action_button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:clickable="true"
+            android:focusable="false"
+            android:includeFontPadding="false"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="5dp"
+            android:text="@string/symbol_clipboard_undo"
+            android:textSize="12sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <!-- 既存の BottomBar（戻る / モード切替 / 削除） -->

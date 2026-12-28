@@ -48,12 +48,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Point
 import android.graphics.Rect
+import android.text.Editable
+import android.text.TextWatcher
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.hardware.input.InputManager
@@ -78,6 +81,7 @@ import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.UnderlineSpan
 import android.view.Gravity
+import android.widget.CheckBox
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.LayoutInflater
@@ -3286,7 +3290,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var loadedClipboardEntitiesSnapshot: List<ClipboardHistoryItem> = emptyList()
     private var clipboardItemsLoadJob: Job? = null
 
-    private fun isClipboardUiCurrentlyOpen(): Boolean {
+    private fun isClipboardSymbolViewCurrentlyOpen(): Boolean {
         val mainSymbolView = mainLayoutBinding?.keyboardSymbolViewOrNull
         val mainSymbolClipboardOpen =
             (keyboardSymbolViewState.value.isShown || mainSymbolView?.isVisible == true) &&
@@ -3299,10 +3303,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             (it.symbolState.isShown || it.binding.floatingSymbolKeyboard.isVisible) &&
                 it.binding.floatingSymbolKeyboard.isClipboardModeActive()
         }
-        return clipboardFloat?.visible == true ||
-            mainSymbolClipboardOpen ||
+        return mainSymbolClipboardOpen ||
             floatingSymbolClipboardOpen ||
             splitSymbolClipboardOpen
+    }
+
+    private fun isClipboardUiCurrentlyOpen(): Boolean {
+        return clipboardFloat?.visible == true || isClipboardSymbolViewCurrentlyOpen()
     }
 
     private fun requestAsyncClipboardItemsRefresh() {
@@ -6431,6 +6438,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun switchDictionaryInputTarget(editor: EditText?) {
         if (ngWordRegistrationPopup != null && editor !in ngWordRegistrationEditors) {
             ngWordRegistrationPopup?.dismiss()
+        }
+        if (clipboardEditorPopup != null && editor !== clipboardEditorField) {
+            clipboardEditorReopenOnDismiss = false
+            clipboardEditorPopup?.dismiss()
         }
         val targetChanged = dictionaryInputEditor !== editor
         if (targetChanged) {
@@ -10305,6 +10316,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         dictionaryFloats = null
         clipboardFloat?.destroy()
         clipboardFloat = null
+        clipboardEditorLoadJob?.cancel()
+        clipboardEditorLoadJob = null
+        pendingClipboardUndoToken++
+        pendingClipboardUndoRecords = emptyList()
         zenzFloatingWindow?.clear()
         zenzFloatingWindow = null
         composingGuide?.destroy()
@@ -19835,6 +19850,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val keyboardPopupRequests = ImePopupRequestTracker()
     private var ngWordRegistrationPopup: PopupWindow? = null
     private var ngWordRegistrationEditors: Set<EditText> = emptySet()
+    private var clipboardEditorPopup: PopupWindow? = null
+    private var clipboardEditorField: EditText? = null
+    private var clipboardEditorReopenOnDismiss: Boolean = false
+    private var clipboardEditorLoadJob: Job? = null
+    private var clipboardEditorRequestId: Long = 0L
+    private var pendingClipboardUndoRecords: List<ClipboardHistoryRepository.ClipboardUndoRecord> = emptyList()
+    private var pendingClipboardUndoToken: Long = 0L
 
     private data class KeyboardPopupRequest(
         val id: Long,
@@ -19845,9 +19867,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun dismissKeyboardSelectionPopups() {
         keyboardPopupRequests.invalidate()
+        clipboardEditorLoadJob?.cancel()
+        clipboardEditorLoadJob = null
+        clipboardEditorRequestId++
+        clipboardEditorReopenOnDismiss = false
         keyboardSelectionPopupBackKeyTarget = null
         keyboardSelectionPopupWindow?.dismiss()
         keyboardSelectionPopupWindow = null
+        clipboardEditorPopup = null
+        clipboardEditorField = null
         imeSwitchPopupWindow = null
         onKeyboardSwitchLongPressUp = false
         updateKeyboardSelectionPopupBackInvokedCallback(registered = false)
@@ -25457,9 +25485,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             ClipboardItemAction.DELETE -> {
                 vibrate()
-                ioScope.launch {
-                    clipboardHistoryRepository.deleteByIds(ids)
-                }
+                deleteClipboardHistoryIdsWithUndo(ids)
             }
 
             ClipboardItemAction.PASTE -> Unit
@@ -25503,9 +25529,297 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun deleteClipboardHistoryItem(item: ClipboardItem) {
         val id = item.clipboardId()
         if (id <= 0) return
+        deleteClipboardHistoryIdsWithUndo(listOf(id))
+    }
+
+    private fun deleteClipboardHistoryIdsWithUndo(ids: List<Long>) {
+        val validIds = ids.filter { it > 0L }.distinct()
+        if (validIds.isEmpty()) return
         ioScope.launch {
-            clipboardHistoryRepository.deleteById(id)
+            val records = clipboardHistoryRepository.deleteByIdsWithUndo(validIds)
+            if (records.isEmpty()) return@launch
+            withContext(Dispatchers.Main) {
+                val previous = pendingClipboardUndoRecords
+                pendingClipboardUndoRecords = records
+                pendingClipboardUndoToken++
+                if (previous.isNotEmpty()) {
+                    ioScope.launch { clipboardHistoryRepository.discardUndoRecords(previous) }
+                }
+                showClipboardUndoBarOnActiveViews(records.size)
+            }
         }
+    }
+
+    private fun showClipboardUndoBarOnActiveViews(deletedCount: Int) {
+        val targets = (listOfNotNull(
+            mainLayoutBinding?.keyboardSymbolViewOrNull,
+            floatingKeyboardBinding?.floatingSymbolKeyboard,
+        ) + splitInputs.values.map { it.binding.floatingSymbolKeyboard }).distinct()
+        targets.forEach { view ->
+            if (view.isClipboardModeActive()) {
+                view.showClipboardUndoBar(deletedCount)
+            }
+        }
+    }
+
+    private fun undoLastClipboardDeletion() {
+        val records = pendingClipboardUndoRecords
+        pendingClipboardUndoRecords = emptyList()
+        pendingClipboardUndoToken++
+        if (records.isEmpty()) return
+        vibrate()
+        ioScope.launch {
+            clipboardHistoryRepository.restoreUndoRecords(records)
+        }
+    }
+
+    private fun discardPendingClipboardUndo() {
+        val records = pendingClipboardUndoRecords
+        pendingClipboardUndoRecords = emptyList()
+        pendingClipboardUndoToken++
+        if (records.isEmpty()) return
+        ioScope.launch {
+            clipboardHistoryRepository.discardUndoRecords(records)
+        }
+    }
+
+    private fun openClipboardTextEditor(item: ClipboardItem.Text?) {
+        dismissClipboardPopups()
+        clipboardEditorLoadJob?.cancel()
+        val reqId = ++clipboardEditorRequestId
+        val wasClipboardOpen = isClipboardSymbolViewCurrentlyOpen()
+        if (item == null) {
+            showClipboardEditorPopup(
+                existingId = null,
+                initialText = "",
+                initialPinned = false,
+                reopenClipboard = wasClipboardOpen,
+            )
+            return
+        }
+        clipboardEditorLoadJob = ioScope.launch {
+            val fullContent = clipboardHistoryRepository.getFullContentById(item.id)
+            val fullText = (fullContent as? ClipboardItem.Text)?.text ?: item.text
+            val isPinned = (fullContent as? ClipboardItem.Text)?.isPinned ?: item.isPinned
+            withContext(Dispatchers.Main) {
+                if (reqId != clipboardEditorRequestId || !isInputViewActive) return@withContext
+                showClipboardEditorPopup(
+                    existingId = item.id,
+                    initialText = fullText,
+                    initialPinned = isPinned,
+                    reopenClipboard = wasClipboardOpen,
+                )
+            }
+        }
+    }
+
+    private fun showClipboardEditorPopup(
+        existingId: Long?,
+        initialText: String,
+        initialPinned: Boolean,
+        reopenClipboard: Boolean,
+    ): Boolean {
+        dictionaryFloats?.releaseInputTarget()
+        if (reopenClipboard) {
+            _keyboardSymbolViewState.value = SymbolKeyboardState(isShown = false)
+        }
+        val request = beginKeyboardPopupRequest() ?: return false
+        val mainView = request.mainView
+        val anchor = resolveShowListPopupAnchor(mainView) ?: return false
+        val popupView = LayoutInflater.from(mainView.root.context).inflate(
+            R.layout.popup_clipboard_editor, mainView.root, false,
+        )
+        val titleView = popupView.findViewById<TextView>(R.id.text_clipboard_editor_title)
+        val inputLayout = popupView.findViewById<com.google.android.material.textfield.TextInputLayout>(
+            R.id.input_layout_clipboard_editor
+        )
+        val editor = popupView.findViewById<ImeLocalTextInputEditText>(R.id.edit_text_clipboard_editor)
+        val errorView = popupView.findViewById<TextView>(R.id.text_clipboard_editor_error)
+        val pinCheckbox = popupView.findViewById<CheckBox>(R.id.checkbox_clipboard_editor_pin)
+        val cancelButton = popupView.findViewById<TextView>(R.id.button_clipboard_editor_cancel)
+        val saveButton = popupView.findViewById<TextView>(R.id.button_clipboard_editor_save)
+
+        val isNight = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val uiColors = if (isNight) {
+            com.kazumaproject.symbol_keyboard.ClipboardUiColors.defaultDark()
+        } else {
+            com.kazumaproject.symbol_keyboard.ClipboardUiColors.defaultLight()
+        }
+        val density = resources.displayMetrics.density
+        popupView.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 16f * density
+            setColor(uiColors.popoverBackground)
+            setStroke((1f * density).toInt().coerceAtLeast(1), uiColors.popoverBorder)
+        }
+        titleView.setTextColor(uiColors.textPrimary)
+        inputLayout.boxStrokeColor = uiColors.accent
+        inputLayout.defaultHintTextColor = ColorStateList.valueOf(uiColors.textSecondary)
+        inputLayout.hintTextColor = ColorStateList.valueOf(uiColors.accent)
+        editor.setTextColor(uiColors.textPrimary)
+        errorView.setTextColor(uiColors.dangerText)
+        pinCheckbox.setTextColor(uiColors.textPrimary)
+        pinCheckbox.buttonTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf(-android.R.attr.state_checked)),
+            intArrayOf(uiColors.accent, uiColors.iconMuted),
+        )
+        cancelButton.setTextColor(uiColors.textPrimary)
+        cancelButton.background = android.graphics.drawable.RippleDrawable(
+            ColorStateList.valueOf(uiColors.rippleColor),
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 999f * density
+                setColor(uiColors.keySurface)
+            },
+            null,
+        )
+        saveButton.setTextColor(uiColors.onAccent)
+        saveButton.background = android.graphics.drawable.RippleDrawable(
+            ColorStateList.valueOf(uiColors.rippleColor),
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 999f * density
+                setColor(uiColors.accent)
+            },
+            null,
+        )
+
+        titleView.setText(
+            if (existingId == null) R.string.clipboard_editor_add_title
+            else R.string.clipboard_editor_edit_title
+        )
+        editor.setText(initialText)
+        editor.setSelection(editor.text?.length ?: 0)
+        editor.showSoftInputOnFocus = false
+        editor.onSelectionChangedListener = ::onDictionaryEditorSelectionChanged
+        pinCheckbox.isChecked = initialPinned
+
+        editor.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN &&
+                clipboardEditorField === editor &&
+                clipboardEditorPopup?.isShowing == true &&
+                dictionaryInputEditor !== editor
+            ) {
+                switchDictionaryInputTarget(editor)
+            }
+            false
+        }
+        editor.onFocusChangeListener = View.OnFocusChangeListener { _, focused ->
+            if (focused &&
+                clipboardEditorField === editor &&
+                clipboardEditorPopup?.isShowing == true &&
+                dictionaryInputEditor !== editor
+            ) {
+                switchDictionaryInputTarget(editor)
+            }
+        }
+        editor.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (!s.isNullOrBlank()) errorView.visibility = View.GONE
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
+        val available = Rect().also(anchor::getWindowVisibleDisplayFrame)
+        val keyboardLocation = IntArray(2)
+        (requireActiveKeyboardSurface()?.rootView ?: mainView.root).getLocationOnScreen(keyboardLocation)
+        available.bottom = minOf(available.bottom, keyboardLocation[1])
+        val margin = (12 * resources.displayMetrics.density).toInt()
+        available.inset(margin, margin)
+        if (available.width() <= 0 || available.height() < margin * 4) {
+            showToastMessage(getString(R.string.ime_popup_unavailable))
+            if (reopenClipboard && isInputViewActive) {
+                _keyboardSymbolViewState.value = SymbolKeyboardState(isShown = true, mode = SymbolMode.CLIPBOARD)
+            }
+            return false
+        }
+        val formWidth = minOf((320 * resources.displayMetrics.density).toInt(), available.width())
+        popupView.measure(
+            View.MeasureSpec.makeMeasureSpec(formWidth, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(available.height(), View.MeasureSpec.AT_MOST),
+        )
+        val popup = PopupWindow(popupView, formWidth, popupView.measuredHeight, false).apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            elevation = 10f * density
+            isOutsideTouchable = false
+            inputMethodMode = PopupWindow.INPUT_METHOD_NEEDED
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setIsLaidOutInScreen(true)
+        }
+        clipboardEditorPopup = popup
+        clipboardEditorField = editor
+        clipboardEditorReopenOnDismiss = reopenClipboard
+
+        cancelButton.setOnClickListener {
+            finishActiveComposingAndClearPreedit()
+            popup.dismiss()
+        }
+        saveButton.setOnClickListener {
+            if (clipboardEditorPopup !== popup) return@setOnClickListener
+            finishActiveComposingAndClearPreedit()
+            val text = editor.text?.toString()?.trim().orEmpty()
+            if (text.isEmpty()) {
+                errorView.visibility = View.VISIBLE
+                return@setOnClickListener
+            }
+            val isPinned = pinCheckbox.isChecked
+            popup.dismiss()
+            ioScope.launch {
+                if (existingId == null) {
+                    clipboardHistoryRepository.insertFromClipboard(
+                        ClipboardItem.Text(id = 0L, text = text, isPinned = isPinned),
+                        isPinned = isPinned,
+                    )
+                } else {
+                    clipboardHistoryRepository.updateTextContentById(
+                        id = existingId,
+                        newFullText = text,
+                        isPinned = isPinned,
+                    )
+                }
+            }
+        }
+
+        var x = available.left + (available.width() - formWidth) / 2
+        var y = available.top + (available.height() - popupView.measuredHeight) / 2
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val screen = IntArray(2).also(anchor::getLocationOnScreen)
+            val inWindow = IntArray(2).also(anchor::getLocationInWindow)
+            x -= screen[0] - inWindow[0]
+            y -= screen[1] - inWindow[1]
+        }
+        val shown = showKeyboardSelectionPopup(
+            popup, anchor, Gravity.TOP or Gravity.LEFT, y, "Clipboard editor", x = x,
+            onDismiss = {
+                if (clipboardEditorPopup === popup) {
+                    val shouldReopen = clipboardEditorReopenOnDismiss
+                    clipboardEditorReopenOnDismiss = false
+                    clipboardEditorPopup = null
+                    clipboardEditorField = null
+                    if (dictionaryInputEditor === editor) switchDictionaryInputTarget(null)
+                    if (shouldReopen && isInputViewActive) {
+                        _keyboardSymbolViewState.value = SymbolKeyboardState(
+                            isShown = true,
+                            mode = SymbolMode.CLIPBOARD,
+                        )
+                    }
+                }
+            },
+        )
+        if (shown) {
+            editor.requestFocus()
+            switchDictionaryInputTarget(editor)
+        } else {
+            clipboardEditorPopup = null
+            clipboardEditorField = null
+            clipboardEditorReopenOnDismiss = false
+            showToastMessage(getString(R.string.ime_popup_unavailable))
+            if (reopenClipboard && isInputViewActive) {
+                _keyboardSymbolViewState.value = SymbolKeyboardState(isShown = true, mode = SymbolMode.CLIPBOARD)
+            }
+        }
+        return shown
     }
 
     private fun ClipboardItem.clipboardId(): Long {
@@ -35667,6 +35981,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setOnClipboardBatchActionListener { items, action ->
                 handleClipboardHistoryBatchAction(items, action)
             }
+            setOnClipboardAddClickListener {
+                openClipboardTextEditor(item = null)
+            }
+            setOnClipboardEditItemListener { item ->
+                openClipboardTextEditor(item = item)
+            }
+            setOnClipboardUndoDeleteListener {
+                undoLastClipboardDeletion()
+            }
+            setOnClipboardUndoDismissedListener {
+                discardPendingClipboardUndo()
+            }
             setClipboardUnpinnedRetentionHours(currentClipboardUnpinnedRetentionHoursOrNull())
             setClipboardHistoryEnabled(isClipboardHistoryFeatureEnabled)
             setOnClipboardHistoryToggleListener(this@IMEService)
@@ -35776,6 +36102,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             setOnClipboardBatchActionListener { items, action ->
                 handleClipboardHistoryBatchAction(items, action)
+            }
+            setOnClipboardAddClickListener {
+                openClipboardTextEditor(item = null)
+            }
+            setOnClipboardEditItemListener { item ->
+                openClipboardTextEditor(item = item)
+            }
+            setOnClipboardUndoDeleteListener {
+                undoLastClipboardDeletion()
+            }
+            setOnClipboardUndoDismissedListener {
+                discardPendingClipboardUndo()
             }
             setClipboardUnpinnedRetentionHours(currentClipboardUnpinnedRetentionHoursOrNull())
             setClipboardHistoryEnabled(isClipboardHistoryFeatureEnabled)

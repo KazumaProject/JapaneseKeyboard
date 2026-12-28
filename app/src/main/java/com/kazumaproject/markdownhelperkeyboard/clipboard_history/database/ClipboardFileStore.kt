@@ -15,6 +15,7 @@ class ClipboardFileStore @Inject constructor(@ApplicationContext private val con
     private val rootDir = File(context.filesDir, "clipboard_history")
     private val textDir = File(rootDir, "text")
     private val imageDir = File(rootDir, "image")
+    private val undoStagingDir = File(rootDir, "undo_staging")
 
     private val thumbnailCache = object : LruCache<String, Bitmap>(MAX_THUMBNAIL_CACHE_BYTES) {
         override fun sizeOf(key: String, value: Bitmap): Int {
@@ -25,6 +26,8 @@ class ClipboardFileStore @Inject constructor(@ApplicationContext private val con
     init {
         if (!textDir.exists()) textDir.mkdirs()
         if (!imageDir.exists()) imageDir.mkdirs()
+        if (!undoStagingDir.exists()) undoStagingDir.mkdirs()
+        clearUndoStaging()
     }
 
     fun saveText(content: String): String {
@@ -62,10 +65,54 @@ class ClipboardFileStore @Inject constructor(@ApplicationContext private val con
 
     fun deleteAllFiles() {
         clearThumbnailCache()
+        clearUndoStaging()
         textDir.deleteRecursively()
         imageDir.deleteRecursively()
         textDir.mkdirs()
         imageDir.mkdirs()
+    }
+
+    fun stageFileForUndo(sourcePath: String): String? {
+        val source = File(sourcePath)
+        if (!source.exists()) return null
+        if (!undoStagingDir.exists()) undoStagingDir.mkdirs()
+        val ext = source.extension.ifBlank { "bin" }
+        val target = File(undoStagingDir, "undo_${UUID.randomUUID()}.$ext")
+        return try {
+            // The repository removes the original only after the database commit.
+            source.copyTo(target, overwrite = true)
+            target.absolutePath
+        } catch (_: Exception) {
+            if (target.exists()) target.delete()
+            null
+        }
+    }
+
+    fun restoreStagedImage(stagedPath: String): String? {
+        val staged = File(stagedPath)
+        if (!staged.exists()) return null
+        if (!imageDir.exists()) imageDir.mkdirs()
+        val target = File(imageDir, "clipboard_${UUID.randomUUID()}.png")
+        return try {
+            staged.copyTo(target, overwrite = true)
+            staged.delete()
+            target.absolutePath
+        } catch (_: Exception) {
+            if (target.exists()) target.delete()
+            null
+        }
+    }
+
+    fun deleteStagedFile(stagedPath: String?) {
+        if (stagedPath.isNullOrBlank()) return
+        val file = File(stagedPath)
+        if (file.exists()) file.delete()
+    }
+
+    fun clearUndoStaging() {
+        undoStagingDir.listFiles()?.forEach { file ->
+            if (file.isFile) file.delete()
+        }
     }
 
     fun clearThumbnailCache() {
