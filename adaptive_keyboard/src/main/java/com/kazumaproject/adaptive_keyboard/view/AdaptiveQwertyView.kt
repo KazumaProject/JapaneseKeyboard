@@ -258,6 +258,7 @@ class AdaptiveQwertyView @JvmOverloads constructor(
         val (dx, dy) = KeyboardGeometryMath.localDelta(x - downX, y - downY, key.angleDeg)
         val direction = FlickGestureMath.cardinalDirection(
             dx, dy, flickThresholdPx, activeGesture.flickThresholdShape,
+            activeGesture.flickGestureProfile,
         )
         if (key.id == AdaptivePresets.KEY_ID_SPACE) {
             if (direction != FlickDirection.Top) return null
