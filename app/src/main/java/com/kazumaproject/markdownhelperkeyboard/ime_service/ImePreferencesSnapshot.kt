@@ -109,6 +109,8 @@ data class ImePreferencesSnapshot(
     val flickSensitivityPreferenceValue: Int,
     val flickThresholdShapePreferenceValue: String,
     val flickGestureProfile: FlickGestureProfile = FlickGestureProfile.DEFAULT,
+    val qwertyFlickSettings: com.kazumaproject.core.domain.flick.FlickSurfaceSettings =
+        com.kazumaproject.core.domain.flick.FlickSurfaceSettings.DEFAULT,
     val tfbiDiagonalRecognitionModePreferenceValue: String,
     val tfbiFlickRotationPreferenceValue: String,
     val sumireModeKeyHighlight: Boolean,
@@ -472,6 +474,7 @@ data class ImePreferencesSnapshot(
                 flickThresholdShapePreferenceValue =
                     appPreference.flick_threshold_shape_preference,
                 flickGestureProfile = appPreference.flickGestureProfile,
+                qwertyFlickSettings = appPreference.qwertyFlickSettings,
                 tfbiDiagonalRecognitionModePreferenceValue =
                     appPreference.tfbi_diagonal_recognition_mode_preference.preferenceValue,
                 tfbiFlickRotationPreferenceValue =

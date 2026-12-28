@@ -159,4 +159,40 @@ class FlickGestureProfileTest {
             FlickSensitivityPreset.matching(100, FlickThresholdShape.Radial, FlickGestureProfile.DEFAULT),
         )
     }
+
+    @Test
+    fun flickSurfaceSettingsNormalizesAndStaysIsolatedInRuntimeGestureSettings() {
+        val rawQwerty = FlickSurfaceSettings(
+            sensitivity = 999,
+            thresholdShape = FlickThresholdShape.Diamond,
+            profile = FlickGestureProfile(
+                upScalePercent = 10,
+                downScalePercent = 75,
+                tiltAngleDegrees = 45,
+                fastFlickAssistEnabled = true,
+            ),
+        )
+        val source = MutableRuntimeGestureSettingsSource()
+        val initial = source.snapshot()
+        assertEquals(FlickSurfaceSettings.DEFAULT, initial.qwertyFlickSettings)
+
+        val updated = source.update(
+            flickSensitivity = 40,
+            qwertyFlickSettings = rawQwerty,
+        )
+        assertEquals(40, updated.flickSensitivity)
+        assertEquals(FlickThresholdShape.Radial, updated.flickThresholdShape)
+        assertEquals(FlickGestureProfile.DEFAULT, updated.flickGestureProfile)
+        assertEquals(200, updated.qwertyFlickSettings.sensitivity)
+        assertEquals(FlickThresholdShape.Diamond, updated.qwertyFlickSettings.thresholdShape)
+        assertEquals(FlickGestureProfile.MIN_SCALE_PERCENT, updated.qwertyFlickSettings.profile.upScalePercent)
+        assertEquals(75, updated.qwertyFlickSettings.profile.downScalePercent)
+        assertEquals(FlickGestureProfile.MAX_TILT_DEGREES, updated.qwertyFlickSettings.profile.tiltAngleDegrees)
+        assertTrue(updated.qwertyFlickSettings.profile.fastFlickAssistEnabled)
+        assertTrue(updated.revision > initial.revision)
+
+        // Updating QWERTY again with identical normalized values must not bump revision
+        val unchanged = source.update(qwertyFlickSettings = updated.qwertyFlickSettings)
+        assertEquals(updated.revision, unchanged.revision)
+    }
 }

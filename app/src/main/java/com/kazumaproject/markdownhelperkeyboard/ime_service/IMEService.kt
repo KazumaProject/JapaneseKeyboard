@@ -3967,6 +3967,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         FlickThresholdShape.Radial
     private var flickGestureProfilePreferenceValue: FlickGestureProfile =
         FlickGestureProfile.DEFAULT
+    private var qwertyFlickSettingsPreferenceValue: com.kazumaproject.core.domain.flick.FlickSurfaceSettings =
+        com.kazumaproject.core.domain.flick.FlickSurfaceSettings.DEFAULT
     private var tfbiDiagonalRecognitionMode = TfbiDiagonalRecognitionMode.LEGACY
     private var longPressTimeoutPreferenceValue: Int? = 300
     private var deleteLongPressConversionBehavior =
@@ -7197,6 +7199,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             appPreference.flick_threshold_shape_preference
         )
         val gestureProfile = appPreference.flickGestureProfile
+        val qwertyFlickSettings = appPreference.qwertyFlickSettings
         val diagonalMode = appPreference.tfbi_diagonal_recognition_mode_preference
         val longPressTimeout =
             (appPreference.long_press_timeout_preference ?: 300).coerceIn(100, 2000)
@@ -7224,6 +7227,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         flickSensitivityPreferenceValue = sensitivity
         flickThresholdShapePreferenceValue = thresholdShape
         flickGestureProfilePreferenceValue = gestureProfile
+        qwertyFlickSettingsPreferenceValue = qwertyFlickSettings
         tfbiDiagonalRecognitionMode = diagonalMode
         longPressTimeoutPreferenceValue = longPressTimeout
         flickEditorPreviewPreference = appPreference.flick_editor_preview_preference
@@ -7276,6 +7280,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             flickSensitivity = sensitivity,
             flickThresholdShape = thresholdShape,
             flickGestureProfile = gestureProfile,
+            qwertyFlickSettings = qwertyFlickSettings,
             tfbiDiagonalRecognitionMode = diagonalMode,
             independentMultiTouchEnabled = appPreference.independent_multi_touch_preference,
             longPressTimeoutMillis = longPressTimeout.toLong()
@@ -7300,9 +7305,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 setLongPressTimeout(longPressTimeout.toLong())
             }
             qwertyViewOrNull?.apply {
-                setFlickSensitivityValue(sensitivity)
-                setFlickThresholdShape(thresholdShape)
-                setFlickGestureProfile(gestureProfile)
+                setFlickSensitivityValue(qwertyFlickSettings.sensitivity)
+                setFlickThresholdShape(qwertyFlickSettings.thresholdShape)
+                setFlickGestureProfile(qwertyFlickSettings.profile)
                 setLongPressTimeout(longPressTimeout.toLong())
             }
             customLayoutDefaultOrNull?.apply {
@@ -7324,12 +7329,24 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             gojuonViewFloating.setFlickThresholdShape(thresholdShape)
             gojuonViewFloating.setFlickGestureProfile(gestureProfile)
             gojuonViewFloating.setLongPressTimeout(longPressTimeout.toLong())
-            qwertyViewFloating.setFlickSensitivityValue(sensitivity)
-            qwertyViewFloating.setFlickThresholdShape(thresholdShape)
-            qwertyViewFloating.setFlickGestureProfile(gestureProfile)
+            qwertyViewFloating.setFlickSensitivityValue(qwertyFlickSettings.sensitivity)
+            qwertyViewFloating.setFlickThresholdShape(qwertyFlickSettings.thresholdShape)
+            qwertyViewFloating.setFlickGestureProfile(qwertyFlickSettings.profile)
             qwertyViewFloating.setLongPressTimeout(longPressTimeout.toLong())
             customLayoutFloating.setTfbiPopupPresentationMode(tfbiPopupPresentationMode)
             customLayoutFloating.setTfbiFlickStartPositionMode(tfbiFlickStartPositionMode)
+        }
+        buildList {
+            floatingKeyboardBinding?.qwertyViewFloating?.let(::add)
+            savedSingleFloatingBinding?.qwertyViewFloating?.let(::add)
+            splitInputs.values.forEach { add(it.binding.qwertyViewFloating) }
+        }.distinct().forEach { qwertyView ->
+            qwertyView.apply {
+                setFlickSensitivityValue(qwertyFlickSettings.sensitivity)
+                setFlickThresholdShape(qwertyFlickSettings.thresholdShape)
+                setFlickGestureProfile(qwertyFlickSettings.profile)
+                setLongPressTimeout(longPressTimeout.toLong())
+            }
         }
         buildList {
             mainLayoutBinding?.customLayoutDefaultOrNull?.let(::add)
@@ -7544,6 +7561,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             preferences.flickThresholdShapePreferenceValue
         )
         flickGestureProfilePreferenceValue = preferences.flickGestureProfile.normalized()
+        qwertyFlickSettingsPreferenceValue = preferences.qwertyFlickSettings.normalized()
         tfbiDiagonalRecognitionMode = TfbiDiagonalRecognitionMode.fromPreferenceValue(
             preferences.tfbiDiagonalRecognitionModePreferenceValue
         )
@@ -10468,6 +10486,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         flickSensitivityPreferenceValue = null
         flickThresholdShapePreferenceValue = FlickThresholdShape.Radial
         flickGestureProfilePreferenceValue = FlickGestureProfile.DEFAULT
+        qwertyFlickSettingsPreferenceValue = com.kazumaproject.core.domain.flick.FlickSurfaceSettings.DEFAULT
         longPressTimeoutPreferenceValue = null
         qwertyShowIMEButtonPreference = null
         qwertyShowEmojiButtonPreference = null
@@ -13241,9 +13260,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setIndependentMultiTouchEnabled(multiTouch)
         }
         binding.qwertyViewFloating.apply {
-            setFlickSensitivityValue(sensitivity)
-            setFlickThresholdShape(thresholdShape)
-            setFlickGestureProfile(gestureProfile)
+            setFlickSensitivityValue(qwertyFlickSettingsPreferenceValue.sensitivity)
+            setFlickThresholdShape(qwertyFlickSettingsPreferenceValue.thresholdShape)
+            setFlickGestureProfile(qwertyFlickSettingsPreferenceValue.profile)
             setLongPressTimeout(longPressTimeout)
             setIndependentMultiTouchEnabled(multiTouch)
         }
@@ -13335,9 +13354,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             qwertyView,
             shouldShowQwertySwitchNumberLayoutKey()
         )
-        qwertyView.setFlickSensitivityValue(flickSensitivityPreferenceValue ?: 100)
-        qwertyView.setFlickThresholdShape(flickThresholdShapePreferenceValue)
-        qwertyView.setFlickGestureProfile(flickGestureProfilePreferenceValue)
+        qwertyView.setFlickSensitivityValue(qwertyFlickSettingsPreferenceValue.sensitivity)
+        qwertyView.setFlickThresholdShape(qwertyFlickSettingsPreferenceValue.thresholdShape)
+        qwertyView.setFlickGestureProfile(qwertyFlickSettingsPreferenceValue.profile)
         qwertyView.setIndependentMultiTouchEnabled(appPreference.independent_multi_touch_preference)
         qwertyView.setLongPressTimeout((longPressTimeoutPreferenceValue ?: 300).toLong())
         qwertyView.applyPopupViewStyleSet(currentQwertyPopupViewStyleSet())
@@ -35762,9 +35781,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         applyCurrentQwertyTheme(qwertyView)
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation.qwerty(qwertyView, shouldShowQwertySwitchNumberLayoutKey())
         qwertyView.apply {
-            setFlickSensitivityValue(flickSensitivityPreferenceValue ?: 100)
-            setFlickThresholdShape(flickThresholdShapePreferenceValue)
-            setFlickGestureProfile(flickGestureProfilePreferenceValue)
+            setFlickSensitivityValue(qwertyFlickSettingsPreferenceValue.sensitivity)
+            setFlickThresholdShape(qwertyFlickSettingsPreferenceValue.thresholdShape)
+            setFlickGestureProfile(qwertyFlickSettingsPreferenceValue.profile)
             setIndependentMultiTouchEnabled(appPreference.independent_multi_touch_preference)
             setLongPressTimeout((longPressTimeoutPreferenceValue ?: 300).toLong())
             applyPopupViewStyleSet(currentQwertyPopupViewStyleSet())

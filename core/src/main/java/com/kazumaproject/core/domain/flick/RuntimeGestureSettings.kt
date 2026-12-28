@@ -11,6 +11,7 @@ data class RuntimeGestureSettings(
     val flickSensitivity: Int = DEFAULT_FLICK_SENSITIVITY,
     val flickThresholdShape: FlickThresholdShape = FlickThresholdShape.Radial,
     val flickGestureProfile: FlickGestureProfile = FlickGestureProfile.DEFAULT,
+    val qwertyFlickSettings: FlickSurfaceSettings = FlickSurfaceSettings.DEFAULT,
     val tfbiDiagonalRecognitionMode: TfbiDiagonalRecognitionMode = TfbiDiagonalRecognitionMode.LEGACY,
     val longPressTimeoutMillis: Long = DEFAULT_LONG_PRESS_TIMEOUT_MILLIS,
     val independentMultiTouchEnabled: Boolean = false,
@@ -22,6 +23,7 @@ data class RuntimeGestureSettings(
             MAX_FLICK_SENSITIVITY
         ),
         flickGestureProfile = flickGestureProfile.normalized(),
+        qwertyFlickSettings = qwertyFlickSettings.normalized(),
         longPressTimeoutMillis = longPressTimeoutMillis.coerceIn(
             MIN_LONG_PRESS_TIMEOUT_MILLIS,
             MAX_LONG_PRESS_TIMEOUT_MILLIS
@@ -61,6 +63,7 @@ class MutableRuntimeGestureSettingsSource(
         flickSensitivity: Int = current.flickSensitivity,
         flickThresholdShape: FlickThresholdShape = current.flickThresholdShape,
         flickGestureProfile: FlickGestureProfile = current.flickGestureProfile,
+        qwertyFlickSettings: FlickSurfaceSettings = current.qwertyFlickSettings,
         tfbiDiagonalRecognitionMode: TfbiDiagonalRecognitionMode = current.tfbiDiagonalRecognitionMode,
         independentMultiTouchEnabled: Boolean = current.independentMultiTouchEnabled,
         longPressTimeoutMillis: Long = current.longPressTimeoutMillis
@@ -71,6 +74,7 @@ class MutableRuntimeGestureSettingsSource(
             RuntimeGestureSettings.MAX_FLICK_SENSITIVITY
         )
         val normalizedProfile = flickGestureProfile.normalized()
+        val normalizedQwerty = qwertyFlickSettings.normalized()
         val normalizedLongPress = longPressTimeoutMillis.coerceIn(
             RuntimeGestureSettings.MIN_LONG_PRESS_TIMEOUT_MILLIS,
             RuntimeGestureSettings.MAX_LONG_PRESS_TIMEOUT_MILLIS
@@ -79,6 +83,7 @@ class MutableRuntimeGestureSettingsSource(
             previous.flickSensitivity == normalizedSensitivity &&
             previous.flickThresholdShape == flickThresholdShape &&
             previous.flickGestureProfile == normalizedProfile &&
+            previous.qwertyFlickSettings == normalizedQwerty &&
             previous.tfbiDiagonalRecognitionMode == tfbiDiagonalRecognitionMode &&
             previous.longPressTimeoutMillis == normalizedLongPress &&
             previous.independentMultiTouchEnabled == independentMultiTouchEnabled
@@ -90,6 +95,7 @@ class MutableRuntimeGestureSettingsSource(
             flickSensitivity = normalizedSensitivity,
             flickThresholdShape = flickThresholdShape,
             flickGestureProfile = normalizedProfile,
+            qwertyFlickSettings = normalizedQwerty,
             tfbiDiagonalRecognitionMode = tfbiDiagonalRecognitionMode,
             longPressTimeoutMillis = normalizedLongPress,
             independentMultiTouchEnabled = independentMultiTouchEnabled,

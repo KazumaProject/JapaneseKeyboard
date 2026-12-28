@@ -11,6 +11,7 @@ import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.kazumaproject.core.domain.flick.FlickDirection
 import com.kazumaproject.core.domain.flick.FlickSensitivityPreset
+import com.kazumaproject.core.domain.flick.FlickSurfaceSettings
 import com.kazumaproject.core.domain.flick.FlickThresholdShape
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
@@ -27,6 +28,14 @@ class FlickSensitivityPreviewPreference @JvmOverloads constructor(
 ) : Preference(context, attrs, defStyleAttr) {
 
     var onOpenStudio: (() -> Unit)? = null
+    var targetSurface: FlickPreviewSurface = FlickPreviewSurface.TENKEY
+
+    private fun resolvedSurface(): FlickPreviewSurface =
+        if (key == FlickSensitivityStudioFragment.KEY_QWERTY_STUDIO_PREFERENCE) {
+            FlickPreviewSurface.QWERTY
+        } else {
+            targetSurface
+        }
 
     private var radar: FlickSensitivityRadarView? = null
     private var badgeView: TextView? = null
@@ -66,17 +75,19 @@ class FlickSensitivityPreviewPreference @JvmOverloads constructor(
         openButton = boundButton
 
         boundRadar?.apply {
+            surface = resolvedSurface()
             directEditEnabled = false
             showClassicComparison = true
+            val isQwerty = surface.isQwertyTarget
             onGestureSample = { eval, _ ->
                 val distDp = eval.distancePx / density
                 val dirLabel = context.getString(
                     when (eval.direction) {
-                        FlickDirection.Tap -> R.string.flick_studio_direction_tap
-                        FlickDirection.Left -> R.string.flick_studio_direction_left
-                        FlickDirection.Top -> R.string.flick_studio_direction_up
-                        FlickDirection.Right -> R.string.flick_studio_direction_right
-                        FlickDirection.Bottom -> R.string.flick_studio_direction_down
+                        FlickDirection.Tap -> if (isQwerty) R.string.flick_studio_qwerty_direction_tap else R.string.flick_studio_direction_tap
+                        FlickDirection.Left -> if (isQwerty) R.string.flick_studio_qwerty_direction_left else R.string.flick_studio_direction_left
+                        FlickDirection.Top -> if (isQwerty) R.string.flick_studio_qwerty_direction_up else R.string.flick_studio_direction_up
+                        FlickDirection.Right -> if (isQwerty) R.string.flick_studio_qwerty_direction_right else R.string.flick_studio_direction_right
+                        FlickDirection.Bottom -> if (isQwerty) R.string.flick_studio_qwerty_direction_down else R.string.flick_studio_direction_down
                     },
                 )
                 boundFeedback?.text = "${context.getString(R.string.flick_studio_distance_readout, distDp, distDp * FlickSensitivityStudioView.DP_TO_MM)}  •  $dirLabel"
@@ -122,9 +133,17 @@ class FlickSensitivityPreviewPreference @JvmOverloads constructor(
                 chipStrokeColor = android.content.res.ColorStateList(states, intArrayOf(primary, outline))
                 chipStrokeWidth = density
                 setOnClickListener {
-                    AppPreference.flick_sensitivity_preference = preset.sensitivity
-                    AppPreference.flick_threshold_shape_preference = preset.shape.preferenceValue
-                    AppPreference.flickGestureProfile = preset.profile
+                    if (resolvedSurface().isQwertyTarget) {
+                        AppPreference.qwertyFlickSettings = FlickSurfaceSettings(
+                            sensitivity = preset.sensitivity,
+                            thresholdShape = preset.shape,
+                            profile = preset.profile,
+                        )
+                    } else {
+                        AppPreference.flick_sensitivity_preference = preset.sensitivity
+                        AppPreference.flick_threshold_shape_preference = preset.shape.preferenceValue
+                        AppPreference.flickGestureProfile = preset.profile
+                    }
                     refreshFromPreferences()
                 }
             }
@@ -140,11 +159,22 @@ class FlickSensitivityPreviewPreference @JvmOverloads constructor(
     }
 
     fun refreshFromPreferences() {
-        val sensitivity = AppPreference.flick_sensitivity_preference ?: 100
-        val shape = FlickThresholdShape.fromPreferenceValue(
-            AppPreference.flick_threshold_shape_preference,
-        )
-        val profile = AppPreference.flickGestureProfile
+        val surface = resolvedSurface()
+        val sensitivity: Int
+        val shape: FlickThresholdShape
+        val profile: com.kazumaproject.core.domain.flick.FlickGestureProfile
+        if (surface.isQwertyTarget) {
+            val qwerty = AppPreference.qwertyFlickSettings
+            sensitivity = qwerty.sensitivity
+            shape = qwerty.thresholdShape
+            profile = qwerty.profile
+        } else {
+            sensitivity = AppPreference.flick_sensitivity_preference ?: 100
+            shape = FlickThresholdShape.fromPreferenceValue(
+                AppPreference.flick_threshold_shape_preference,
+            )
+            profile = AppPreference.flickGestureProfile
+        }
         val matched = FlickSensitivityPreset.matching(sensitivity, shape, profile)
 
         badgeView?.text = context.getString(
@@ -152,6 +182,7 @@ class FlickSensitivityPreviewPreference @JvmOverloads constructor(
                 ?: R.string.flick_studio_preset_custom,
         )
         radar?.let { view ->
+            view.surface = surface
             view.sensitivity = sensitivity
             view.thresholdShape = shape
             view.gestureProfile = profile

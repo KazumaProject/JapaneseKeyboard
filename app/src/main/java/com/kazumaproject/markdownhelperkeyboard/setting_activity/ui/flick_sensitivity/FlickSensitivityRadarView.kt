@@ -30,10 +30,12 @@ enum class FlickPreviewSurface(
     val sensitiveMultiplier: Float,
     val normalMultiplier: Float,
     val stableMultiplier: Float,
+    val isQwertyTarget: Boolean = false,
 ) {
     TENKEY(1.5f, 2.5f, 4.25f),
     SUMIRE_CUSTOM(1.5f, 3.5f, 4.25f),
-    GOJUON(1.5f, 3.5f, 4.25f);
+    GOJUON(1.5f, 3.5f, 4.25f),
+    QWERTY(1.5f, 2.0f, 2.5f, isQwertyTarget = true);
 
     fun thresholdPx(sensitivity: Int, scaledTouchSlopPx: Int): Float =
         FlickGestureMath.thresholdPxForSensitivity(
@@ -293,15 +295,54 @@ class FlickSensitivityRadarView @JvmOverloads constructor(
         canvas.drawPath(shapePath, zoneFillPaint)
         canvas.drawPath(shapePath, zoneStrokePaint)
 
-        // Center + directional guide characters
+        // Center + directional guide characters (omit duplicate outer guides while direct-edit handles show)
         val avgR = basePx * gestureProfile.averageScaleMultiplier() * scale
         val guideDist = (avgR + 28f * density).coerceIn(58f * density, minOf(cx, cy) - 18f * density)
         val currentDir = if (dragMode == DragMode.TEST) eval?.direction ?: FlickDirection.Tap else FlickDirection.Tap
-        drawGuideChar(canvas, "あ", cx, cy, currentDir == FlickDirection.Tap && dragMode == DragMode.TEST, isCenter = true)
-        drawGuideChar(canvas, "い", cx - guideDist, cy, currentDir == FlickDirection.Left, isCenter = false)
-        drawGuideChar(canvas, "う", cx, (cy - guideDist).coerceAtLeast(22f * density), currentDir == FlickDirection.Top, isCenter = false)
-        drawGuideChar(canvas, "え", cx + guideDist, cy, currentDir == FlickDirection.Right, isCenter = false)
-        drawGuideChar(canvas, "お", cx, (cy + guideDist).coerceAtMost(h - 22f * density), currentDir == FlickDirection.Bottom, isCenter = false)
+        val isQwerty = surface.isQwertyTarget
+        drawGuideChar(
+            canvas,
+            if (isQwerty) "a" else "あ",
+            cx,
+            cy,
+            currentDir == FlickDirection.Tap && dragMode == DragMode.TEST,
+            isCenter = true,
+        )
+        if (!directEditEnabled) {
+            drawGuideChar(
+                canvas,
+                if (isQwerty) "⌫" else "い",
+                cx - guideDist,
+                cy,
+                currentDir == FlickDirection.Left,
+                isCenter = false,
+            )
+            drawGuideChar(
+                canvas,
+                if (isQwerty) "1" else "う",
+                cx,
+                (cy - guideDist).coerceAtLeast(22f * density),
+                currentDir == FlickDirection.Top,
+                isCenter = false,
+            )
+            drawGuideChar(
+                canvas,
+                if (isQwerty) "—" else "え",
+                cx + guideDist,
+                cy,
+                currentDir == FlickDirection.Right,
+                isCenter = false,
+                dimmed = isQwerty && currentDir != FlickDirection.Right,
+            )
+            drawGuideChar(
+                canvas,
+                if (isQwerty) "A" else "お",
+                cx,
+                (cy + guideDist).coerceAtMost(h - 22f * density),
+                currentDir == FlickDirection.Bottom,
+                isCenter = false,
+            )
+        }
 
         // Direct edit handles for Plan C
         if (directEditEnabled) {
@@ -344,6 +385,7 @@ class FlickSensitivityRadarView @JvmOverloads constructor(
         y: Float,
         highlighted: Boolean,
         isCenter: Boolean,
+        dimmed: Boolean = false,
     ) {
         if (highlighted && !isCenter) {
             dotPaint.color = colorSuccess
@@ -351,10 +393,11 @@ class FlickSensitivityRadarView @JvmOverloads constructor(
             charPaint.color = colorOnPrimary
         } else {
             if (!isCenter) {
-                dotPaint.color = withAlpha(colorSurface, 0.9f)
+                dotPaint.color = withAlpha(colorSurface, if (dimmed) 0.55f else 0.9f)
                 canvas.drawCircle(x, y, 11f * density, dotPaint)
             }
-            charPaint.color = if (highlighted) colorPrimary else colorOnSurface
+            val baseColor = if (highlighted) colorPrimary else colorOnSurface
+            charPaint.color = if (dimmed) withAlpha(baseColor, 0.35f) else baseColor
         }
         charPaint.textSize = if (isCenter) 20f * density else 14f * density
         val baseline = y - (charPaint.descent() + charPaint.ascent()) / 2f
@@ -374,10 +417,11 @@ class FlickSensitivityRadarView @JvmOverloads constructor(
         canvas.drawLine(ux, uy, tx, ty, hysteresisPaint)
         hysteresisPaint.color = prevColor
 
-        drawSingleHandle(canvas, ux, uy, "う", colorPrimary, colorOnPrimary, dragMode == DragMode.UP)
-        drawSingleHandle(canvas, dx, dy, "お", colorPrimary, colorOnPrimary, dragMode == DragMode.DOWN)
-        drawSingleHandle(canvas, lx, ly, "い", colorPrimary, colorOnPrimary, dragMode == DragMode.LEFT)
-        drawSingleHandle(canvas, rx, ry, "え", colorPrimary, colorOnPrimary, dragMode == DragMode.RIGHT)
+        val isQwerty = surface.isQwertyTarget
+        drawSingleHandle(canvas, ux, uy, if (isQwerty) "1" else "う", colorPrimary, colorOnPrimary, dragMode == DragMode.UP)
+        drawSingleHandle(canvas, dx, dy, if (isQwerty) "A" else "お", colorPrimary, colorOnPrimary, dragMode == DragMode.DOWN)
+        drawSingleHandle(canvas, lx, ly, if (isQwerty) "⌫" else "い", colorPrimary, colorOnPrimary, dragMode == DragMode.LEFT)
+        drawSingleHandle(canvas, rx, ry, if (isQwerty) "—" else "え", if (isQwerty) withAlpha(colorPrimary, 0.5f) else colorPrimary, colorOnPrimary, dragMode == DragMode.RIGHT)
         drawSingleHandle(canvas, tx, ty, "↻", colorAmber, colorOnAmber, dragMode == DragMode.TILT)
     }
 

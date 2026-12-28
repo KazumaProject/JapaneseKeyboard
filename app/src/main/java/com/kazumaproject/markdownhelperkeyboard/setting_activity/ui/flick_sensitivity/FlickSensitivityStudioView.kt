@@ -45,17 +45,25 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0,
     compactForOnboarding: Boolean = false,
+    private val availableSurfaces: List<FlickPreviewSurface> = FlickPreviewSurface.entries,
+    initialSurface: FlickPreviewSurface = availableSurfaces.firstOrNull() ?: FlickPreviewSurface.TENKEY,
 ) : LinearLayout(context, attrs, defStyleAttr) {
 
     var onStateChanged: ((FlickStudioState) -> Unit)? = null
+    var onSurfaceChanged: ((FlickPreviewSurface) -> Unit)? = null
+
+    val currentSurface: FlickPreviewSurface
+        get() = radarView.surface
 
     private var state = FlickStudioState()
     private var updatingUi = false
     private var linkDirections = false
-    private var outputBuffer = StringBuilder("あ")
+    private var outputBuffer = StringBuilder(if (initialSurface.isQwertyTarget) "a" else "あ")
     private val density = resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
 
     val radarView: FlickSensitivityRadarView
+    private val surfaceGroup: ChipGroup
+    private val scopeHintText: TextView
     private val distReadout: TextView
     private val dirReadout: TextView
     private val outputText: TextView
@@ -75,6 +83,10 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
     private val downSlider: Slider
     private val leftSlider: Slider
     private val rightSlider: Slider
+    private val upLabelText: TextView
+    private val downLabelText: TextView
+    private val leftLabelText: TextView
+    private val rightLabelText: TextView
     private val upValText: TextView
     private val downValText: TextView
     private val leftValText: TextView
@@ -93,29 +105,41 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
         orientation = VERTICAL
         val sectionGap = dp(if (compactForOnboarding) 10 else 12)
 
+        val resolvedSurfaces = availableSurfaces.ifEmpty { listOf(FlickPreviewSurface.TENKEY) }
+        val resolvedInitial = initialSurface.takeIf { it in resolvedSurfaces } ?: resolvedSurfaces.first()
+
         // Surface selector row
-        val surfaceGroup = ChipGroup(context).apply {
+        surfaceGroup = ChipGroup(context).apply {
             isSingleSelection = true
             isSelectionRequired = true
             isSingleLine = false
+            isVisible = resolvedSurfaces.size > 1
         }
-        for ((surface, labelRes) in listOf(
-            FlickPreviewSurface.TENKEY to R.string.flick_studio_surface_tenkey,
-            FlickPreviewSurface.SUMIRE_CUSTOM to R.string.flick_studio_surface_sumire,
-            FlickPreviewSurface.GOJUON to R.string.flick_studio_surface_gojuon,
-        )) {
+        for (surface in resolvedSurfaces) {
+            val labelRes = when (surface) {
+                FlickPreviewSurface.TENKEY -> R.string.flick_studio_surface_tenkey
+                FlickPreviewSurface.SUMIRE_CUSTOM -> R.string.flick_studio_surface_sumire
+                FlickPreviewSurface.GOJUON -> R.string.flick_studio_surface_gojuon
+                FlickPreviewSurface.QWERTY -> R.string.flick_studio_surface_qwerty
+            }
             val chip = createChoiceChip(context.getString(labelRes)).apply {
                 id = View.generateViewId()
-                isChecked = surface == FlickPreviewSurface.TENKEY
+                isChecked = surface == resolvedInitial
                 setOnClickListener {
-                    radarView.surface = surface
-                    refreshReadouts()
+                    setSurface(surface, notify = true)
                 }
             }
             surfaceChips[surface] = chip
             surfaceGroup.addView(chip)
         }
         addView(surfaceGroup, fullWidthParams())
+
+        scopeHintText = TextView(context).apply {
+            setTextAppearance(MaterialR.style.TextAppearance_Material3_BodySmall)
+            setTextColor(color(MaterialR.attr.colorOnSurfaceVariant))
+            setPadding(dp(2), dp(2), dp(2), dp(4))
+        }
+        addView(scopeHintText, fullWidthParams())
 
         // Live radar card
         val radarCard = createCard()
@@ -486,7 +510,7 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
             valueTo = FlickGestureProfile.MAX_SCALE_PERCENT.toFloat(),
             stepSize = 1f,
         ) { value -> applyDirectionScale(DirectionAxis.UP, value.roundToInt()) }
-        upSlider = upControl.first; upValText = upControl.second
+        upSlider = upControl.first; upValText = upControl.second; upLabelText = upControl.third
 
         val downControl = addLabeledSlider(
             container = advancedContainer,
@@ -495,7 +519,7 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
             valueTo = FlickGestureProfile.MAX_SCALE_PERCENT.toFloat(),
             stepSize = 1f,
         ) { value -> applyDirectionScale(DirectionAxis.DOWN, value.roundToInt()) }
-        downSlider = downControl.first; downValText = downControl.second
+        downSlider = downControl.first; downValText = downControl.second; downLabelText = downControl.third
 
         val leftControl = addLabeledSlider(
             container = advancedContainer,
@@ -504,7 +528,7 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
             valueTo = FlickGestureProfile.MAX_SCALE_PERCENT.toFloat(),
             stepSize = 1f,
         ) { value -> applyDirectionScale(DirectionAxis.LEFT, value.roundToInt()) }
-        leftSlider = leftControl.first; leftValText = leftControl.second
+        leftSlider = leftControl.first; leftValText = leftControl.second; leftLabelText = leftControl.third
 
         val rightControl = addLabeledSlider(
             container = advancedContainer,
@@ -513,7 +537,7 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
             valueTo = FlickGestureProfile.MAX_SCALE_PERCENT.toFloat(),
             stepSize = 1f,
         ) { value -> applyDirectionScale(DirectionAxis.RIGHT, value.roundToInt()) }
-        rightSlider = rightControl.first; rightValText = rightControl.second
+        rightSlider = rightControl.first; rightValText = rightControl.second; rightLabelText = rightControl.third
 
         // Tilt & sector
         val tiltControl = addLabeledSlider(
@@ -593,7 +617,40 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
             fullWidthParams(topMarginPx = dp(10)),
         )
 
+        radarView.surface = resolvedInitial
+        applySurfaceLabels(resolvedInitial, resetOutput = true)
         bindState(state.sensitivity, state.shape, state.profile)
+    }
+
+    fun setSurface(surface: FlickPreviewSurface, notify: Boolean = false) {
+        val previous = radarView.surface
+        radarView.surface = surface
+        surfaceChips.forEach { (item, chip) ->
+            if (chip.isChecked != (item == surface)) {
+                chip.isChecked = item == surface
+            }
+        }
+        applySurfaceLabels(surface, resetOutput = previous.isQwertyTarget != surface.isQwertyTarget)
+        refreshReadouts()
+        if (notify && previous != surface) {
+            onSurfaceChanged?.invoke(surface)
+        }
+    }
+
+    private fun applySurfaceLabels(surface: FlickPreviewSurface, resetOutput: Boolean) {
+        val isQwerty = surface.isQwertyTarget
+        scopeHintText.setText(
+            if (isQwerty) R.string.flick_studio_scope_qwerty else R.string.flick_studio_scope_shared,
+        )
+        upLabelText.setText(if (isQwerty) R.string.flick_studio_qwerty_dir_up else R.string.flick_studio_dir_up)
+        downLabelText.setText(if (isQwerty) R.string.flick_studio_qwerty_dir_down else R.string.flick_studio_dir_down)
+        leftLabelText.setText(if (isQwerty) R.string.flick_studio_qwerty_dir_left else R.string.flick_studio_dir_left)
+        rightLabelText.setText(if (isQwerty) R.string.flick_studio_qwerty_dir_right else R.string.flick_studio_dir_right)
+        if (resetOutput) {
+            outputBuffer.setLength(0)
+            outputBuffer.append(if (isQwerty) "a" else "あ")
+            outputText.text = outputBuffer.toString()
+        }
     }
 
     fun setAdvancedExpanded(expanded: Boolean) {
@@ -669,6 +726,7 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
 
     fun clearCallbacks() {
         onStateChanged = null
+        onSurfaceChanged = null
         radarView.clearCallbacks()
     }
 
@@ -716,13 +774,14 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
     private fun updateLiveReadout(eval: FlickMotionEvaluation) {
         val distDp = eval.distancePx / density
         distReadout.text = context.getString(R.string.flick_studio_distance_readout, distDp, distDp * DP_TO_MM)
+        val isQwerty = radarView.surface.isQwertyTarget
         dirReadout.text = context.getString(
             when (eval.direction) {
-                FlickDirection.Tap -> R.string.flick_studio_direction_tap
-                FlickDirection.Left -> R.string.flick_studio_direction_left
-                FlickDirection.Top -> R.string.flick_studio_direction_up
-                FlickDirection.Right -> R.string.flick_studio_direction_right
-                FlickDirection.Bottom -> R.string.flick_studio_direction_down
+                FlickDirection.Tap -> if (isQwerty) R.string.flick_studio_qwerty_direction_tap else R.string.flick_studio_direction_tap
+                FlickDirection.Left -> if (isQwerty) R.string.flick_studio_qwerty_direction_left else R.string.flick_studio_direction_left
+                FlickDirection.Top -> if (isQwerty) R.string.flick_studio_qwerty_direction_up else R.string.flick_studio_direction_up
+                FlickDirection.Right -> if (isQwerty) R.string.flick_studio_qwerty_direction_right else R.string.flick_studio_direction_right
+                FlickDirection.Bottom -> if (isQwerty) R.string.flick_studio_qwerty_direction_down else R.string.flick_studio_direction_down
             },
         )
         telemetryText.text = formatTelemetry(eval)
@@ -747,7 +806,7 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
         valueTo: Float,
         stepSize: Float,
         onChanged: (Float) -> Unit,
-    ): Pair<Slider, TextView> {
+    ): Triple<Slider, TextView, TextView> {
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -785,7 +844,7 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
             }
         }
         container.addView(slider, fullWidthParams())
-        return slider to valueText
+        return Triple(slider, valueText, titleText)
     }
 
     private fun createCard(): MaterialCardView = MaterialCardView(context).apply {
@@ -847,12 +906,22 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
 
     private fun color(attrRes: Int): Int = MaterialColors.getColor(this, attrRes, 0xFF444444.toInt())
 
-    private fun directionChar(direction: FlickDirection): String = when (direction) {
-        FlickDirection.Tap -> "あ"
-        FlickDirection.Left -> "い"
-        FlickDirection.Top -> "う"
-        FlickDirection.Right -> "え"
-        FlickDirection.Bottom -> "お"
+    private fun directionChar(direction: FlickDirection): String = if (radarView.surface.isQwertyTarget) {
+        when (direction) {
+            FlickDirection.Tap -> "a"
+            FlickDirection.Left -> "⌫"
+            FlickDirection.Top -> "1"
+            FlickDirection.Right -> "→"
+            FlickDirection.Bottom -> "A"
+        }
+    } else {
+        when (direction) {
+            FlickDirection.Tap -> "あ"
+            FlickDirection.Left -> "い"
+            FlickDirection.Top -> "う"
+            FlickDirection.Right -> "え"
+            FlickDirection.Bottom -> "お"
+        }
     }
 
     private fun formatSignedDegrees(value: Int): String = if (value > 0) "+$value°" else "$value°"

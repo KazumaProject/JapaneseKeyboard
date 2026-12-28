@@ -3,6 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.onboarding
 import android.os.Bundle
 import androidx.annotation.StringRes
 import com.kazumaproject.core.domain.flick.FlickGestureProfile
+import com.kazumaproject.core.domain.flick.FlickSurfaceSettings
 import com.kazumaproject.core.domain.flick.FlickThresholdShape
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -377,6 +378,7 @@ internal enum class OnboardingDictionaryPack(
 internal enum class OnboardingOption(val inGeneralPreset: Boolean = true) {
     KEYBOARDS, TENKEY_ENGLISH_QWERTY, FLICK_ONLY, TOGGLE_TIME, FLICK_SENSITIVITY,
     FLICK_CUSTOMIZATION,
+    QWERTY_FLICK_SENSITIVITY,
     KEYMAP_GUIDE, SUMIRE_INPUT_METHOD, QWERTY_GLIDE, QWERTY_NUMBER_ROW,
     SPACE_SWIPE_CURSOR, DELETE_LEFT_FLICK, LIVE_CONVERSION, LIVE_START_LENGTH,
     LIVE_SHOW_YOMI, ZERO_QUERY, SMART_CORRECTION, RERANKER_STYLE, CANDIDATE_COLUMNS,
@@ -396,6 +398,7 @@ internal data class UsabilityOnboardingDraft(
     val flickSensitivityValue: Int? = null,
     val flickThresholdShape: FlickThresholdShape = FlickThresholdShape.Radial,
     val flickGestureProfile: FlickGestureProfile = FlickGestureProfile.DEFAULT,
+    val qwertyFlickSettings: FlickSurfaceSettings = FlickSurfaceSettings.DEFAULT,
     val keymapGuide: Boolean,
     val sumireInputMethod: String,
     val qwertyGlide: Boolean,
@@ -598,6 +601,7 @@ internal data class UsabilityOnboardingDraft(
         if (hasQwertyFamily()) {
             if (qwertyGlide != other.qwertyGlide) return false
             if (qwertyNumberRow != other.qwertyNumberRow) return false
+            if (qwertyFlickSettings != other.qwertyFlickSettings) return false
         }
         if (spaceSwipeCursor != other.spaceSwipeCursor) return false
         if (deleteLeftFlick != other.deleteLeftFlick) return false
@@ -642,6 +646,17 @@ internal data class UsabilityOnboardingDraft(
         putInt(KEY_FLICK_RETURN_HYSTERESIS, flickGestureProfile.returnHysteresisPercent)
         putInt(KEY_FLICK_DIRECTION_LOCK, flickGestureProfile.directionLockDegrees)
         putBoolean(KEY_FLICK_FAST_ASSIST, flickGestureProfile.fastFlickAssistEnabled)
+        putInt(KEY_QWERTY_FLICK_SENSITIVITY, qwertyFlickSettings.sensitivity)
+        putString(KEY_QWERTY_FLICK_THRESHOLD_SHAPE, qwertyFlickSettings.thresholdShape.preferenceValue)
+        putInt(KEY_QWERTY_FLICK_UP_SCALE, qwertyFlickSettings.profile.upScalePercent)
+        putInt(KEY_QWERTY_FLICK_DOWN_SCALE, qwertyFlickSettings.profile.downScalePercent)
+        putInt(KEY_QWERTY_FLICK_LEFT_SCALE, qwertyFlickSettings.profile.leftScalePercent)
+        putInt(KEY_QWERTY_FLICK_RIGHT_SCALE, qwertyFlickSettings.profile.rightScalePercent)
+        putInt(KEY_QWERTY_FLICK_TILT_ANGLE, qwertyFlickSettings.profile.tiltAngleDegrees)
+        putInt(KEY_QWERTY_FLICK_HORIZONTAL_SECTOR, qwertyFlickSettings.profile.horizontalSectorDegrees)
+        putInt(KEY_QWERTY_FLICK_RETURN_HYSTERESIS, qwertyFlickSettings.profile.returnHysteresisPercent)
+        putInt(KEY_QWERTY_FLICK_DIRECTION_LOCK, qwertyFlickSettings.profile.directionLockDegrees)
+        putBoolean(KEY_QWERTY_FLICK_FAST_ASSIST, qwertyFlickSettings.profile.fastFlickAssistEnabled)
         putBoolean(KEY_KEYMAP_GUIDE, keymapGuide)
         putString(KEY_SUMIRE_METHOD, sumireInputMethod)
         putString(KEY_SUMIRE_STYLE, sumireStyle)
@@ -712,6 +727,17 @@ internal data class UsabilityOnboardingDraft(
         private const val KEY_FLICK_RETURN_HYSTERESIS = "draft.flickReturnHysteresis"
         private const val KEY_FLICK_DIRECTION_LOCK = "draft.flickDirectionLock"
         private const val KEY_FLICK_FAST_ASSIST = "draft.flickFastAssist"
+        private const val KEY_QWERTY_FLICK_SENSITIVITY = "draft.qwertyFlickSensitivity"
+        private const val KEY_QWERTY_FLICK_THRESHOLD_SHAPE = "draft.qwertyFlickThresholdShape"
+        private const val KEY_QWERTY_FLICK_UP_SCALE = "draft.qwertyFlickUpScale"
+        private const val KEY_QWERTY_FLICK_DOWN_SCALE = "draft.qwertyFlickDownScale"
+        private const val KEY_QWERTY_FLICK_LEFT_SCALE = "draft.qwertyFlickLeftScale"
+        private const val KEY_QWERTY_FLICK_RIGHT_SCALE = "draft.qwertyFlickRightScale"
+        private const val KEY_QWERTY_FLICK_TILT_ANGLE = "draft.qwertyFlickTiltAngle"
+        private const val KEY_QWERTY_FLICK_HORIZONTAL_SECTOR = "draft.qwertyFlickHorizontalSector"
+        private const val KEY_QWERTY_FLICK_RETURN_HYSTERESIS = "draft.qwertyFlickReturnHysteresis"
+        private const val KEY_QWERTY_FLICK_DIRECTION_LOCK = "draft.qwertyFlickDirectionLock"
+        private const val KEY_QWERTY_FLICK_FAST_ASSIST = "draft.qwertyFlickFastAssist"
         private const val KEY_KEYMAP_GUIDE = "draft.keymapGuide"
         private const val KEY_SUMIRE_METHOD = "draft.sumireMethod"
         private const val KEY_SUMIRE_STYLE = "draft.sumireStyle"
@@ -957,6 +983,32 @@ internal data class UsabilityOnboardingDraft(
                         FlickGestureProfile.DEFAULT_DIRECTION_LOCK_DEGREES,
                     ),
                     fastFlickAssistEnabled = bundle.getBoolean(KEY_FLICK_FAST_ASSIST, false),
+                ).normalized(),
+                qwertyFlickSettings = FlickSurfaceSettings(
+                    sensitivity = bundle.getInt(KEY_QWERTY_FLICK_SENSITIVITY, 100),
+                    thresholdShape = FlickThresholdShape.fromPreferenceValue(
+                        bundle.getString(KEY_QWERTY_FLICK_THRESHOLD_SHAPE)
+                    ),
+                    profile = FlickGestureProfile(
+                        upScalePercent = bundle.getInt(KEY_QWERTY_FLICK_UP_SCALE, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+                        downScalePercent = bundle.getInt(KEY_QWERTY_FLICK_DOWN_SCALE, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+                        leftScalePercent = bundle.getInt(KEY_QWERTY_FLICK_LEFT_SCALE, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+                        rightScalePercent = bundle.getInt(KEY_QWERTY_FLICK_RIGHT_SCALE, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+                        tiltAngleDegrees = bundle.getInt(KEY_QWERTY_FLICK_TILT_ANGLE, FlickGestureProfile.DEFAULT_TILT_DEGREES),
+                        horizontalSectorDegrees = bundle.getInt(
+                            KEY_QWERTY_FLICK_HORIZONTAL_SECTOR,
+                            FlickGestureProfile.DEFAULT_HORIZONTAL_SECTOR_DEGREES,
+                        ),
+                        returnHysteresisPercent = bundle.getInt(
+                            KEY_QWERTY_FLICK_RETURN_HYSTERESIS,
+                            FlickGestureProfile.DEFAULT_HYSTERESIS_PERCENT,
+                        ),
+                        directionLockDegrees = bundle.getInt(
+                            KEY_QWERTY_FLICK_DIRECTION_LOCK,
+                            FlickGestureProfile.DEFAULT_DIRECTION_LOCK_DEGREES,
+                        ),
+                        fastFlickAssistEnabled = bundle.getBoolean(KEY_QWERTY_FLICK_FAST_ASSIST, false),
+                    ),
                 ).normalized(),
                 keymapGuide = bundle.getBoolean(KEY_KEYMAP_GUIDE, fallback.keymapGuide),
                 sumireInputMethod = bundle.getString(KEY_SUMIRE_METHOD, fallback.sumireInputMethod),

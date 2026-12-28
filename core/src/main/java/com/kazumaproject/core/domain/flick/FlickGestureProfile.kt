@@ -94,6 +94,27 @@ data class FlickGestureProfile(
 }
 
 /**
+ * Combined flick sensitivity settings for an independent keyboard surface group (e.g., QWERTY).
+ */
+data class FlickSurfaceSettings(
+    val sensitivity: Int = RuntimeGestureSettings.DEFAULT_FLICK_SENSITIVITY,
+    val thresholdShape: FlickThresholdShape = FlickThresholdShape.Radial,
+    val profile: FlickGestureProfile = FlickGestureProfile.DEFAULT,
+) {
+    fun normalized(): FlickSurfaceSettings = copy(
+        sensitivity = sensitivity.coerceIn(
+            RuntimeGestureSettings.MIN_FLICK_SENSITIVITY,
+            RuntimeGestureSettings.MAX_FLICK_SENSITIVITY,
+        ),
+        profile = profile.normalized(),
+    )
+
+    companion object {
+        val DEFAULT = FlickSurfaceSettings()
+    }
+}
+
+/**
  * Brand-free presets combining persisted sensitivity, threshold shape, and [FlickGestureProfile].
  */
 enum class FlickSensitivityPreset(

@@ -110,6 +110,7 @@ class UsabilityOnboardingFragment : Fragment() {
     private var activePreviewView: KeyboardPreviewView? = null
     private var activePreviewContainer: FrameLayout? = null
     private var activeFlickStudioView: FlickSensitivityStudioView? = null
+    private var activeQwertyFlickStudioView: FlickSensitivityStudioView? = null
     private var activeExitDialog: AlertDialog? = null
     private var pendingPillScrollRunnable: Runnable? = null
 
@@ -292,6 +293,8 @@ class UsabilityOnboardingFragment : Fragment() {
         cancelToggleTester()
         activeFlickStudioView?.clearCallbacks()
         activeFlickStudioView = null
+        activeQwertyFlickStudioView?.clearCallbacks()
+        activeQwertyFlickStudioView = null
         releaseActivePreview()
         initJob?.cancel()
         initJob = null
@@ -734,6 +737,8 @@ class UsabilityOnboardingFragment : Fragment() {
         cancelToggleTester()
         activeFlickStudioView?.clearCallbacks()
         activeFlickStudioView = null
+        activeQwertyFlickStudioView?.clearCallbacks()
+        activeQwertyFlickStudioView = null
         releaseActivePreview()
         val container = binding.onboardingStepContainer
         // Changing an option rebuilds the step. Keep the guide's selection and one-shot demo.
@@ -1095,6 +1100,7 @@ class UsabilityOnboardingFragment : Fragment() {
                 ) { checked -> updateDraft(OnboardingOption.QWERTY_NUMBER_ROW) { it.copy(qwertyNumberRow = checked) } },
                 verticalCardParams(topDp = 8),
             )
+            container.addView(buildQwertyFlickSensitivityCard(), verticalCardParams(topDp = 10))
         }
 
         container.addView(createSectionHeader(getString(R.string.onboarding_section_editing)), verticalCardParams(topDp = 14))
@@ -1142,7 +1148,15 @@ class UsabilityOnboardingFragment : Fragment() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { bottomMargin = dp(8) },
         )
-        val studio = FlickSensitivityStudioView(ctx, compactForOnboarding = true).apply {
+        val studio = FlickSensitivityStudioView(
+            context = ctx,
+            compactForOnboarding = true,
+            availableSurfaces = listOf(
+                com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.flick_sensitivity.FlickPreviewSurface.TENKEY,
+                com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.flick_sensitivity.FlickPreviewSurface.SUMIRE_CUSTOM,
+                com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.flick_sensitivity.FlickPreviewSurface.GOJUON,
+            ),
+        ).apply {
             bindState(
                 sensitivity = draft.effectiveFlickSensitivity(),
                 shape = draft.flickThresholdShape,
@@ -1167,6 +1181,74 @@ class UsabilityOnboardingFragment : Fragment() {
             }
         }
         activeFlickStudioView = studio
+        box.addView(
+            studio,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        card.addView(box)
+        return card
+    }
+
+    private fun buildQwertyFlickSensitivityCard(): View {
+        val ctx = requireContext()
+        activeQwertyFlickStudioView?.clearCallbacks()
+        val card = MaterialCardView(ctx).apply {
+            radius = dp(16).toFloat()
+            cardElevation = 0f
+            strokeWidth = dp(1).coerceAtLeast(1)
+            strokeColor = resolveColor(MaterialR.attr.colorOutlineVariant)
+            setCardBackgroundColor(resolveColor(MaterialR.attr.colorSurfaceContainerLow))
+        }
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        box.addView(
+            TextView(ctx).apply {
+                setText(R.string.onboarding_qwerty_flick_sensitivity_title)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(resolveColor(MaterialR.attr.colorOnSurface))
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) },
+        )
+        val studio = FlickSensitivityStudioView(
+            context = ctx,
+            compactForOnboarding = true,
+            availableSurfaces = listOf(
+                com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.flick_sensitivity.FlickPreviewSurface.QWERTY,
+            ),
+        ).apply {
+            bindState(
+                sensitivity = draft.qwertyFlickSettings.sensitivity,
+                shape = draft.qwertyFlickSettings.thresholdShape,
+                profile = draft.qwertyFlickSettings.profile,
+            )
+            onStateChanged = { next ->
+                onboardingViewModel.userEditedDraft = true
+                draft = draft
+                    .editing(OnboardingOption.QWERTY_FLICK_SENSITIVITY)
+                    .copy(
+                        qwertyFlickSettings = com.kazumaproject.core.domain.flick.FlickSurfaceSettings(
+                            sensitivity = next.sensitivity,
+                            thresholdShape = next.shape,
+                            profile = next.profile,
+                        ).normalized(),
+                    )
+                    .normalized(
+                        isTablet = isTablet,
+                        isNightMode = isNightMode,
+                        isRerankerSupported = CandidateRerankerProvider.isSupported,
+                    )
+            }
+        }
+        activeQwertyFlickStudioView = studio
         box.addView(
             studio,
             LinearLayout.LayoutParams(

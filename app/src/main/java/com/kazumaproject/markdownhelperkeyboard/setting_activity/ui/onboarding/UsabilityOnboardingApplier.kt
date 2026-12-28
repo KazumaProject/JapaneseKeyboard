@@ -115,6 +115,7 @@ internal class UsabilityOnboardingApplier(
                 appPreference.flick_threshold_shape_preference,
             ),
             flickGestureProfile = appPreference.flickGestureProfile,
+            qwertyFlickSettings = appPreference.qwertyFlickSettings,
             keymapGuide = appPreference.tenkey_keymap_guide_layout == true,
             sumireInputMethod = appPreference.sumire_input_method,
             sumireStyle = appPreference.sumire_keyboard_style,
@@ -218,6 +219,8 @@ internal class UsabilityOnboardingApplier(
                     appPreference.qwerty_glide_input_preference = draft.qwertyGlide
                 }
                 OnboardingOption.QWERTY_NUMBER_ROW -> appPreference.qwerty_show_number_buttons = draft.qwertyNumberRow
+                OnboardingOption.QWERTY_FLICK_SENSITIVITY ->
+                    appPreference.qwertyFlickSettings = draft.qwertyFlickSettings
                 OnboardingOption.SPACE_SWIPE_CURSOR ->
                     appPreference.conversion_key_swipe_cursor_move_preference = draft.spaceSwipeCursor
                 OnboardingOption.DELETE_LEFT_FLICK -> appPreference.delete_key_left_flick_preference = draft.deleteLeftFlick

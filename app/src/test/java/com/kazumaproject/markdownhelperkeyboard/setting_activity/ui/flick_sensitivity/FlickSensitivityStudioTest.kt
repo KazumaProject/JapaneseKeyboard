@@ -9,6 +9,7 @@ import androidx.preference.PreferenceViewHolder
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.flick.FlickGestureProfile
 import com.kazumaproject.core.domain.flick.FlickSensitivityPreset
+import com.kazumaproject.core.domain.flick.FlickSurfaceSettings
 import com.kazumaproject.core.domain.flick.FlickThresholdShape
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideStore
@@ -64,6 +65,18 @@ class FlickSensitivityStudioTest {
             R.string.flick_studio_slider_title,
             R.string.flick_studio_advanced_toggle,
             R.string.flick_studio_legend_classic,
+            R.string.flick_studio_surface_qwerty,
+            R.string.flick_studio_scope_shared,
+            R.string.flick_studio_scope_qwerty,
+            R.string.qwerty_flick_sensitivity_studio_title,
+            R.string.qwerty_flick_sensitivity_studio_summary,
+            R.string.qwerty_flick_sensitivity_title,
+            R.string.qwerty_flick_threshold_shape_title,
+            R.string.onboarding_qwerty_flick_sensitivity_title,
+            R.string.flick_studio_qwerty_dir_up,
+            R.string.flick_studio_qwerty_dir_down,
+            R.string.flick_studio_qwerty_dir_left,
+            R.string.flick_studio_qwerty_dir_right,
         )
         for (resId in stringResIds) {
             val text = context.getString(resId).lowercase()
@@ -82,6 +95,11 @@ class FlickSensitivityStudioTest {
             assertNotNull("Missing seekbar in $xmlRes", screen.findPreference("flick_sensitivity_preference"))
             assertNotNull("Missing shape selector in $xmlRes", screen.findPreference("flick_threshold_shape_preference"))
         }
+        val qwertyManager = PreferenceManager(context)
+        val qwertyScreen = qwertyManager.inflateFromResource(context, R.xml.pref_qwerty, null)
+        assertNotNull(qwertyScreen.findPreference(FlickSensitivityStudioFragment.KEY_QWERTY_STUDIO_PREFERENCE))
+        assertNotNull(qwertyScreen.findPreference(AppPreference.QWERTY_FLICK_SENSITIVITY_KEY))
+        assertNotNull(qwertyScreen.findPreference(AppPreference.QWERTY_FLICK_THRESHOLD_SHAPE_KEY))
     }
 
     @Test
@@ -260,5 +278,117 @@ class FlickSensitivityStudioTest {
         pref.onDetached()
         val secondGroup = secondRoot.findViewById<com.google.android.material.chip.ChipGroup>(R.id.flick_preview_presets)
         assertFalse(secondGroup.getChildAt(0).hasOnClickListeners())
+    }
+
+    @Test
+    fun qwertyFlickSettingsPersistIndependentlyFromSharedFlickSettings() {
+        AppPreference.flick_sensitivity_preference = 55
+        AppPreference.flick_threshold_shape_preference = FlickThresholdShape.Elliptical.preferenceValue
+        AppPreference.flickGestureProfile = FlickGestureProfile(downScalePercent = 80)
+
+        val qwertySettings = FlickSurfaceSettings(
+            sensitivity = 140,
+            thresholdShape = FlickThresholdShape.Diamond,
+            profile = FlickGestureProfile(
+                upScalePercent = 120,
+                downScalePercent = 70,
+                tiltAngleDegrees = -12,
+                fastFlickAssistEnabled = true,
+            ),
+        )
+        AppPreference.qwertyFlickSettings = qwertySettings
+
+        assertEquals(55, AppPreference.flick_sensitivity_preference)
+        assertEquals(FlickThresholdShape.Elliptical.preferenceValue, AppPreference.flick_threshold_shape_preference)
+        assertEquals(80, AppPreference.flickGestureProfile.downScalePercent)
+        assertEquals(qwertySettings, AppPreference.qwertyFlickSettings)
+    }
+
+    @Test
+    fun studioSwitchesSurfacesAndClearsOnSurfaceChangedCallback() {
+        val studio = FlickSensitivityStudioView(context)
+        val tenkeyDp = studio.radarView.currentBaseThresholdDp()
+        var reportedSurface: FlickPreviewSurface? = null
+        var holder: Any? = Any()
+        val ref = WeakReference(holder)
+        studio.onSurfaceChanged = {
+            holder.hashCode()
+            reportedSurface = it
+        }
+        studio.setSurface(FlickPreviewSurface.QWERTY, notify = true)
+        assertEquals(FlickPreviewSurface.QWERTY, studio.currentSurface)
+        assertEquals(FlickPreviewSurface.QWERTY, reportedSurface)
+        val qwertyDp = studio.radarView.currentBaseThresholdDp()
+        assertTrue("QWERTY base threshold ($qwertyDp) should be shorter than TenKey ($tenkeyDp)", qwertyDp < tenkeyDp)
+
+        studio.clearCallbacks()
+        holder = null
+        System.gc()
+        assertNull(studio.onSurfaceChanged)
+        ref.get()
+
+        val qwertyOnly = FlickSensitivityStudioView(
+            context = context,
+            availableSurfaces = listOf(FlickPreviewSurface.QWERTY),
+        )
+        assertEquals(FlickPreviewSurface.QWERTY, qwertyOnly.currentSurface)
+        val surfaceGroupField = FlickSensitivityStudioView::class.java.getDeclaredField("surfaceGroup")
+        surfaceGroupField.isAccessible = true
+        val group = surfaceGroupField.get(qwertyOnly) as android.view.View
+        assertEquals(android.view.View.GONE, group.visibility)
+    }
+
+    @Test
+    fun previewPreferenceQwertyModeWritesOnlyQwertyPreferences() {
+        AppPreference.flick_sensitivity_preference = 100
+        AppPreference.qwertyFlickSettings = FlickSurfaceSettings.DEFAULT
+        val pref = FlickSensitivityPreviewPreference(context).apply {
+            key = FlickSensitivityStudioFragment.KEY_QWERTY_STUDIO_PREFERENCE
+        }
+        val root = LayoutInflater.from(context).inflate(
+            R.layout.flick_sensitivity_preview_preference,
+            FrameLayout(context),
+            false,
+        )
+        pref.onBindViewHolder(PreferenceViewHolder.createInstanceForTests(root))
+        val radar = root.findViewById<FlickSensitivityRadarView>(R.id.flick_preview_radar)
+        assertEquals(FlickPreviewSurface.QWERTY, radar.surface)
+
+        val group = root.findViewById<com.google.android.material.chip.ChipGroup>(R.id.flick_preview_presets)
+        group.getChildAt(0).performClick() // BALANCED_LIGHT
+        assertEquals(100, AppPreference.flick_sensitivity_preference)
+        assertEquals(FlickSensitivityPreset.BALANCED_LIGHT.sensitivity, AppPreference.qwerty_flick_sensitivity_preference)
+        assertEquals(FlickSensitivityPreset.BALANCED_LIGHT.shape, AppPreference.qwertyFlickSettings.thresholdShape)
+        pref.onDetached()
+    }
+
+    @Test
+    fun onboardingRoundTripsAndRollsBackQwertyFlickSettingsIndependently() {
+        val base = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = PreferenceManager.getDefaultSharedPreferences(base)
+        val store = DictionaryOverrideStore(base, DictionaryOverrideValidator())
+        val applier = UsabilityOnboardingApplier(AppPreference, prefs, store)
+
+        AppPreference.flick_sensitivity_preference = 100
+        AppPreference.qwertyFlickSettings = FlickSurfaceSettings.DEFAULT
+        val snapshot = applier.captureSnapshot()
+
+        val targetQwerty = FlickSurfaceSettings(
+            sensitivity = 45,
+            thresholdShape = FlickThresholdShape.Elliptical,
+            profile = FlickGestureProfile(upScalePercent = 115, downScalePercent = 75, fastFlickAssistEnabled = true),
+        )
+        val draft = applier.readCurrentDraft(isTablet = false, isNightMode = false, isRerankerSupported = true)
+            .editing(OnboardingOption.QWERTY_FLICK_SENSITIVITY)
+            .copy(qwertyFlickSettings = targetQwerty)
+        val restored = UsabilityOnboardingDraft.fromBundle(draft.toBundle(), isTablet = false, isNightMode = false)
+        assertEquals(targetQwerty, restored.qwertyFlickSettings)
+
+        applier.applyDraft(restored, isTablet = false, isRerankerSupported = true, markCompleted = false)
+        assertEquals(100, AppPreference.flick_sensitivity_preference)
+        assertEquals(targetQwerty, AppPreference.qwertyFlickSettings)
+
+        applier.restoreSnapshot(snapshot)
+        assertEquals(FlickSurfaceSettings.DEFAULT, AppPreference.qwertyFlickSettings)
     }
 }

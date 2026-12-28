@@ -327,6 +327,24 @@ class FlickKeyboardView @JvmOverloads constructor(
             showLongPressPopup = showLongPressPopup
         )
     }
+    private val qwertyGestureSessionConfigSource = GestureSessionConfigSource {
+        val settings = runtimeGestureSettings.snapshot()
+        val qwerty = settings.qwertyFlickSettings.normalized()
+        GestureSessionConfig(
+            settingsRevision = settings.revision,
+            flickSensitivity = qwerty.sensitivity,
+            flickThresholdPx = FlickGestureMath.qwertyThresholdPx(
+                sensitivity = qwerty.sensitivity,
+                scaledTouchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.coerceAtLeast(1)
+            ),
+            longPressTimeoutMillis = settings.longPressTimeoutMillis,
+            flickThresholdShape = qwerty.thresholdShape,
+            flickGestureProfile = qwerty.profile,
+            tfbiDiagonalRecognitionMode = settings.tfbiDiagonalRecognitionMode,
+            showFlickPopup = showFlickPopup,
+            showLongPressPopup = showLongPressPopup
+        )
+    }
     private var defaultTextSize = 14f
     private var specialKeyTextSizeSp = SPECIAL_KEY_BASE_TEXT_SIZE_SP
 
@@ -1985,7 +2003,7 @@ class FlickKeyboardView @JvmOverloads constructor(
                     label = keyData.label
                 ))
                 return QwertyKeyInputController(
-                    gestureSessionConfigSource,
+                    qwertyGestureSessionConfigSource,
                     layerProvider = { config.layer(keyCharacterCase) },
                     styleProvider = { qwertyPopupStyle },
                     fontProvider = { keyboardFontSnapshot },
