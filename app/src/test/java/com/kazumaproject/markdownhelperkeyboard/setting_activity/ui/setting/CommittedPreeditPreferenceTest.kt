@@ -2,23 +2,32 @@ package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
 
 import android.content.Context
 import android.content.res.Configuration
+import android.os.Looper
+import android.view.ContextThemeWrapper
+import android.view.LayoutInflater
 import androidx.preference.ListPreference
+import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceManager
 import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.databinding.ViewCommittedPreeditGuideBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferencesSnapshot
 import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.CommittedPreeditEnterBehavior
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -168,5 +177,71 @@ class CommittedPreeditPreferenceTest {
         AppPreference.importAllFromJson("{\"entries\":[]}")
         assertEquals("newline", AppPreference.committed_preedit_enter_behavior)
         assertFalse(AppPreference.committed_preedit_hold_on_delete_preference)
+    }
+
+    @Test
+    fun previewGuideExistsInConversionCategoryTransitionsWithoutMutatingPrefsAndReleasesAnimations() {
+        val manager = PreferenceManager(context)
+        val engine = manager.inflateFromResource(context, R.xml.pref_conversion_engine, null)
+        val category = requireNotNull(engine.findPreference<PreferenceCategory>("settings_engine_conversion"))
+        var hasGuide = false
+        for (i in 0 until category.preferenceCount) {
+            if (category.getPreference(i).layoutResource == R.layout.view_committed_preedit_guide) {
+                hasGuide = true
+                break
+            }
+        }
+        assertTrue("Conversion category must include committed-preedit preview guide", hasGuide)
+
+        val themed = ContextThemeWrapper(context, R.style.Theme_MarkdownKeyboard)
+        val binding = ViewCommittedPreeditGuideBinding.inflate(LayoutInflater.from(themed))
+        val guide = binding.root
+        val main = shadowOf(Looper.getMainLooper())
+
+        assertFalse(binding.btnStepNormal.isEnabled)
+        assertTrue(binding.btnStepOpen.isEnabled)
+        assertTrue(binding.btnStepReplace.isEnabled)
+        assertEquals(
+            themed.getString(R.string.committed_preedit_guide_caption_normal),
+            binding.committedDemoCaption.text.toString(),
+        )
+
+        assertTrue(binding.btnStepOpen.performClick())
+        main.idleFor(1, TimeUnit.SECONDS)
+        assertTrue(binding.btnStepNormal.isEnabled)
+        assertFalse(binding.btnStepOpen.isEnabled)
+        assertTrue(binding.btnStepReplace.isEnabled)
+        assertEquals(
+            themed.getString(R.string.committed_preedit_guide_caption_open),
+            binding.committedDemoCaption.text.toString(),
+        )
+        assertFalse(AppPreference.committed_preedit_input_preference)
+
+        assertTrue(binding.btnStepReplace.performClick())
+        main.idleFor(1, TimeUnit.SECONDS)
+        assertFalse(binding.btnStepReplace.isEnabled)
+        assertEquals(
+            themed.getString(R.string.committed_preedit_guide_caption_replace),
+            binding.committedDemoCaption.text.toString(),
+        )
+
+        // Stage tap cycles Step 2 -> Step 0.
+        assertTrue(binding.committedDemoStage.getChildAt(0).performClick())
+        main.idleFor(1, TimeUnit.SECONDS)
+        assertFalse(binding.btnStepNormal.isEnabled)
+
+        // Start a transition, then hide/detach and ensure animator reference is cleared.
+        assertTrue(binding.btnStepOpen.performClick())
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            guide,
+            "onVisibilityAggregated",
+            org.robolectric.util.ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+        assertNull(ReflectionHelpers.getField<Any?>(guide, "animation"))
+
+        assertTrue(binding.btnStepReplace.performClick())
+        ReflectionHelpers.callInstanceMethod<Unit>(guide, "onDetachedFromWindow")
+        assertNull(ReflectionHelpers.getField<Any?>(guide, "animation"))
+        assertFalse(AppPreference.committed_preedit_input_preference)
     }
 }
