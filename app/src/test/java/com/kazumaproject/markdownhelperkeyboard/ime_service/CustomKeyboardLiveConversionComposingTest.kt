@@ -242,6 +242,20 @@ class CustomKeyboardLiveConversionComposingTest {
         )
     }
 
+    private fun displayRankedCandidates(service: IMEService, reading: String, candidates: List<Candidate>) {
+        publishStripCandidates(service, reading, candidates)
+        val selected = ReflectionHelpers.callInstanceMethod<Candidate?>(
+            service, "candidateForAutomaticApplication",
+            ClassParameter.from(String::class.java, reading),
+            ClassParameter.from(List::class.java, candidates),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+        applyLiveCandidate(service, reading, requireNotNull(selected))
+        val strip = stripContent(service) as CandidateStripContent.Candidates
+        assertEquals(candidates, strip.candidates)
+        assertEquals(strip.candidates.first(), selected)
+    }
+
     private fun shouldDefer(service: IMEService, input: String): Boolean =
         ReflectionHelpers.callInstanceMethod(
             service,
@@ -1001,6 +1015,32 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
+    fun completedRankingDisplaysAndConfirmsTheFirstPrediction() = forEachNazunaSetting { nazuna ->
+        val reading = "にげながらめざ"
+        val surface = "逃げながら目指す"
+        val length = reading.length.toUByte()
+        for (prediction in listOf(
+            Candidate(surface, 1, length, 90, yomi = reading + "す", correctionMask = ConversionCorrection.TAIL_PREDICTION),
+            Candidate(surface, CANDIDATE_TYPE_PREDICTION, (reading.length + 1).toUByte(), 90, yomi = reading + "す"),
+        )) {
+            val edit = EditText(context)
+            val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
+            configureNazuna(service, nazuna)
+            processInput(service, mock(MainLayoutBinding::class.java), reading)
+            val candidates = listOf(prediction, Candidate("逃げながらメザ", 1, length, 100))
+            displayRankedCandidates(service, reading, candidates)
+            assertEquals(listOf(surface), connection.setComposingTexts)
+            assertEquals(reading, inputFlow(service).value)
+            assertEquals(surface, edit.text.toString())
+            assertEquals(0, BaseInputConnection.getComposingSpanStart(edit.text))
+            assertEquals(surface.length, BaseInputConnection.getComposingSpanEnd(edit.text))
+            confirm(service)
+            assertEquals(surface, edit.text.toString())
+            assertEquals(-1, BaseInputConnection.getComposingSpanStart(edit.text))
+        }
+    }
+
+    @Test
     fun enterDuringRankingUsesTypedReadingWithoutAutomaticallyAcceptingPredictedSuffix() {
         val main = mock(MainLayoutBinding::class.java)
         val reading = "わたしはきのうあたらしいみせにいきま"
@@ -1022,7 +1062,7 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
-    fun tailPredictionKeepsTheDisplayedConversionAndAppendsOnlyNewlyTypedKana() {
+    fun interruptedTailPredictionKeepsTheLastDisplayUntilTheNextResult() {
         val main = mock(MainLayoutBinding::class.java)
         val predictions = listOf(
             Candidate("店に行きました", 1, 6u, 90, correctionMask = ConversionCorrection.TAIL_PREDICTION),
@@ -1033,6 +1073,7 @@ class CustomKeyboardLiveConversionComposingTest {
             configureNazuna(service)
             ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
             processInput(service, main, "みせにいき")
+            publishStripCandidates(service, "みせにいき", "店に行き")
             applyLiveCandidate(service, "みせにいき", "店に行き")
             processInput(service, main, "みせにいきま")
             pendingRanking(service, "みせにいきま", predictions).invoke()
@@ -1041,15 +1082,19 @@ class CustomKeyboardLiveConversionComposingTest {
                 assertEquals(listOf("みせにいきま"), connection.commits)
             } else {
                 processInput(service, main, "みせにいきまし") {
-                    assertEquals(listOf("店に行き", "店に行きま"), connection.setComposingTexts)
-                    assertEquals(predictions, (stripContent(service) as CandidateStripContent.Candidates).candidates)
+                    assertEquals(listOf("店に行き"), connection.setComposingTexts)
+                    assertTrue(stripContent(service) is CandidateStripContent.AwaitingCandidates)
                 }
+                displayRankedCandidates(service, "みせにいきまし", listOf(
+                    Candidate("店に行きました", 1, 7u, 90, correctionMask = ConversionCorrection.TAIL_PREDICTION),
+                ))
+                assertEquals(listOf("店に行き", "店に行きました"), connection.setComposingTexts)
             }
         }
     }
 
     @Test
-    fun interruptedRankingKeepsPredictionsSelectableWithoutInsertingTheirSuffix() {
+    fun interruptedRankingNeverPublishesAnUntypedSuffixOrAnUnrankedAlternative() {
         val main = mock(MainLayoutBinding::class.java)
         val (service, connection) = createHarness(EditText(context), TenKeyQWERTYMode.Default)
         configureNazuna(service)
@@ -1062,9 +1107,32 @@ class CustomKeyboardLiveConversionComposingTest {
         processInput(service, main, "いきま")
         pendingRanking(service, "いきま", candidates).invoke()
         processInput(service, main, "いきまし") {
-            assertEquals(listOf("行きま"), connection.setComposingTexts)
-            assertEquals(candidates, (stripContent(service) as CandidateStripContent.Candidates).candidates)
+            assertTrue(connection.setComposingTexts.isEmpty())
+            assertTrue(stripContent(service) is CandidateStripContent.AwaitingCandidates)
         }
+        confirm(service)
+        assertEquals(listOf("いきまし"), connection.commits)
+    }
+
+    @Test
+    fun typingThroughADisplayedCompletionDoesNotFlashAShorterProvisionalResult() {
+        val main = mock(MainLayoutBinding::class.java)
+        val (service, connection) = createHarness(EditText(context), TenKeyQWERTYMode.Default)
+        configureNazuna(service)
+        ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
+        val prediction = Candidate(
+            "行きました", 1, 3u, 100, yomi = "いきました", correctionMask = ConversionCorrection.TAIL_PREDICTION,
+        )
+        processInput(service, main, "いきま")
+        displayRankedCandidates(service, "いきま", listOf(prediction))
+        processInput(service, main, "いきまし")
+        pendingRanking(service, "いきまし", listOf(Candidate("行きまし", 1, 4u, 100))).invoke()
+        processInput(service, main, "いきました") {
+            assertEquals(listOf("行きました"), connection.setComposingTexts)
+            assertTrue(stripContent(service) is CandidateStripContent.AwaitingCandidates)
+        }
+        displayRankedCandidates(service, "いきました", listOf(Candidate("行きました", 1, 5u, 100)))
+        assertTrue(connection.setComposingTexts.all { it == "行きました" })
     }
 
     @Test
@@ -1140,13 +1208,14 @@ class CustomKeyboardLiveConversionComposingTest {
         pendingRanking(service, current, provisional).invoke()
         val next = current + "ら"
         processInput(service, main, next) {
-            assertEquals(listOf("私は昨日あ", "私は昨日あた"), connection.setComposingTexts)
-            assertEquals(provisional, (stripContent(service) as CandidateStripContent.Candidates).candidates)
+            assertEquals(listOf("私は昨日あ"), connection.setComposingTexts)
+            assertTrue(stripContent(service) is CandidateStripContent.AwaitingCandidates)
         }
         pendingRanking(service, next, listOf(Candidate("私は機能アタラ", 1, next.length.toUByte(), 100))).invoke()
         val last = next + "し"
         processInput(service, main, last)
-        assertEquals("私は昨日あたら", connection.setComposingTexts.last())
+        assertEquals(listOf("私は昨日あ"), connection.setComposingTexts)
+        assertTrue(stripContent(service) is CandidateStripContent.AwaitingCandidates)
         confirm(service)
         assertEquals(listOf(last), connection.commits)
     }
