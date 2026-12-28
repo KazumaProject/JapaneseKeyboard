@@ -9,7 +9,7 @@ import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 internal object KeyboardRestartPresentation {
     fun resolve(type: KeyboardType, now: Long = System.currentTimeMillis()): RestartInputModeState? = with(AppPreference) {
         val allowed = when (type) {
-            KeyboardType.TENKEY, KeyboardType.GOJUON -> RestartInputModePreference.isRestoreAllowedByTimeLimit(
+            KeyboardType.TENKEY, KeyboardType.ADAPTIVE_TENKEY, KeyboardType.GOJUON -> RestartInputModePreference.isRestoreAllowedByTimeLimit(
                 tenkey_restore_input_mode_only_within_time_preference, tenkey_restore_input_mode_timeout_minutes_preference,
                 tenkey_last_input_mode_saved_at_epoch_millis_preference, now)
             KeyboardType.SUMIRE -> RestartInputModePreference.isRestoreAllowedByTimeLimit(
@@ -24,12 +24,8 @@ internal object KeyboardRestartPresentation {
             tenkey_last_qwerty_number_return_target_preference, sumire_last_input_mode_preference,
             sumire_last_input_mode_presentation_preference)
     }
-    fun customDirect(layoutId: Long, stableId: String, default: Boolean): Boolean = with(AppPreference) {
-        if (remember_custom_keyboard_input_mode_preference != true) default
-        else getCustomKeyboardLastDirectMode(stableId.takeIf { it.isNotBlank() } ?: layoutId.toString()) ?: default
-    }
-    fun customRomaji(layoutId: Long, stableId: String, default: Boolean): Boolean = with(AppPreference) {
-        if (remember_custom_keyboard_input_mode_preference != true) default
-        else getCustomKeyboardLastRomajiMode(stableId.takeIf { it.isNotBlank() } ?: layoutId.toString()) ?: default
-    }
+    fun customDirect(default: Boolean, saved: Boolean?): Boolean =
+        if (AppPreference.remember_custom_keyboard_input_mode_preference == true) saved ?: default else default
+    fun customRomaji(default: Boolean, saved: Boolean?): Boolean =
+        if (AppPreference.remember_custom_keyboard_input_mode_preference == true) saved ?: default else default
 }

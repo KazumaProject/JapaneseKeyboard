@@ -49,6 +49,7 @@ import com.kazumaproject.android.flexbox.FlexWrap
 import com.kazumaproject.android.flexbox.FlexboxLayout
 import com.kazumaproject.core.R as CoreR
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.FragmentUsabilityOnboardingBinding
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideStore
@@ -57,12 +58,16 @@ import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvi
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewTarget
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewView
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardTrialDialog
+import com.kazumaproject.markdownhelperkeyboard.repository.ShortcutRepository
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSize
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSizePreferences
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSizeTarget
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_selection.getKeyboardDisplayName
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingsLoadStage
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.settingsIo
+import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
@@ -80,6 +85,10 @@ class UsabilityOnboardingFragment : Fragment() {
     @Inject
     lateinit var dictionaryOverrideStoreProvider: Provider<DictionaryOverrideStore>
 
+    @Inject
+    lateinit var shortcuts: Provider<ShortcutRepository>
+
+    private var originalDraft: UsabilityOnboardingDraft? = null
     private var _binding: FragmentUsabilityOnboardingBinding? = null
     private val binding get() = _binding!!
     private val onboardingViewModel: UsabilityOnboardingViewModel by viewModels(
@@ -175,6 +184,9 @@ class UsabilityOnboardingFragment : Fragment() {
                 onboardingViewModel.initialSnapshot = savedInstanceState.getBundle(STATE_TRIAL_SNAPSHOT)
                     ?.let(::OnboardingSnapshot)
             }
+            originalDraft = savedInstanceState.getBundle(STATE_ORIGINAL_DRAFT)?.let {
+                UsabilityOnboardingDraft.fromBundle(it, isTablet, isNightMode)
+            }
             savedInstanceState.getBundle(STATE_DRAFT)?.let { savedDraft ->
                 draft = UsabilityOnboardingDraft.fromBundle(savedDraft, isTablet, isNightMode)
                 onboardingViewModel.initialLoadCompleted = true
@@ -186,7 +198,8 @@ class UsabilityOnboardingFragment : Fragment() {
             draft = UsabilityOnboardingDraft.preset(OnboardingPresetId.STANDARD, isTablet, isNightMode)
         }
         renderAll()
-        if (!onboardingViewModel.initialLoadCompleted && !appliedForTrial) {
+        if (originalDraft == null && !appliedForTrial) {
+            if (onboardingViewModel.initialLoadCompleted) onboardingViewModel.userEditedDraft = true
             loadInitialDraftAsync()
         } else {
             captureInitialSnapshotAsyncIfNeeded()
@@ -213,7 +226,7 @@ class UsabilityOnboardingFragment : Fragment() {
     }
 
     private fun captureInitialSnapshotAsyncIfNeeded() {
-        if (onboardingViewModel.initialSnapshot != null || fromFirstRun || appliedForTrial) return
+        if (onboardingViewModel.initialSnapshot != null || appliedForTrial) return
         val applier = createApplier()
         initJob?.cancel()
         initJob = viewLifecycleOwner.lifecycleScope.launch {
@@ -232,29 +245,22 @@ class UsabilityOnboardingFragment : Fragment() {
         initJob?.cancel()
         initJob = viewLifecycleOwner.lifecycleScope.launch {
             val loaded = settingsIo(SettingsLoadStage.PREFERENCES) {
-                val snapshot = if (!fromFirstRun) applier.captureSnapshot() else null
-                val initialDraft = if (fromFirstRun) {
-                    UsabilityOnboardingDraft.preset(
-                        id = OnboardingPresetId.STANDARD,
-                        isTablet = tablet,
-                        isNightMode = night,
-                    )
-                } else {
-                    applier.readCurrentDraft(
-                        isTablet = tablet,
-                        isNightMode = night,
-                        isRerankerSupported = rerankerSupported,
-                    )
-                }
+                val snapshot = applier.captureSnapshot()
+                val initialDraft = applier.readCurrentDraft(
+                    isTablet = tablet,
+                    isNightMode = night,
+                    isRerankerSupported = rerankerSupported,
+                )
                 snapshot to initialDraft
             }
             if (_binding == null || !isAdded) return@launch
             if (onboardingViewModel.initialSnapshot == null && !appliedForTrial) {
                 onboardingViewModel.initialSnapshot = loaded.first
             }
+            originalDraft = loaded.second
             onboardingViewModel.initialLoadCompleted = true
             if (!onboardingViewModel.userEditedDraft) {
-                draft = loaded.second
+                if (!fromFirstRun) draft = loaded.second
                 renderAll()
             }
         }
@@ -262,6 +268,7 @@ class UsabilityOnboardingFragment : Fragment() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBundle(STATE_ORIGINAL_DRAFT, originalDraft?.toBundle())
         outState.putString(STATE_STEP, currentStep.name)
         outState.putBoolean(STATE_APPLIED_FOR_TRIAL, appliedForTrial)
         if (appliedForTrial) {
@@ -385,9 +392,18 @@ class UsabilityOnboardingFragment : Fragment() {
     }
 
     private fun selectPreset(presetId: OnboardingPresetId) {
+        // Partial styles need the values that will remain untouched, even after another trial.
+        if (presetId in OnboardingPresetId.inputStyles && originalDraft == null) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                initJob?.join()
+                if (originalDraft != null && currentStep == OnboardingStep.PRESET) selectPreset(presetId)
+            }
+            return
+        }
         onboardingViewModel.userEditedDraft = true
         draft = UsabilityOnboardingDraft.preset(
             id = presetId,
+            current = originalDraft,
             isTablet = isTablet,
             isNightMode = isNightMode,
         )
@@ -399,6 +415,44 @@ class UsabilityOnboardingFragment : Fragment() {
         currentBinding.btnOnboardingPrimary.isEnabled = enabled
         currentBinding.btnOnboardingSecondary.isEnabled = enabled
         currentBinding.btnOnboardingSkip.isEnabled = enabled
+    }
+
+    private fun UsabilityOnboardingDraft.previewTarget(): KeyboardPreviewTarget {
+        val type = primaryKeyboardType()
+        val japanese = type == KeyboardType.SUMIRE || type == KeyboardType.TENKEY ||
+            type == KeyboardType.ADAPTIVE_TENKEY || type == KeyboardType.ROMAJI
+        return KeyboardPreviewTarget(type, inputMode = if (japanese) InputMode.ModeJapanese else null)
+    }
+
+    private val OnboardingSnapshot.savedShortcuts: List<ShortcutType>?
+        get() = state.getStringArrayList(STATE_SHORTCUTS)?.mapNotNull(ShortcutType::fromId)
+
+    private suspend fun applySelection(
+        applier: UsabilityOnboardingApplier,
+        selection: UsabilityOnboardingDraft,
+        tablet: Boolean,
+        rerankerSupported: Boolean,
+        completed: Boolean,
+    ) {
+        val snapshot = onboardingViewModel.initialSnapshot
+        val replaceTrial = appliedForTrial
+        if (selection.shortcutPrefix.isNotEmpty() && snapshot != null &&
+            !snapshot.state.containsKey(STATE_SHORTCUTS)
+        ) {
+            val saved = shortcuts.get().getShortcutsForBackup()
+            snapshot.state.putStringArrayList(STATE_SHORTCUTS, ArrayList(saved.map { it.id }))
+        }
+        if (!completed) appliedForTrial = true
+        settingsIo(SettingsLoadStage.PREFERENCES) {
+            // Partial presets must not inherit writes from an earlier, wider trial.
+            if (replaceTrial && snapshot != null) applier.restoreSnapshot(snapshot)
+            val original = snapshot?.savedShortcuts
+            if (original != null) {
+                val order = (selection.shortcutPrefix + original).distinct()
+                shortcuts.get().updateShortcuts(order)
+            }
+            applier.applyDraft(selection, tablet, rerankerSupported, completed)
+        }
     }
 
     private fun applyForTrialAndLaunch() {
@@ -413,15 +467,7 @@ class UsabilityOnboardingFragment : Fragment() {
                 // state while the IO is in flight must also preserve the option to roll back.
                 initJob?.join()
                 val snapshotDraft = draft
-                appliedForTrial = true
-                settingsIo(SettingsLoadStage.PREFERENCES) {
-                    applier.applyDraft(
-                        draft = snapshotDraft,
-                        isTablet = tablet,
-                        isRerankerSupported = rerankerSupported,
-                        markCompleted = false,
-                    )
-                }
+                applySelection(applier, snapshotDraft, tablet, rerankerSupported, completed = false)
                 if (_binding == null || !isAdded) return@launch
                 renderFooter()
                 renderStepContent()
@@ -436,7 +482,7 @@ class UsabilityOnboardingFragment : Fragment() {
                         ).show()
                         KeyboardTrialDialog.show(
                             childFragmentManager,
-                            KeyboardPreviewTarget(snapshotDraft.primaryKeyboardType()),
+                            snapshotDraft.previewTarget(),
                         )
                     }
                 }
@@ -460,6 +506,7 @@ class UsabilityOnboardingFragment : Fragment() {
             try {
                 val restoredDraft = settingsIo(SettingsLoadStage.PREFERENCES) {
                     applier.restoreSnapshot(snapshot)
+                    snapshot.savedShortcuts?.let { shortcuts.get().updateShortcuts(it) }
                     applier.readCurrentDraft(
                         isTablet = tablet,
                         isNightMode = night,
@@ -495,15 +542,10 @@ class UsabilityOnboardingFragment : Fragment() {
             try {
                 if (applySettings) initJob?.join()
                 val snapshotDraft = draft
-                settingsIo(SettingsLoadStage.PREFERENCES) {
-                    if (applySettings) {
-                        applier.applyDraft(
-                            draft = snapshotDraft,
-                            isTablet = tablet,
-                            isRerankerSupported = rerankerSupported,
-                            markCompleted = true,
-                        )
-                    } else {
+                if (applySettings) {
+                    applySelection(applier, snapshotDraft, tablet, rerankerSupported, completed = true)
+                } else {
+                    settingsIo(SettingsLoadStage.PREFERENCES) {
                         appPreference.usability_onboarding_completed_preference = true
                     }
                 }
@@ -688,6 +730,8 @@ class UsabilityOnboardingFragment : Fragment() {
         cancelToggleTester()
         releaseActivePreview()
         val container = binding.onboardingStepContainer
+        // Changing an option rebuilds the step. Keep the guide's selection and one-shot demo.
+        val guideCard = container.findViewById<View>(R.id.bunsetsu_cursor_guide)?.parent as? MaterialCardView
         container.removeAllViews()
 
         // Choosing a preset is explicit. Other edits need the user's actual settings as a base.
@@ -699,7 +743,7 @@ class UsabilityOnboardingFragment : Fragment() {
             OnboardingStep.PRESET -> buildPresetStep(container)
             OnboardingStep.KEYBOARDS -> buildKeyboardsStep(container)
             OnboardingStep.INPUT_FEEL -> buildInputFeelStep(container)
-            OnboardingStep.CONVERSION -> buildConversionStep(container)
+            OnboardingStep.CONVERSION -> buildConversionStep(container, guideCard)
             OnboardingStep.CANDIDATE_BAR -> buildCandidateBarStep(container)
             OnboardingStep.DICTIONARIES -> buildDictionariesStep(container)
             OnboardingStep.FINISH_AND_TRY -> buildFinishAndTryStep(container)
@@ -721,6 +765,10 @@ class UsabilityOnboardingFragment : Fragment() {
             firstCard = false
         }
         OnboardingPresetId.selectable.forEach { presetId ->
+            if (presetId == OnboardingPresetId.gestureStyles.first()) {
+                container.addView(createSectionHeader(getString(R.string.onboarding_input_styles_heading)), verticalCardParams(20))
+                container.addView(createInfoBanner(getString(R.string.onboarding_input_styles_note)), verticalCardParams(8))
+            }
             val selected = hasInitialDraft && draft.selectedPreset == presetId
             val titleColor = resolveColor(
                 if (selected) MaterialR.attr.colorOnPrimaryContainer
@@ -884,7 +932,7 @@ class UsabilityOnboardingFragment : Fragment() {
             )
         }
 
-        if (KeyboardType.TENKEY in draft.keyboards) {
+        if (draft.hasTenkey()) {
             container.addView(
                 createSwitchCard(
                     title = getString(R.string.onboarding_tenkey_english_qwerty_title),
@@ -942,8 +990,10 @@ class UsabilityOnboardingFragment : Fragment() {
     @StringRes
     private fun keyboardDescriptionRes(type: KeyboardType): Int = when (type) {
         KeyboardType.TENKEY -> R.string.onboarding_kb_tenkey_desc
+        KeyboardType.ADAPTIVE_TENKEY -> R.string.onboarding_kb_fit_tenkey_desc
         KeyboardType.QWERTY -> R.string.onboarding_kb_qwerty_desc
         KeyboardType.ROMAJI -> R.string.onboarding_kb_romaji_desc
+        KeyboardType.ADAPTIVE_QWERTY -> R.string.onboarding_kb_fit_qwerty_desc
         KeyboardType.SUMIRE -> R.string.onboarding_kb_sumire_desc
         KeyboardType.GOJUON -> R.string.onboarding_kb_gojuon_desc
         KeyboardType.SPLIT -> R.string.onboarding_kb_split_desc
@@ -1387,7 +1437,7 @@ class UsabilityOnboardingFragment : Fragment() {
     // -------------------------------------------------------------------------
     // Step 3: Conversion Style
     // -------------------------------------------------------------------------
-    private fun buildConversionStep(container: LinearLayout) {
+    private fun buildConversionStep(container: LinearLayout, guideCard: MaterialCardView?) {
         val ctx = requireContext()
 
         // Highlighted Live Conversion Card
@@ -1553,6 +1603,11 @@ class UsabilityOnboardingFragment : Fragment() {
 
         liveCard.addView(liveBox)
         container.addView(liveCard, verticalCardParams(topDp = 0))
+
+        val bunsetsuCard = guideCard ?: createOutlinedCard(highlighted = false).apply {
+            layoutInflater.inflate(R.layout.view_bunsetsu_cursor_guide, this, true)
+        }
+        container.addView(bunsetsuCard, verticalCardParams(topDp = 10))
 
         container.addView(
             createSwitchCard(
@@ -1881,11 +1936,12 @@ class UsabilityOnboardingFragment : Fragment() {
         container.addView(feedbackRow, verticalCardParams(topDp = 0))
 
         // Height preset
+        val previewSize = resolvePreviewSize()
         container.addView(
             createSegmentCard(
                 title = getString(R.string.onboarding_height_title),
                 options = OnboardingHeightPreset.entries.map { getString(it.labelRes) },
-                selectedIndex = OnboardingHeightPreset.entries.indexOf(draft.heightPreset),
+                selectedIndex = OnboardingHeightPreset.fromHeightDp(previewSize.heightDp).ordinal,
             ) { index ->
                 updateDraft(OnboardingOption.HEIGHT) {
                     it.copy(heightPreset = OnboardingHeightPreset.entries[index])
@@ -1980,11 +2036,18 @@ class UsabilityOnboardingFragment : Fragment() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(8) },
         )
-        reloadStepPreview()
+        reloadStepPreview(previewSize)
 
         previewBox.addView(
             TextView(ctx).apply {
-                setText(R.string.onboarding_live_preview_note)
+                text = when (val type = draft.primaryKeyboardType()) {
+                    KeyboardType.ADAPTIVE_TENKEY, KeyboardType.ADAPTIVE_QWERTY -> getString(
+                        R.string.onboarding_fit_trial_note,
+                        ctx.getKeyboardDisplayName(type),
+                        getString(R.string.fit_settings_start_calibration),
+                    )
+                    else -> getString(R.string.onboarding_live_preview_note)
+                }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setTextColor(resolveColor(MaterialR.attr.colorOnSurfaceVariant))
                 setPadding(0, dp(8), 0, dp(8))
@@ -2018,21 +2081,44 @@ class UsabilityOnboardingFragment : Fragment() {
         container.addView(previewCard, verticalCardParams(topDp = 14))
     }
 
-    private fun reloadStepPreview() {
+    private fun resolvePreviewSize(): IndependentKeyboardSize {
+        val target = when (draft.primaryKeyboardType()) {
+            KeyboardType.ADAPTIVE_TENKEY -> IndependentKeyboardSizeTarget.ADAPTIVE_TENKEY
+            KeyboardType.ADAPTIVE_QWERTY -> IndependentKeyboardSizeTarget.ADAPTIVE_QWERTY
+            else -> return IndependentKeyboardSize(heightDp = draft.heightPreset.heightDp)
+        }
+        val prefs = PreferenceManager.getDefaultSharedPreferences(requireContext().applicationContext)
+        val size = IndependentKeyboardSizePreferences(prefs).read(target, landscape = false)
+        // Applying another trial restores the original height before writing explicit edits.
+        val height = if (OnboardingOption.HEIGHT in draft.optionsToApply) {
+            draft.heightPreset.heightDp
+        } else {
+            val key = IndependentKeyboardSizePreferences.heightKey(target, landscape = false)
+            onboardingViewModel.initialSnapshot?.state?.getInt(key, size.heightDp) ?: size.heightDp
+        }
+        return size.copy(heightDp = height)
+    }
+
+    private fun reloadStepPreview(previewSize: IndependentKeyboardSize) {
         val host = activePreviewContainer ?: return
         val ctx = context ?: return
         activePreviewView?.release()
         activePreviewView = null
         host.removeAllViews()
 
-        val target = KeyboardPreviewTarget(draft.primaryKeyboardType())
+        val target = draft.previewTarget()
         val preview = KeyboardPreviewView(ctx, target, skinOverride = draft.skinId).apply {
             respectOrientationOverride = false
+            sumireInputMethodOverride = draft.sumireInputMethod
+            sumireKeyboardStyleOverride = draft.sumireStyle
+            shortcutsOverride = onboardingViewModel.initialSnapshot?.savedShortcuts
+            shortcutPrefix = draft.shortcutPrefix
             qwertyNumberRowOverride = draft.qwertyNumberRow
+            fitTenkeyJapaneseGuideOverride = draft.keymapGuide
             shortcutToolbarVisibleOverride = draft.shortcutToolbar
             shortcutToolbarIntegratedOverride = draft.toolbarIntegrated
             landscape = false
-            sizeOverride = IndependentKeyboardSize(heightDp = draft.heightPreset.heightDp)
+            sizeOverride = previewSize
         }
         activePreviewView = preview
         host.addView(
@@ -2052,12 +2138,14 @@ class UsabilityOnboardingFragment : Fragment() {
 
         val keyboardsLabel = buildList {
             add(draft.keyboards.joinToString(" / ") { ctx.getKeyboardDisplayName(it) })
-            if (KeyboardType.TENKEY in draft.keyboards && draft.tenkeyEnglishQwerty) {
+            if (draft.hasTenkey() && draft.tenkeyEnglishQwerty) {
                 add(getString(R.string.onboarding_summary_english_qwerty_part))
             }
         }.joinToString(" · ")
 
         val inputLabel = when {
+            draft.primaryKeyboardType() == KeyboardType.ADAPTIVE_QWERTY ->
+                getString(R.string.onboarding_summary_qwerty_glide_off)
             !draft.hasTenkeyFamily() -> getString(
                 if (draft.qwertyGlide) R.string.onboarding_summary_qwerty_glide_on
                 else R.string.onboarding_summary_qwerty_glide_off,
@@ -2074,12 +2162,16 @@ class UsabilityOnboardingFragment : Fragment() {
                     getString(R.string.onboarding_summary_live_off)
                 },
             )
+            if (draft.keepReading && !draft.liveConversion && !draft.bunsetsu) {
+                add(getString(R.string.conversion_keep_composing_text_title))
+            }
             if (draft.zeroQuery) add(getString(R.string.onboarding_summary_zero_query_part))
         }.joinToString(" / ")
 
         val candidateLabel = buildList {
             add(getString(R.string.onboarding_summary_cols, draft.candidateColumns))
             if (draft.candidateTabs) add(getString(R.string.onboarding_summary_tabs_part))
+            if (draft.shortcutPrefix.isNotEmpty()) add(getString(R.string.onboarding_shortcuts_first))
             add(
                 when {
                     !draft.shortcutToolbar -> getString(R.string.onboarding_summary_toolbar_off)
@@ -2539,6 +2631,8 @@ class UsabilityOnboardingFragment : Fragment() {
     companion object {
         const val ARG_FROM_FIRST_RUN = "onboarding.fromFirstRun"
         private const val STATE_STEP = "onboarding.step"
+        private const val STATE_ORIGINAL_DRAFT = "onboarding.originalDraft"
+        private const val STATE_SHORTCUTS = "onboarding.originalShortcuts"
         private const val STATE_DRAFT = "onboarding.draft"
         private const val STATE_APPLIED_FOR_TRIAL = "onboarding.appliedForTrial"
         private const val STATE_TRIAL_SNAPSHOT = "onboarding.trialSnapshot"

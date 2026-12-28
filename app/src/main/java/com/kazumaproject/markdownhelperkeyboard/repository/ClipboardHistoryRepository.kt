@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.repository
 
+import android.database.sqlite.SQLiteException
 import com.kazumaproject.core.data.clipboard.ClipboardItem
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardFileStore
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ClipboardHistoryDao
@@ -96,7 +97,6 @@ class ClipboardHistoryRepository @Inject constructor(
         withContext(Dispatchers.IO) {
             if (item.itemType != ItemType.TEXT) return@withContext
 
-            fileStore.deleteFile(item.contentPath)
             val newPath = fileStore.saveText(newFullText)
 
             val updatedItem = item.copy(
@@ -104,7 +104,13 @@ class ClipboardHistoryRepository @Inject constructor(
                 contentPath = newPath,
                 timestamp = System.currentTimeMillis()
             )
-            dao.update(updatedItem)
+            try {
+                dao.update(updatedItem)
+            } catch (error: SQLiteException) {
+                fileStore.deleteFile(newPath)
+                throw error
+            }
+            fileStore.deleteFile(item.contentPath)
         }
 
     /**
@@ -164,8 +170,8 @@ class ClipboardHistoryRepository @Inject constructor(
      */
     suspend fun deleteById(id: Long) = withContext(Dispatchers.IO) {
         val path = dao.getContentPathById(id)
-        fileStore.deleteFile(path)
         dao.deleteById(id)
+        fileStore.deleteFile(path)
     }
 
     suspend fun deleteByIds(ids: List<Long>) = withContext(Dispatchers.IO) {
@@ -173,8 +179,8 @@ class ClipboardHistoryRepository @Inject constructor(
         if (validIds.isEmpty()) return@withContext
         validIds.chunked(SQLITE_BIND_BATCH_SIZE).forEach { chunk ->
             val paths = dao.getContentPathsByIds(chunk)
-            paths.forEach { path -> fileStore.deleteFile(path) }
             dao.deleteByIds(chunk)
+            paths.forEach { path -> fileStore.deleteFile(path) }
         }
     }
 
@@ -183,8 +189,8 @@ class ClipboardHistoryRepository @Inject constructor(
         val threshold = System.currentTimeMillis() - retentionMillis
         val expiredItems = dao.getExpiredUnpinnedItems(threshold)
         expiredItems.forEach { item ->
-            fileStore.deleteFile(item.contentPath)
             dao.deleteById(item.id)
+            fileStore.deleteFile(item.contentPath)
         }
         return@withContext expiredItems.size
     }
@@ -193,8 +199,10 @@ class ClipboardHistoryRepository @Inject constructor(
      * すべての履歴とファイルを削除します。
      */
     suspend fun deleteAll() = withContext(Dispatchers.IO) {
-        fileStore.deleteAllFiles()
-        dao.deleteAll()
+        // An incoming clip can already have a file while its insert is still pending.
+        val paths = dao.deleteAllAndGetPaths()
+        fileStore.clearThumbnailCache()
+        paths.forEach { fileStore.deleteFile(it) }
     }
 
     /**
