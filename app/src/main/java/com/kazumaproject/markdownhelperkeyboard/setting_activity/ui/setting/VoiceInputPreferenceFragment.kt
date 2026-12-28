@@ -1,7 +1,16 @@
 package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
 
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.speech.RecognitionSupport
+import android.speech.RecognitionSupportCallback
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.text.InputType
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
 import androidx.preference.SwitchPreferenceCompat
@@ -21,8 +30,11 @@ import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.launch
 import java.io.File
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputLanguage
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSpaceReplacement
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import java.lang.ref.WeakReference
+import java.util.Locale
 
 class VoiceInputPreferenceFragment : AsyncPreferenceFragment() {
     override val preferencesXmlRes: Int = R.xml.pref_voice_input
@@ -35,6 +47,9 @@ class VoiceInputPreferenceFragment : AsyncPreferenceFragment() {
     private var projector = ""
     private var state: GemmaLoadState = GemmaLoadState.Disabled
     private var importing = false
+    private var quickLanguagesDialog: AlertDialog? = null
+    private var supportCheckRecognizer: SpeechRecognizer? = null
+    private var languageSupportLabels: Map<String, String> = emptyMap()
     private val importModel = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importFile(uri, false)
     }
@@ -100,6 +115,28 @@ class VoiceInputPreferenceFragment : AsyncPreferenceFragment() {
                 manager.loadState.collect { state = it; renderModels() }
             }
         }
+        findPreference<SwitchPreferenceCompat>(AppPreference.VOICE_INPUT_SHOW_LANGUAGE_SELECTOR_KEY)
+            ?.setOnPreferenceChangeListener { _, newValue ->
+                AppPreference.voice_input_show_language_selector = newValue as Boolean
+                true
+            }
+        findPreference<ListPreference>(AppPreference.VOICE_INPUT_LANGUAGE_KEY)
+            ?.setOnPreferenceChangeListener { _, newValue ->
+                val normalized = VoiceInputLanguage.normalizeTag(newValue as String)
+                AppPreference.voice_input_language = normalized
+                renderLanguagePreferences(selectedLanguage = normalized)
+                true
+            }
+        findPreference<Preference>(AppPreference.VOICE_INPUT_QUICK_LANGUAGES_KEY)
+            ?.setOnPreferenceClickListener {
+                showQuickLanguagesDialog()
+                true
+            }
+        findPreference<ListPreference>(AppPreference.VOICE_INPUT_LANGUAGE_MODE_KEY)
+            ?.setOnPreferenceChangeListener { _, newValue ->
+                AppPreference.voice_input_language_mode = newValue as String
+                true
+            }
         findPreference<SwitchPreferenceCompat>(AppPreference.VOICE_INPUT_SPACE_REPLACEMENT_ENABLED_KEY)
             ?.setOnPreferenceChangeListener { _, newValue ->
                 updateCustomTextState(enabled = newValue as Boolean)
@@ -124,11 +161,30 @@ class VoiceInputPreferenceFragment : AsyncPreferenceFragment() {
             }
         }
         applyLegacySearchResultFilterIfNeeded()
+        renderLanguagePreferences()
+        probeRecognitionSupportIfAvailable()
         updateCustomTextState()
     }
 
     override fun onPreferencesResumed() {
+        renderLanguagePreferences()
         updateCustomTextState()
+    }
+
+    override fun onDestroyView() {
+        releaseTransientLanguageUi()
+        super.onDestroyView()
+    }
+
+    override fun onDestroy() {
+        releaseTransientLanguageUi()
+        super.onDestroy()
+    }
+
+    internal fun releaseTransientLanguageUi() {
+        destroySupportCheckRecognizer()
+        quickLanguagesDialog?.dismiss()
+        quickLanguagesDialog = null
     }
 
     private fun renderModels() {
@@ -194,5 +250,146 @@ class VoiceInputPreferenceFragment : AsyncPreferenceFragment() {
     ) {
         findPreference<EditTextPreference>(AppPreference.VOICE_INPUT_SPACE_CUSTOM_TEXT_KEY)?.isEnabled =
             enabled && replacement == VoiceInputSpaceReplacement.CUSTOM.preferenceValue
+    }
+
+    private fun isJapaneseUiLocale(): Boolean {
+        val locales = resources.configuration.locales
+        val primary = if (!locales.isEmpty) locales[0] else Locale.getDefault()
+        return primary.language.equals("ja", ignoreCase = true)
+    }
+
+    private fun renderLanguagePreferences(
+        selectedLanguage: String = AppPreference.voice_input_language,
+        quickLanguagesRaw: String = AppPreference.voice_input_quick_languages,
+    ) {
+        if (!isAdded) return
+        val isJa = isJapaneseUiLocale()
+        val normalizedSelected = VoiceInputLanguage.normalizeTag(selectedLanguage)
+        findPreference<ListPreference>(AppPreference.VOICE_INPUT_LANGUAGE_KEY)?.apply {
+            entries = VoiceInputLanguage.entries.map { lang ->
+                val base = VoiceInputLanguage.displayNameFor(lang.bcp47Tag, isJa)
+                val badge = languageSupportLabels[lang.bcp47Tag.lowercase(Locale.ROOT)]
+                if (badge.isNullOrEmpty()) base else "$base ($badge)"
+            }.toTypedArray()
+            entryValues = VoiceInputLanguage.entries.map { it.bcp47Tag }.toTypedArray()
+            value = normalizedSelected
+            val selectedBase = VoiceInputLanguage.displayNameFor(normalizedSelected, isJa)
+            val selectedBadge = languageSupportLabels[normalizedSelected.lowercase(Locale.ROOT)]
+            summary = if (selectedBadge.isNullOrEmpty()) selectedBase else "$selectedBase ($selectedBadge)"
+        }
+        val quickList = VoiceInputLanguage.parseQuickLanguages(quickLanguagesRaw)
+        findPreference<Preference>(AppPreference.VOICE_INPUT_QUICK_LANGUAGES_KEY)?.summary =
+            quickList.joinToString(if (isJa) "・" else " · ") { VoiceInputLanguage.shortLabelFor(it) }
+        findPreference<SwitchPreferenceCompat>(AppPreference.VOICE_INPUT_SHOW_LANGUAGE_SELECTOR_KEY)?.isChecked =
+            AppPreference.voice_input_show_language_selector
+        findPreference<ListPreference>(AppPreference.VOICE_INPUT_LANGUAGE_MODE_KEY)?.value =
+            AppPreference.voice_input_language_mode
+    }
+
+    private fun showQuickLanguagesDialog() {
+        val ctx = context ?: return
+        quickLanguagesDialog?.dismiss()
+        val isJa = isJapaneseUiLocale()
+        val languages = VoiceInputLanguage.entries
+        val labels = languages.map { VoiceInputLanguage.displayNameFor(it.bcp47Tag, isJa) }.toTypedArray()
+        val selected = VoiceInputLanguage.parseQuickLanguages(AppPreference.voice_input_quick_languages).toMutableList()
+        val checked = BooleanArray(languages.size) { index ->
+            val tag = languages[index].bcp47Tag
+            selected.any { it.equals(tag, ignoreCase = true) }
+        }
+        val dialog = AlertDialog.Builder(ctx)
+            .setTitle(R.string.voice_input_quick_languages_title)
+            .setMultiChoiceItems(labels, checked) { dlg, which, isChecked ->
+                val tag = languages[which].bcp47Tag
+                if (isChecked) {
+                    if (selected.none { it.equals(tag, ignoreCase = true) }) {
+                        selected.add(tag)
+                    }
+                } else if (selected.size <= 1) {
+                    checked[which] = true
+                    (dlg as? AlertDialog)?.listView?.setItemChecked(which, true)
+                    Toast.makeText(ctx.applicationContext, R.string.voice_input_quick_languages_min_one, Toast.LENGTH_SHORT).show()
+                } else {
+                    selected.removeAll { it.equals(tag, ignoreCase = true) }
+                }
+            }
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val serialized = VoiceInputLanguage.serializeQuickLanguages(selected)
+                AppPreference.voice_input_quick_languages = serialized
+                renderLanguagePreferences(quickLanguagesRaw = serialized)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .setOnDismissListener { dlg ->
+                if (quickLanguagesDialog === dlg) {
+                    quickLanguagesDialog = null
+                }
+            }
+            .create()
+        quickLanguagesDialog = dialog
+        dialog.show()
+    }
+
+    private fun probeRecognitionSupportIfAvailable() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val appContext = context?.applicationContext ?: return
+        val available = runCatching { SpeechRecognizer.isRecognitionAvailable(appContext) }.getOrDefault(false)
+        if (!available) return
+        destroySupportCheckRecognizer()
+        val recognizer = runCatching { SpeechRecognizer.createSpeechRecognizer(appContext) }.getOrNull() ?: return
+        supportCheckRecognizer = recognizer
+        val onDeviceLabel = getString(R.string.voice_input_support_on_device)
+        val onlineLabel = getString(R.string.voice_input_support_online)
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        val fragmentRef = WeakReference(this)
+        val started = runCatching {
+            recognizer.checkRecognitionSupport(
+                intent,
+                ContextCompat.getMainExecutor(appContext),
+                object : RecognitionSupportCallback {
+                    override fun onSupportResult(recognitionSupport: RecognitionSupport) {
+                        val labels = mutableMapOf<String, String>()
+                        recognitionSupport.onlineLanguages.forEach { tag ->
+                            labels[VoiceInputLanguage.normalizeTag(tag).lowercase(Locale.ROOT)] = onlineLabel
+                        }
+                        recognitionSupport.installedOnDeviceLanguages.forEach { tag ->
+                            labels[VoiceInputLanguage.normalizeTag(tag).lowercase(Locale.ROOT)] = onDeviceLabel
+                        }
+                        val fragment = fragmentRef.get()
+                        if (fragment != null) {
+                            if (fragment.supportCheckRecognizer === recognizer) {
+                                fragment.destroySupportCheckRecognizer()
+                            }
+                            if (fragment.isAdded && fragment.view != null && labels.isNotEmpty()) {
+                                fragment.languageSupportLabels = labels
+                                fragment.renderLanguagePreferences()
+                            }
+                        } else {
+                            runCatching { recognizer.destroy() }
+                        }
+                    }
+
+                    override fun onError(error: Int) {
+                        val fragment = fragmentRef.get()
+                        if (fragment != null) {
+                            if (fragment.supportCheckRecognizer === recognizer) {
+                                fragment.destroySupportCheckRecognizer()
+                            }
+                        } else {
+                            runCatching { recognizer.destroy() }
+                        }
+                    }
+                },
+            )
+            true
+        }.getOrDefault(false)
+        if (!started) {
+            destroySupportCheckRecognizer()
+        }
+    }
+
+    private fun destroySupportCheckRecognizer() {
+        val current = supportCheckRecognizer ?: return
+        supportCheckRecognizer = null
+        runCatching { current.destroy() }
     }
 }

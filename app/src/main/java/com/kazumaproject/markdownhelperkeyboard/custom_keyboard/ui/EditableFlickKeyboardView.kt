@@ -587,7 +587,7 @@ class EditableFlickKeyboardView @JvmOverloads constructor(
                 scaleType = ImageView.ScaleType.CENTER_INSIDE
                 elevation = 2f
                 KeyIconResolver.setImage(this, keyData)
-                contentDescription = KeyIconResolver.resolvedLabelForRendering(keyData, context)
+                contentDescription = KeyIconResolver.contentDescriptionForKey(keyData, context)
 
                 val originalBg = ContextCompat.getDrawable(
                     context,

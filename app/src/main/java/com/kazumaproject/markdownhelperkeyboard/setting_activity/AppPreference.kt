@@ -40,6 +40,8 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SkinFlo
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SprayPaintSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.CandidateTab
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputLanguage
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputLanguageMode
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSpaceReplacement
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputUiStyle
@@ -78,6 +80,11 @@ object AppPreference {
     const val VOICE_INPUT_CONTINUOUS_LISTENING_KEY = "voice_input_continuous_listening"
     const val VOICE_INPUT_READING_CANDIDATES_ENABLED_KEY = "voice_input_reading_candidates_enabled"
     const val VOICE_INPUT_KEYBOARD_AUTO_START_KEY = "voice_input_keyboard_auto_start"
+    const val VOICE_INPUT_SWITCH_LANGUAGE_ON_KEY_PRESS_KEY = "voice_input_switch_language_on_key_press"
+    const val VOICE_INPUT_SHOW_LANGUAGE_SELECTOR_KEY = "voice_input_show_language_selector"
+    const val VOICE_INPUT_LANGUAGE_KEY = "voice_input_language"
+    const val VOICE_INPUT_QUICK_LANGUAGES_KEY = "voice_input_quick_languages"
+    const val VOICE_INPUT_LANGUAGE_MODE_KEY = "voice_input_language_mode"
     const val VOICE_AUDIO_PERMISSION_REQUESTED_ONCE_KEY = "voice_audio_permission_requested_once"
     const val VOICE_AUDIO_PERMISSION_PERMANENTLY_DENIED_KEY = "voice_audio_permission_permanently_denied"
 
@@ -108,6 +115,53 @@ object AppPreference {
         get() = preferences.getBoolean(VOICE_INPUT_KEYBOARD_AUTO_START_KEY, true)
         set(value) = preferences.edit {
             it.putBoolean(VOICE_INPUT_KEYBOARD_AUTO_START_KEY, value)
+        }
+    var voice_input_switch_language_on_key_press: Boolean
+        get() = preferences.getBoolean(VOICE_INPUT_SWITCH_LANGUAGE_ON_KEY_PRESS_KEY, true)
+        set(value) = preferences.edit {
+            it.putBoolean(VOICE_INPUT_SWITCH_LANGUAGE_ON_KEY_PRESS_KEY, value)
+        }
+    var voice_input_show_language_selector: Boolean
+        get() = preferences.getBoolean(VOICE_INPUT_SHOW_LANGUAGE_SELECTOR_KEY, true)
+        set(value) = preferences.edit {
+            it.putBoolean(VOICE_INPUT_SHOW_LANGUAGE_SELECTOR_KEY, value)
+        }
+    var voice_input_language: String
+        get() = VoiceInputLanguage.normalizeTag(
+            preferences.getString(VOICE_INPUT_LANGUAGE_KEY, VoiceInputLanguage.DEFAULT_TAG),
+        )
+        set(value) = preferences.edit {
+            it.putString(VOICE_INPUT_LANGUAGE_KEY, VoiceInputLanguage.normalizeTag(value))
+        }
+    var voice_input_quick_languages: String
+        get() = VoiceInputLanguage.serializeQuickLanguages(
+            VoiceInputLanguage.parseQuickLanguages(
+                preferences.getString(
+                    VOICE_INPUT_QUICK_LANGUAGES_KEY,
+                    VoiceInputLanguage.DEFAULT_QUICK_TAGS_RAW,
+                ),
+            ),
+        )
+        set(value) = preferences.edit {
+            it.putString(
+                VOICE_INPUT_QUICK_LANGUAGES_KEY,
+                VoiceInputLanguage.serializeQuickLanguages(
+                    VoiceInputLanguage.parseQuickLanguages(value),
+                ),
+            )
+        }
+    var voice_input_language_mode: String
+        get() = VoiceInputLanguageMode.fromPreference(
+            preferences.getString(
+                VOICE_INPUT_LANGUAGE_MODE_KEY,
+                VoiceInputLanguageMode.FOLLOW_KEYBOARD_MODE.preferenceValue,
+            ),
+        ).preferenceValue
+        set(value) = preferences.edit {
+            it.putString(
+                VOICE_INPUT_LANGUAGE_MODE_KEY,
+                VoiceInputLanguageMode.fromPreference(value).preferenceValue,
+            )
         }
     var voice_audio_permission_requested_once: Boolean
         get() = preferences.getBoolean(VOICE_AUDIO_PERMISSION_REQUESTED_ONCE_KEY, false)
@@ -150,6 +204,11 @@ object AppPreference {
             continuousListening = voice_input_continuous_listening,
             readingCandidatesEnabled = voice_input_reading_candidates_enabled,
             voiceKeyboardAutoStart = voice_input_keyboard_auto_start,
+            switchLanguageOnDifferentKeyPress = voice_input_switch_language_on_key_press,
+            showLanguageSelector = voice_input_show_language_selector,
+            preferredLanguage = voice_input_language,
+            quickLanguages = VoiceInputLanguage.parseQuickLanguages(voice_input_quick_languages),
+            languageMode = VoiceInputLanguageMode.fromPreference(voice_input_language_mode),
         )
 
     const val PRESERVE_DICTIONARY_WORD_WHITESPACE_KEY =

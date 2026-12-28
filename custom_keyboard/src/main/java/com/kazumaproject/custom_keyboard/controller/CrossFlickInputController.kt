@@ -607,7 +607,10 @@ class CrossFlickInputController(
             val overrideResId = icon?.takeIf { it.type == KeyIconType.DRAWABLE_RESOURCE_NAME }
                 ?.let { KeyIconBuiltInDrawable.resolve(it.value) }
             val resolvedLabel = label?.takeUnless { it.isBlank() } ?: displayAction?.displayName
-            val resolvedDrawableResId = overrideResId ?: drawableResId ?: displayAction?.iconResId
+            val resolvedDrawableResId = overrideResId
+                ?: drawableResId
+                ?: KeyActionMapper.iconResIdForAction(action)
+                ?: displayAction?.iconResId
             if (resolvedLabel == label && resolvedDrawableResId == drawableResId) {
                 this
             } else {

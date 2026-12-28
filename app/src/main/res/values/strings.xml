@@ -425,6 +425,7 @@
     <string name="remember_custom_keyboard_input_mode_summary_on">Restores the last Direct Input / Romaji mode for each custom keyboard</string>
     <string name="remember_custom_keyboard_input_mode_summary_off">Uses the input mode saved in each custom keyboard layout</string>
     <string name="custom_keyboard_target_hint">Target custom keyboard</string>
+    <string name="voice_input_type_hint">Voice input type</string>
     <string name="deleted_custom_keyboard_target">Deleted custom keyboard</string>
     <string name="delete_layout_with_references_title">Delete layout in use?</string>
     <string name="delete_layout_with_references_message">This custom keyboard is referenced by %1$d key(s). If you delete it, those keys will show \"Deleted custom keyboard\" and can no longer switch to it. Delete anyway?</string>
