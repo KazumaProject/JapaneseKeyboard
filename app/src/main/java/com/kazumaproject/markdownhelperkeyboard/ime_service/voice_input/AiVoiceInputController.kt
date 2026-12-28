@@ -69,6 +69,7 @@ class AiVoiceInputController(
         isVisible = false
     }
     @Volatile private var recording = false
+    @Volatile private var activeLanguage: String = ""
     @Volatile private var recorder: AudioRecord? = null
     private var job: Job? = null
     private var revision = 0L
@@ -96,6 +97,7 @@ class AiVoiceInputController(
         val raw = File(directory, "${UUID.randomUUID()}.pcm")
         val wav = File(directory, "${UUID.randomUUID()}.wav")
         recording = true
+        activeLanguage = language
         panel.isVisible = showOverlayPanel()
         if (panel.isVisible) {
             ViewCompat.requestApplyInsets(panel)
@@ -134,11 +136,12 @@ class AiVoiceInputController(
                 }
                 recording = false
                 stop.isEnabled = false
+                val transcriptionLanguage = activeLanguage.ifBlank { language }
                 status.setText(R.string.voice_input_transcribing)
                 onStateChanged?.invoke(false, true)
-                val result = manager.transcribe(wav.absolutePath, language, settings)
+                val result = manager.transcribe(wav.absolutePath, transcriptionLanguage, settings)
                 if (token == revision && inputSession == sessionId()) {
-                    onResult(settings.transform(result, language), language, settings)
+                    onResult(settings.transform(result, transcriptionLanguage), transcriptionLanguage, settings)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -154,6 +157,12 @@ class AiVoiceInputController(
                     onStateChanged?.invoke(false, false)
                 }
             }
+        }
+    }
+
+    fun updateLanguage(language: String) {
+        if (recording) {
+            activeLanguage = language
         }
     }
 

@@ -475,6 +475,7 @@ import com.kazumaproject.markdownhelperkeyboard.text_macro.TextMacroInputConnect
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.ModeKeySizing
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.converter.reverse.JapaneseReadingEstimator
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceInputPhase
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceInputSessionController
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceUiState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceCandidateCoordinator
@@ -9983,7 +9984,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearAndPauseSuminagashiInkEffects()
         releaseKeyboardBackgroundVideoPlayer()
         releaseFloatingKeyboardBackgroundVideoPlayer()
-        stopVoiceInput()
         collapseShortcutEntryExpansion()
         shortcutToolbarHiddenForCandidates = false
         floatingCandidateWindow?.dismiss()
@@ -10324,6 +10324,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         aiVoiceInputController = null
         systemVoiceInputSessionController?.cancel(reason = "actionInDestroy")
         systemVoiceInputSessionController = null
+        destroySpeechRecognizer(reason = "onDestroy")
         voiceInputStatusViewController?.destroy()
         voiceInputStatusViewController = null
         voiceCandidateJob?.cancel()
@@ -10693,14 +10694,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         inputManager.unregisterInputDeviceListener(this)
         actionInDestroy()
-        if (speechRecognizer != null) {
-            voiceSessionDiagnostics.log(
-                event = "recognizerDestroy",
-                details = mapOf("source" to "onDestroy"),
-            )
-        }
-        speechRecognizer?.destroy()
-        speechRecognizer = null
         System.gc()
     }
 
@@ -11439,8 +11432,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 cancelAction
             },
             startRecognizerListening = { intent, listener ->
-                speechRecognizer?.setRecognitionListener(listener)
-                speechRecognizer?.startListening(intent)
+                val recognizer = createSpeechRecognizerIfAvailable(source = "startRecognizerListening")
+                    ?: throw IllegalStateException("SpeechRecognizer unavailable")
+                recognizer.setRecognitionListener(listener)
+                recognizer.startListening(intent)
             },
             stopRecognizerListening = {
                 speechRecognizer?.stopListening()
@@ -11451,8 +11446,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             recreateRecognizer = {
                 recreateSpeechRecognizer(reason = "serverDisconnected")
             },
+            releaseRecognizer = {
+                destroySpeechRecognizer(reason = "sessionTeardown")
+            },
             isInputViewActive = { isInputViewActive },
-            canAutoRestart = { speechRecognizer != null && isInputViewActive },
+            canAutoRestart = {
+                isInputViewActive && (
+                    speechRecognizer != null ||
+                        runCatching { SpeechRecognizer.isRecognitionAvailable(this) }.getOrDefault(false)
+                    )
+            },
             onStateChanged = ::onSystemVoiceUiStateChanged,
             onPartialText = { partialText ->
                 updateVoicePartialText(partialText)
@@ -11567,30 +11570,41 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun recreateSpeechRecognizer(reason: String) {
-        if (speechRecognizer != null) {
+    private fun destroySpeechRecognizer(reason: String) {
+        val current = speechRecognizer ?: return
+        voiceSessionDiagnostics.log(
+            event = "recognizerDestroy",
+            details = mapOf("source" to reason),
+        )
+        speechRecognizer = null
+        runCatching { current.destroy() }
+    }
+
+    private fun createSpeechRecognizerIfAvailable(source: String): SpeechRecognizer? {
+        speechRecognizer?.let { return it }
+        if (!runCatching { SpeechRecognizer.isRecognitionAvailable(this) }.getOrDefault(false)) {
+            return null
+        }
+        val created = SpeechRecognizer.createSpeechRecognizer(this)
+        speechRecognizer = created
+        if (BuildConfig.DEBUG) {
+            val env = VoiceInputDiagnostics.resolveEnvironment(this)
             voiceSessionDiagnostics.log(
-                event = "recognizerDestroy",
-                details = mapOf("source" to "recreate:$reason"),
+                event = "recognizerCreate",
+                details = mapOf(
+                    "source" to source,
+                    "sdk" to env.sdkInt,
+                    "defaultService" to env.defaultService,
+                    "onDeviceAvail" to env.onDeviceAvailable,
+                ),
             )
-            runCatching { speechRecognizer?.destroy() }
-            speechRecognizer = null
         }
-        if (SpeechRecognizer.isRecognitionAvailable(this)) {
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
-            if (BuildConfig.DEBUG) {
-                val env = VoiceInputDiagnostics.resolveEnvironment(this)
-                voiceSessionDiagnostics.log(
-                    event = "recognizerCreate",
-                    details = mapOf(
-                        "source" to "recreate:$reason",
-                        "sdk" to env.sdkInt,
-                        "defaultService" to env.defaultService,
-                        "onDeviceAvail" to env.onDeviceAvailable,
-                    ),
-                )
-            }
-        }
+        return created
+    }
+
+    private fun recreateSpeechRecognizer(reason: String) {
+        destroySpeechRecognizer(reason = "recreate:$reason")
+        createSpeechRecognizerIfAvailable(source = "recreate:$reason")
     }
 
     private fun showVoiceRecognitionError(errorCode: Int) {
@@ -12361,22 +12375,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
 
-        if (speechRecognizer == null && SpeechRecognizer.isRecognitionAvailable(this)) {
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
-            if (BuildConfig.DEBUG) {
-                val env = VoiceInputDiagnostics.resolveEnvironment(this)
-                voiceSessionDiagnostics.log(
-                    event = "recognizerCreate",
-                    details = mapOf(
-                        "source" to "startVoiceInput",
-                        "sdk" to env.sdkInt,
-                        "defaultService" to env.defaultService,
-                        "onDeviceAvail" to env.onDeviceAvailable,
-                    ),
-                )
-            }
-        }
-        if (speechRecognizer == null) {
+        val recognizerAvailable = speechRecognizer != null ||
+            runCatching { SpeechRecognizer.isRecognitionAvailable(this) }.getOrDefault(false)
+        if (!recognizerAvailable) {
             showToastMessage(getString(R.string.voice_input_error_unavailable))
             return
         }
@@ -12394,6 +12395,48 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             isListening = false
         } else {
             voiceRecognitionSessionId = sessionController.sessionId
+        }
+    }
+
+    private fun restartSystemVoiceInputForLanguageChange(mainView: MainLayoutBinding) {
+        val settings = AppPreference.voice_input_settings
+        val languageValue = resolveVoiceInputLanguage(mainView)
+        if (settings.engine == "ai" && AppVariantConfig.hasGemma) {
+            cancelVoiceInput(discardActiveSegment = false, reason = "languageSwitchEngineChangedToAi")
+            if (aiVoiceInputController?.isActive == true) {
+                aiVoiceInputController?.updateLanguage(languageValue)
+            }
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            cancelVoiceInput(discardActiveSegment = false, reason = "languageSwitchNoPermission")
+            showToastMessage(getString(R.string.physical_toolbar_voice_permission_denied))
+            return
+        }
+        val recognizerAvailable = speechRecognizer != null ||
+            runCatching { SpeechRecognizer.isRecognitionAvailable(this) }.getOrDefault(false)
+        if (!recognizerAvailable) {
+            cancelVoiceInput(discardActiveSegment = false, reason = "languageSwitchUnavailable")
+            showToastMessage(getString(R.string.voice_input_error_unavailable))
+            return
+        }
+        val sessionController = ensureSystemVoiceSessionController()
+        commitActiveComposingBeforeVoiceStart()
+        voicePartialLeadingSeparator = null
+        voiceInputSettings = settings
+        activeVoiceInputLanguage = languageValue
+        activeVoiceInputSettings = settings
+        val nextSessionId = ++voiceRecognitionSessionId
+        sessionController.sessionId = nextSessionId - 1L
+        val restarted = sessionController.restartForLanguageChange(
+            language = languageValue,
+            settings = settings,
+        )
+        voiceRecognitionSessionId = sessionController.sessionId
+        if (!restarted) {
+            isListening = false
         }
     }
 
@@ -12450,6 +12493,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             controller.cancel(reason = reason)
             voiceRecognitionSessionId = maxOf(voiceRecognitionSessionId, controller.sessionId)
         }
+        destroySpeechRecognizer(reason = "cancel:$reason")
         voiceInputStatusViewController?.render(SystemVoiceUiState())
         latestSystemVoiceUiState = SystemVoiceUiState()
         aiVoiceRecordingActive = false
@@ -12479,12 +12523,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
         if (!isListening) return
-        try {
-            speechRecognizer?.cancel()
-        } catch (_: Exception) {
-        } finally {
-            isListening = false
-        }
+        isListening = false
     }
 
     private fun stopVoiceInput() {
@@ -18433,7 +18472,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (isKeyboardLayoutEditModeActive()) return
                 val isJapanese = voiceKeyboardLanguage.substringBefore('-').equals("ja", ignoreCase = true)
                 voiceKeyboardLanguage = if (isJapanese) "en-US" else "ja-JP"
-                val wasSystemListening = systemVoiceInputSessionController?.isActive == true
+                val controller = systemVoiceInputSessionController
+                val wasSystemListening = controller != null &&
+                    controller.isActive &&
+                    controller.uiState?.phase != SystemVoiceInputPhase.STOPPING
                 // Cancel any in-flight voice candidate/conversion fetch for the previous language
                 // and exit Japanese conversion mode when switching to English.
                 if (isJapanese && (isHenkan.get() || isBunsetsuCursorMoveSessionActive())) {
@@ -18467,9 +18509,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
                 clearVoiceCandidateSession()
                 renderVoiceKeyboardViews()
+                if (aiVoiceInputController?.isActive == true) {
+                    aiVoiceInputController?.updateLanguage(voiceKeyboardLanguage)
+                }
                 if (wasSystemListening) {
-                    cancelVoiceInput(discardActiveSegment = false)
-                    mainLayoutBinding?.let(::startVoiceInput)
+                    val mainView = mainLayoutBinding
+                    if (mainView != null) {
+                        restartSystemVoiceInputForLanguageChange(mainView)
+                    } else {
+                        cancelVoiceInput(discardActiveSegment = false, reason = "languageToggleNoMainBinding")
+                    }
                 }
             }
 

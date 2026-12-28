@@ -1768,6 +1768,223 @@ class VoiceInputRecognitionTest {
         assertTrue("Unknown startOffset=-1 must not be treated as offset 0", result)
     }
 
+    @Test
+    fun languageToggleWhileListeningDestroysRecognizerDelaysRestartAndCancelsCleanlyOnHide() {
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.init(themedCtx)
+        val grantedPerm = org.robolectric.Shadows.shadowOf(
+            themedCtx.applicationContext as android.app.Application,
+        )
+        grantedPerm.grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+
+        val editText = android.widget.EditText(themedCtx)
+        val editTextIc = editText.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+        val service = createAttachedService(editTextIc)
+        val mainBinding = com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding.inflate(
+            android.view.LayoutInflater.from(themedCtx),
+        )
+        setField(service, "mainLayoutBinding", mainBinding)
+        setField(service, "isInputViewActive", true)
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as kotlinx.coroutines.flow.MutableStateFlow<com.kazumaproject.core.domain.state.TenKeyQWERTYMode>
+        modeFlow.value = com.kazumaproject.core.domain.state.TenKeyQWERTYMode.Voice
+
+        val firstRecognizer = org.mockito.Mockito.mock(SpeechRecognizer::class.java)
+        var capturedListener: RecognitionListener? = null
+        org.mockito.Mockito.doAnswer { inv ->
+            capturedListener = inv.arguments[0] as RecognitionListener
+            Unit
+        }.`when`(firstRecognizer).setRecognitionListener(org.mockito.Mockito.any())
+        setField(service, "speechRecognizer", firstRecognizer)
+
+        val ensureControllerMethod = IMEService::class.java
+            .getDeclaredMethod("ensureSystemVoiceSessionController")
+            .apply { isAccessible = true }
+        val controller = ensureControllerMethod.invoke(service) as SystemVoiceInputSessionController
+        assertTrue(controller.start("ja-JP", VoiceInputSettings(continuousListening = true)))
+        setField(service, "voiceRecognitionSessionId", controller.sessionId)
+        capturedListener!!.onReadyForSpeech(null)
+        assertEquals(SystemVoiceInputPhase.LISTENING, controller.uiState.phase)
+
+        val voiceView = VoiceKeyboardView(themedCtx)
+        IMEService::class.java
+            .getDeclaredMethod("configureVoiceView", VoiceKeyboardView::class.java)
+            .apply { isAccessible = true }
+            .invoke(service, voiceView)
+
+        // 1. Toggle language while actively listening:
+        //    - Old SpeechRecognizer MUST be cancelled and destroyed immediately
+        //    - service.speechRecognizer MUST be cleared to null (no stale reference leak)
+        //    - startListening MUST NOT run synchronously on the same frame
+        //    - Controller enters PREPARING for the cooldown window
+        voiceView.listener!!.onLanguageToggleClick()
+        org.mockito.Mockito.verify(firstRecognizer, org.mockito.Mockito.times(1)).cancel()
+        org.mockito.Mockito.verify(firstRecognizer, org.mockito.Mockito.times(1)).destroy()
+        org.mockito.Mockito.verify(firstRecognizer, org.mockito.Mockito.times(1)).startListening(org.mockito.Mockito.any())
+        org.junit.Assert.assertNull(getField(service, "speechRecognizer"))
+        assertEquals("en-US", getField(service, "voiceKeyboardLanguage"))
+        assertEquals(SystemVoiceInputPhase.PREPARING, controller.uiState.phase)
+
+        // 2. Cancelling / hiding input view during the 250ms cooldown MUST cancel the pending
+        //    restart timer cleanly and leave speechRecognizer == null with phase == IDLE.
+        val cancelMethod = IMEService::class.java
+            .getDeclaredMethod("cancelVoiceInput", Boolean::class.javaPrimitiveType, String::class.java)
+            .apply { isAccessible = true }
+        cancelMethod.invoke(service, false, "testHideDuringCooldown")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(SystemVoiceInputSessionController.LANGUAGE_SWITCH_RESTART_DELAY_MS + 100L, java.util.concurrent.TimeUnit.MILLISECONDS)
+
+        assertEquals(SystemVoiceInputPhase.IDLE, controller.uiState.phase)
+        assertFalse(controller.isActive)
+        org.junit.Assert.assertNull(getField(service, "speechRecognizer"))
+    }
+
+    @Test
+    fun aiVoiceInputControllerUpdateLanguageTakesEffectDuringRecording() {
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        val manager = org.mockito.Mockito.mock(AiVoiceInputManager::class.java)
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+        val controller = AiVoiceInputController(
+            context = themedCtx,
+            scope = scope,
+            manager = manager,
+            sessionId = { 1L },
+            onResult = { _, _, _ -> },
+            onBusy = {},
+            onMessage = {},
+        )
+        val recordingField = AiVoiceInputController::class.java.getDeclaredField("recording").apply { isAccessible = true }
+        val activeLangField = AiVoiceInputController::class.java.getDeclaredField("activeLanguage").apply { isAccessible = true }
+
+        // While idle, updateLanguage must not mutate activeLanguage.
+        activeLangField.set(controller, "ja-JP")
+        recordingField.setBoolean(controller, false)
+        controller.updateLanguage("en-US")
+        assertEquals("ja-JP", activeLangField.get(controller))
+
+        // While actively recording, updateLanguage updates the target language in place.
+        recordingField.setBoolean(controller, true)
+        controller.updateLanguage("en-US")
+        assertEquals("en-US", activeLangField.get(controller))
+
+        controller.destroy()
+        assertFalse(recordingField.getBoolean(controller))
+    }
+
+    @Test
+    fun languageToggleDuringStoppingPhaseDoesNotRestartVoiceSession() {
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.init(themedCtx)
+        val grantedPerm = org.robolectric.Shadows.shadowOf(
+            themedCtx.applicationContext as android.app.Application,
+        )
+        grantedPerm.grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+
+        val editText = android.widget.EditText(themedCtx)
+        val editTextIc = editText.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+        val service = createAttachedService(editTextIc)
+        val mainBinding = com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding.inflate(
+            android.view.LayoutInflater.from(themedCtx),
+        )
+        setField(service, "mainLayoutBinding", mainBinding)
+        setField(service, "isInputViewActive", true)
+        setField(service, "voiceKeyboardLanguage", "ja-JP")
+
+        @Suppress("UNCHECKED_CAST")
+        val modeFlow = getField(service, "_tenKeyQWERTYMode") as kotlinx.coroutines.flow.MutableStateFlow<com.kazumaproject.core.domain.state.TenKeyQWERTYMode>
+        modeFlow.value = com.kazumaproject.core.domain.state.TenKeyQWERTYMode.Voice
+
+        val recognizer = org.mockito.Mockito.mock(SpeechRecognizer::class.java)
+        var capturedListener: RecognitionListener? = null
+        org.mockito.Mockito.doAnswer { inv ->
+            capturedListener = inv.arguments[0] as RecognitionListener
+            Unit
+        }.`when`(recognizer).setRecognitionListener(org.mockito.Mockito.any())
+        setField(service, "speechRecognizer", recognizer)
+
+        val ensureControllerMethod = IMEService::class.java
+            .getDeclaredMethod("ensureSystemVoiceSessionController")
+            .apply { isAccessible = true }
+        val controller = ensureControllerMethod.invoke(service) as SystemVoiceInputSessionController
+        assertTrue(controller.start("ja-JP", VoiceInputSettings(continuousListening = true)))
+        setField(service, "voiceRecognitionSessionId", controller.sessionId)
+        capturedListener!!.onReadyForSpeech(null)
+        assertEquals(SystemVoiceInputPhase.LISTENING, controller.uiState.phase)
+
+        val stopGracefullyMethod = IMEService::class.java
+            .getDeclaredMethod("stopSystemVoiceInputGracefully")
+            .apply { isAccessible = true }
+        stopGracefullyMethod.invoke(service)
+        assertEquals(SystemVoiceInputPhase.STOPPING, controller.uiState.phase)
+
+        val voiceView = VoiceKeyboardView(themedCtx)
+        IMEService::class.java
+            .getDeclaredMethod("configureVoiceView", VoiceKeyboardView::class.java)
+            .apply { isAccessible = true }
+            .invoke(service, voiceView)
+
+        voiceView.listener!!.onLanguageToggleClick()
+        assertEquals("en-US", getField(service, "voiceKeyboardLanguage"))
+        assertEquals(SystemVoiceInputPhase.STOPPING, controller.uiState.phase)
+        org.mockito.Mockito.verify(recognizer, org.mockito.Mockito.times(1)).startListening(org.mockito.Mockito.any())
+        org.mockito.Mockito.verify(recognizer, org.mockito.Mockito.never()).cancel()
+        org.mockito.Mockito.verify(recognizer, org.mockito.Mockito.never()).destroy()
+    }
+
+    @Test
+    fun destroySpeechRecognizerReleasesReferenceAndStopsPendingRestart() {
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.init(themedCtx)
+        val editText = android.widget.EditText(themedCtx)
+        val editTextIc = editText.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+        val service = createAttachedService(editTextIc)
+        setField(service, "isInputViewActive", true)
+
+        val recognizer = org.mockito.Mockito.mock(SpeechRecognizer::class.java)
+        setField(service, "speechRecognizer", recognizer)
+
+        val ensureControllerMethod = IMEService::class.java
+            .getDeclaredMethod("ensureSystemVoiceSessionController")
+            .apply { isAccessible = true }
+        val controller = ensureControllerMethod.invoke(service) as SystemVoiceInputSessionController
+        assertTrue(controller.start("ja-JP", VoiceInputSettings(continuousListening = true)))
+        assertTrue(controller.restartForLanguageChange("en-US", VoiceInputSettings(continuousListening = true)))
+        assertEquals(SystemVoiceInputPhase.PREPARING, controller.uiState.phase)
+        org.junit.Assert.assertNull(getField(service, "speechRecognizer"))
+
+        // Attach another recognizer reference and invoke the onDestroy cleanup sequence.
+        val lateRecognizer = org.mockito.Mockito.mock(SpeechRecognizer::class.java)
+        setField(service, "speechRecognizer", lateRecognizer)
+        val destroyMethod = IMEService::class.java
+            .getDeclaredMethod("destroySpeechRecognizer", String::class.java)
+            .apply { isAccessible = true }
+        controller.cancel(reason = "actionInDestroy")
+        destroyMethod.invoke(service, "onDestroy")
+
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(SystemVoiceInputSessionController.LANGUAGE_SWITCH_RESTART_DELAY_MS + 250L, java.util.concurrent.TimeUnit.MILLISECONDS)
+
+        org.mockito.Mockito.verify(recognizer, org.mockito.Mockito.times(1)).destroy()
+        org.mockito.Mockito.verify(lateRecognizer, org.mockito.Mockito.times(1)).destroy()
+        org.junit.Assert.assertNull(getField(service, "speechRecognizer"))
+        assertEquals(SystemVoiceInputPhase.IDLE, controller.uiState.phase)
+        assertFalse(controller.isActive)
+    }
+
     private fun createAttachedService(fakeIc: android.view.inputmethod.InputConnection): IMEService {
         val themedCtx = android.view.ContextThemeWrapper(
             androidx.test.core.app.ApplicationProvider.getApplicationContext(),
