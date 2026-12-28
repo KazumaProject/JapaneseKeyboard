@@ -902,6 +902,17 @@
     <string name="delete_key_up_summary">削除キーを上にフリックすると、カーソルより右側の文字を削除します。</string>
     <string name="delete_key_down_flick_title">削除キーの下フリックで削除を取り消す</string>
     <string name="delete_key_down_summary">削除キーを下にフリックすると、直前の削除を元に戻します（Undo）。</string>
+    <string name="delete_key_long_press_scrubber_title">削除キー長押しでスクラブ削除</string>
+    <string name="delete_key_long_press_scrubber_summary_off">従来方式（初期設定）：長押ししている間、連続で文字を削除します</string>
+    <string name="delete_key_long_press_scrubber_summary_on">新方式：長押しでスライダーを展開し、左右スライドで削除範囲を指定して離すと一括削除します</string>
+    <string name="delete_key_long_press_preview_classic_title">従来：連続削除</string>
+    <string name="delete_key_long_press_preview_classic_caption">押し続ける間 1文字ずつ削除</string>
+    <string name="delete_key_long_press_preview_scrubber_title">新規：スクラバー</string>
+    <string name="delete_key_long_press_preview_scrubber_caption">スライドで範囲調整・戻してキャンセル</string>
+    <string name="delete_key_long_press_preview_selected_badge">選択中</string>
+    <string name="delete_scrubber_count_badge">−%1$d文字</string>
+    <string name="delete_scrubber_cancel_badge">キャンセル</string>
+    <string name="delete_scrubber_cancel_hint">右端で指を離すとキャンセル</string>
     <string name="delete_key_flick_targets_title">削除対象の記号</string>
     <string name="delete_key_flick_targets_summary">初期値: 。、！？「」『』ー.</string>
     <string name="delete_key_flick_targets_fragment_title">削除対象の記号</string>

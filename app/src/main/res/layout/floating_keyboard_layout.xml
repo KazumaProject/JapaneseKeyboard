@@ -140,6 +140,20 @@
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/voice_input_bar_container" />
+
+            <com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberPreviewBarView
+                android:id="@+id/delete_scrubber_preview_bar"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:clickable="false"
+                android:elevation="4dp"
+                android:focusable="false"
+                android:minHeight="36dp"
+                android:visibility="gone"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/voice_input_bar_container" />
         </androidx.constraintlayout.widget.ConstraintLayout>
 
         <FrameLayout

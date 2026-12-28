@@ -946,6 +946,17 @@
     <string name="delete_key_up_summary">When you flick the delete key upward, it deletes the text or symbols after the cursor.</string>
     <string name="delete_key_down_flick_title">Delete Key Down Flick</string>
     <string name="delete_key_down_summary">When you flick the delete key downward, it restores the last deletion (Undo).</string>
+    <string name="delete_key_long_press_scrubber_title">Delete key long-press scrubber</string>
+    <string name="delete_key_long_press_scrubber_summary_off">Classic (default): continuously deletes characters while holding</string>
+    <string name="delete_key_long_press_scrubber_summary_on">Scrubber: hold to expand a slider, drag left/right to adjust deletion range, and release to delete</string>
+    <string name="delete_key_long_press_preview_classic_title">Classic: Repeat</string>
+    <string name="delete_key_long_press_preview_classic_caption">Deletes character by character while held</string>
+    <string name="delete_key_long_press_preview_scrubber_title">New: Scrubber</string>
+    <string name="delete_key_long_press_preview_scrubber_caption">Slide to select range, slide back to cancel</string>
+    <string name="delete_key_long_press_preview_selected_badge">Active</string>
+    <string name="delete_scrubber_count_badge">−%1$d chars</string>
+    <string name="delete_scrubber_cancel_badge">Cancel</string>
+    <string name="delete_scrubber_cancel_hint">Release at edge to cancel</string>
     <string name="delete_key_flick_targets_title">Delete target symbols</string>
     <string name="delete_key_flick_targets_summary">Current default: 。、！？「」『』ー.</string>
     <string name="delete_key_flick_targets_fragment_title">Delete Target Symbols</string>

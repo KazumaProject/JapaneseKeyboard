@@ -241,6 +241,8 @@ object AppPreference {
     const val LONG_PRESS_TIMEOUT_KEY = "long_press_timeout_preference"
     const val DELETE_LONG_PRESS_CONVERSION_BEHAVIOR_KEY =
         "delete_long_press_conversion_behavior"
+    const val DELETE_KEY_LONG_PRESS_SCRUBBER_KEY =
+        "delete_key_long_press_scrubber_preference"
     const val VIBRATION_KEY = "vibration_preference"
     const val VIBRATION_TIMING_KEY = "vibration_timing"
     const val KEY_SOUND_KEY = "key_sound_preference"
@@ -706,6 +708,8 @@ object AppPreference {
     private val DELETE_KEY_LEFT_FLICK_PREFERENCE = Pair("delete_key_flick_left_preference", true)
     private val DELETE_KEY_UP_FLICK_PREFERENCE = Pair("delete_key_flick_up_preference", true)
     private val DELETE_KEY_DOWN_FLICK_PREFERENCE = Pair("delete_key_flick_down_preference", true)
+    private val DELETE_KEY_LONG_PRESS_SCRUBBER_PREFERENCE =
+        Pair(DELETE_KEY_LONG_PRESS_SCRUBBER_KEY, false)
     private val DEFAULT_CURSOR_MOVE_AFTER_COMMIT_TARGET_PAIRS = listOf(
         "()",
         "[]",
@@ -3868,6 +3872,15 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(DELETE_KEY_DOWN_FLICK_PREFERENCE.first, value)
+        }
+
+    var delete_key_long_press_scrubber_preference: Boolean
+        get() = preferences.getBoolean(
+            DELETE_KEY_LONG_PRESS_SCRUBBER_PREFERENCE.first,
+            DELETE_KEY_LONG_PRESS_SCRUBBER_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(DELETE_KEY_LONG_PRESS_SCRUBBER_PREFERENCE.first, value)
         }
 
     var cursor_move_after_commit_target_pairs_preference: List<String>
