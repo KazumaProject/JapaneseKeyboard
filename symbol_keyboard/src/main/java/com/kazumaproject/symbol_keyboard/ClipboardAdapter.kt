@@ -45,6 +45,7 @@ class ClipboardAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private var onItemClickListener: ((ClipboardItem) -> Unit)? = null
     private var onItemActionListener: ((ClipboardItem, ClipboardItemAction) -> Unit)? = null
+    private var onEditItemListener: ((ClipboardItem.Text) -> Unit)? = null
     private var onSelectionToggleListener: ((ClipboardItem) -> Unit)? = null
     private var onEnterSelectionModeListener: ((ClipboardItem) -> Unit)? = null
 
@@ -82,6 +83,10 @@ class ClipboardAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     fun setOnItemActionListener(listener: ((ClipboardItem, ClipboardItemAction) -> Unit)?) {
         this.onItemActionListener = listener
+    }
+
+    fun setOnEditItemListener(listener: ((ClipboardItem.Text) -> Unit)?) {
+        this.onEditItemListener = listener
     }
 
     fun setOnSelectionToggleListener(listener: ((ClipboardItem) -> Unit)?) {
@@ -147,6 +152,7 @@ class ClipboardAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         }
         onItemClickListener = null
         onItemActionListener = null
+        onEditItemListener = null
         onSelectionToggleListener = null
         onEnterSelectionModeListener = null
     }
@@ -490,8 +496,8 @@ class ClipboardAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             val button = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                minimumWidth = anchor.dp(58)
-                setPadding(anchor.dp(8), anchor.dp(8), anchor.dp(8), anchor.dp(8))
+                minimumWidth = anchor.dp(54)
+                setPadding(anchor.dp(6), anchor.dp(8), anchor.dp(6), anchor.dp(8))
                 isClickable = true
                 isFocusable = false
                 background = RippleDrawable(
@@ -547,7 +553,7 @@ class ClipboardAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         }
         addButton(
             iconRes = R.drawable.ic_clipboard_pin_outline_24,
-            labelRes = if (isPinned) R.string.symbol_clipboard_action_unpin else R.string.symbol_clipboard_action_pin,
+            labelRes = if (isPinned) R.string.symbol_clipboard_action_unpin_short else R.string.symbol_clipboard_action_pin,
             bgColor = colors.keySurface,
             fgColor = colors.textPrimary,
         ) {
@@ -555,6 +561,17 @@ class ClipboardAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
                 item,
                 if (isPinned) ClipboardItemAction.UNPIN else ClipboardItemAction.PIN,
             )
+        }
+        val editListener = onEditItemListener
+        if (item is ClipboardItem.Text && editListener != null) {
+            addButton(
+                iconRes = R.drawable.ic_clipboard_edit_24,
+                labelRes = R.string.symbol_clipboard_action_edit,
+                bgColor = colors.keySurface,
+                fgColor = colors.textPrimary,
+            ) {
+                editListener.invoke(item)
+            }
         }
         addButton(
             iconRes = R.drawable.ic_clipboard_select_all_24,

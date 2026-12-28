@@ -467,6 +467,116 @@ class SymbolClipboardUiTest {
         }
     }
 
+    @Test
+    fun addButtonRemainsEnabledWhenEmptyAndFiresCallback() {
+        withKeyboard { keyboard ->
+            var addClicks = 0
+            keyboard.setOnClipboardAddClickListener { addClicks++ }
+            keyboard.setClipboardHistoryEnabled(true)
+            keyboard.setSymbolLists(emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), SymbolMode.CLIPBOARD)
+            layout(keyboard)
+
+            val addBtn = keyboard.findViewById<View>(SymR.id.clipboard_add_button)
+            assertTrue(addBtn.isEnabled)
+            assertEquals(View.VISIBLE, addBtn.visibility)
+            addBtn.performClick()
+            assertEquals(1, addClicks)
+        }
+    }
+
+    @Test
+    fun actionPopupShowsEditOnlyForTextItemsWhenListenerIsSet() {
+        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        try {
+            withKeyboard { keyboard ->
+                val edited = mutableListOf<Long>()
+                keyboard.setOnClipboardEditItemListener { edited.add(it.id) }
+                keyboard.setClipboardHistoryEnabled(true)
+                keyboard.setSymbolLists(
+                    emptyList(),
+                    emptyList(),
+                    emptyList(),
+                    listOf(
+                        ClipboardItem.Text(id = 1L, text = "editable text", isPinned = true),
+                        ClipboardItem.Image(id = 2L, bitmap = bitmap, isPinned = false),
+                    ),
+                    emptyList(),
+                    SymbolMode.CLIPBOARD,
+                )
+                layout(keyboard)
+
+                val recycler = keyboard.findViewById<RecyclerView>(SymR.id.symbol_candidate_recycler_view)
+                val adapter = recycler.adapter as ClipboardAdapter
+
+                // Text card popup contains Edit button (5 buttons total)
+                recycler.findViewHolderForAdapterPosition(1)!!.itemView.performLongClick()
+                val textPopup = ReflectionHelpers.getField<PopupWindow?>(adapter, "activeActionPopup")!!
+                val textRow = textPopup.contentView as android.widget.LinearLayout
+                assertEquals(5, textRow.childCount)
+                textRow.getChildAt(2).performClick()
+                assertEquals(listOf(1L), edited)
+                assertFalse(adapter.isActionPopupShowing())
+
+                // Image card popup omits Edit button (4 buttons total)
+                recycler.findViewHolderForAdapterPosition(3)!!.itemView.performLongClick()
+                val imgPopup = ReflectionHelpers.getField<PopupWindow?>(adapter, "activeActionPopup")!!
+                val imgRow = imgPopup.contentView as android.widget.LinearLayout
+                assertEquals(4, imgRow.childCount)
+                keyboard.dismissClipboardPopupMenu()
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    @Test
+    fun undoBarShowsDispatchesUndoAndDiscardsOnHideOrTimeout() {
+        withKeyboard { keyboard ->
+            var undoClicks = 0
+            var dismissedCount = 0
+            keyboard.setOnClipboardUndoDeleteListener { undoClicks++ }
+            keyboard.setOnClipboardUndoDismissedListener { dismissedCount++ }
+            keyboard.setClipboardHistoryEnabled(true)
+            keyboard.setSymbolLists(emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), SymbolMode.CLIPBOARD)
+            layout(keyboard)
+
+            val undoBar = keyboard.findViewById<View>(SymR.id.clipboard_undo_bar)
+            val undoMsg = keyboard.findViewById<TextView>(SymR.id.clipboard_undo_message)
+            val undoAction = keyboard.findViewById<View>(SymR.id.clipboard_undo_action_button)
+
+            // Visible even when list becomes empty after deleting last item
+            keyboard.showClipboardUndoBar(deletedCount = 1, durationMs = 5000L)
+            assertEquals(View.VISIBLE, undoBar.visibility)
+            assertTrue(undoMsg.text.toString().contains("1"))
+
+            // Clicking Undo hides bar without firing dismissed callback
+            undoAction.performClick()
+            assertEquals(View.GONE, undoBar.visibility)
+            assertEquals(1, undoClicks)
+            assertEquals(0, dismissedCount)
+
+            // Timeout hides bar and notifies dismissed callback
+            keyboard.showClipboardUndoBar(deletedCount = 3, durationMs = 100L)
+            assertTrue(undoMsg.text.toString().contains("3"))
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(150))
+            assertEquals(View.GONE, undoBar.visibility)
+            assertEquals(1, dismissedCount)
+
+            // Hiding keyboard view hides bar and notifies dismissed callback
+            keyboard.showClipboardUndoBar(deletedCount = 2, durationMs = 5000L)
+            keyboard.visibility = View.GONE
+            assertEquals(View.GONE, undoBar.visibility)
+            assertEquals(2, dismissedCount)
+
+            // release() clears new listeners
+            keyboard.release()
+            assertNull(ReflectionHelpers.getField<Any?>(keyboard, "clipboardAddClickListener"))
+            assertNull(ReflectionHelpers.getField<Any?>(keyboard, "clipboardUndoDeleteListener"))
+            assertNull(ReflectionHelpers.getField<Any?>(keyboard, "clipboardUndoDismissedListener"))
+            assertNull(ReflectionHelpers.getField<Any?>(keyboard.findViewById<RecyclerView>(SymR.id.symbol_candidate_recycler_view).adapter, "onEditItemListener"))
+        }
+    }
+
     private fun withKeyboard(block: (CustomSymbolKeyboardView) -> Unit) {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         try {
