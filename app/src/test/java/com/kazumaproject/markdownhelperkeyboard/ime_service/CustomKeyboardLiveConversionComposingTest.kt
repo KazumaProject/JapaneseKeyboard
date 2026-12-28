@@ -778,6 +778,7 @@ class CustomKeyboardLiveConversionComposingTest {
             ClassParameter.from(List::class.java, emptyList<Candidate>()),
             ClassParameter.from(String::class.java, inputFlow(service).value),
             ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
         )
     }
 
