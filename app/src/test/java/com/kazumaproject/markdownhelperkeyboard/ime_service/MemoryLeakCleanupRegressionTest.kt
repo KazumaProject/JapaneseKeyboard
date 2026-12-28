@@ -346,6 +346,7 @@ class MemoryLeakCleanupRegressionTest {
         val onDestroyBody = imeSource.substring(onDestroyStart, onDestroyEnd)
         assertTrue(onDestroyBody.contains("suggestionAdapterFull?.release()"))
         assertTrue(onDestroyBody.contains("mainHandler.removeCallbacksAndMessages(null)"))
+        assertTrue(onDestroyBody.contains("clearCustomKeyboardInputModePersistenceState()"))
         assertTrue(onDestroyBody.contains("floatingCandidateWindow?.dismiss()"))
         assertTrue(onDestroyBody.contains("floatingKeyboardView?.dismiss()"))
         assertTrue(

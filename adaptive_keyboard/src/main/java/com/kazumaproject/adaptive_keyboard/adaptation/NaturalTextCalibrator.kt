@@ -1,0 +1,322 @@
+package com.kazumaproject.adaptive_keyboard.adaptation
+
+import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
+import com.kazumaproject.adaptive_keyboard.geometry.SkewedFlickClassifier
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickVectors
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveGripTag
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeyRole
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveVector2
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+enum class CalibrationMode {
+    QUICK,
+    PRECISE,
+}
+
+data class CalibrationStep(
+    val index: Int,
+    val total: Int,
+    val keyId: String,
+    val keyLabel: String,
+    val targetLabel: String,
+    val direction: AdaptiveFlickDirection,
+    val promptSentence: String? = null,
+    val sentenceCharIndex: Int = -1,
+)
+
+data class CalibrationSample(
+    val keyId: String,
+    val direction: AdaptiveFlickDirection,
+    val normX: Float,
+    val normY: Float,
+    val flickNormDx: Float = 0f,
+    val flickNormDy: Float = 0f,
+)
+
+/**
+ * Generates guided calibration step sequences (Quick / Precise) and synthesizes a
+ * full [AdaptiveProfile] via inverse-distance-weighted (IDW) interpolation for unsampled keys.
+ */
+object NaturalTextCalibrator {
+
+    private const val NATURAL_TENKEY_SENTENCE = "こんにちはきょうもたのしいゆめをみよう"
+    private const val NATURAL_QWERTY_SENTENCE = "konnichiwa tanoshii mainichi"
+
+    private val QUICK_TENKEY_KEYS = listOf("a", "sa", "na", "ma", "ra", "wa")
+    private val QUICK_QWERTY_ANCHORS = listOf("q", "p", "f", "j", "z", "m", AdaptivePresets.KEY_ID_SPACE)
+
+    fun buildSteps(
+        kind: AdaptiveLayoutKind,
+        mode: CalibrationMode,
+        keys: List<AdaptiveKeySpec> = AdaptivePresets.createBaseKeys(kind),
+    ): List<CalibrationStep> {
+        val raw = mutableListOf<CalibrationStep>()
+        val keysById = keys.associateBy { it.id }
+        if (mode == CalibrationMode.PRECISE) {
+            val text = when (kind) {
+                AdaptiveLayoutKind.TENKEY -> NATURAL_TENKEY_SENTENCE
+                AdaptiveLayoutKind.QWERTY -> NATURAL_QWERTY_SENTENCE
+            }
+            for ((index, ch) in text.withIndex()) {
+                val (keyId, direction) = when (kind) {
+                    AdaptiveLayoutKind.TENKEY -> AdaptivePresets.findTenkeySourceForChar(ch) ?: continue
+                    AdaptiveLayoutKind.QWERTY -> {
+                        val id = if (ch == ' ') AdaptivePresets.KEY_ID_SPACE else ch.toString()
+                        id to AdaptiveFlickDirection.TAP
+                    }
+                }
+                val key = keysById[keyId] ?: continue
+                val baseChar = if (kind == AdaptiveLayoutKind.TENKEY) AdaptivePresets.stripJapaneseModifier(ch) else ch
+                val step = CalibrationStep(
+                    index = raw.size,
+                    total = 0,
+                    keyId = key.id,
+                    keyLabel = key.label,
+                    targetLabel = baseChar.toString(),
+                    direction = direction,
+                    promptSentence = text,
+                    sentenceCharIndex = index,
+                )
+                raw += step
+                // The small ょ in the prompt needs よ followed by the modifier, even if
+                // the idle keyboard shows a globe in the same position.
+                if (baseChar != ch && AdaptivePresets.KEY_ID_DAKUTEN in keysById) {
+                    val modifier = AdaptivePresets.createTenkeyBase().single { it.id == AdaptivePresets.KEY_ID_DAKUTEN }
+                    raw += step.copy(
+                        index = raw.size,
+                        keyId = modifier.id,
+                        keyLabel = modifier.label,
+                        targetLabel = modifier.label,
+                        direction = AdaptiveFlickDirection.TAP,
+                    )
+                }
+            }
+        }
+
+        // Keep a separate pass over every key, including controls and all kana directions.
+        val anchors = when {
+            mode != CalibrationMode.QUICK -> emptyList()
+            kind == AdaptiveLayoutKind.TENKEY -> QUICK_TENKEY_KEYS
+            else -> QUICK_QWERTY_ANCHORS
+        }
+        val rowOrder = keys.sortedWith(compareBy({ it.baseY }, { it.baseX }))
+        for (key in anchors.mapNotNull(keysById::get) + rowOrder.filterNot { it.id in anchors }) {
+            val chars = if (kind == AdaptiveLayoutKind.TENKEY) AdaptivePresets.TENKEY_KANA_MAP[key.id] else null
+            val tap = CalibrationStep(
+                index = raw.size,
+                total = 0,
+                keyId = key.id,
+                keyLabel = key.label,
+                targetLabel = chars?.tap?.toString() ?: key.label,
+                direction = AdaptiveFlickDirection.TAP,
+            )
+            raw += tap
+            if (mode == CalibrationMode.PRECISE && chars != null) {
+                for (direction in chars.availableDirections()) {
+                    raw += tap.copy(
+                        index = raw.size,
+                        targetLabel = requireNotNull(chars.charFor(direction)).toString(),
+                        direction = direction,
+                    )
+                }
+            }
+        }
+        return raw.map { it.copy(total = raw.size) }
+    }
+
+    /**
+     * Synthesizes a complete [AdaptiveProfile] from recorded [samples].
+     * Unsampled keys receive smooth IDW-interpolated displacements and tilt angles.
+     */
+    fun buildProfileFromSamples(
+        kind: AdaptiveLayoutKind,
+        samples: List<CalibrationSample>,
+        profileId: String,
+        profileName: String,
+        gripTag: AdaptiveGripTag = AdaptiveGripTag.CUSTOM,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): AdaptiveProfile {
+        val baseKeys = AdaptivePresets.createBaseKeys(kind)
+        if (samples.isEmpty()) {
+            return AdaptiveProfile(
+                id = profileId,
+                name = profileName,
+                layoutKind = kind,
+                gripTag = gripTag,
+                keys = baseKeys,
+                updatedAtEpochMs = nowEpochMs,
+            ).sanitized()
+        }
+
+        // Number and symbol share one stored anchor. Remove their deliberate separation
+        // before measuring the user's spread, but keep both original hits in the heatmap.
+        val split = kind == AdaptiveLayoutKind.TENKEY && samples.any { it.keyId == AdaptivePresets.KEY_ID_NUMBER }
+        val normalized = if (split) {
+            val anchor = baseKeys.single { it.id == AdaptivePresets.KEY_ID_SYM }
+            val visible = AdaptivePresets.tenkeyLayout(baseKeys, false).associateBy { it.id }
+            samples.map { sample ->
+                if (sample.keyId == AdaptivePresets.KEY_ID_NUMBER || sample.keyId == anchor.id) {
+                    val offset = visible.getValue(sample.keyId).baseX - anchor.baseX
+                    sample.copy(keyId = anchor.id, normX = sample.normX - offset)
+                } else sample
+            }
+        } else samples
+        val grouped = normalized.groupBy { it.keyId }
+        val baseById = baseKeys.associateBy { it.id }
+
+        data class KeyMeasure(
+            val id: String,
+            val bx: Float,
+            val by: Float,
+            val meanX: Float,
+            val meanY: Float,
+            val spread: Float,
+            val angleDeg: Float,
+            val flickVectors: AdaptiveFlickVectors?,
+        )
+
+        val measures = mutableMapOf<String, KeyMeasure>()
+        for ((kid, keySamples) in grouped) {
+            val base = baseById[kid] ?: continue
+            val meanX = keySamples.map { it.normX }.average().toFloat().coerceIn(0.05f, 0.95f)
+            val meanY = keySamples.map { it.normY }.average().toFloat().coerceIn(0.07f, 0.93f)
+            val varSq = if (keySamples.size >= 2) {
+                keySamples.map { (it.normX - meanX) * (it.normX - meanX) + (it.normY - meanY) * (it.normY - meanY) }
+                    .average().toFloat()
+            } else {
+                0f
+            }
+            val spread = kotlin.math.sqrt(varSq.toDouble()).toFloat()
+
+            var flickVecs: AdaptiveFlickVectors? = base.flickVectors
+            var tiltDeg = 0f
+            val baseFlick = base.flickVectors
+            if (kind == AdaptiveLayoutKind.TENKEY && baseFlick != null) {
+                var built: AdaptiveFlickVectors = baseFlick
+                var recordedDirs = 0
+                for (dir in listOf(
+                    AdaptiveFlickDirection.LEFT,
+                    AdaptiveFlickDirection.TOP,
+                    AdaptiveFlickDirection.RIGHT,
+                    AdaptiveFlickDirection.BOTTOM,
+                )) {
+                    val dirSamples = keySamples.filter { it.direction == dir && hypot(it.flickNormDx, it.flickNormDy) >= 0.03f }
+                    if (dirSamples.isNotEmpty()) {
+                        val avgDx = dirSamples.map { it.flickNormDx }.average().toFloat()
+                        val avgDy = dirSamples.map { it.flickNormDy }.average().toFloat()
+                        val len = hypot(avgDx, avgDy).coerceIn(0.065f, 0.20f)
+                        val ang = atan2(avgDy.toDouble(), avgDx.toDouble())
+                        built = built.withDirection(dir, AdaptiveVector2((cos(ang) * len).toFloat(), (sin(ang) * len).toFloat()))
+                        recordedDirs++
+                    }
+                }
+                if (recordedDirs > 0) {
+                    tiltDeg = SkewedFlickClassifier.averageTiltDegrees(built)
+                    // Rotate any un-sampled direction by the measured average tilt so all 4 axes stay coherent.
+                    val fallback = AdaptiveFlickVectors.defaultForAngle(tiltDeg)
+                    for (dir in listOf(
+                        AdaptiveFlickDirection.LEFT,
+                        AdaptiveFlickDirection.TOP,
+                        AdaptiveFlickDirection.RIGHT,
+                        AdaptiveFlickDirection.BOTTOM,
+                    )) {
+                        val hasDir = keySamples.any { it.direction == dir && hypot(it.flickNormDx, it.flickNormDy) >= 0.03f }
+                        if (!hasDir) {
+                            built = built.withDirection(dir, fallback.forDirection(dir)!!)
+                        }
+                    }
+                    flickVecs = built.sanitized()
+                }
+            }
+
+            measures[kid] = KeyMeasure(
+                id = kid,
+                bx = base.baseX,
+                by = base.baseY,
+                meanX = meanX,
+                meanY = meanY,
+                spread = spread,
+                angleDeg = tiltDeg,
+                flickVectors = flickVecs,
+            )
+        }
+
+        // QWERTY taps measure position, not a rotation. Only flicks supply an angle.
+        val maxShift = if (kind == AdaptiveLayoutKind.TENKEY) 0.095f else 0.060f
+        val allMeasures = measures.values.toList()
+
+        val generatedKeys = baseKeys.map { base ->
+            val direct = measures[base.id]
+            if (direct != null) {
+                val angle = direct.angleDeg.roundToInt().toFloat()
+                val size = (base.sizeWeight + direct.spread * 3.8f).coerceIn(0.92f, 1.28f)
+                base.copy(
+                    x = direct.meanX.coerceIn((base.baseX - maxShift).coerceAtLeast(0.04f), (base.baseX + maxShift).coerceAtMost(0.96f)),
+                    y = direct.meanY.coerceIn((base.baseY - maxShift).coerceAtLeast(0.06f), (base.baseY + maxShift).coerceAtMost(0.94f)),
+                    sizeWeight = size,
+                    angleDeg = angle,
+                    flickVectors = direct.flickVectors,
+                    sampleCount = grouped[base.id]?.size ?: 1,
+                ).sanitized()
+            } else {
+                // Smooth inverse-distance-weighted interpolation for unsampled keys
+                var wSum = 0f
+                var dxSum = 0f
+                var dySum = 0f
+                var angSum = 0f
+                for (m in allMeasures) {
+                    val distSq = (base.baseX - m.bx) * (base.baseX - m.bx) + (base.baseY - m.by) * (base.baseY - m.by)
+                    val w = 1f / (distSq + 0.045f)
+                    wSum += w
+                    dxSum += (m.meanX - m.bx) * w
+                    dySum += (m.meanY - m.by) * w
+                    angSum += m.angleDeg * w
+                }
+                val damp = if (base.role == AdaptiveKeyRole.CHAR) 0.90f else 0.62f
+                val interpDx = ((dxSum / wSum) * damp).coerceIn(-maxShift, maxShift)
+                val interpDy = ((dySum / wSum) * damp).coerceIn(-maxShift, maxShift)
+                val interpAngle = ((angSum / wSum) * damp).coerceIn(-24f, 24f).roundToInt().toFloat()
+                base.copy(
+                    x = (base.baseX + interpDx).coerceIn(0.05f, 0.95f),
+                    y = (base.baseY + interpDy).coerceIn(0.07f, 0.93f),
+                    angleDeg = interpAngle,
+                    flickVectors = if (base.flickVectors != null) AdaptiveFlickVectors.defaultForAngle(interpAngle) else null,
+                ).sanitized()
+            }
+        }
+
+        val avgTilt = if (kind == AdaptiveLayoutKind.TENKEY) {
+            generatedKeys.mapNotNull { it.flickVectors }.map { SkewedFlickClassifier.averageTiltDegrees(it) }
+                .takeIf { it.isNotEmpty() }?.average()?.toFloat() ?: 0f
+        } else {
+            0f
+        }
+
+        var summary = com.kazumaproject.adaptive_keyboard.model.AdaptiveHabitSummary(
+            totalSamples = samples.size,
+            avgFlickTiltDeg = avgTilt,
+        )
+        for (s in samples) {
+            summary = summary.recordHeatmapHit(s.normX, s.normY)
+        }
+
+        return AdaptiveProfile(
+            id = profileId,
+            name = profileName,
+            layoutKind = kind,
+            gripTag = gripTag,
+            builtIn = false,
+            keys = generatedKeys,
+            habitSummary = summary,
+            updatedAtEpochMs = nowEpochMs,
+        ).sanitized()
+    }
+}

@@ -135,6 +135,51 @@ class EnglishEngine : QwertyGlideCandidateProvider {
     }
 
     /**
+     * Exact single-word lookup in the bundled English dictionary without fallback synthesis
+     * or grammar loading. Returns canonical casings sorted by dictionary word cost.
+     */
+    internal fun lookupExactDictionaryWords(
+        word: String,
+        allowLoad: Boolean = false,
+    ): List<String> {
+        val lower = word.lowercase()
+        if (lower.length < 2 || !lower.all { it in 'a'..'z' }) return emptyList()
+        val data = dictionaryData ?: run {
+            if (dictionaryLoader == null) return emptyList()
+            if (!allowLoad) {
+                warmUpDictionariesAsync(includeGrammar = false)
+                return emptyList()
+            }
+            ensureDictionariesLoaded()
+        }
+        val dictionary = data.dictionary
+        val nodeIndex = dictionary.readingTrie.getNodeIndex(
+            lower,
+            succinctBitVector = dictionary.readingLbsIndex,
+        )
+        if (nodeIndex <= 0) return emptyList()
+        val termId = dictionary.readingTrie.getTermId(
+            nodeIndex,
+            succinctBitVector = dictionary.readingLeafIndex,
+        )
+        if (termId < 0) return emptyList()
+        val listToken =
+            dictionary.tokenArray.getListDictionaryByYomiTermId(termId, dictionary.tokenIndex)
+        if (listToken.isEmpty()) return emptyList()
+        return listToken
+            .sortedBy { it.wordCost.toInt() }
+            .map { entry ->
+                if (entry.nodeId == -1) lower
+                else dictionary.wordTrie.getLetter(
+                    entry.nodeId,
+                    succinctBitVector = dictionary.wordLbsIndex,
+                )
+            }
+            .filter { it.equals(lower, ignoreCase = true) }
+            .distinct()
+    }
+
+    /**
      * Registers a callback invoked once the optional English grammar/phrase table finishes warming
      * up in the background. Interactive IME queries pass `blockForGrammar = false` so 2+ letter
      * keystrokes return fast trie candidates immediately while non-IME callers (such as settings

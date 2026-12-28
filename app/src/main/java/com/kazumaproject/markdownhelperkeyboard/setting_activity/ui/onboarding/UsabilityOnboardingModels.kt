@@ -6,6 +6,7 @@ import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
+import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 
 internal enum class OnboardingStep(
     @get:StringRes val shortTitleRes: Int,
@@ -64,6 +65,18 @@ internal enum class OnboardingPresetId(
     @get:StringRes val descriptionRes: Int,
     val highlightResIds: List<Int>,
 ) {
+    FIT_TENKEY(
+        titleRes = R.string.fit_tenkey_title,
+        tagRes = R.string.onboarding_fit_tag,
+        descriptionRes = R.string.onboarding_kb_fit_tenkey_desc,
+        highlightResIds = listOf(R.string.fit_editor_title, R.string.fit_report_title),
+    ),
+    FIT_QWERTY(
+        titleRes = R.string.fit_qwerty_title,
+        tagRes = R.string.onboarding_fit_tag,
+        descriptionRes = R.string.onboarding_kb_fit_qwerty_desc,
+        highlightResIds = listOf(R.string.fit_editor_title, R.string.fit_report_title),
+    ),
     STANDARD(
         titleRes = R.string.onboarding_preset_standard_title,
         tagRes = R.string.onboarding_preset_standard_tag,
@@ -108,6 +121,51 @@ internal enum class OnboardingPresetId(
             R.string.onboarding_highlight_zero_query,
         ),
     ),
+    ROMAJI_NUMBER(
+        titleRes = R.string.onboarding_preset_romaji_number_title,
+        tagRes = R.string.onboarding_preset_romaji_number_tag,
+        descriptionRes = R.string.onboarding_preset_romaji_number_desc,
+        highlightResIds = listOf(
+            R.string.onboarding_highlight_number_row,
+            R.string.onboarding_highlight_candidate_1col,
+        ),
+    ),
+    CURSOR_KANA(
+        titleRes = R.string.onboarding_preset_cursor_kana_title,
+        tagRes = R.string.onboarding_preset_cursor_kana_tag,
+        descriptionRes = R.string.onboarding_preset_cursor_kana_desc,
+        highlightResIds = listOf(
+            R.string.onboarding_highlight_arrows,
+            R.string.onboarding_highlight_flick_toggle,
+        ),
+    ),
+    EMOJI_FLICK(
+        titleRes = R.string.onboarding_preset_emoji_flick_title,
+        tagRes = R.string.onboarding_preset_emoji_flick_tag,
+        descriptionRes = R.string.onboarding_preset_emoji_flick_desc,
+        highlightResIds = listOf(
+            R.string.onboarding_highlight_flick_only,
+            R.string.onboarding_highlight_wide_space,
+        ),
+    ),
+    READING_FLICK(
+        titleRes = R.string.onboarding_preset_reading_flick_title,
+        tagRes = R.string.onboarding_preset_reading_flick_tag,
+        descriptionRes = R.string.onboarding_preset_reading_flick_desc,
+        highlightResIds = listOf(
+            R.string.onboarding_highlight_flick_only,
+            R.string.onboarding_highlight_no_toolbar,
+        ),
+    ),
+    AZOOKEY(
+        titleRes = R.string.onboarding_preset_azookey_title,
+        tagRes = R.string.onboarding_preset_azookey_tag,
+        descriptionRes = R.string.onboarding_preset_azookey_desc,
+        highlightResIds = listOf(
+            R.string.onboarding_highlight_mode_keys,
+            R.string.onboarding_highlight_toolbar_integrated,
+        ),
+    ),
     CUSTOM(
         titleRes = R.string.onboarding_preset_custom_title,
         tagRes = R.string.onboarding_preset_custom_tag,
@@ -116,12 +174,17 @@ internal enum class OnboardingPresetId(
     );
 
     companion object {
-        val selectable: List<OnboardingPresetId> = listOf(
+        private val fitStyles = listOf(FIT_TENKEY, FIT_QWERTY)
+        val gestureStyles = listOf(ROMAJI_NUMBER, CURSOR_KANA, EMOJI_FLICK, READING_FLICK, AZOOKEY)
+        val inputStyles = fitStyles + gestureStyles
+        private val generalPresets = listOf(
             STANDARD,
             TOOLBAR_MULTIFUNCTION,
             SIMPLE_FLICK,
             LIVE_FAST,
         )
+        val selectable = fitStyles + generalPresets + gestureStyles
+        val matchOrder = inputStyles + generalPresets
     }
 }
 
@@ -308,14 +371,16 @@ internal enum class OnboardingDictionaryPack(
 }
 
 // Controls can represent several independent preferences or a range of values.
-// A preset replaces all settings. A draft read from the user's settings starts with no edits.
-internal enum class OnboardingOption {
+// The original presets cover the general settings. Input styles opt in to specific changes.
+internal enum class OnboardingOption(val inGeneralPreset: Boolean = true) {
     KEYBOARDS, TENKEY_ENGLISH_QWERTY, FLICK_ONLY, TOGGLE_TIME, FLICK_SENSITIVITY,
     KEYMAP_GUIDE, SUMIRE_INPUT_METHOD, QWERTY_GLIDE, QWERTY_NUMBER_ROW,
     SPACE_SWIPE_CURSOR, DELETE_LEFT_FLICK, LIVE_CONVERSION, LIVE_START_LENGTH,
     LIVE_SHOW_YOMI, ZERO_QUERY, SMART_CORRECTION, RERANKER_STYLE, CANDIDATE_COLUMNS,
     CANDIDATE_TABS, SHORTCUT_TOOLBAR, TOOLBAR_INTEGRATED, EMOJI_EMOTICON,
     VIBRATION, KEY_SOUND, HEIGHT, SKIN,
+    SUMIRE_STYLE(false), SUMIRE_ENGLISH_QWERTY(false), SPACE_HALF_WIDTH(false),
+    TENKEY_SPACE_FLICK(false), KEEP_READING(false), BUNSETSU(false),
 }
 
 internal data class UsabilityOnboardingDraft(
@@ -347,9 +412,23 @@ internal data class UsabilityOnboardingDraft(
     val keySound: Boolean,
     val heightPreset: OnboardingHeightPreset,
     val skinId: KeyboardSkinId,
-    val optionsToApply: Set<OnboardingOption> = OnboardingOption.entries.toSet(),
+    val sumireStyle: String = "default",
+    val sumireEnglishQwerty: Boolean = false,
+    val halfWidthSpace: Boolean = false,
+    val tenkeySpaceFlick: Boolean = true,
+    val keepReading: Boolean = false,
+    val bunsetsu: Boolean = false,
+    val templateShortcuts: Boolean = false,
+    // Customizing a style may change its display name to CUSTOM without changing the intended layout.
+    val startWithFirstKeyboard: Boolean = false,
+    val optionsToApply: Set<OnboardingOption> = OnboardingOption.entries.filterTo(mutableSetOf()) { it.inGeneralPreset },
     val packsToApply: Set<OnboardingDictionaryPack> = OnboardingDictionaryPack.entries.toSet(),
 ) {
+    val shortcutPrefix: List<ShortcutType>
+        get() = if (templateShortcuts && shortcutToolbar) {
+            listOf(ShortcutType.TEMPLATE, ShortcutType.TEXT_MACRO, ShortcutType.EMOJI)
+        } else emptyList()
+
     fun editing(option: OnboardingOption) = copy(optionsToApply = optionsToApply + option)
 
     fun togglePack(pack: OnboardingDictionaryPack) = copy(
@@ -364,8 +443,10 @@ internal data class UsabilityOnboardingDraft(
     fun primaryKeyboardType(): KeyboardType =
         keyboards.firstOrNull { it != KeyboardType.VOICE } ?: keyboards.firstOrNull() ?: KeyboardType.TENKEY
 
+    fun hasTenkey(): Boolean = KeyboardType.TENKEY in keyboards || KeyboardType.ADAPTIVE_TENKEY in keyboards
+
     fun hasTenkeyFamily(): Boolean =
-        keyboards.any { it == KeyboardType.TENKEY || it == KeyboardType.SUMIRE || it == KeyboardType.GOJUON }
+        hasTenkey() || KeyboardType.SUMIRE in keyboards || KeyboardType.GOJUON in keyboards
 
     fun hasQwertyFamily(): Boolean =
         keyboards.any { it == KeyboardType.QWERTY || it == KeyboardType.ROMAJI } || tenkeyEnglishQwerty
@@ -401,13 +482,87 @@ internal data class UsabilityOnboardingDraft(
             sumireInputMethod = safeSumireMethod,
             rerankerStyle = safeRerankerStyle,
         )
-        val matched = OnboardingPresetId.selectable.firstOrNull { id ->
+        val matched = OnboardingPresetId.matchOrder.firstOrNull { id ->
             base.matchesPresetValues(
-                other = preset(id, isTablet = isTablet, isNightMode = isNightMode),
+                other = preset(id, isTablet = isTablet, isNightMode = isNightMode, current = base),
                 isRerankerSupported = isRerankerSupported,
             )
         } ?: OnboardingPresetId.CUSTOM
         return base.copy(selectedPreset = matched)
+    }
+
+    /** Start each style from the user's own configuration, keeping other layouts available. */
+    private fun withInputStyle(id: OnboardingPresetId, night: Boolean): UsabilityOnboardingDraft {
+        val primary = when (id) {
+            OnboardingPresetId.FIT_TENKEY -> KeyboardType.ADAPTIVE_TENKEY
+            OnboardingPresetId.FIT_QWERTY -> KeyboardType.ADAPTIVE_QWERTY
+            OnboardingPresetId.ROMAJI_NUMBER -> KeyboardType.ROMAJI
+            OnboardingPresetId.CURSOR_KANA, OnboardingPresetId.AZOOKEY -> KeyboardType.SUMIRE
+            else -> KeyboardType.TENKEY
+        }
+        // Fit only promotes the chosen layout. Keep the user's other layouts and saved calibration.
+        if (primary == KeyboardType.ADAPTIVE_TENKEY || primary == KeyboardType.ADAPTIVE_QWERTY) {
+            return copy(
+                selectedPreset = id,
+                keyboards = (listOf(primary) + keyboards).distinct(),
+                startWithFirstKeyboard = true,
+                optionsToApply = setOf(OnboardingOption.KEYBOARDS),
+                packsToApply = emptySet(),
+            )
+        }
+        val layoutOrder = (listOf(primary, KeyboardType.QWERTY) + keyboards).distinct()
+        val changes = setOf(
+            OnboardingOption.KEYBOARDS, OnboardingOption.SKIN, OnboardingOption.CANDIDATE_COLUMNS,
+            OnboardingOption.SHORTCUT_TOOLBAR, OnboardingOption.TOOLBAR_INTEGRATED,
+            OnboardingOption.LIVE_CONVERSION,
+        )
+        val base = copy(
+            selectedPreset = id, keyboards = layoutOrder, startWithFirstKeyboard = true, candidateColumns = 1,
+            skinId = KeyboardSkinId.DEFAULT, liveConversion = false,
+            shortcutToolbar = false, toolbarIntegrated = false, templateShortcuts = false,
+            optionsToApply = changes, packsToApply = emptySet(),
+        )
+        return when (id) {
+            OnboardingPresetId.ROMAJI_NUMBER -> base.copy(
+                qwertyNumberRow = true, spaceSwipeCursor = true, shortcutToolbar = true, toolbarIntegrated = true,
+                optionsToApply = changes + OnboardingOption.QWERTY_NUMBER_ROW + OnboardingOption.SPACE_SWIPE_CURSOR,
+            )
+            OnboardingPresetId.CURSOR_KANA, OnboardingPresetId.AZOOKEY -> {
+                val live = id == OnboardingPresetId.AZOOKEY
+                val kana = base.copy(
+                    sumireInputMethod = if (live) "flick" else "switch-mode-effective",
+                    sumireStyle = "default", sumireEnglishQwerty = live, flickOnly = live,
+                    optionsToApply = changes + setOf(
+                        OnboardingOption.SUMIRE_INPUT_METHOD, OnboardingOption.SUMIRE_STYLE,
+                        OnboardingOption.SUMIRE_ENGLISH_QWERTY, OnboardingOption.FLICK_ONLY,
+                    ),
+                )
+                if (live) kana.copy(
+                    liveConversion = true, liveStartLength = 1, liveShowYomi = false,
+                    shortcutToolbar = true, toolbarIntegrated = true, templateShortcuts = true, skinId = KeyboardSkinId.CUPERTINO_CLASSIC,
+                    optionsToApply = kana.optionsToApply + OnboardingOption.LIVE_START_LENGTH + OnboardingOption.LIVE_SHOW_YOMI,
+                ) else kana.copy(
+                    toggleTimeMs = 700, optionsToApply = kana.optionsToApply + OnboardingOption.TOGGLE_TIME,
+                )
+            }
+            OnboardingPresetId.EMOJI_FLICK -> base.copy(
+                flickOnly = true, candidateEmojiEmoticon = true, halfWidthSpace = true, tenkeySpaceFlick = true,
+                shortcutToolbar = true, toolbarIntegrated = true, skinId = KeyboardSkinId.SUMIRE_BLOOM,
+                optionsToApply = changes + setOf(
+                    OnboardingOption.FLICK_ONLY, OnboardingOption.EMOJI_EMOTICON,
+                    OnboardingOption.SPACE_HALF_WIDTH, OnboardingOption.TENKEY_SPACE_FLICK,
+                ),
+            )
+            OnboardingPresetId.READING_FLICK -> base.copy(
+                flickOnly = true, tenkeyEnglishQwerty = true, keepReading = true, bunsetsu = false,
+                skinId = if (night) KeyboardSkinId.CUPERTINO_DARK else KeyboardSkinId.CUPERTINO_LIGHT,
+                optionsToApply = changes + setOf(
+                    OnboardingOption.FLICK_ONLY, OnboardingOption.TENKEY_ENGLISH_QWERTY,
+                    OnboardingOption.KEEP_READING, OnboardingOption.BUNSETSU,
+                ),
+            )
+            else -> error("Expected an input style")
+        }
     }
 
     fun matchesPresetValues(
@@ -415,7 +570,12 @@ internal data class UsabilityOnboardingDraft(
         isRerankerSupported: Boolean = true,
     ): Boolean {
         if (keyboards != other.keyboards) return false
-        if (KeyboardType.TENKEY in keyboards && tenkeyEnglishQwerty != other.tenkeyEnglishQwerty) return false
+        if (other.selectedPreset in OnboardingPresetId.inputStyles) {
+            if (sumireStyle != other.sumireStyle || sumireEnglishQwerty != other.sumireEnglishQwerty) return false
+            if (halfWidthSpace != other.halfWidthSpace || tenkeySpaceFlick != other.tenkeySpaceFlick) return false
+            if (keepReading != other.keepReading || bunsetsu != other.bunsetsu) return false
+        }
+        if (hasTenkey() && tenkeyEnglishQwerty != other.tenkeyEnglishQwerty) return false
         if (hasTenkeyFamily()) {
             if (flickOnly != other.flickOnly) return false
             if (!flickOnly && toggleTimeMs != other.toggleTimeMs) return false
@@ -459,6 +619,14 @@ internal data class UsabilityOnboardingDraft(
         putString(KEY_FLICK_SENSITIVITY, flickSensitivity.name)
         putBoolean(KEY_KEYMAP_GUIDE, keymapGuide)
         putString(KEY_SUMIRE_METHOD, sumireInputMethod)
+        putString(KEY_SUMIRE_STYLE, sumireStyle)
+        putBoolean(KEY_SUMIRE_ENGLISH, sumireEnglishQwerty)
+        putBoolean(KEY_HALF_WIDTH_SPACE, halfWidthSpace)
+        putBoolean(KEY_SPACE_FLICK, tenkeySpaceFlick)
+        putBoolean(KEY_KEEP_READING, keepReading)
+        putBoolean(KEY_BUNSETSU, bunsetsu)
+        putBoolean(KEY_TEMPLATE_SHORTCUTS, templateShortcuts)
+        putBoolean(KEY_START_WITH_FIRST, startWithFirstKeyboard)
         putBoolean(KEY_QWERTY_GLIDE, qwertyGlide)
         putBoolean(KEY_QWERTY_NUMBER_ROW, qwertyNumberRow)
         putBoolean(KEY_SPACE_SWIPE_CURSOR, spaceSwipeCursor)
@@ -491,6 +659,8 @@ internal data class UsabilityOnboardingDraft(
         const val MAX_LIVE_START_LEN = 5
 
         val selectableKeyboards: List<KeyboardType> = listOf(
+            KeyboardType.ADAPTIVE_TENKEY,
+            KeyboardType.ADAPTIVE_QWERTY,
             KeyboardType.TENKEY,
             KeyboardType.QWERTY,
             KeyboardType.ROMAJI,
@@ -508,6 +678,14 @@ internal data class UsabilityOnboardingDraft(
         private const val KEY_FLICK_SENSITIVITY = "draft.flickSensitivity"
         private const val KEY_KEYMAP_GUIDE = "draft.keymapGuide"
         private const val KEY_SUMIRE_METHOD = "draft.sumireMethod"
+        private const val KEY_SUMIRE_STYLE = "draft.sumireStyle"
+        private const val KEY_SUMIRE_ENGLISH = "draft.sumireEnglishQwerty"
+        private const val KEY_HALF_WIDTH_SPACE = "draft.halfWidthSpace"
+        private const val KEY_SPACE_FLICK = "draft.tenkeySpaceFlick"
+        private const val KEY_KEEP_READING = "draft.keepReading"
+        private const val KEY_BUNSETSU = "draft.bunsetsu"
+        private const val KEY_TEMPLATE_SHORTCUTS = "draft.templateShortcuts"
+        private const val KEY_START_WITH_FIRST = "draft.startWithFirstKeyboard"
         private const val KEY_QWERTY_GLIDE = "draft.qwertyGlide"
         private const val KEY_QWERTY_NUMBER_ROW = "draft.qwertyNumberRow"
         private const val KEY_SPACE_SWIPE_CURSOR = "draft.spaceSwipeCursor"
@@ -535,6 +713,7 @@ internal data class UsabilityOnboardingDraft(
             id: OnboardingPresetId,
             isTablet: Boolean = false,
             isNightMode: Boolean = false,
+            current: UsabilityOnboardingDraft? = null,
         ): UsabilityOnboardingDraft {
             val standardKeyboards = if (isTablet) {
                 listOf(KeyboardType.GOJUON, KeyboardType.QWERTY)
@@ -542,6 +721,12 @@ internal data class UsabilityOnboardingDraft(
                 listOf(KeyboardType.TENKEY, KeyboardType.QWERTY)
             }
             return when (id) {
+                OnboardingPresetId.FIT_TENKEY, OnboardingPresetId.FIT_QWERTY,
+                OnboardingPresetId.ROMAJI_NUMBER, OnboardingPresetId.CURSOR_KANA,
+                OnboardingPresetId.EMOJI_FLICK, OnboardingPresetId.READING_FLICK, OnboardingPresetId.AZOOKEY ->
+                    (current ?: preset(OnboardingPresetId.STANDARD, isTablet, isNightMode))
+                        .withInputStyle(id, isNightMode)
+
                 OnboardingPresetId.STANDARD, OnboardingPresetId.CUSTOM -> UsabilityOnboardingDraft(
                     selectedPreset = OnboardingPresetId.STANDARD,
                     keyboards = standardKeyboards,
@@ -711,6 +896,14 @@ internal data class UsabilityOnboardingDraft(
                 flickSensitivity = sensitivity,
                 keymapGuide = bundle.getBoolean(KEY_KEYMAP_GUIDE, fallback.keymapGuide),
                 sumireInputMethod = bundle.getString(KEY_SUMIRE_METHOD, fallback.sumireInputMethod),
+                sumireStyle = bundle.getString(KEY_SUMIRE_STYLE, fallback.sumireStyle),
+                sumireEnglishQwerty = bundle.getBoolean(KEY_SUMIRE_ENGLISH, fallback.sumireEnglishQwerty),
+                halfWidthSpace = bundle.getBoolean(KEY_HALF_WIDTH_SPACE, fallback.halfWidthSpace),
+                tenkeySpaceFlick = bundle.getBoolean(KEY_SPACE_FLICK, fallback.tenkeySpaceFlick),
+                keepReading = bundle.getBoolean(KEY_KEEP_READING, fallback.keepReading),
+                bunsetsu = bundle.getBoolean(KEY_BUNSETSU, fallback.bunsetsu),
+                templateShortcuts = bundle.getBoolean(KEY_TEMPLATE_SHORTCUTS, fallback.templateShortcuts),
+                startWithFirstKeyboard = bundle.getBoolean(KEY_START_WITH_FIRST, presetId in OnboardingPresetId.inputStyles),
                 qwertyGlide = bundle.getBoolean(KEY_QWERTY_GLIDE, fallback.qwertyGlide),
                 qwertyNumberRow = bundle.getBoolean(KEY_QWERTY_NUMBER_ROW, fallback.qwertyNumberRow),
                 spaceSwipeCursor = bundle.getBoolean(KEY_SPACE_SWIPE_CURSOR, fallback.spaceSwipeCursor),

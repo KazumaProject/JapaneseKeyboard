@@ -26,12 +26,16 @@ enum class KeyboardLayoutEditTarget {
     Custom,
     Sumire,
     Morse,
-    Romaji;
+    Romaji,
+    AdaptiveTenKey,
+    AdaptiveQwerty;
 
     companion object {
         fun from(mode: TenKeyQWERTYMode, customNumberLayout: Boolean = false): KeyboardLayoutEditTarget = when (mode) {
             TenKeyQWERTYMode.TenKeyQWERTY -> QwertyFamily
             TenKeyQWERTYMode.TenKeyQWERTYRomaji -> Romaji
+            TenKeyQWERTYMode.AdaptiveTenKey -> AdaptiveTenKey
+            TenKeyQWERTYMode.AdaptiveQwerty -> AdaptiveQwerty
             TenKeyQWERTYMode.Sumire -> Sumire
             TenKeyQWERTYMode.Morse -> Morse
             TenKeyQWERTYMode.Gojuon -> Gojuon

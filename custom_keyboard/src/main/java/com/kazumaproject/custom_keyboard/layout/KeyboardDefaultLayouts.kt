@@ -23,6 +23,7 @@ import com.kazumaproject.custom_keyboard.data.SpecialKeyColorStyle
 import com.kazumaproject.custom_keyboard.data.TfbiFlickRotation
 import com.kazumaproject.custom_keyboard.data.copyWithItems
 import com.kazumaproject.custom_keyboard.data.copyWithKeys
+import com.kazumaproject.custom_keyboard.data.itemsForKeys
 import com.kazumaproject.custom_keyboard.view.TfbiFlickDirection
 
 object KeyboardDefaultLayouts {
@@ -156,7 +157,9 @@ object KeyboardDefaultLayouts {
             }
         }
 
-        return layout.copyWithKeys(filteredKeys).copy(
+        return layout.copy(
+            keys = filteredKeys,
+            items = layout.itemsForKeys(filteredKeys),
             flickKeyMaps = filteredFlickKeyMaps,
             circularFlickKeyMaps = filteredCircularFlickKeyMaps
         )
