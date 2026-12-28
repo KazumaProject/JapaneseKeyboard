@@ -93,11 +93,6 @@ object SettingSearchIndex {
     )
 
     private val extraKeywordsByKey = mapOf(
-        AppPreference.DELETE_KEY_LONG_PRESS_SCRUBBER_KEY to listOf(
-            "削除", "削除キー", "長押し", "スクラブ", "スクラバー", "スライダー", "取り消し線",
-            "範囲削除", "一括削除", "連続削除", "TenKey", "QWERTY", "スミレ",
-            "delete", "backspace", "long press", "scrubber", "slider", "scrub", "range delete",
-        ),
         AppPreference.CONVERSION_KEEP_COMPOSING_TEXT_KEY to listOf(
             "iPhone", "iOS", "composingText", "未確定文字", "確定まで", "入力欄", "変換キー",
             "次候補", "プレビュー", "書き換えない", "そのまま", "既存優先",
@@ -106,6 +101,11 @@ object SettingSearchIndex {
         "henkan_delete_tap_action" to listOf(
             "候補ハイライト時の削除キー動作", "変換解除", "変換モード", "変換を取り消す", "長押し", "前の候補",
             "cancel conversion", "previous candidate", "long press",
+        ),
+        AppPreference.DELETE_KEY_LONG_PRESS_SCRUBBER_KEY to listOf(
+            "削除", "削除キー", "長押し", "スクラブ", "スクラバー", "スライダー", "取り消し線",
+            "範囲削除", "一括削除", "連続削除", "TenKey", "QWERTY", "スミレ",
+            "delete", "backspace", "long press", "scrubber", "slider", "scrub", "range delete",
         ),
         "candidate_fullscreen_button_visibility_preference" to listOf(
             "fullscreen", "full screen", "expand", "button", "arrow", "candidate",

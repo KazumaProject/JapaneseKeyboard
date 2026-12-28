@@ -601,6 +601,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             QWERTYKey.QWERTYKeySwitchNumberKey
         )
 
+    private val deleteScrubberController = DeleteScrubberOverlayController(context)
+    private var deleteScrubberPointerId: Int? = null
+    private val lastPointerLocalX = SparseArray<Float>()
+
     /** Each pointer's local coordinates when its key gesture began. */
     private val pointerStartCoords = SparseArray<Pair<Float, Float>>()
 
@@ -643,10 +647,6 @@ class QWERTYKeyboardView @JvmOverloads constructor(
      * Delete キーの下フリック検知時のリスナー
      */
     private var onDeleteDownFlickListener: (() -> Unit)? = null
-
-    private val deleteScrubberController = DeleteScrubberOverlayController(context)
-    private var deleteScrubberPointerId: Int? = null
-    private val lastPointerLocalX = SparseArray<Float>()
 
     // Theme Variables (Initialized with defaults)
     private var themeMode: String = "default"
@@ -1924,19 +1924,23 @@ class QWERTYKeyboardView @JvmOverloads constructor(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) lastPointerLocalX.clear()
+                lastPointerLocalX.put(event.getPointerId(event.actionIndex), event.getX(event.actionIndex))
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until event.pointerCount) {
+                    lastPointerLocalX.put(event.getPointerId(i), event.getX(i))
+                }
+            }
+        }
+
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            lastPointerLocalX.clear()
-            lastPointerLocalX.put(event.getPointerId(event.actionIndex), event.getX(event.actionIndex))
             enableUnbufferedDispatchForDown(event)
             independentMultiTouchForCurrentGesture = independentMultiTouchEnabled
             independentFlickThreshold = flickThreshold
             independentFlickThresholdShape = flickThresholdShape
-        } else if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
-            lastPointerLocalX.put(event.getPointerId(event.actionIndex), event.getX(event.actionIndex))
-        } else if (event.actionMasked == MotionEvent.ACTION_MOVE) {
-            for (i in 0 until event.pointerCount) {
-                lastPointerLocalX.put(event.getPointerId(i), event.getX(i))
-            }
         }
 
         if (isDeleteScrubberMode()) {

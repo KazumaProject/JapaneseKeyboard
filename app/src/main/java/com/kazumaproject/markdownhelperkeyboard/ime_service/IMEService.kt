@@ -36063,10 +36063,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         applyCurrentQwertyTheme(qwertyView)
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation.qwerty(qwertyView, shouldShowQwertySwitchNumberLayoutKey())
         qwertyView.apply {
-            setDeleteScrubberListener(createDeleteScrubberListener(this))
             setFlickSensitivityValue(flickSensitivityPreferenceValue ?: 100)
             setFlickThresholdShape(flickThresholdShapePreferenceValue)
             setIndependentMultiTouchEnabled(appPreference.independent_multi_touch_preference)
+            setDeleteScrubberListener(createDeleteScrubberListener(this))
             setLongPressTimeout((longPressTimeoutPreferenceValue ?: 300).toLong())
             applyPopupViewStyleSet(currentQwertyPopupViewStyleSet())
 

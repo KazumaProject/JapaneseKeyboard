@@ -1173,13 +1173,13 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
 
     // リーク対策: RecyclerViewの参照を断ち切る
     override fun onDestroyView() {
-        findPreference<DeleteLongPressPreviewPreference>("delete_key_long_press_scrubber_preview")
-            ?.clearPreviewReference()
         try {
             listView.adapter = null
         } catch (e: Exception) {
             // Viewが生成されていない場合などを考慮して例外は無視
         }
+        findPreference<DeleteLongPressPreviewPreference>("delete_key_long_press_scrubber_preview")
+            ?.clearPreviewReference()
         super.onDestroyView()
     }
 
