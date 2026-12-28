@@ -1,5 +1,54 @@
 [
   {
+    "versionName": "1.7.206",
+    "versionCode": 1011,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.206",
+    "summary": "Try Underline-free live input and the Segment edit bar in Conversion Engine → Conversion and segments. Both are off by default.",
+    "items": [
+      {
+        "type": "feature",
+        "text": "With Underline-free live input, you can change candidates as you type. Choose whether Enter also starts a new line when it confirms your text."
+      },
+      {
+        "type": "feature",
+        "text": "Tap a segment to choose a candidate or add it to your dictionary. Drag a divider to adjust the segment length."
+      },
+      {
+        "type": "feature",
+        "text": "You can set the arrow keys to adjust the conversion range one character at a time. Move Segments with Cursor Keys takes priority when enabled."
+      },
+      {
+        "type": "feature",
+        "text": "Turn on the delete key scrubber in Optimization. Hold the delete key, slide to select text, then lift your finger to delete it."
+      },
+      {
+        "type": "feature",
+        "text": "Flick Sensitivity Studio shows the detection area as you adjust sensitivity in each direction. QWERTY has separate settings."
+      },
+      {
+        "type": "improvement",
+        "text": "Add or edit text clips and undo deletions from the keyboard. Search and filter clipboard history in Settings."
+      },
+      {
+        "type": "improvement",
+        "text": "Switch languages during voice input. On custom keyboards, you can set each voice key to Auto, Japanese or English."
+      },
+      {
+        "type": "improvement",
+        "text": "Key swapping is now optional in the Fit editor. Stealth Fit uses standard key shapes for 12-key and QWERTY."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed multi-touch on the Gojuon keyboard, conversion of ん before uppercase letters in custom romaji rules, and animations in some themes."
+      },
+      {
+        "type": "improvement",
+        "text": "Updated the Nazuna model that ranks conversion candidates in the Full edition."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.205",
     "versionCode": 1008,
     "date": "2026-12",
@@ -30,39 +79,6 @@
       {
         "type": "improvement",
         "text": "You can now try the left and right arrow controls for phrase conversion during setup and in Settings."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.203",
-    "versionCode": 1002,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.203",
-    "summary": "Fit keyboards adapt key positions and touch targets to the way you type.",
-    "items": [
-      {
-        "type": "feature",
-        "text": "Choose Fit (12-Key) or Fit (QWERTY). You can also adjust key positions yourself."
-      },
-      {
-        "type": "feature",
-        "text": "Try five new typing presets during setup or in Settings, including “Romaji with numbers” and “Cursor keys”."
-      },
-      {
-        "type": "feature",
-        "text": "Open the toolbar menu to use a shortcut. Tap the pencil, then press and drag to add, remove or reorder shortcuts."
-      },
-      {
-        "type": "improvement",
-        "text": "Reduced flicker in the candidate bar while typing and after confirming part of a conversion."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed input mode saving, long presses and flick guide text sizing on custom layouts."
-      },
-      {
-        "type": "fix",
-        "text": "Custom romaji layouts now handle a single “n” and mapped uppercase combinations more reliably. You can also choose the English word exactly as you typed it."
       }
     ]
   }
