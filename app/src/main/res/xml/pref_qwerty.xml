@@ -57,6 +57,28 @@
             android:summary="@string/pref_qwerty_enable_flick_down_summary"
             android:title="@string/pref_qwerty_enable_flick_down_title" />
 
+        <com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.flick_sensitivity.FlickSensitivityPreviewPreference
+            android:key="qwerty_flick_sensitivity_studio_preference"
+            android:title="@string/qwerty_flick_sensitivity_studio_title"
+            android:summary="@string/qwerty_flick_sensitivity_studio_summary" />
+
+        <SeekBarPreference
+            android:key="qwerty_flick_sensitivity_preference"
+            android:title="@string/qwerty_flick_sensitivity_title"
+            android:defaultValue="100"
+            app:min="1"
+            android:max="200"
+            app:seekBarIncrement="5"
+            app:showSeekBarValue="true" />
+
+        <ListPreference
+            android:key="qwerty_flick_threshold_shape_preference"
+            android:title="@string/qwerty_flick_threshold_shape_title"
+            android:defaultValue="radial"
+            android:entries="@array/flick_threshold_shape_entries"
+            android:entryValues="@array/flick_threshold_shape_values"
+            app:useSimpleSummaryProvider="true" />
+
         <SwitchPreferenceCompat
             android:defaultValue="true"
             android:key="qwerty_show_popup_window_preference"

@@ -23,13 +23,15 @@ internal data class SplitKeyboardPresentation(
     val katakana: Int,
     val space: Int,
     val enter: Int,
+    val useEditorEnterWhileComposing: Boolean = false,
 ) {
     enum class SmallKey { KANA, ENGLISH, IME, NUMBER }
 
     companion object {
         fun resolve(mode: TenKeyQWERTYMode, inputMode: InputMode, text: String,
                     hasTail: Boolean, converting: Boolean, showIme: Boolean,
-                    editorEnter: Int): SplitKeyboardPresentation {
+                    editorEnter: Int,
+                    useEditorEnterWhileComposing: Boolean = false): SplitKeyboardPresentation {
             val composing = text.isNotEmpty() || hasTail || converting
             val japanese = inputMode == InputMode.ModeJapanese
             val last = text.lastOrNull()
@@ -46,7 +48,8 @@ internal data class SplitKeyboardPresentation(
                 if (mode != TenKeyQWERTYMode.Number && japanese && last?.getDakutenSmallChar() != null) 1 else 0,
                 if (composing && japanese) 1 else 0,
                 if (composing && japanese) 1 else 0,
-                if (composing) 5 else editorEnter,
+                if (composing && !useEditorEnterWhileComposing) 5 else editorEnter,
+                useEditorEnterWhileComposing,
             )
         }
     }
@@ -67,15 +70,17 @@ internal fun renderSplitKeyboardPresentation(
     tenkeyEnglishShiftState: TenKeyEnglishShiftState = TenKeyEnglishShiftState.DISABLED,
 ) {
     val p = presentation
-    val enter = if (p.composing) drawables.confirm else drawables.enter
+    val enter = if (p.composing && !p.useEditorEnterWhileComposing) drawables.confirm else drawables.enter
     val space = if (p.composing && p.japanese) drawables.convert else drawables.space
     when (mode) {
         TenKeyQWERTYMode.AdaptiveTenKey -> binding.adaptiveTenkeyViewFloating.apply {
             KeyboardKeyPresentation.adaptiveEnglishShift(this, tenkeyEnglishShiftState)
+            useEditorEnterWhileComposing = p.useEditorEnterWhileComposing
             hasComposingText = p.composing
         }
         TenKeyQWERTYMode.AdaptiveQwerty -> binding.adaptiveQwertyViewFloating.apply {
             editorEnterLabel = enterLabel
+            useEditorEnterWhileComposing = p.useEditorEnterWhileComposing
             hasComposingText = p.composing
         }
         TenKeyQWERTYMode.Default -> binding.keyboardViewFloating.apply {
@@ -98,7 +103,7 @@ internal fun renderSplitKeyboardPresentation(
         TenKeyQWERTYMode.TenKeyQWERTY, TenKeyQWERTYMode.TenKeyQWERTYRomaji -> binding.qwertyViewFloating.apply {
             val useJapaneseLabels = p.japanese || useJapaneseKeyLabelsInEnglish
             setSpaceKeyText(if (p.japanese) { if (p.composing) "変換" else "空白" } else if (useJapaneseLabels) "空白" else "space")
-            setReturnKeyText(if (p.composing) { if (useJapaneseLabels) "確定" else "done" } else enterLabel)
+            setReturnKeyText(if (p.composing && !p.useEditorEnterWhileComposing) { if (useJapaneseLabels) "確定" else "done" } else enterLabel)
         }
         else -> binding.customLayoutFloating.apply {
             updateDynamicKey("enter_key", p.enter)

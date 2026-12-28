@@ -6,6 +6,7 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.IdRes
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig
 import com.kazumaproject.core.R as CoreR
 
@@ -128,6 +129,8 @@ object SettingDestinations {
         "ng_word_preference",
         "physical_keyboard_shortcut_setting_preference",
         "sumire_special_key_editor_preference",
+        "flick_sensitivity_studio_preference",
+        "qwerty_flick_sensitivity_studio_preference",
         "sumire_free_flick_settings",
         "sumire_popup_map_editor_preference",
         "morse_maps",
@@ -564,7 +567,13 @@ object SettingDestinations {
         "enable_typo_correction_japanese_flick_keyboard_preference",
         "enable_typo_correction_qwerty_english_keyboard_preference",
         "omission_search_preference",
+        "conversion_cursor_resize_range_preference",
         "conversion_keep_composing_text_preference",
+        AppPreference.BUNSETSU_EDIT_BAR_KEY,
+        AppPreference.BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY,
+        AppPreference.COMMITTED_PREEDIT_INPUT_KEY,
+        AppPreference.COMMITTED_PREEDIT_ENTER_BEHAVIOR_KEY,
+        AppPreference.COMMITTED_PREEDIT_HOLD_ON_DELETE_KEY,
         "reconversion_preference",
         "keyboard_selection_preference",
         "setting_route_sumire_preferences",
@@ -1170,6 +1179,8 @@ object SettingDestinations {
             "custom_keyboard_size_preference" -> R.id.flickKeyboardSizeSettingsFragment
             "flick_keyboard_popup_view_style_preference" -> R.id.flickKeyboardPopupStyleListFragment
             "sumire_custom_angle_preference" -> R.id.circularFlickSettingsFragment
+            "flick_sensitivity_studio_preference" -> R.id.flickSensitivityStudioFragment
+            "qwerty_flick_sensitivity_studio_preference" -> R.id.flickSensitivityStudioFragment
             "circular_slot_action_setting_preference" -> R.id.circularSlotActionSettingFragment
             "sumire_special_key_editor_preference" -> R.id.sumireSpecialKeyEditorFragment
             "sumire_free_flick_settings" -> R.id.freeFlickSettingsFragment

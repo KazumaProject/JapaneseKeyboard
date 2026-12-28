@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -13,6 +14,7 @@ import androidx.preference.PreferenceManager
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.SplitKeyboardBody
 import com.kazumaproject.tenkey.R as TenKeyR
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -230,5 +232,50 @@ class KeyGestureDispatchTest {
         send(MotionEvent.ACTION_UP, second)
         assertTrue(drawnBounds().isEmpty)
         assertEquals(4, actions.size)
+    }
+
+    @Test fun keyGestureThemesAndCandyReboundWorkWithSystemAnimatorsDisabled() {
+        val setter = ValueAnimator::class.java.getDeclaredMethod("setDurationScale", Float::class.javaPrimitiveType)
+        setter.isAccessible = true
+        val previous = ValueAnimator.getDurationScale()
+        setter.invoke(null, 0f)
+        try {
+            assertFalse(ValueAnimator.areAnimatorsEnabled())
+            checkKeyFeedback(KeyboardSkinId.ISSEN)
+            host.removeAllViews()
+            actions.clear()
+            checkKeyFeedback(KeyboardSkinId.HIKIAME)
+        } finally {
+            setter.invoke(null, previous)
+        }
+    }
+
+    @Test fun scaledChildPanelMapsKeyGesturesToActualScaledBounds() {
+        prefs.edit().putString(KeyboardSkinId.PREFERENCE_KEY, KeyboardSkinId.ISSEN.preferenceValue).apply()
+        SkinFlowSettings(KeyboardSkinId.ISSEN).save(prefs)
+        val skin = requireNotNull(KeyboardSkinRegistry.find(KeyboardSkinId.ISSEN))
+        val scaledBody = SplitKeyboardBody(activity, 320, 160)
+        val inner = object : FrameLayout(activity) {
+            override fun dispatchDraw(canvas: Canvas) = Unit
+            override fun onTouchEvent(event: MotionEvent): Boolean = true
+        }
+        // Key sits at the far right of the unscaled 320px layout -> scales to [120..152] in 160px panel.
+        inner.addView(View(activity).apply {
+            background = skin.keyDrawable(resources)
+        }, FrameLayout.LayoutParams(64, 56).apply { leftMargin = 240; topMargin = 20 })
+        scaledBody.addView(inner)
+        host.addView(View(activity).apply {
+            id = R.id.floating_keyboard_touch_effect_container
+        }, FrameLayout.LayoutParams(160, 80))
+        host.addView(scaledBody, FrameLayout.LayoutParams(160, 80))
+        activity.setContentView(host, FrameLayout.LayoutParams(160, 80))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // Tap inside the scaled right-hand key (~136, 24).
+        send(MotionEvent.ACTION_DOWN, 136f to 24f)
+        send(MotionEvent.ACTION_UP, 136f to 24f)
+        val bounds = drawnBounds(48)
+        assertFalse("Scaled child key must still trigger gesture effect", bounds.isEmpty)
+        assertTrue("Effect should appear on right side of scaled panel: $bounds", bounds.centerX() > 80)
     }
 }

@@ -100,6 +100,7 @@ internal class UsabilityOnboardingApplier(
         }
         val currentHeightDp = surfaceSizePreferences.read(primaryHeightTarget, landscape = false).heightDp
 
+        val sensitivity = (appPreference.flick_sensitivity_preference ?: 100).coerceIn(1, 200)
         return UsabilityOnboardingDraft(
             selectedPreset = OnboardingPresetId.CUSTOM,
             keyboards = currentKeyboards,
@@ -107,9 +108,13 @@ internal class UsabilityOnboardingApplier(
             flickOnly = appPreference.flick_input_only_preference == true,
             toggleTimeMs = (appPreference.time_same_pronounce_typing_preference ?: 700)
                 .coerceIn(UsabilityOnboardingDraft.MIN_TOGGLE_MS, UsabilityOnboardingDraft.MAX_TOGGLE_MS),
-            flickSensitivity = OnboardingFlickSensitivity.fromPreferenceValue(
-                appPreference.flick_sensitivity_preference ?: 100,
+            flickSensitivity = OnboardingFlickSensitivity.fromPreferenceValue(sensitivity),
+            flickSensitivityValue = sensitivity,
+            flickThresholdShape = com.kazumaproject.core.domain.flick.FlickThresholdShape.fromPreferenceValue(
+                appPreference.flick_threshold_shape_preference,
             ),
+            flickGestureProfile = appPreference.flickGestureProfile,
+            qwertyFlickSettings = appPreference.qwertyFlickSettings,
             keymapGuide = appPreference.tenkey_keymap_guide_layout == true,
             sumireInputMethod = appPreference.sumire_input_method,
             sumireStyle = appPreference.sumire_keyboard_style,
@@ -118,6 +123,8 @@ internal class UsabilityOnboardingApplier(
             tenkeySpaceFlick = appPreference.tenkey_space_flick_preference,
             keepReading = appPreference.conversion_keep_composing_text_preference,
             bunsetsu = appPreference.bunsetsu_separation_preference,
+            bunsetsuEditBar = appPreference.bunsetsu_edit_bar_preference,
+            committedPreeditInput = appPreference.committed_preedit_input_preference,
             qwertyGlide = appPreference.qwerty_romaji_glide_input_preference ||
                 appPreference.qwerty_glide_input_preference,
             qwertyNumberRow = appPreference.qwerty_show_number_buttons == true,
@@ -127,6 +134,7 @@ internal class UsabilityOnboardingApplier(
             liveStartLength = (appPreference.live_conversion_start_length_preference ?: 1)
                 .coerceIn(UsabilityOnboardingDraft.MIN_LIVE_START_LEN, UsabilityOnboardingDraft.MAX_LIVE_START_LEN),
             liveShowYomi = appPreference.live_conversion_candidate_yomi_preference == true,
+            conversionCursorResizeRange = appPreference.conversion_cursor_resize_range_preference,
             zeroQuery = appPreference.zero_query_suggestion_preference,
             smartCorrection = smartCorrection,
             rerankerStyle = appPreference.joint_ime_reranker_style_preference,
@@ -184,7 +192,11 @@ internal class UsabilityOnboardingApplier(
                     )
                 }
                 OnboardingOption.FLICK_SENSITIVITY ->
-                    appPreference.flick_sensitivity_preference = draft.flickSensitivity.preferenceValue
+                    appPreference.flick_sensitivity_preference = draft.effectiveFlickSensitivity()
+                OnboardingOption.FLICK_CUSTOMIZATION -> {
+                    appPreference.flick_threshold_shape_preference = draft.flickThresholdShape.preferenceValue
+                    appPreference.flickGestureProfile = draft.flickGestureProfile
+                }
                 OnboardingOption.KEYMAP_GUIDE -> {
                     appPreference.tenkey_keymap_guide_layout = draft.keymapGuide
                     if (KeyboardType.SUMIRE in safeOrder) {
@@ -204,11 +216,15 @@ internal class UsabilityOnboardingApplier(
                 OnboardingOption.TENKEY_SPACE_FLICK -> appPreference.tenkey_space_flick_preference = draft.tenkeySpaceFlick
                 OnboardingOption.KEEP_READING -> appPreference.conversion_keep_composing_text_preference = draft.keepReading
                 OnboardingOption.BUNSETSU -> appPreference.bunsetsu_separation_preference = draft.bunsetsu
+                OnboardingOption.BUNSETSU_EDIT_BAR -> appPreference.bunsetsu_edit_bar_preference = draft.bunsetsuEditBar
+                OnboardingOption.COMMITTED_PREEDIT_INPUT -> appPreference.committed_preedit_input_preference = draft.committedPreeditInput
                 OnboardingOption.QWERTY_GLIDE -> {
                     appPreference.qwerty_romaji_glide_input_preference = draft.qwertyGlide
                     appPreference.qwerty_glide_input_preference = draft.qwertyGlide
                 }
                 OnboardingOption.QWERTY_NUMBER_ROW -> appPreference.qwerty_show_number_buttons = draft.qwertyNumberRow
+                OnboardingOption.QWERTY_FLICK_SENSITIVITY ->
+                    appPreference.qwertyFlickSettings = draft.qwertyFlickSettings
                 OnboardingOption.SPACE_SWIPE_CURSOR ->
                     appPreference.conversion_key_swipe_cursor_move_preference = draft.spaceSwipeCursor
                 OnboardingOption.DELETE_LEFT_FLICK -> appPreference.delete_key_left_flick_preference = draft.deleteLeftFlick
@@ -219,6 +235,8 @@ internal class UsabilityOnboardingApplier(
                     )
                 }
                 OnboardingOption.LIVE_SHOW_YOMI -> appPreference.live_conversion_candidate_yomi_preference = draft.liveShowYomi
+                OnboardingOption.CONVERSION_CURSOR_RESIZE_RANGE ->
+                    appPreference.conversion_cursor_resize_range_preference = draft.conversionCursorResizeRange
                 OnboardingOption.ZERO_QUERY -> appPreference.zero_query_suggestion_preference = draft.zeroQuery
                 OnboardingOption.SMART_CORRECTION -> {
                     sharedPreferences.edit()

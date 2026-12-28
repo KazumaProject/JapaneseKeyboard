@@ -179,6 +179,8 @@
     <string name="onboarding_live_start_length_value">%1$d chars</string>
     <string name="onboarding_live_show_yomi_title">Show reading in candidate bar</string>
     <string name="onboarding_live_show_yomi_desc">Keep the original kana reading visible during live conversion.</string>
+    <string name="onboarding_conversion_cursor_resize_title">Resize conversion range with cursor keys</string>
+    <string name="onboarding_conversion_cursor_resize_desc">Adjust the conversion range by 1 character with ◀ / ▶ while keeping composing text (OFF by default).</string>
     <string name="onboarding_zero_query_title">Next-word prediction</string>
     <string name="onboarding_zero_query_desc">Suggest likely next words and punctuation right after committing.</string>
     <string name="onboarding_smart_correction_title">Typo correction &amp; dakuten omission</string>
@@ -267,6 +269,7 @@
     <string name="onboarding_summary_qwerty_glide_off">Full keyboard (tap only)</string>
     <string name="onboarding_summary_live_on">Live conversion (%1$d+ chars)</string>
     <string name="onboarding_summary_live_off">Standard conversion</string>
+    <string name="onboarding_summary_cursor_resize_part">Cursor range resize ON</string>
     <string name="onboarding_summary_zero_query_part">Next-word ON</string>
     <string name="onboarding_summary_cols">%1$d row(s)</string>
     <string name="onboarding_summary_tabs_part">Tabs ON</string>

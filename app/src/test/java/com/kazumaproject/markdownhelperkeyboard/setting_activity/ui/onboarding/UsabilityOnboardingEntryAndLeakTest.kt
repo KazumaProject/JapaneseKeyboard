@@ -29,6 +29,8 @@ import com.kazumaproject.custom_keyboard.data.KeyAction
 import com.kazumaproject.custom_keyboard.data.KeyType
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.ViewBunsetsuCursorGuideBinding
+import com.kazumaproject.markdownhelperkeyboard.databinding.ViewBunsetsuEditBarGuideBinding
+import com.kazumaproject.markdownhelperkeyboard.databinding.ViewCommittedPreeditGuideBinding
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideStore
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryOverrideValidator
@@ -40,6 +42,8 @@ import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.K
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.navigation.SettingsNavigationStore
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.enable_keyboard_setting.EnableKeyboardFragment
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.BunsetsuCursorGuideView
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.BunsetsuEditBarGuideView
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CommittedPreeditGuideView
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingDestinations
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingSearchIndex
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingsLoadDiagnostics
@@ -143,6 +147,9 @@ class UsabilityOnboardingEntryAndLeakTest {
         val activePreviewField = UsabilityOnboardingFragment::class.java
             .getDeclaredField("activePreviewView")
             .apply { isAccessible = true }
+        val cursorRangePreviewField = UsabilityOnboardingFragment::class.java
+            .getDeclaredField("conversionCursorRangePreviewView")
+            .apply { isAccessible = true }
         val bindingField = UsabilityOnboardingFragment::class.java
             .getDeclaredField("_binding")
             .apply { isAccessible = true }
@@ -154,6 +161,17 @@ class UsabilityOnboardingEntryAndLeakTest {
             val stepContainer = fragment.view?.findViewById<android.view.ViewGroup>(R.id.onboarding_step_container)
             assertNotNull("Step $step must have step container", stepContainer)
             assertTrue("Step $step must render child views", (stepContainer?.childCount ?: 0) > 0)
+            if (step == OnboardingStep.CONVERSION) {
+                assertNotNull(
+                    "CONVERSION step must mount ConversionCursorRangePreviewView",
+                    cursorRangePreviewField.get(fragment),
+                )
+            } else {
+                assertNull(
+                    "Non-CONVERSION step $step must release conversionCursorRangePreviewView",
+                    cursorRangePreviewField.get(fragment),
+                )
+            }
         }
 
         // Go back to INPUT_FEEL and start the interactive toggle tester animator + coroutine.
@@ -202,6 +220,7 @@ class UsabilityOnboardingEntryAndLeakTest {
 
         assertNull("Binding must be cleared on onDestroyView", bindingField.get(fragment))
         assertNull("Preview view reference must be cleared on onDestroyView", activePreviewField.get(fragment))
+        assertNull("Conversion cursor preview reference must be cleared on onDestroyView", cursorRangePreviewField.get(fragment))
         assertNull("Toggle animator must be cleared on onDestroyView", animatorField.get(fragment))
         assertNull("Toggle job must be cleared on onDestroyView", toggleJobField.get(fragment))
         assertNull(
@@ -518,6 +537,77 @@ class UsabilityOnboardingEntryAndLeakTest {
             assertTrue(examples.getChildAt(1).contentDescription.contains("橋を"))
             assertFalse(guide().previous.isEnabled)
             assertTrue(guide().next.isEnabled)
+        }
+    }
+
+    @Test
+    fun bunsetsuEditBarGuideRendersPreservesManualStateAndNeverMutatesPrefs() {
+        Robolectric.buildActivity(FragmentActivity::class.java).setup().use { controller ->
+            val fragment = attachWizard(controller.get())
+            fragment.awaitJob("initJob")
+            val root = fragment.requireView()
+            val pills = root.findViewById<ViewGroup>(R.id.onboarding_step_pills)
+            pills.getChildAt(OnboardingStep.CONVERSION.ordinal).performClick()
+
+            fun editBarGuide() = ViewBunsetsuEditBarGuideBinding.bind(
+                root.allViews.filterIsInstance<BunsetsuEditBarGuideView>().single(),
+            )
+            val main = shadowOf(Looper.getMainLooper())
+            assertTrue(editBarGuide().btnSlideLeft.performClick())
+            main.idleFor(1, TimeUnit.SECONDS)
+            assertEquals(
+                fragment.getString(R.string.bunsetsu_edit_bar_guide_caption_after),
+                editBarGuide().demoCaption.text.toString(),
+            )
+
+            // Rebuilding conversion step via another option must preserve the edit bar guide state.
+            fragment.clickOption(R.string.onboarding_zero_query_title)
+            main.idleFor(1, TimeUnit.SECONDS)
+            assertEquals(
+                fragment.getString(R.string.bunsetsu_edit_bar_guide_caption_after),
+                editBarGuide().demoCaption.text.toString(),
+            )
+            assertTrue(editBarGuide().btnBefore.isEnabled)
+            assertFalse(editBarGuide().btnSlideLeft.isEnabled)
+            assertFalse(AppPreference.bunsetsu_edit_bar_preference)
+
+            // Toggling the onboarding switch updates draft without saving prematurely.
+            fragment.clickOption(R.string.onboarding_bunsetsu_edit_bar_title)
+            val draft = ReflectionHelpers.getField<UsabilityOnboardingDraft>(fragment, "draft")
+            assertTrue(draft.bunsetsuEditBar)
+            assertFalse(AppPreference.bunsetsu_edit_bar_preference)
+
+            fragment.clickOption(R.string.onboarding_committed_preedit_title)
+            val updatedDraft = ReflectionHelpers.getField<UsabilityOnboardingDraft>(fragment, "draft")
+            assertTrue(updatedDraft.committedPreeditInput)
+            assertFalse(AppPreference.committed_preedit_input_preference)
+
+            fun committedGuide() = ViewCommittedPreeditGuideBinding.bind(
+                root.allViews.filterIsInstance<CommittedPreeditGuideView>().single(),
+            )
+            assertTrue(committedGuide().btnStepReplace.performClick())
+            main.idleFor(1, TimeUnit.SECONDS)
+            assertEquals(
+                fragment.getString(R.string.committed_preedit_guide_caption_replace),
+                committedGuide().committedDemoCaption.text.toString(),
+            )
+
+            // Rebuilding conversion step preserves the committed-preedit preview selection.
+            fragment.clickOption(R.string.onboarding_zero_query_title)
+            main.idleFor(1, TimeUnit.SECONDS)
+            assertEquals(
+                fragment.getString(R.string.committed_preedit_guide_caption_replace),
+                committedGuide().committedDemoCaption.text.toString(),
+            )
+            assertFalse(committedGuide().btnStepReplace.isEnabled)
+            assertFalse(AppPreference.committed_preedit_input_preference)
+            assertFalse(AppPreference.committed_preedit_input_preference)
+
+            // Leaving view destroys and cancels running animator on guide cleanly.
+            val runningGuide = editBarGuide().root
+            editBarGuide().btnBefore.performClick()
+            controller.destroy()
+            assertNull(ReflectionHelpers.getField<Any?>(runningGuide, "animation"))
         }
     }
 

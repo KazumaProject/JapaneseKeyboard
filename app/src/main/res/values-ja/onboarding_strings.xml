@@ -179,6 +179,8 @@
     <string name="onboarding_live_start_length_value">%1$d 文字目から</string>
     <string name="onboarding_live_show_yomi_title">候補欄に「読み」も併記する</string>
     <string name="onboarding_live_show_yomi_desc">自動変換中に元のひらがなを確認しやすくなります。</string>
+    <string name="onboarding_conversion_cursor_resize_title">変換中に左右キーで変換範囲を変更</string>
+    <string name="onboarding_conversion_cursor_resize_desc">変換中でも未確定のまま ◀ / ▶ で変換範囲を1文字ずつ狭めたり広げたりできます（スミレ標準はオフ）。</string>
     <string name="onboarding_zero_query_title">確定後の「次の語」予測（ゼロクエリ）</string>
     <string name="onboarding_zero_query_desc">文字を確定した直後に、続きやすい言葉や記号を候補に出します。</string>
     <string name="onboarding_smart_correction_title">誤タップ補正 ＆ 濁点省略検索</string>
@@ -267,6 +269,7 @@
     <string name="onboarding_summary_qwerty_glide_off">フル配列（タップ入力）</string>
     <string name="onboarding_summary_live_on">ライブ変換ON（%1$d文字〜）</string>
     <string name="onboarding_summary_live_off">通常変換</string>
+    <string name="onboarding_summary_cursor_resize_part">左右キー範囲変更ON</string>
     <string name="onboarding_summary_zero_query_part">次の語予測ON</string>
     <string name="onboarding_summary_cols">候補%1$d列</string>
     <string name="onboarding_summary_tabs_part">タブON</string>

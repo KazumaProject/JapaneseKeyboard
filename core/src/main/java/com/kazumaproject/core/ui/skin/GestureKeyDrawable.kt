@@ -1,6 +1,5 @@
 package com.kazumaproject.core.ui.skin
 
-import android.animation.ValueAnimator
 import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Color
@@ -14,7 +13,6 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
-import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import androidx.core.graphics.withSave
@@ -171,7 +169,6 @@ internal class GestureKeyDrawable(
     }
 
     private fun motionStrength(): Float {
-        if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) return 0f
         val feedback = host()?.rootView?.getTag(R.id.skin_key_feedback) as? SkinKeyFeedback
         return when (feedback?.strength) { 0 -> .58f; 2 -> 1.21f; else -> 1f }
     }
@@ -199,6 +196,12 @@ internal class GestureKeyDrawable(
         invalidateSelf()
     }
 
+    override fun setVisible(visible: Boolean, restart: Boolean): Boolean {
+        val changed = super.setVisible(visible, restart)
+        if (!visible) jumpToCurrentState()
+        return changed
+    }
+
     private fun transformCandy(canvas: Canvas) {
         if (down) {
             val x = dragX * strength
@@ -208,6 +211,11 @@ internal class GestureKeyDrawable(
             canvas.scale(1f - .086f * strength + .15f * abs(x), 1f - .13f * strength + .20f * abs(y),
                 face.centerX(), face.centerY())
         } else if (released != 0L) {
+            val view = host()
+            if (view == null || !isVisible || !view.isAttachedToWindow || !view.isShown) {
+                jumpToCurrentState()
+                return
+            }
             val now = SystemClock.uptimeMillis()
             val elapsed = (now - released).toFloat()
             if (elapsed > 650f) {

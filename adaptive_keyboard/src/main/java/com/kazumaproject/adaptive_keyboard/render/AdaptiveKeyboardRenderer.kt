@@ -21,20 +21,20 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.ManualKeyFrame
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSettings
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveVisualStyle
 import com.kazumaproject.core.domain.extensions.KEY_ENGLISH_SIZE
 import com.kazumaproject.core.domain.extensions.KEY_JAPANESE_SIZE
 import com.kazumaproject.core.domain.extensions.KEY_NUMBER_SIZE
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.ui.skin.KeyboardSkin
 import com.kazumaproject.core.ui.skin.SkinKeyRole
-import com.kazumaproject.core.ui.skin.spaceConvertKeyStyle
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * Reusable cached bitmap renderer for the organic-Voronoi keyboard field.
+ * Draws standard key faces in Stealth mode and a cached Voronoi field for fitted layouts.
  *
  * Uses half-resolution tile-accelerated SDF while animating or dragging for 60fps responsiveness
  * and crisp near-native resolution when settled. Always call [release] on detach/destroy.
@@ -44,11 +44,13 @@ class AdaptiveKeyboardRenderer(context: Context) {
     private val resources = context.resources
     private val metrics = resources.displayMetrics
 
+    private var stealthLayout: StealthKeyLayout? = null
     private var cachedBitmap: Bitmap? = null
     private var pixelBuffer: IntArray = IntArray(0)
     private var pixelOwners = ByteArray(0)
     private var pressedPixels = IntArray(0)
     private var bounds = emptyArray<Rect>()
+    private var cachedKeyIds: List<String> = emptyList()
     private var pressedIndex = -1
     private var cachedWidth = 0
     private var cachedHeight = 0
@@ -94,8 +96,19 @@ class AdaptiveKeyboardRenderer(context: Context) {
 
     fun isBitmapAllocatedForTesting(): Boolean = cachedBitmap != null && cachedBitmap?.isRecycled == false
 
+    internal fun keyBoundsInView(keyId: String, index: Int, viewWidth: Int, viewHeight: Int): RectF? {
+        if (cachedWidth <= 0 || cachedHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return null
+        if (cachedKeyIds.getOrNull(index) != keyId) return null
+        val box = bounds.getOrNull(index) ?: return null
+        if (box.isEmpty) return null
+        val sx = viewWidth.toFloat() / cachedWidth.toFloat()
+        val sy = viewHeight.toFloat() / cachedHeight.toFloat()
+        return RectF(box.left * sx, box.top * sy, box.right * sx, box.bottom * sy)
+    }
+
     fun release() {
         icons.clear()
+        stealthLayout = null
         val bmp = cachedBitmap
         cachedBitmap = null
         if (bmp != null && !bmp.isRecycled) {
@@ -103,6 +116,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
         }
         pixelBuffer = IntArray(0)
         bounds = emptyArray()
+        cachedKeyIds = emptyList()
         pixelOwners = ByteArray(0)
         pressedPixels = IntArray(0)
         pressedIndex = -1
@@ -135,6 +149,53 @@ class AdaptiveKeyboardRenderer(context: Context) {
         appearance: AdaptiveKeyAppearance = AdaptiveKeyAppearance(),
     ) {
         if (widthPx <= 0 || heightPx <= 0 || keys.isEmpty()) return
+        dstRect.set(0, 0, widthPx, heightPx)
+        if (!forceFullVisual && settings.visualStyle == AdaptiveVisualStyle.STEALTH) {
+            // The editor and report always show the actual touch targets. Only the input
+            // keyboard and its preview switch to standard, unwarped key faces.
+            if (cachedBitmap != null) release()
+            val layout = stealthLayout?.takeIf {
+                it.keys === keys && it.width == widthPx && it.height == heightPx &&
+                    it.kind == layoutKind && it.density == density && it.appearance == appearance &&
+                    it.functionKeyGuardEnabled == settings.functionKeyGuardEnabled
+            } ?: StealthKeyLayout(
+                resources, layoutKind, keys, widthPx, heightPx, density, appearance, settings.functionKeyGuardEnabled,
+            ).also { stealthLayout = it }
+            layout.draw(canvas, theme, pressedKeyId)
+            drawLabels(
+                canvas = canvas,
+                keys = keys,
+                prepared = null,
+                stealth = layout,
+                density = density,
+                layoutKind = layoutKind,
+                visualMorph = 0f,
+                rotateLabels = false,
+                theme = theme,
+                labelResolver = labelResolver,
+                subLabelsResolver = subLabelsResolver,
+                selectedKeyId = null,
+                swapTargetKeyId = null,
+                showFlickGuide = settings.showFlickGuide || appearance.showFlickGuide,
+                appearance = appearance,
+                gutterPx = 0f,
+            )
+            if (popupChar != null) {
+                val index = keys.indexOfFirst { it.id == pressedKeyId }
+                if (index >= 0) {
+                    // Retain the tap/flick offset relative to the visible key.
+                    val key = keys[index]
+                    val center = layout.labelCenters[index]
+                    drawPopupBubble(
+                        canvas, widthPx.toFloat(), heightPx.toFloat(), density, popupChar,
+                        center.x + (popupAnchorX - key.x * widthPx),
+                        center.y + (popupAnchorY - key.y * heightPx), theme,
+                    )
+                }
+            }
+            return
+        }
+        stealthLayout = null
         val visualMorph = if (forceFullVisual) 1f else settings.effectiveVisualMorphStrength()
         val scale = when {
             // Only the editor rebuilds the field on every drag. Limit its bitmap
@@ -198,7 +259,6 @@ class AdaptiveKeyboardRenderer(context: Context) {
             swapColors(index)
             pressedIndex = index
         }
-        dstRect.set(0, 0, widthPx, heightPx)
         canvas.drawBitmap(bmp, null, dstRect, bitmapPaint)
 
         // Draw optional flick axes overlay
@@ -239,13 +299,14 @@ class AdaptiveKeyboardRenderer(context: Context) {
         // Draw rotated key labels
         drawLabels(
             canvas = canvas,
+            keys = keys,
             prepared = displayPrepared,
             appearance = appearance,
             gutterPx = settings.gutterDp * density,
             density = density,
             layoutKind = layoutKind,
             visualMorph = visualMorph,
-            rotateLabels = settings.rotateLabels && (forceFullVisual || settings.visualStyle != com.kazumaproject.adaptive_keyboard.model.AdaptiveVisualStyle.STEALTH),
+            rotateLabels = settings.rotateLabels,
             theme = theme,
             labelResolver = labelResolver,
             subLabelsResolver = subLabelsResolver,
@@ -353,6 +414,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
             drawSkinSurfaces(bitmap, skin, keys, layoutKind, scale, selectedKeyId, swapTargetKeyId)
         }
         bitmap.setPixels(pixelBuffer, 0, targetW, 0, 0, targetW, targetH)
+        cachedKeyIds = keys.map { it.id }
         pressedIndex = -1
         cachedKeySignature = sig
         cachedLowRes = lowRes
@@ -377,13 +439,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
         for ((index, key) in keys.withIndex()) {
             val box = bounds[index]
             if (box.isEmpty || key.isSelectedForEditing(selected, swapTarget)) continue
-            val role = when {
-                key.id == AdaptivePresets.KEY_ID_SPACE ->
-                    if (qwerty) SkinKeyRole.SPACE else skin.spaceConvertKeyStyle().role
-                key.role == AdaptiveKeyRole.ACTION && skin.hasActionKey -> SkinKeyRole.ACTION
-                key.role == AdaptiveKeyRole.CHAR -> SkinKeyRole.CHARACTER
-                else -> SkinKeyRole.MODIFIER
-            }
+            val role = skin.roleForKey(key, qwerty)
             val drawable = drawables.getOrPut(role) { skin.keyDrawable(resources, qwerty, role) }
             val w = box.width()
             val h = box.height()
@@ -486,7 +542,9 @@ class AdaptiveKeyboardRenderer(context: Context) {
 
     private fun drawLabels(
         canvas: Canvas,
-        prepared: List<PreparedKeyGeometry>,
+        keys: List<AdaptiveKeySpec>,
+        prepared: List<PreparedKeyGeometry>?,
+        stealth: StealthKeyLayout? = null,
         density: Float,
         layoutKind: AdaptiveLayoutKind,
         visualMorph: Float,
@@ -519,10 +577,22 @@ class AdaptiveKeyboardRenderer(context: Context) {
             TypedValue.COMPLEX_UNIT_SP, appearance.guideTextSizeSp ?: (11f * 0.6f), metrics
         )
 
-        val scaleX = dstRect.width().toFloat() / cachedWidth
-        val scaleY = dstRect.height().toFloat() / cachedHeight
-        for (g in prepared) {
-            val k = g.spec
+        val boxes = stealth?.bounds ?: bounds
+        val scaleX = if (prepared == null) 1f else dstRect.width().toFloat() / cachedWidth
+        val scaleY = if (prepared == null) 1f else dstRect.height().toFloat() / cachedHeight
+        for ((index, k) in keys.withIndex()) {
+            val box = boxes[index]
+            val cx: Float
+            val cy: Float
+            if (stealth != null) {
+                val center = stealth.labelCenters[index]
+                cx = center.x
+                cy = center.y
+            } else {
+                val geometry = requireNotNull(prepared)[index]
+                cx = geometry.cx
+                cy = geometry.cy
+            }
             val label = labelResolver(k)
             val isSelected = k.isSelectedForEditing(selectedKeyId, swapTargetKeyId)
             labelPaint.color = when {
@@ -531,7 +601,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
             }
 
             canvas.save()
-            canvas.translate(g.cx, g.cy)
+            canvas.translate(cx, cy)
             if (rotateLabels) {
                 canvas.rotate(k.angleDeg * visualMorph)
             }
@@ -539,7 +609,9 @@ class AdaptiveKeyboardRenderer(context: Context) {
             val splitSideKey = tenKey && !appearance.useThreeStateKeyboard &&
                 (k.id == AdaptivePresets.KEY_ID_SYM || k.id == AdaptivePresets.KEY_ID_NUMBER)
             val iconDrawn = icons.draw(
-                canvas, layoutKind, k.id, label, if (splitSideKey) splitWidth else keyWidth, keyHeight,
+                canvas, layoutKind, k.id, label,
+                if (prepared == null) box.width() else if (splitSideKey) splitWidth else keyWidth,
+                if (prepared == null) box.height() else keyHeight,
                 labelPaint.color, theme, appearance,
             )
             val subs = if (tenKey && (isSelected || showFlickGuide)) subLabelsResolver?.invoke(k) else null
@@ -561,10 +633,8 @@ class AdaptiveKeyboardRenderer(context: Context) {
                     width = 2f * offX + guide
                     height = 2f * offY + guide
                 }
-                // The cached field includes the wider Space / Return keys and edited positions.
-                val box = bounds[g.index]
-                val roomX = minOf(g.cx - box.left * scaleX, box.right * scaleX - g.cx)
-                val roomY = minOf(g.cy - box.top * scaleY, box.bottom * scaleY - g.cy)
+                val roomX = minOf(cx - box.left * scaleX, box.right * scaleX - cx)
+                val roomY = minOf(cy - box.top * scaleY, box.bottom * scaleY - cy)
                 val fit = minOf(
                     1f,
                     (roomX * 2f - 2f).coerceAtLeast(1f) / width,
