@@ -27,7 +27,7 @@ import kotlin.math.hypot
  * Interactive manual layout editor View:
  * - Tap a key to select it (highlights key & shows rotated 4-way flick sub-labels on 12-key)
  * - Drag a key freely to reshape surrounding organic Voronoi cells in real time
- * - Drop a key onto another key to swap their positions
+ * - Optionally swap positions when dropping a key onto another key
  */
 @SuppressLint("ClickableViewAccessibility")
 class AdaptiveLayoutEditorView @JvmOverloads constructor(
@@ -52,6 +52,7 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
     var selectedKeyId: String = "na"
         private set
 
+    var swapOnDropEnabled: Boolean = true
     var swapHintText: String = "Drop to swap"
 
     var onKeySelected: ((AdaptiveKeySpec) -> Unit)? = null
@@ -144,29 +145,9 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                     dragging = true
                 }
                 if (dragging) {
-                    val nx = (x / width.toFloat() - splitKeyOffsetX).coerceIn(0.05f, 0.95f)
-                    val ny = (y / height.toFloat()).coerceIn(0.07f, 0.93f)
-
-                    val swapThresholdPx = (if (profile.layoutKind == AdaptiveLayoutKind.TENKEY) 28f else 20f) *
-                        resources.displayMetrics.density
-                    var bestSwap: String? = null
-                    var bestDist = swapThresholdPx
-                    val split = profile.layoutKind == AdaptiveLayoutKind.TENKEY && !keyAppearance.useThreeStateKeyboard
-                    for (other in profile.keys) {
-                        if (other.id == selectedKeyId) continue
-                        // Either side of a swap can be the number/symbol pair. Measure
-                        // from the span between its visible centers, then swap the anchor.
-                        val dx = abs(other.x - nx)
-                        val gap = if (split && (selectedKeyId == AdaptivePresets.KEY_ID_SYM || other.id == AdaptivePresets.KEY_ID_SYM)) {
-                            (dx - AdaptivePresets.TWO_STATE_KEY_OFFSET_X).coerceAtLeast(0f)
-                        } else dx
-                        val d = hypot(gap * width, (other.y - ny) * height)
-                        if (d < bestDist) {
-                            bestDist = d
-                            bestSwap = other.id
-                        }
-                    }
-                    swapTargetId = bestSwap
+                    val nx = dragX(x)
+                    val ny = dragY(y)
+                    swapTargetId = if (swapOnDropEnabled) findSwapTarget(nx, ny) else null
 
                     val nextKeys = profile.keys.map { k ->
                         if (k.id == selectedKeyId) k.copy(x = nx, y = ny).sanitized() else k
@@ -182,7 +163,7 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                 parent?.requestDisallowInterceptTouchEvent(false)
                 if (activePointerId == MotionEvent.INVALID_POINTER_ID) return false
                 activePointerId = MotionEvent.INVALID_POINTER_ID
-                val targetSwap = swapTargetId
+                val targetSwap = swapTargetId.takeIf { swapOnDropEnabled }
                 swapTargetId = null
                 val wasDragging = dragging
                 dragging = false
@@ -193,7 +174,12 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                     val target = targetSwap?.let(profile::keyById)
                     val moved = profile.keys.map { key ->
                         when (key.id) {
-                            selectedKeyId -> key.placedAt(target?.x ?: key.x, target?.y ?: key.y)
+                            selectedKeyId -> if (swapOnDropEnabled) {
+                                key.placedAt(target?.x ?: key.x, target?.y ?: key.y)
+                            } else {
+                                // The release can land beyond the last MOVE event.
+                                key.placedAt(dragX(event.x), dragY(event.y))
+                            }
                             targetSwap -> key.placedAt(origNormX, origNormY)
                             else -> key
                         }
@@ -225,6 +211,31 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun dragX(x: Float) = (x / width - splitKeyOffsetX).coerceIn(0.05f, 0.95f)
+    private fun dragY(y: Float) = (y / height).coerceIn(0.07f, 0.93f)
+
+    private fun findSwapTarget(nx: Float, ny: Float): String? {
+        val tenKey = profile.layoutKind == AdaptiveLayoutKind.TENKEY
+        val split = tenKey && !keyAppearance.useThreeStateKeyboard
+        var bestDist = (if (tenKey) 28f else 20f) * resources.displayMetrics.density
+        var bestSwap: String? = null
+        for (other in profile.keys) {
+            if (other.id == selectedKeyId) continue
+            // Either side of a swap can be the number/symbol pair. Measure
+            // from the span between its visible centers, then swap the anchor.
+            val dx = abs(other.x - nx)
+            val gap = if (split && (selectedKeyId == AdaptivePresets.KEY_ID_SYM || other.id == AdaptivePresets.KEY_ID_SYM)) {
+                (dx - AdaptivePresets.TWO_STATE_KEY_OFFSET_X).coerceAtLeast(0f)
+            } else dx
+            val d = hypot(gap * width, (other.y - ny) * height)
+            if (d < bestDist) {
+                bestDist = d
+                bestSwap = other.id
+            }
+        }
+        return bestSwap
     }
 
     private fun AdaptiveKeySpec.placedAt(x: Float, y: Float) =

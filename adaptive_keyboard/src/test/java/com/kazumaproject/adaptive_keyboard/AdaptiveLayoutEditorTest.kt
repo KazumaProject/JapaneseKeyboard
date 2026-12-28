@@ -109,6 +109,48 @@ class AdaptiveLayoutEditorTest {
     }
 
     @Test
+    @Config(qualifiers = "w640dp-h360dp-land-mdpi")
+    fun disablingSwapSavesOnlyTheDraggedAnchorAtTheReleasePosition() {
+        val editor = AdaptiveLayoutEditorView(RuntimeEnvironment.getApplication())
+        editor.layout(0, 0, width, height)
+        editor.keyAppearance = AdaptiveKeyAppearance(useThreeStateKeyboard = false)
+        editor.swapOnDropEnabled = false
+
+        fun checkDrop(profile: AdaptiveProfile, fromId: String, targetId: String, anchorId: String = fromId) {
+            editor.bind(profile, AdaptiveSettings.defaultFor(profile.layoutKind))
+            val from = editor.keyAppearance.previewKeys(profile).single { it.id == fromId }
+            val target = requireNotNull(profile.keyById(targetId))
+            val offsetX = from.x - requireNotNull(profile.keyById(anchorId)).x
+            // Release just inside the swap radius, after passing over the target's center.
+            val dy = if (profile.layoutKind == AdaptiveLayoutKind.TENKEY) 24f else 16f
+            val drop = target.copy(x = target.x - 6f / width, y = target.y + dy / height)
+            var saved = ""
+            editor.onProfileChanged = { saved = AdaptiveProfileCodec.encodeProfile(it) }
+            editor.touch(MotionEvent.ACTION_DOWN, from)
+            editor.touch(MotionEvent.ACTION_MOVE, target)
+            editor.touch(MotionEvent.ACTION_UP, drop)
+
+            val restored = requireNotNull(AdaptiveProfileCodec.decodeProfile(saved))
+            val moved = requireNotNull(restored.keyById(anchorId))
+            assertEquals(fromId, drop.x - offsetX, moved.x, 0.0001f)
+            assertEquals(fromId, drop.y, moved.y, 0.0001f)
+            assertEquals(fromId, moved.x, moved.baseX, 0.0001f)
+            assertEquals(fromId, moved.y, moved.baseY, 0.0001f)
+            assertEquals(
+                fromId,
+                profile.keys.filterNot { it.id == anchorId },
+                restored.keys.filterNot { it.id == anchorId },
+            )
+        }
+
+        checkDrop(original, "a", "k")
+        val tenKey = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.TENKEY)
+            .single { it.id == "builtin_tenkey_standard" }
+        checkDrop(tenKey, AdaptivePresets.KEY_ID_NUMBER, "ma", AdaptivePresets.KEY_ID_SYM)
+        checkDrop(tenKey, AdaptivePresets.KEY_ID_SYM, "ma")
+    }
+
+    @Test
     fun swappedLabelsMatchTouchTargetsAfterReload() {
         val k = original.keyById("k")!!
         val swapped = dragAndReload(k)

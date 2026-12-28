@@ -2200,7 +2200,7 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_settings_start_calibration">Start Key Calibration</string>
     <string name="fit_settings_start_calibration_summary">Quick covers every key. Precise adds a typing exercise. Fit only learns your layout here.</string>
     <string name="fit_settings_open_editor">Adjust Layout Manually</string>
-    <string name="fit_settings_open_editor_summary">Drag keys to move, drop on another key to swap, and tune size or angle</string>
+    <string name="fit_settings_open_editor_summary">Choose whether keys swap when dragged and adjust key size and tilt</string>
     <string name="fit_settings_open_report">Finger Habit Report</string>
     <string name="fit_settings_open_report_summary">See saved touch locations and key angles</string>
     <string name="fit_settings_active_profile">Active Profile</string>
@@ -2260,7 +2260,9 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_calibration_profile_tenkey">My Layout (12-Key)</string>
     <string name="fit_calibration_profile_qwerty">My Layout (QWERTY)</string>
     <string name="fit_calibration_saved_toast">Calibration saved. You can fine-tune the layout now.</string>
-    <string name="fit_editor_hint">Tap a key to select, drag to move, or drop onto another key to swap.</string>
+    <string name="fit_editor_swap_on_drop">Swap overlapping keys</string>
+    <string name="fit_editor_hint">Tap to select a key or drag to move it. Drop it on another key to swap their positions.</string>
+    <string name="fit_editor_place_hint">Tap to select a key or drag to move it. The key stays where you release it. Other keys stay in place.</string>
     <string name="fit_editor_reset_key">Reset key</string>
     <string name="fit_editor_selected_key">Selected key: \"%1$s\"</string>
     <string name="fit_editor_size_label">Key size: %1$d%%</string>
