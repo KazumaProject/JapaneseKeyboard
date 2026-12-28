@@ -798,7 +798,7 @@ class FlickKeyboardView @JvmOverloads constructor(
                 }
                 // Cancel underlying child targets so releasing never triggers a stray delete tap.
                 dispatchEndEventToTrackedTargets(event, MotionEvent.ACTION_CANCEL)
-                deleteScrubberController.commit()
+                deleteScrubberController.onPointerUp(event)
                 crossFlickControllers.forEach { it.dismissAllPopups() }
                 clearSpaceKeyPressedState()
                 clearMotionTargets()

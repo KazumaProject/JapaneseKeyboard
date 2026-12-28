@@ -7,6 +7,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.Build
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AccelerateInterpolator
@@ -296,9 +298,16 @@ class DeleteScrubberOverlayController(
         hostRef?.get()?.invalidate()
     }
 
-    /** Commits the current deletion count and animates the track collapsing back into the Delete key. */
-    fun commit() {
+    /** Called only for the pointer that owns this scrubber. */
+    fun onPointerUp(event: MotionEvent) {
         if (!active) return
+        // Palm rejection can cancel just one pointer while another finger stays down.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            event.flags and MotionEvent.FLAG_CANCELED != 0
+        ) {
+            cancel()
+            return
+        }
         stopAutoScroll()
         val finalCount = currentDeleteCount
         active = false

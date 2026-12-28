@@ -3872,7 +3872,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                     return true
                 }
                 deleteScrubberPointerId = null
-                deleteScrubberController.commit()
+                deleteScrubberController.onPointerUp(event)
                 clearAllPressed(clearSuppressedPointers = false)
                 lastPointerLocalX.clear()
                 if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) {

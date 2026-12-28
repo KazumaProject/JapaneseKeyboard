@@ -1205,7 +1205,7 @@ class GojuonKeyboardView @JvmOverloads constructor(
                 if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
                     suppressPointersAfterScrubberUp = true
                 }
-                deleteScrubberController.commit()
+                deleteScrubberController.onPointerUp(event)
                 if (independentMultiTouchForCurrentGesture) {
                     independentTouches.cancelAll(KeyTouchCancelReason.PointerInterrupted)
                 }
