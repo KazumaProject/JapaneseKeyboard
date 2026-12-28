@@ -6,6 +6,11 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.Bunsets
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarUiState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarView
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.shouldHideCandidateStripForBunsetsuBar
+import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.CommittedPreeditCoordinator
+import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.HandlerCommittedPreeditScheduler
+import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.InputConnectionCommittedPreeditBridge
+import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.PreeditWriteResult
+import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.SelectionEventResult
 import com.kazumaproject.custom_keyboard.data.KeyboardLayoutOrigin
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateCorrectionOptions
 import com.kazumaproject.markdownhelperkeyboard.gemma.floating.GemmaFloatingSettings
@@ -1018,6 +1023,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var bunsetsuEditBarLoadJob: Job? = null
     private var bunsetsuEditBarCandidateModeActive: Boolean = false
     private var bunsetsuEditBarLoadedCandidatesReading: String? = null
+    private var committedPreeditConfig: CommittedPreeditConfig = CommittedPreeditConfig()
+    private val committedPreeditBridge = InputConnectionCommittedPreeditBridge { currentInputConnection }
+    private val committedPreeditCoordinator by lazy {
+        CommittedPreeditCoordinator(
+            clockMs = uptimeMillisProvider,
+            scheduler = HandlerCommittedPreeditScheduler(mainHandler),
+        )
+    }
     private var pendingReconversionEntry: ReconversionEntry? = null
     private var pendingReconversionValid: Boolean = false
     private val reconversionValidationRequestId = AtomicLong(0L)
@@ -1455,6 +1468,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY,
         AppPreference.BUNSETSU_EDIT_BAR_MAX_LINES_KEY,
         AppPreference.BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_KEY,
+        AppPreference.COMMITTED_PREEDIT_INPUT_KEY,
         AppPreference.VIBRATION_KEY,
         AppPreference.VIBRATION_TIMING_KEY,
         AppPreference.KEY_SOUND_KEY,
@@ -3781,6 +3795,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun commitTextWithTailPromotionTracking(text: String): Boolean {
         inCandidateCommit = true
+        val wasCommittedPreeditOpen = committedPreeditCoordinator.isOpen
         val committed = try {
             commitText(text, 1)
         } finally {
@@ -3789,7 +3804,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // In-IME local editors (dictionary/template/NG-word popups) do not emit
         // InputMethodService.onUpdateSelection callbacks. Promote the remaining tail directly.
         if (committed &&
-            dictionaryInputConnection != null &&
+            (dictionaryInputConnection != null || wasCommittedPreeditOpen) &&
             pendingTailPromotionAfterCommit &&
             stringInTail.get().isNotEmpty() &&
             _inputString.value.isEmpty()
@@ -3914,9 +3929,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val composingTextArbiter = ComposingTextArbiter(
         writeComposingText = ::writeTrackedComposingText,
         finishComposingText = {
-            val finished = currentInputConnection?.finishComposingText() ?: false
-            if (finished) cursorWrittenComposing = null
-            finished
+            if (committedPreeditCoordinator.isOpen) {
+                val finalText = committedPreeditCoordinator.writtenText
+                committedPreeditCoordinator.closeAndCommit(
+                    bridge = committedPreeditBridge,
+                    finalText = finalText,
+                    cursorOffsetInFinal = finalText.length,
+                )
+                cursorWrittenComposing = null
+                true
+            } else {
+                val finished = currentInputConnection?.finishComposingText() ?: false
+                if (finished) cursorWrittenComposing = null
+                finished
+            }
         },
         copyText = { text -> SpannableString(text) },
     )
@@ -6869,6 +6895,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         textMacroExecutionRequestId.incrementAndGet()
         flickPreviewEditorSessionId += 1L
         flickInputPreviewCoordinator.resetForEditorSession()
+        committedPreeditCoordinator.resetForNewEditor()
         clearGemmaFloating()
         cancelVoiceInput(discardActiveSegment = false, reason = "onStartInput(restarting=$restarting)")
         gemmaInputSessionId += 1L
@@ -7206,6 +7233,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else {
                 refreshBunsetsuEditBarAppearanceAndLayout()
             }
+        }
+
+        val previousCommittedPreeditConfig = committedPreeditConfig
+        val updatedCommittedPreeditConfig = CommittedPreeditConfig(
+            enabled = appPreference.committed_preedit_input_preference,
+        )
+        committedPreeditConfig = updatedCommittedPreeditConfig
+        if (previousCommittedPreeditConfig.enabled && !updatedCommittedPreeditConfig.enabled) {
+            if (committedPreeditCoordinator.isOpen) {
+                committedPreeditCoordinator.closeWithoutRewrite()
+            }
+            committedPreeditCoordinator.resetForNewEditor()
         }
 
         val previousInlineSuggestionEnabled = inlineSuggestionEnabled
@@ -7733,6 +7772,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else {
                 refreshBunsetsuEditBarAppearanceAndLayout()
             }
+        }
+        val previousCommittedPreeditConfig = committedPreeditConfig
+        committedPreeditConfig = preferences.committedPreeditConfig
+        if (previousCommittedPreeditConfig.enabled && !committedPreeditConfig.enabled) {
+            if (committedPreeditCoordinator.isOpen) {
+                committedPreeditCoordinator.closeWithoutRewrite()
+            }
+            committedPreeditCoordinator.resetForNewEditor()
         }
         reconversionEnabledPreference = preferences.reconversionEnabled
         conversionKeySwipePreference = preferences.conversionKeySwipePreference
@@ -9931,6 +9978,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         forwardDeleteCoordinator.cancel()
         resetCustomToggleState()
         finishActiveComposingAndClearPreedit()
+        committedPreeditCoordinator.cancelAllPending()
         clearStaleCommitSelectionSuppression()
         deferredLiveComposingInput = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -9980,6 +10028,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         forwardDeleteCoordinator.cancel()
         resetCustomToggleState()
         finishActiveComposingAndClearPreedit()
+        committedPreeditCoordinator.cancelAllPending()
         clearStaleCommitSelectionSuppression()
         deferredLiveComposingInput = null
         pendingReadingRow = null
@@ -10089,6 +10138,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             composingTextArbiter.markCanonicalFinished()
             clearSuggestionStateAfterEditorSelectionChange()
         }
+        committedPreeditCoordinator.cancelAllPending()
         clearStaleCommitSelectionSuppression()
         pendingReadingRow = null
         pendingReadingRowRequiresLiveConversion = true
@@ -10352,6 +10402,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         composingGuide?.destroy()
         composingGuide = null
         releaseBunsetsuEditBarViews()
+        committedPreeditCoordinator.resetForNewEditor()
         unregisterCrossWindowBlurListener()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             inlineAutofillController?.destroy()
@@ -13587,6 +13638,40 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         invalidateCustomToggleStateForSelection(newSelStart, newSelEnd)
         cursorNativeSelectionStart = newSelStart
         cursorNativeSelectionEnd = newSelEnd
+        if (committedPreeditConfig.enabled || committedPreeditCoordinator.isOpen) {
+            when (
+                val committedSelection = committedPreeditCoordinator.onSelectionUpdated(
+                    bridge = committedPreeditBridge,
+                    newSelStart = newSelStart,
+                    newSelEnd = newSelEnd,
+                    candidatesStart = candidatesStart,
+                    candidatesEnd = candidatesEnd,
+                )
+            ) {
+                SelectionEventResult.IgnoredOwnEcho,
+                SelectionEventResult.IgnoredLatePreSentence -> {
+                    floatingCursor?.updateSelection(cursorSelectionMode, !hasCursorPreedit())
+                    return
+                }
+                is SelectionEventResult.TapInsideOpenRange -> {
+                    val openStart = committedPreeditCoordinator.openStart
+                    val openLen = committedPreeditCoordinator.writtenText.length
+                    if (openStart >= 0) {
+                        updatePreeditBoundaryFromEditor(
+                            openStart..(openStart + openLen),
+                            committedSelection.offsetInSentence,
+                        )
+                    }
+                    return
+                }
+                is SelectionEventResult.ClosedByExternalSelection -> {
+                    clearPreeditAndConversionStateAfterFinish()
+                    applyEditorSelectionUpdate(oldSelStart, oldSelEnd, newSelStart, newSelEnd)
+                    return
+                }
+                SelectionEventResult.PassThrough -> Unit
+            }
+        }
         val previousComposingRange = cursorNativeComposingRange
         val composingRange = if (candidatesStart >= 0 && candidatesEnd >= candidatesStart) {
             candidatesStart..candidatesEnd
@@ -13819,9 +13904,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             cursorNativeComposingRange != null ||
             cursorWrittenComposing != null ||
             composingTextArbiter.hasCanonicalText() ||
-            composingTextArbiter.isPreviewVisible()
+            composingTextArbiter.isPreviewVisible() ||
+            committedPreeditCoordinator.isOpen
 
     private fun clearPreeditAndConversionStateAfterFinish() {
+        committedPreeditCoordinator.closeWithoutRewrite()
         clearFunctionKeyConversionSource()
         deferredLiveComposingInput = null
         clearPhysicalCandidateCompositionSession("composing finished")
@@ -45358,8 +45445,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val connection = currentInputConnection ?: return false
         flickInputPreviewCoordinator.cancel(restore = true)
         cancelCandidateTranslationIfPreEditMutates()
+        if (committedPreeditCoordinator.isOpen) {
+            committedPreeditCoordinator.closeWithoutRewrite()
+            clearPreeditAndConversionStateAfterFinish()
+        }
         val deleted = connection.deleteSurroundingText(p0, p1)
         if (deleted) {
+            if (committedPreeditConfig.enabled &&
+                !committedPreeditCoordinator.fallbackToNative &&
+                dictionaryInputConnection == null
+            ) {
+                committedPreeditCoordinator.noteExternalEditOutsideSentence(null)
+            }
             if (voiceSessionMutationDepth == 0) {
                 notifyVoiceSessionOfUserEdit()
             }
@@ -45376,8 +45473,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val connection = currentInputConnection ?: return false
         flickInputPreviewCoordinator.cancel(restore = true)
         cancelCandidateTranslationIfPreEditMutates()
+        if (committedPreeditCoordinator.isOpen) {
+            committedPreeditCoordinator.closeWithoutRewrite()
+            clearPreeditAndConversionStateAfterFinish()
+        }
         val deleted = connection.deleteSurroundingTextInCodePoints(p0, p1)
         if (deleted) {
+            if (committedPreeditConfig.enabled &&
+                !committedPreeditCoordinator.fallbackToNative &&
+                dictionaryInputConnection == null
+            ) {
+                committedPreeditCoordinator.noteExternalEditOutsideSentence(null)
+            }
             if (voiceSessionMutationDepth == 0) {
                 notifyVoiceSessionOfUserEdit()
             }
@@ -45387,6 +45494,50 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             fever.noteCue(FeverCue.DELETE)
         }
         return deleted
+    }
+
+    private fun shouldUseCommittedPreeditForSession(): Boolean =
+        committedPreeditConfig.enabled &&
+            !committedPreeditCoordinator.fallbackToNative &&
+            dictionaryInputConnection == null &&
+            currentInputModeForSession == InputMode.ModeJapanese &&
+            !suppressSuggestions &&
+            !isSystemVoiceBarActive() &&
+            !keyboardSymbolViewState.value.isShown &&
+            currentInputType !in passwordTypes &&
+            !currentInputType.isPassword() &&
+            currentInputType !in numberTypes
+
+    private fun onTrackedComposingTextWritten(visible: String, tail: String) {
+        val matchesPendingRow =
+            isPendingReadingRow(visible) ||
+                (tail.isNotEmpty() && visible == inputString.value + tail && isPendingReadingRow(inputString.value)) ||
+                (applyingLiveConversionComposingWrite && isPendingReadingRow(inputString.value))
+        if (suggestionAdapter?.showingRetainedCandidates == true && !matchesPendingRow) {
+            val wasDockedGeometryAttached = dockedGeometryCandidateHost?.attached == true
+            val wasFloatingGeometryAttached = floatingGeometryCandidateHost?.attached == true
+            suggestionAdapter?.onComposingTextWritten()
+            syncCandidateFullscreenButton(effectiveCandidatesShown = true, awaitingCandidates = true)
+            refreshGeometryCandidates()
+            if (floatingCandidateSurfaceActive) {
+                mainLayoutBinding?.let { configureFloatingCandidates(it, retainingCandidateRow = false) }
+            } else if (
+                (wasDockedGeometryAttached && dockedGeometryCandidateHost?.attached != true) ||
+                (wasFloatingGeometryAttached && floatingGeometryCandidateHost?.attached != true)
+            ) {
+                if (isKeyboardFloatingMode != true) {
+                    mainLayoutBinding?.let { setMainSuggestionColumn(mainView = it) }
+                } else {
+                    setFloatingSuggestionColumn()
+                }
+                anchorActiveSuggestionStripStartIfLeadingContentExpected()
+            }
+        }
+        if (visible.isNotEmpty()) {
+            recordRerankerComposingText(visible)
+        } else if (inputString.value.isEmpty()) {
+            invalidateRerankerAnchorContext()
+        }
     }
 
     private fun writeTrackedComposingText(text: CharSequence?, cursorPosition: Int): Boolean {
@@ -45400,6 +45551,38 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             captureRerankerAnchorIfIdle()
         }
         val tail = stringInTail.get()
+        if (
+            (shouldUseCommittedPreeditForSession() || committedPreeditCoordinator.isOpen) &&
+            !committedPreeditCoordinator.fallbackToNative &&
+            !(cursorNativeComposingRange != null && !committedPreeditCoordinator.isOpen)
+        ) {
+            val desiredCursorInText = when {
+                followPreeditBoundary && cursorPreviewGesture == null && !isHenkan.get() &&
+                    cursorPosition == 1 && tail.isNotEmpty() && visible.endsWith(tail) ->
+                    visible.length - tail.length
+                cursorPosition > 0 -> (visible.length + cursorPosition - 1).coerceIn(0, visible.length)
+                else -> cursorPosition.coerceIn(0, visible.length)
+            }
+            val result = committedPreeditCoordinator.updateOpenPreedit(
+                bridge = committedPreeditBridge,
+                nextText = visible,
+                desiredCursorInText = desiredCursorInText,
+                allowCommittedMode = shouldUseCommittedPreeditForSession(),
+            )
+            if (result == PreeditWriteResult.Applied) {
+                val openStart = committedPreeditCoordinator.openStart.takeIf { it >= 0 }
+                val placed = committedPreeditCoordinator.placedCursor
+                val caretOffset = if (openStart != null && placed >= 0) {
+                    (placed - openStart).coerceIn(0, visible.length)
+                } else {
+                    desiredCursorInText
+                }
+                cursorWrittenComposing = visible.takeIf { it.isNotEmpty() }
+                    ?.let { CursorComposingExpectation(openStart, it, caretOffset) }
+                onTrackedComposingTextWritten(visible, tail)
+                return true
+            }
+        }
         val boundaryCaret = if (
             start != null && followPreeditBoundary && cursorPreviewGesture == null && !isHenkan.get() &&
             cursorPosition == 1 && tail.isNotEmpty() && visible.endsWith(tail)
@@ -45414,35 +45597,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else requestedOffset
             cursorWrittenComposing = visible.takeIf { it.isNotEmpty() }
                 ?.let { CursorComposingExpectation(start, it, caretOffset) }
-            val matchesPendingRow =
-                isPendingReadingRow(visible) ||
-                    (tail.isNotEmpty() && visible == inputString.value + tail && isPendingReadingRow(inputString.value)) ||
-                    (applyingLiveConversionComposingWrite && isPendingReadingRow(inputString.value))
-            if (suggestionAdapter?.showingRetainedCandidates == true && !matchesPendingRow) {
-                val wasDockedGeometryAttached = dockedGeometryCandidateHost?.attached == true
-                val wasFloatingGeometryAttached = floatingGeometryCandidateHost?.attached == true
-                suggestionAdapter?.onComposingTextWritten()
-                syncCandidateFullscreenButton(effectiveCandidatesShown = true, awaitingCandidates = true)
-                refreshGeometryCandidates()
-                if (floatingCandidateSurfaceActive) {
-                    mainLayoutBinding?.let { configureFloatingCandidates(it, retainingCandidateRow = false) }
-                } else if (
-                    (wasDockedGeometryAttached && dockedGeometryCandidateHost?.attached != true) ||
-                    (wasFloatingGeometryAttached && floatingGeometryCandidateHost?.attached != true)
-                ) {
-                    if (isKeyboardFloatingMode != true) {
-                        mainLayoutBinding?.let { setMainSuggestionColumn(mainView = it) }
-                    } else {
-                        setFloatingSuggestionColumn()
-                    }
-                    anchorActiveSuggestionStripStartIfLeadingContentExpected()
-                }
-            }
-            if (visible.isNotEmpty()) {
-                recordRerankerComposingText(visible)
-            } else if (inputString.value.isEmpty()) {
-                invalidateRerankerAnchorContext()
-            }
+            onTrackedComposingTextWritten(visible, tail)
             return true
         } finally {
             if (boundaryCaret != null) editor.endBatchEdit()
@@ -45480,6 +45635,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val connection = currentInputConnection ?: return false
         invalidateRerankerAnchorContext()
         flickInputPreviewCoordinator.cancel(restore = true)
+        committedPreeditCoordinator.onExternalComposingRegionRequested()
         return connection.setComposingRegion(p0, p1)
     }
 
@@ -45516,6 +45672,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         val preCommitComposingStart = cursorNativeComposingRange?.first
         val preCommitSelectionStart = cursorNativeSelectionStart
+        val preCommitSelectionEnd = cursorNativeSelectionEnd
         val committedLength = p0?.length ?: 0
         deferredLiveComposingInput = null
         preservePreEditOnNextSelectionUpdate = null
@@ -45533,7 +45690,37 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearFunctionKeyConversionSource()
         cancelCandidateTranslationIfPreEditMutates()
         val wasPromotedBeforeCommit = tailPromotedDuringCommit
-        val committed = connection.commitText(p0, p1)
+        val committed = if (committedPreeditCoordinator.isOpen) {
+            val finalText = p0?.toString().orEmpty()
+            val cursorOffset = if (p1 <= 0) 0 else finalText.length
+            committedPreeditCoordinator.closeAndCommit(
+                bridge = committedPreeditBridge,
+                finalText = finalText,
+                cursorOffsetInFinal = cursorOffset,
+            )
+            true
+        } else {
+            val nativeCommitted = connection.commitText(p0, p1)
+            if (nativeCommitted &&
+                committedPreeditConfig.enabled &&
+                !committedPreeditCoordinator.fallbackToNative &&
+                dictionaryInputConnection == null
+            ) {
+                val resultingCursor = if (
+                    activeCommitBatchEditDepth == 0 &&
+                    p1 == 1 &&
+                    preCommitSelectionStart >= 0 &&
+                    preCommitSelectionStart == preCommitSelectionEnd &&
+                    committedPreeditCoordinator.placedCursor.let { it < 0 || it == preCommitSelectionStart }
+                ) {
+                    preCommitSelectionStart + committedLength
+                } else {
+                    null
+                }
+                committedPreeditCoordinator.noteExternalEditOutsideSentence(resultingCursor)
+            }
+            nativeCommitted
+        }
         fever.committed(p0, committed, _keyboardSymbolViewState.value.isShown)
         if (committed) {
             val promotedDuringThisCommit =

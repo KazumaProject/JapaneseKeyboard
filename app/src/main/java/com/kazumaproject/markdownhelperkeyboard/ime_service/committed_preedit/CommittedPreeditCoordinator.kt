@@ -152,6 +152,10 @@ class CommittedPreeditCoordinator(
                     desiredCursorInText = 0,
                     stillOpen = false,
                 )
+                transferPendingToUnreported(removedStart, removedLength)
+                if (unreported.lastOrNull() != removedStart) {
+                    recordUnreported(removedStart)
+                }
             }
             clearOpenStateAndCancelTasks()
             lastSelStart = removedStart
@@ -388,17 +392,14 @@ class CommittedPreeditCoordinator(
     }
 
     private fun resolveInitialCursor(bridge: CommittedPreeditEditorBridge): Boolean {
-        if (lastSelStart < 0) {
-            val range = bridge.getExtractedCursorRange()
-            if (range != null) {
-                lastSelStart = range.start
-                lastSelEnd = range.end
-            }
+        val extracted = bridge.getExtractedCursorRange()
+        if (lastSelStart < 0 && extracted != null) {
+            lastSelStart = extracted.start
+            lastSelEnd = extracted.end
         }
         if (unreported.isNotEmpty() && clockMs() - lastExternalEditMs < LATE_WINDOW_MS) {
             val knownStart = lastSelStart
             val knownEnd = lastSelEnd
-            val extracted = bridge.getExtractedCursorRange()
             val lastExpected = unreported.removeLast()
             if (extracted != null) {
                 lastSelStart = extracted.start
@@ -414,6 +415,10 @@ class CommittedPreeditCoordinator(
             }
             expected.clear()
         } else {
+            if (extracted != null) {
+                lastSelStart = extracted.start
+                lastSelEnd = extracted.end
+            }
             unreported.clear()
             lateFrom = -1
             lateTo = -1

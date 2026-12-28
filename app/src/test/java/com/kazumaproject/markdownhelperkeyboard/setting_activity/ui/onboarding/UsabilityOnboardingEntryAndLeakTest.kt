@@ -560,6 +560,11 @@ class UsabilityOnboardingEntryAndLeakTest {
             assertTrue(draft.bunsetsuEditBar)
             assertFalse(AppPreference.bunsetsu_edit_bar_preference)
 
+            fragment.clickOption(R.string.onboarding_committed_preedit_title)
+            val updatedDraft = ReflectionHelpers.getField<UsabilityOnboardingDraft>(fragment, "draft")
+            assertTrue(updatedDraft.committedPreeditInput)
+            assertFalse(AppPreference.committed_preedit_input_preference)
+
             // Leaving view destroys and cancels running animator on guide cleanly.
             val runningGuide = editBarGuide().root
             editBarGuide().btnBefore.performClick()

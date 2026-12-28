@@ -856,6 +856,8 @@ object AppPreference {
     const val BUNSETSU_EDIT_BAR_MAX_LINES_KEY = "bunsetsu_edit_bar_max_lines_preference"
     const val BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_KEY = "bunsetsu_edit_bar_highlight_uncertain_preference"
 
+    const val COMMITTED_PREEDIT_INPUT_KEY = "committed_preedit_input_preference"
+
     private val BUNSETSU_SEPARATION_PREFERENCE =
         Pair("conversion_bunsetsu_separation_preference", false)
 
@@ -872,6 +874,9 @@ object AppPreference {
         Pair(BUNSETSU_EDIT_BAR_MAX_LINES_KEY, "1")
     private val BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_PREFERENCE =
         Pair(BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_KEY, true)
+
+    private val COMMITTED_PREEDIT_INPUT_PREFERENCE =
+        Pair(COMMITTED_PREEDIT_INPUT_KEY, false)
 
     private val RECONVERSION_PREFERENCE =
         Pair("reconversion_preference", false)
@@ -1177,7 +1182,7 @@ object AppPreference {
             NEW_SUMIRE_STYLE_KEY, SUMIRE_ENGLISH_QWERTY_PREFERENCE.first,
             SPACE_HANKAKU_ENABLE.first, "tenkey_space_flick_preference",
             CONVERSION_KEEP_COMPOSING_TEXT_KEY, BUNSETSU_SEPARATION_PREFERENCE.first,
-            BUNSETSU_EDIT_BAR_KEY,
+            BUNSETSU_EDIT_BAR_KEY, COMMITTED_PREEDIT_INPUT_KEY,
             NEW_SUMIRE_METHOD_KEY, QWERTY_ROMAJI_GLIDE_INPUT_PREFERENCE.first,
             QWERTY_GLIDE_INPUT_PREFERENCE.first, QWERTY_SHOW_NUMBER_BUTTONS.first,
             CONVERSION_KEY_SWIPE_CURSOR_MOVE_PREFERENCE.first, DELETE_KEY_LEFT_FLICK_PREFERENCE.first,
@@ -4544,6 +4549,15 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_PREFERENCE.first, value)
+        }
+
+    var committed_preedit_input_preference: Boolean
+        get() = preferences.getBoolean(
+            COMMITTED_PREEDIT_INPUT_PREFERENCE.first,
+            COMMITTED_PREEDIT_INPUT_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(COMMITTED_PREEDIT_INPUT_PREFERENCE.first, value)
         }
 
     var reconversion_preference: Boolean

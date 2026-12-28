@@ -106,6 +106,14 @@
             android:title="@string/bunsetsu_edit_bar_highlight_uncertain_title"
             app:iconSpaceReserved="false" />
 
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="committed_preedit_input_preference"
+            android:summaryOff="@string/committed_preedit_input_summary_off"
+            android:summaryOn="@string/committed_preedit_input_summary_on"
+            android:title="@string/committed_preedit_input_title"
+            app:iconSpaceReserved="false" />
+
     </com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CollapsiblePreferenceCategory>
 
     <com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CollapsiblePreferenceCategory

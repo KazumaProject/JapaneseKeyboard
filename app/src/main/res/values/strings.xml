@@ -1080,6 +1080,11 @@
     <string name="bunsetsu_edit_bar_segment_cd">Segment %1$s, reading %2$s</string>
     <string name="onboarding_bunsetsu_edit_bar_title">Segment edit bar</string>
     <string name="onboarding_bunsetsu_edit_bar_desc">Show editable segments above the keyboard to adjust boundaries and pick candidates per segment. Candidate row stays compact until tapped.</string>
+    <string name="committed_preedit_input_title">Underline-free live input</string>
+    <string name="committed_preedit_input_summary_off">Off (default). Uses standard underlined composing text.</string>
+    <string name="committed_preedit_input_summary_on">Writes live text directly without underlines while keeping candidate replacement and in-sentence tap editing available. Falls back automatically on unsupported editors.</string>
+    <string name="onboarding_committed_preedit_title">Underline-free live input</string>
+    <string name="onboarding_committed_preedit_desc">Write directly into the text field without underlines while still converting and editing the open sentence.</string>
     <string name="pref_title_space_longpress_cursor">Move Cursor by Holding Space</string>
     <string name="pref_summary_space_longpress_cursor">When composing text, hold down the space key to move the cursor.</string>
     <string name="add_candidate_tab_title">Add candidate tab</string>

@@ -1630,6 +1630,17 @@ class UsabilityOnboardingFragment : Fragment() {
 
         container.addView(
             createSwitchCard(
+                title = getString(R.string.onboarding_committed_preedit_title),
+                summary = getString(R.string.onboarding_committed_preedit_desc),
+                checked = draft.committedPreeditInput,
+            ) { checked ->
+                updateDraft(OnboardingOption.COMMITTED_PREEDIT_INPUT) { it.copy(committedPreeditInput = checked) }
+            },
+            verticalCardParams(topDp = 10),
+        )
+
+        container.addView(
+            createSwitchCard(
                 title = getString(R.string.onboarding_zero_query_title),
                 summary = getString(R.string.onboarding_zero_query_desc),
                 checked = draft.zeroQuery,
@@ -2186,6 +2197,9 @@ class UsabilityOnboardingFragment : Fragment() {
             }
             if (draft.bunsetsuEditBar) {
                 add(getString(R.string.bunsetsu_edit_bar_title))
+            }
+            if (draft.committedPreeditInput) {
+                add(getString(R.string.committed_preedit_input_title))
             }
             if (draft.zeroQuery) add(getString(R.string.onboarding_summary_zero_query_part))
         }.joinToString(" / ")

@@ -111,6 +111,10 @@ object SettingSearchIndex {
         AppPreference.BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_KEY to listOf(
             "文節編集バー", "あいまい", "強調", "ハイライト", "変換", "bunsetsu", "uncertain", "highlight",
         ),
+        AppPreference.COMMITTED_PREEDIT_INPUT_KEY to listOf(
+            "確定なし", "確定なし入力", "下線なし", "直接入力", "未確定なし", "ライブ",
+            "committed", "preedit", "underline", "no underline", "direct",
+        ),
         "henkan_delete_tap_action" to listOf(
             "候補ハイライト時の削除キー動作", "変換解除", "変換モード", "変換を取り消す", "長押し", "前の候補",
             "cancel conversion", "previous candidate", "long press",

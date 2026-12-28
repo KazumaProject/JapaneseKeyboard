@@ -28,6 +28,11 @@ data class BunsetsuEditBarConfig(
     val highlightUncertain: Boolean = true,
 )
 
+/** Grouped configuration for underline-free committed-state live input. */
+data class CommittedPreeditConfig(
+    val enabled: Boolean = false,
+)
+
 /** Appearance settings are grouped to keep snapshot copy/default calls within DEX's 255-word limit. */
 data class ImeKeyboardAppearance(
     val keyboardThemeMode: String,
@@ -211,6 +216,7 @@ data class ImePreferencesSnapshot(
     val bunsetsuCursorMove: Boolean,
     val keepComposingTextOnConversion: Boolean = false,
     val bunsetsuEditBarConfig: BunsetsuEditBarConfig = BunsetsuEditBarConfig(),
+    val committedPreeditConfig: CommittedPreeditConfig = CommittedPreeditConfig(),
     val reconversionEnabled: Boolean,
     val conversionKeySwipePreference: Boolean,
     val physicalKeyboardInputMode: String,
@@ -631,6 +637,9 @@ data class ImePreferencesSnapshot(
                     maxLines = appPreference.bunsetsu_edit_bar_max_lines_preference
                         .toIntOrNull()?.coerceIn(1, 2) ?: 1,
                     highlightUncertain = appPreference.bunsetsu_edit_bar_highlight_uncertain_preference,
+                ),
+                committedPreeditConfig = CommittedPreeditConfig(
+                    enabled = appPreference.committed_preedit_input_preference,
                 ),
                 reconversionEnabled = appPreference.reconversion_preference,
                 conversionKeySwipePreference =

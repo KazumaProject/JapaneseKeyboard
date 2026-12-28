@@ -568,6 +568,7 @@ object SettingDestinations {
         "conversion_keep_composing_text_preference",
         AppPreference.BUNSETSU_EDIT_BAR_KEY,
         AppPreference.BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY,
+        AppPreference.COMMITTED_PREEDIT_INPUT_KEY,
         "reconversion_preference",
         "keyboard_selection_preference",
         "setting_route_sumire_preferences",
