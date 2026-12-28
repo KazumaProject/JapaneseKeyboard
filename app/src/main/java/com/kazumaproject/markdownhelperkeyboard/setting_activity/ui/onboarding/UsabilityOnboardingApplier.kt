@@ -106,6 +106,11 @@ internal class UsabilityOnboardingApplier(
             flickSensitivity = OnboardingFlickSensitivity.fromPreferenceValue(
                 appPreference.flick_sensitivity_preference ?: 100,
             ),
+            flickSensitivityValue = null,
+            flickThresholdShape = com.kazumaproject.core.domain.flick.FlickThresholdShape.fromPreferenceValue(
+                appPreference.flick_threshold_shape_preference,
+            ),
+            flickGestureProfile = appPreference.flickGestureProfile,
             keymapGuide = appPreference.tenkey_keymap_guide_layout == true,
             sumireInputMethod = appPreference.sumire_input_method,
             qwertyGlide = appPreference.qwerty_romaji_glide_input_preference ||
@@ -173,7 +178,11 @@ internal class UsabilityOnboardingApplier(
                     )
                 }
                 OnboardingOption.FLICK_SENSITIVITY ->
-                    appPreference.flick_sensitivity_preference = draft.flickSensitivity.preferenceValue
+                    appPreference.flick_sensitivity_preference = draft.effectiveFlickSensitivity()
+                OnboardingOption.FLICK_CUSTOMIZATION -> {
+                    appPreference.flick_threshold_shape_preference = draft.flickThresholdShape.preferenceValue
+                    appPreference.flickGestureProfile = draft.flickGestureProfile
+                }
                 OnboardingOption.KEYMAP_GUIDE -> {
                     appPreference.tenkey_keymap_guide_layout = draft.keymapGuide
                     if (KeyboardType.SUMIRE in safeOrder) {

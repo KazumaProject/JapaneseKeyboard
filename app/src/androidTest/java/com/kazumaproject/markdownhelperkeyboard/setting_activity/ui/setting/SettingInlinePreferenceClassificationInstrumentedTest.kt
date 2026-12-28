@@ -124,7 +124,7 @@ class SettingInlinePreferenceClassificationInstrumentedTest {
 
         assertEquals("flick_threshold_shape_preference", target.preferenceKey)
         assertEquals("radial", target.defaultValue)
-        assertEquals(listOf("radial", "rectangular"), entryValues.toList())
+        assertEquals(listOf("radial", "elliptical", "rectangular", "diamond"), entryValues.toList())
         assertEquals(R.id.legacyCommonSectionFragment, target.destinationId)
     }
 

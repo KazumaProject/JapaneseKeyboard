@@ -2,6 +2,8 @@ package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.onboarding
 
 import android.os.Bundle
 import androidx.annotation.StringRes
+import com.kazumaproject.core.domain.flick.FlickGestureProfile
+import com.kazumaproject.core.domain.flick.FlickThresholdShape
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
@@ -311,6 +313,7 @@ internal enum class OnboardingDictionaryPack(
 // A preset replaces all settings. A draft read from the user's settings starts with no edits.
 internal enum class OnboardingOption {
     KEYBOARDS, TENKEY_ENGLISH_QWERTY, FLICK_ONLY, TOGGLE_TIME, FLICK_SENSITIVITY,
+    FLICK_CUSTOMIZATION,
     KEYMAP_GUIDE, SUMIRE_INPUT_METHOD, QWERTY_GLIDE, QWERTY_NUMBER_ROW,
     SPACE_SWIPE_CURSOR, DELETE_LEFT_FLICK, LIVE_CONVERSION, LIVE_START_LENGTH,
     LIVE_SHOW_YOMI, ZERO_QUERY, SMART_CORRECTION, RERANKER_STYLE, CANDIDATE_COLUMNS,
@@ -325,6 +328,9 @@ internal data class UsabilityOnboardingDraft(
     val flickOnly: Boolean,
     val toggleTimeMs: Int,
     val flickSensitivity: OnboardingFlickSensitivity,
+    val flickSensitivityValue: Int? = null,
+    val flickThresholdShape: FlickThresholdShape = FlickThresholdShape.Radial,
+    val flickGestureProfile: FlickGestureProfile = FlickGestureProfile.DEFAULT,
     val keymapGuide: Boolean,
     val sumireInputMethod: String,
     val qwertyGlide: Boolean,
@@ -369,6 +375,9 @@ internal data class UsabilityOnboardingDraft(
 
     fun hasQwertyFamily(): Boolean =
         keyboards.any { it == KeyboardType.QWERTY || it == KeyboardType.ROMAJI } || tenkeyEnglishQwerty
+
+    fun effectiveFlickSensitivity(): Int =
+        (flickSensitivityValue ?: flickSensitivity.preferenceValue).coerceIn(1, 200)
 
     fun snappedToggleTimeMs(): Int =
         (((toggleTimeMs + TOGGLE_STEP_MS / 2) / TOGGLE_STEP_MS) * TOGGLE_STEP_MS)
@@ -420,6 +429,9 @@ internal data class UsabilityOnboardingDraft(
             if (flickOnly != other.flickOnly) return false
             if (!flickOnly && toggleTimeMs != other.toggleTimeMs) return false
             if (flickSensitivity != other.flickSensitivity) return false
+            if (flickSensitivityValue != null && flickSensitivityValue != other.effectiveFlickSensitivity()) return false
+            if (flickThresholdShape != other.flickThresholdShape) return false
+            if (flickGestureProfile != other.flickGestureProfile) return false
             if (keymapGuide != other.keymapGuide) return false
         }
         if (KeyboardType.SUMIRE in keyboards && sumireInputMethod != other.sumireInputMethod) return false
@@ -457,6 +469,19 @@ internal data class UsabilityOnboardingDraft(
         putBoolean(KEY_FLICK_ONLY, flickOnly)
         putInt(KEY_TOGGLE_TIME_MS, toggleTimeMs)
         putString(KEY_FLICK_SENSITIVITY, flickSensitivity.name)
+        if (flickSensitivityValue != null) {
+            putInt(KEY_FLICK_SENSITIVITY_VALUE, flickSensitivityValue)
+        }
+        putString(KEY_FLICK_THRESHOLD_SHAPE, flickThresholdShape.preferenceValue)
+        putInt(KEY_FLICK_UP_SCALE, flickGestureProfile.upScalePercent)
+        putInt(KEY_FLICK_DOWN_SCALE, flickGestureProfile.downScalePercent)
+        putInt(KEY_FLICK_LEFT_SCALE, flickGestureProfile.leftScalePercent)
+        putInt(KEY_FLICK_RIGHT_SCALE, flickGestureProfile.rightScalePercent)
+        putInt(KEY_FLICK_TILT_ANGLE, flickGestureProfile.tiltAngleDegrees)
+        putInt(KEY_FLICK_HORIZONTAL_SECTOR, flickGestureProfile.horizontalSectorDegrees)
+        putInt(KEY_FLICK_RETURN_HYSTERESIS, flickGestureProfile.returnHysteresisPercent)
+        putInt(KEY_FLICK_DIRECTION_LOCK, flickGestureProfile.directionLockDegrees)
+        putBoolean(KEY_FLICK_FAST_ASSIST, flickGestureProfile.fastFlickAssistEnabled)
         putBoolean(KEY_KEYMAP_GUIDE, keymapGuide)
         putString(KEY_SUMIRE_METHOD, sumireInputMethod)
         putBoolean(KEY_QWERTY_GLIDE, qwertyGlide)
@@ -506,6 +531,17 @@ internal data class UsabilityOnboardingDraft(
         private const val KEY_FLICK_ONLY = "draft.flickOnly"
         private const val KEY_TOGGLE_TIME_MS = "draft.toggleTimeMs"
         private const val KEY_FLICK_SENSITIVITY = "draft.flickSensitivity"
+        private const val KEY_FLICK_SENSITIVITY_VALUE = "draft.flickSensitivityValue"
+        private const val KEY_FLICK_THRESHOLD_SHAPE = "draft.flickThresholdShape"
+        private const val KEY_FLICK_UP_SCALE = "draft.flickUpScale"
+        private const val KEY_FLICK_DOWN_SCALE = "draft.flickDownScale"
+        private const val KEY_FLICK_LEFT_SCALE = "draft.flickLeftScale"
+        private const val KEY_FLICK_RIGHT_SCALE = "draft.flickRightScale"
+        private const val KEY_FLICK_TILT_ANGLE = "draft.flickTiltAngle"
+        private const val KEY_FLICK_HORIZONTAL_SECTOR = "draft.flickHorizontalSector"
+        private const val KEY_FLICK_RETURN_HYSTERESIS = "draft.flickReturnHysteresis"
+        private const val KEY_FLICK_DIRECTION_LOCK = "draft.flickDirectionLock"
+        private const val KEY_FLICK_FAST_ASSIST = "draft.flickFastAssist"
         private const val KEY_KEYMAP_GUIDE = "draft.keymapGuide"
         private const val KEY_SUMIRE_METHOD = "draft.sumireMethod"
         private const val KEY_QWERTY_GLIDE = "draft.qwertyGlide"
@@ -709,6 +745,34 @@ internal data class UsabilityOnboardingDraft(
                 toggleTimeMs = bundle.getInt(KEY_TOGGLE_TIME_MS, fallback.toggleTimeMs)
                     .coerceIn(MIN_TOGGLE_MS, MAX_TOGGLE_MS),
                 flickSensitivity = sensitivity,
+                flickSensitivityValue = if (bundle.containsKey(KEY_FLICK_SENSITIVITY_VALUE)) {
+                    bundle.getInt(KEY_FLICK_SENSITIVITY_VALUE).coerceIn(1, 200)
+                } else {
+                    null
+                },
+                flickThresholdShape = FlickThresholdShape.fromPreferenceValue(
+                    bundle.getString(KEY_FLICK_THRESHOLD_SHAPE)
+                ),
+                flickGestureProfile = FlickGestureProfile(
+                    upScalePercent = bundle.getInt(KEY_FLICK_UP_SCALE, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+                    downScalePercent = bundle.getInt(KEY_FLICK_DOWN_SCALE, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+                    leftScalePercent = bundle.getInt(KEY_FLICK_LEFT_SCALE, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+                    rightScalePercent = bundle.getInt(KEY_FLICK_RIGHT_SCALE, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+                    tiltAngleDegrees = bundle.getInt(KEY_FLICK_TILT_ANGLE, FlickGestureProfile.DEFAULT_TILT_DEGREES),
+                    horizontalSectorDegrees = bundle.getInt(
+                        KEY_FLICK_HORIZONTAL_SECTOR,
+                        FlickGestureProfile.DEFAULT_HORIZONTAL_SECTOR_DEGREES,
+                    ),
+                    returnHysteresisPercent = bundle.getInt(
+                        KEY_FLICK_RETURN_HYSTERESIS,
+                        FlickGestureProfile.DEFAULT_HYSTERESIS_PERCENT,
+                    ),
+                    directionLockDegrees = bundle.getInt(
+                        KEY_FLICK_DIRECTION_LOCK,
+                        FlickGestureProfile.DEFAULT_DIRECTION_LOCK_DEGREES,
+                    ),
+                    fastFlickAssistEnabled = bundle.getBoolean(KEY_FLICK_FAST_ASSIST, false),
+                ).normalized(),
                 keymapGuide = bundle.getBoolean(KEY_KEYMAP_GUIDE, fallback.keymapGuide),
                 sumireInputMethod = bundle.getString(KEY_SUMIRE_METHOD, fallback.sumireInputMethod),
                 qwertyGlide = bundle.getBoolean(KEY_QWERTY_GLIDE, fallback.qwertyGlide),

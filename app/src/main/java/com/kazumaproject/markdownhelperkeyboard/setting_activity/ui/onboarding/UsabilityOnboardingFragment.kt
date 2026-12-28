@@ -59,6 +59,7 @@ import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPr
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardTrialDialog
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSize
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.flick_sensitivity.FlickSensitivityStudioView
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.keyboard_selection.getKeyboardDisplayName
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingsLoadStage
@@ -99,6 +100,7 @@ class UsabilityOnboardingFragment : Fragment() {
     private var toggleBarAnimator: ValueAnimator? = null
     private var activePreviewView: KeyboardPreviewView? = null
     private var activePreviewContainer: FrameLayout? = null
+    private var activeFlickStudioView: FlickSensitivityStudioView? = null
     private var activeExitDialog: AlertDialog? = null
     private var pendingPillScrollRunnable: Runnable? = null
 
@@ -281,6 +283,8 @@ class UsabilityOnboardingFragment : Fragment() {
         }
         pendingPillScrollRunnable = null
         cancelToggleTester()
+        activeFlickStudioView?.clearCallbacks()
+        activeFlickStudioView = null
         releaseActivePreview()
         initJob?.cancel()
         initJob = null
@@ -686,6 +690,8 @@ class UsabilityOnboardingFragment : Fragment() {
 
     private fun renderStepContent() {
         cancelToggleTester()
+        activeFlickStudioView?.clearCallbacks()
+        activeFlickStudioView = null
         releaseActivePreview()
         val container = binding.onboardingStepContainer
         container.removeAllViews()
@@ -988,17 +994,8 @@ class UsabilityOnboardingFragment : Fragment() {
                 container.addView(buildToggleTimeoutCard(), verticalCardParams(topDp = 10))
             }
 
-            // Flick sensitivity
-            container.addView(
-                createSegmentCard(
-                    title = getString(R.string.onboarding_flick_sensitivity_title),
-                    options = OnboardingFlickSensitivity.entries.map { getString(it.labelRes) },
-                    selectedIndex = OnboardingFlickSensitivity.entries.indexOf(draft.flickSensitivity),
-                ) { index ->
-                    updateDraft(OnboardingOption.FLICK_SENSITIVITY) { it.copy(flickSensitivity = OnboardingFlickSensitivity.entries[index]) }
-                },
-                verticalCardParams(topDp = 10),
-            )
+            // Flick sensitivity studio (Plan A live radar + brand-free presets + collapsible Plan C)
+            container.addView(buildFlickSensitivityCard(), verticalCardParams(topDp = 10))
 
             // Keymap guide
             container.addView(
@@ -1067,6 +1064,68 @@ class UsabilityOnboardingFragment : Fragment() {
             ) { checked -> updateDraft(OnboardingOption.DELETE_LEFT_FLICK) { it.copy(deleteLeftFlick = checked) } },
             verticalCardParams(topDp = 8),
         )
+    }
+
+    private fun buildFlickSensitivityCard(): View {
+        val ctx = requireContext()
+        activeFlickStudioView?.clearCallbacks()
+        val card = MaterialCardView(ctx).apply {
+            radius = dp(16).toFloat()
+            cardElevation = 0f
+            strokeWidth = dp(1).coerceAtLeast(1)
+            strokeColor = resolveColor(MaterialR.attr.colorOutlineVariant)
+            setCardBackgroundColor(resolveColor(MaterialR.attr.colorSurfaceContainerLow))
+        }
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        box.addView(
+            TextView(ctx).apply {
+                setText(R.string.onboarding_flick_sensitivity_title)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(resolveColor(MaterialR.attr.colorOnSurface))
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = dp(8) },
+        )
+        val studio = FlickSensitivityStudioView(ctx, compactForOnboarding = true).apply {
+            bindState(
+                sensitivity = draft.effectiveFlickSensitivity(),
+                shape = draft.flickThresholdShape,
+                profile = draft.flickGestureProfile,
+            )
+            onStateChanged = { next ->
+                onboardingViewModel.userEditedDraft = true
+                draft = draft
+                    .editing(OnboardingOption.FLICK_SENSITIVITY)
+                    .editing(OnboardingOption.FLICK_CUSTOMIZATION)
+                    .copy(
+                        flickSensitivity = OnboardingFlickSensitivity.fromPreferenceValue(next.sensitivity),
+                        flickSensitivityValue = next.sensitivity,
+                        flickThresholdShape = next.shape,
+                        flickGestureProfile = next.profile,
+                    )
+                    .normalized(
+                        isTablet = isTablet,
+                        isNightMode = isNightMode,
+                        isRerankerSupported = CandidateRerankerProvider.isSupported,
+                    )
+            }
+        }
+        activeFlickStudioView = studio
+        box.addView(
+            studio,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        card.addView(box)
+        return card
     }
 
     private fun buildToggleTimeoutCard(): View {

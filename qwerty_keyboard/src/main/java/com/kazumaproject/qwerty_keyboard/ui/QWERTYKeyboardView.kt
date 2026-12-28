@@ -75,6 +75,7 @@ import com.kazumaproject.core.domain.extensions.setMarginStart
 import com.kazumaproject.core.domain.extensions.toZenkaku
 import com.kazumaproject.core.domain.flick.FlickDirection as CoreFlickDirection
 import com.kazumaproject.core.domain.flick.FlickGestureMath
+import com.kazumaproject.core.domain.flick.FlickGestureProfile
 import com.kazumaproject.core.domain.flick.FlickThresholdShape
 import com.kazumaproject.core.domain.listener.QWERTYKeyListener
 import com.kazumaproject.core.domain.listener.KeyTouchCancelReason
@@ -580,6 +581,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     private var independentMultiTouchEnabled = false
     private var independentFlickThreshold = 0f
     private var independentFlickThresholdShape = FlickThresholdShape.Radial
+    private var independentFlickGestureProfile = FlickGestureProfile.DEFAULT
     private var cursorPointerId: Int? = null
     private var independentMultiTouchForCurrentGesture = false
 
@@ -608,6 +610,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     private var flickSensitivity = 100
     private var flickThreshold = resolveFlickThresholdPx(flickSensitivity)
     private var flickThresholdShape = FlickThresholdShape.Radial
+    private var flickGestureProfile = FlickGestureProfile.DEFAULT
 
     /**
      * Delte キーの左フリックを有効にするフラグ
@@ -1553,6 +1556,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         flickThresholdShape = shape
     }
 
+    fun setFlickGestureProfile(profile: FlickGestureProfile) {
+        flickGestureProfile = profile.normalized()
+    }
+
     fun setNumberKeyFlickUpChars(map: Map<String, String>) {
         numberKeyFlickUpChars = map
         updateNumberKeyFlickGuides()
@@ -1914,6 +1921,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             independentMultiTouchForCurrentGesture = independentMultiTouchEnabled
             independentFlickThreshold = flickThreshold
             independentFlickThresholdShape = flickThresholdShape
+            independentFlickGestureProfile = flickGestureProfile
         }
 
         if (isCursorMode) {
@@ -2811,7 +2819,8 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                 deltaX = dx,
                 deltaY = dy,
                 thresholdPx = if (independentMultiTouchForCurrentGesture) independentFlickThreshold else threshold,
-                thresholdShape = if (independentMultiTouchForCurrentGesture) independentFlickThresholdShape else flickThresholdShape
+                thresholdShape = if (independentMultiTouchForCurrentGesture) independentFlickThresholdShape else flickThresholdShape,
+                profile = if (independentMultiTouchForCurrentGesture) independentFlickGestureProfile else flickGestureProfile
             )
         ) {
             CoreFlickDirection.Left -> FlickDirection.LEFT

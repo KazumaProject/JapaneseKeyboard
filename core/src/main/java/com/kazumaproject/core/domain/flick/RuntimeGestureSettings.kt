@@ -10,6 +10,7 @@ package com.kazumaproject.core.domain.flick
 data class RuntimeGestureSettings(
     val flickSensitivity: Int = DEFAULT_FLICK_SENSITIVITY,
     val flickThresholdShape: FlickThresholdShape = FlickThresholdShape.Radial,
+    val flickGestureProfile: FlickGestureProfile = FlickGestureProfile.DEFAULT,
     val tfbiDiagonalRecognitionMode: TfbiDiagonalRecognitionMode = TfbiDiagonalRecognitionMode.LEGACY,
     val longPressTimeoutMillis: Long = DEFAULT_LONG_PRESS_TIMEOUT_MILLIS,
     val independentMultiTouchEnabled: Boolean = false,
@@ -20,6 +21,7 @@ data class RuntimeGestureSettings(
             MIN_FLICK_SENSITIVITY,
             MAX_FLICK_SENSITIVITY
         ),
+        flickGestureProfile = flickGestureProfile.normalized(),
         longPressTimeoutMillis = longPressTimeoutMillis.coerceIn(
             MIN_LONG_PRESS_TIMEOUT_MILLIS,
             MAX_LONG_PRESS_TIMEOUT_MILLIS
@@ -58,6 +60,7 @@ class MutableRuntimeGestureSettingsSource(
     fun update(
         flickSensitivity: Int = current.flickSensitivity,
         flickThresholdShape: FlickThresholdShape = current.flickThresholdShape,
+        flickGestureProfile: FlickGestureProfile = current.flickGestureProfile,
         tfbiDiagonalRecognitionMode: TfbiDiagonalRecognitionMode = current.tfbiDiagonalRecognitionMode,
         independentMultiTouchEnabled: Boolean = current.independentMultiTouchEnabled,
         longPressTimeoutMillis: Long = current.longPressTimeoutMillis
@@ -67,6 +70,7 @@ class MutableRuntimeGestureSettingsSource(
             RuntimeGestureSettings.MIN_FLICK_SENSITIVITY,
             RuntimeGestureSettings.MAX_FLICK_SENSITIVITY
         )
+        val normalizedProfile = flickGestureProfile.normalized()
         val normalizedLongPress = longPressTimeoutMillis.coerceIn(
             RuntimeGestureSettings.MIN_LONG_PRESS_TIMEOUT_MILLIS,
             RuntimeGestureSettings.MAX_LONG_PRESS_TIMEOUT_MILLIS
@@ -74,6 +78,7 @@ class MutableRuntimeGestureSettingsSource(
         if (
             previous.flickSensitivity == normalizedSensitivity &&
             previous.flickThresholdShape == flickThresholdShape &&
+            previous.flickGestureProfile == normalizedProfile &&
             previous.tfbiDiagonalRecognitionMode == tfbiDiagonalRecognitionMode &&
             previous.longPressTimeoutMillis == normalizedLongPress &&
             previous.independentMultiTouchEnabled == independentMultiTouchEnabled
@@ -84,6 +89,7 @@ class MutableRuntimeGestureSettingsSource(
         return RuntimeGestureSettings(
             flickSensitivity = normalizedSensitivity,
             flickThresholdShape = flickThresholdShape,
+            flickGestureProfile = normalizedProfile,
             tfbiDiagonalRecognitionMode = tfbiDiagonalRecognitionMode,
             longPressTimeoutMillis = normalizedLongPress,
             independentMultiTouchEnabled = independentMultiTouchEnabled,
@@ -122,6 +128,7 @@ data class GestureSessionConfig(
     val flickThresholdPx: Float,
     val longPressTimeoutMillis: Long,
     val flickThresholdShape: FlickThresholdShape = FlickThresholdShape.Radial,
+    val flickGestureProfile: FlickGestureProfile = FlickGestureProfile.DEFAULT,
     val tfbiDiagonalRecognitionMode: TfbiDiagonalRecognitionMode = TfbiDiagonalRecognitionMode.LEGACY,
     val showFlickPopup: Boolean = true,
     val showLongPressPopup: Boolean = true

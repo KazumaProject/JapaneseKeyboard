@@ -199,7 +199,8 @@ class FlickLongPressInputController(
                 deltaX = dx,
                 deltaY = dy,
                 thresholdPx = config.flickThresholdPx,
-                thresholdShape = config.flickThresholdShape
+                thresholdShape = config.flickThresholdShape,
+                profile = config.flickGestureProfile
             )
         ) {
             return TfbiFlickDirection.TAP.takeIf { isConfigured(it) }

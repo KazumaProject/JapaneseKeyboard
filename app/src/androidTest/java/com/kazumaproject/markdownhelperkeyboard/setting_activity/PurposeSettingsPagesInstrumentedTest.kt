@@ -73,7 +73,7 @@ class PurposeSettingsPagesInstrumentedTest {
                         }
                         await(scenario, "Common index did not return") { page(it)?.preferenceScreen?.preferenceCount == 10 && page(it)?.listView?.adapter != null }
                     }
-                    assertEquals("Every original setting must remain reachable", 64, total)
+                    assertEquals("Every original setting must remain reachable", 65, total)
                     var position = 0
                     var offset = 0
                     scenario.onActivity { (page(it)!!.listView.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(7, 0) }

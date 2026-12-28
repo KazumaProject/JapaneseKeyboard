@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
+import com.kazumaproject.core.domain.flick.FlickGestureProfile
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.core.data.clicked_symbol.SymbolMode
@@ -107,6 +108,7 @@ data class ImePreferencesSnapshot(
     val predictionConfig: PredictionConfig,
     val flickSensitivityPreferenceValue: Int,
     val flickThresholdShapePreferenceValue: String,
+    val flickGestureProfile: FlickGestureProfile = FlickGestureProfile.DEFAULT,
     val tfbiDiagonalRecognitionModePreferenceValue: String,
     val tfbiFlickRotationPreferenceValue: String,
     val sumireModeKeyHighlight: Boolean,
@@ -469,6 +471,7 @@ data class ImePreferencesSnapshot(
                 flickSensitivityPreferenceValue = appPreference.flick_sensitivity_preference ?: 100,
                 flickThresholdShapePreferenceValue =
                     appPreference.flick_threshold_shape_preference,
+                flickGestureProfile = appPreference.flickGestureProfile,
                 tfbiDiagonalRecognitionModePreferenceValue =
                     appPreference.tfbi_diagonal_recognition_mode_preference.preferenceValue,
                 tfbiFlickRotationPreferenceValue =
