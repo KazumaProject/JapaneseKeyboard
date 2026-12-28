@@ -1,5 +1,18 @@
 [
   {
+    "versionName": "1.7.205",
+    "versionCode": 1008,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.205",
+    "summary": "Fixed a mismatch between the top prediction and the text shown during live conversion.",
+    "items": [
+      {
+        "type": "fix",
+        "text": "When the top prediction completes a word you are still typing, the editor now shows that completion before you confirm it. Pressing Enter keeps the displayed text."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.204",
     "versionCode": 1005,
     "date": "2026-12",
@@ -50,27 +63,6 @@
       {
         "type": "fix",
         "text": "Custom romaji layouts now handle a single “n” and mapped uppercase combinations more reliably. You can also choose the English word exactly as you typed it."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.202",
-    "versionCode": 999,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.202",
-    "summary": "Try out your keyboard as you customize it.",
-    "items": [
-      {
-        "type": "feature",
-        "text": "Choose your layout, input method and conversion settings together during setup or from Settings, then try typing."
-      },
-      {
-        "type": "feature",
-        "text": "A new option keeps the original reading in the text field until you confirm a conversion candidate."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed candidate bar flicker when switching to katakana and prevented outdated suggestions from being committed in split mode."
       }
     ]
   }
