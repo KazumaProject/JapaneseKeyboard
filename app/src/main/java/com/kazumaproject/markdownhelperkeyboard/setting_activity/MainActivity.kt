@@ -427,6 +427,14 @@ class MainActivity : AppCompatActivity() {
                 true
             }
 
+            "clipboard_history_fragment_request" -> {
+                val navController = currentNavController()
+                navigateAwayFromKeyboardEditor(navController) {
+                    navController.navigateSafely(R.id.clipboardHistoryFragment)
+                }
+                true
+            }
+
             "voice_input_fragment_request" -> {
                 val navController = currentNavController()
                 navigateAwayFromKeyboardEditor(navController) {
