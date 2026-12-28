@@ -255,7 +255,6 @@ class SystemVoiceInputSessionController(
                 latestAttemptId = currentAttemptId,
                 details = mapOf("exception" to e.javaClass.simpleName),
             )
-            releaseRecognizerOnce()
             transitionToIdle()
             onErrorMessage(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
             false
@@ -267,7 +266,6 @@ class SystemVoiceInputSessionController(
                 latestAttemptId = currentAttemptId,
                 details = mapOf("exception" to e.javaClass.simpleName),
             )
-            releaseRecognizerOnce()
             transitionToIdle()
             onErrorMessage(SpeechRecognizer.ERROR_CLIENT)
             false
@@ -426,11 +424,10 @@ class SystemVoiceInputSessionController(
         lastDirectCommittedSegment = null
         inFlightPartialActive = false
         suppressCurrentInFlightUtterance = false
-        clearTimers()
-        transitionToIdle()
         if (wasActive) {
             teardownRecognizer()
         }
+        transitionToIdle()
     }
 
     fun notifyEditorMutatedByUser() {
@@ -571,11 +568,6 @@ class SystemVoiceInputSessionController(
             lastPartialTransformed = null
             onUtteranceBoundaryEnded()
             if (userRequestedStop || uiState.phase == SystemVoiceInputPhase.STOPPING) {
-                if (error != SpeechRecognizer.ERROR_NO_MATCH &&
-                    error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                ) {
-                    releaseRecognizerOnce()
-                }
                 pendingFinalizedSegment = null
                 transitionToIdle()
                 return
@@ -694,17 +686,6 @@ class SystemVoiceInputSessionController(
                 SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
                 -> {
                     // Never auto-restart on throttling, permission denial, or unsupported language.
-                }
-            }
-            when (error) {
-                SpeechRecognizer.ERROR_CLIENT,
-                SpeechRecognizer.ERROR_AUDIO,
-                SpeechRecognizer.ERROR_SERVER,
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-                SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
-                SpeechRecognizer.ERROR_TOO_MANY_REQUESTS,
-                -> {
-                    releaseRecognizerOnce()
                 }
             }
             pendingFinalizedSegment = null
@@ -879,7 +860,6 @@ class SystemVoiceInputSessionController(
             if (userRequestedStop || uiState.phase == SystemVoiceInputPhase.STOPPING ||
                 !settings.continuousListening || !canAutoRestart()
             ) {
-                releaseRecognizerOnce()
                 pendingFinalizedSegment = null
                 transitionToIdle()
                 return
@@ -973,7 +953,6 @@ class SystemVoiceInputSessionController(
             if (userRequestedStop || uiState.phase == SystemVoiceInputPhase.STOPPING ||
                 !settings.continuousListening || !canAutoRestart()
             ) {
-                releaseRecognizerOnce()
                 pendingFinalizedSegment = null
                 transitionToIdle()
                 return
@@ -1153,7 +1132,6 @@ class SystemVoiceInputSessionController(
                         "exception" to e.javaClass.simpleName,
                     ),
                 )
-                releaseRecognizerOnce()
                 pendingFinalizedSegment = null
                 transitionToIdle()
                 onErrorMessage(SpeechRecognizer.ERROR_CLIENT)
@@ -1191,6 +1169,9 @@ class SystemVoiceInputSessionController(
     private fun transitionToIdle() {
         clearTimers()
         invalidateCurrentAttempt()
+        // Silence and empty results can also end a session. Protect the next start
+        // from late callbacks on the old recognizer before publishing IDLE.
+        if (isActive) releaseRecognizerOnce()
         lastDirectCommittedSegment = null
         inFlightPartialActive = false
         suppressCurrentInFlightUtterance = false

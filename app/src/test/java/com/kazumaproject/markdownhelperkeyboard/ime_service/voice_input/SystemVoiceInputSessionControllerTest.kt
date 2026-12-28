@@ -1046,6 +1046,58 @@ class SystemVoiceInputSessionControllerTest {
         assertEquals(1, res.releaseCount)
     }
 
+    @Test
+    fun stoppingWithoutSpeechReleasesRecognizerBeforeAnImmediateRestart() {
+        for (error in listOf(SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+            val h = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+            val settings = VoiceInputSettings(continuousListening = true)
+            assertTrue(h.controller.start("ja-JP", settings))
+            val previous = h.lastListener!!
+            previous.onReadyForSpeech(null)
+            h.controller.stop()
+            previous.onError(error)
+            assertEquals(SystemVoiceInputPhase.IDLE, h.controller.uiState.phase)
+            assertTrue(h.errors.isEmpty())
+            assertTrue(h.controller.start("en-US", settings))
+            assertEquals("Recognizer restarted immediately after error $error", 1, h.startCount)
+            assertEquals(1, h.releaseCount)
+            assertEquals(SystemVoiceInputSessionController.POST_CANCEL_COOLDOWN_MS, h.pendingTasks.single().first)
+            previous.onError(SpeechRecognizer.ERROR_CLIENT)
+            h.runNextScheduled()
+            assertEquals(2, h.startCount)
+            assertEquals("en-US", h.lastIntent!!.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE))
+        }
+    }
+
+    @Test
+    fun silentSessionEndsReleaseTheRecognizerWithoutRestarting() {
+        for (error in listOf(SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH)) {
+            val h = TestHarness(sdkInt = Build.VERSION_CODES.S_V2)
+            assertTrue(h.controller.start("ja-JP", VoiceInputSettings(continuousListening = false)))
+            h.lastListener!!.onError(error)
+            assertEquals(SystemVoiceInputPhase.IDLE, h.controller.uiState.phase)
+            assertTrue(h.pendingTasks.isEmpty())
+            assertEquals(1, h.releaseCount)
+        }
+    }
+
+    @Test
+    fun exhaustedSilenceBudgetReleasesRecognizerOnce() {
+        for (end in listOf<(RecognitionListener) -> Unit>(
+            { it.onError(SpeechRecognizer.ERROR_NO_MATCH) },
+            { it.onResults(bundleOf()) },
+            { it.onEndOfSegmentedSession() },
+        )) {
+            val h = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+            assertTrue(h.controller.start("ja-JP", VoiceInputSettings(continuousListening = true)))
+            h.nowMs += SystemVoiceInputSessionController.MAX_SILENCE_WINDOW_MS
+            end(h.lastListener!!)
+            assertEquals(SystemVoiceInputPhase.IDLE, h.controller.uiState.phase)
+            assertEquals(1, h.releaseCount)
+            assertTrue(h.pendingTasks.isEmpty())
+        }
+    }
+
     private fun bundleOf(vararg matches: String): Bundle = Bundle().apply {
         putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, ArrayList(matches.toList()))
     }
