@@ -327,5 +327,37 @@ class CommittedPreeditIntegrationAndLeakTest {
         assertTrue(source.contains("committedPreeditCoordinator.onExternalComposingRegionRequested()"))
         assertFalse(source.contains("!(cursorPreviewGesture != null && !committedPreeditCoordinator.isOpen)"))
         assertTrue(source.contains("!(cursorNativeComposingRange != null && !committedPreeditCoordinator.isOpen)"))
+        assertTrue(source.contains("followPreeditBoundary && !composingTextArbiter.isPreviewVisible() && !isHenkan.get()"))
+    }
+
+    @Test
+    fun midSentenceTypingBeforeTailPreservesCaretWithoutJumpingPastTail() {
+        val handler = Handler(Looper.getMainLooper())
+        val coordinator = CommittedPreeditCoordinator(
+            clockMs = { 1_000L },
+            scheduler = HandlerCommittedPreeditScheduler(handler),
+        )
+        val editor = FakeEditorInputConnection(initialText = "", initialCursor = 0)
+        val bridge = InputConnectionCommittedPreeditBridge { editor }
+        coordinator.onSelectionUpdated(bridge, 0, 0, -1, -1)
+
+        // Initial sentence, then tap mid-sentence before tail "ぬぐ".
+        assertEquals(PreeditWriteResult.Applied, coordinator.updateOpenPreedit(bridge, "ここではきものをぬぐ"))
+        coordinator.onSelectionUpdated(bridge, editor.selStart, editor.selEnd, -1, -1)
+        editor.selStart = 8
+        editor.selEnd = 8
+        assertEquals(
+            SelectionEventResult.TapInsideOpenRange(8),
+            coordinator.onSelectionUpdated(bridge, 8, 8, -1, -1),
+        )
+
+        // Typing "あ" before tail "ぬぐ" must place caret at 9 (right before "ぬぐ"), not 11.
+        assertEquals(
+            PreeditWriteResult.Applied,
+            coordinator.updateOpenPreedit(bridge, "ここではきものをあぬぐ", desiredCursorInText = 9),
+        )
+        assertEquals("ここではきものをあぬぐ", editor.buffer.toString())
+        assertEquals(9, editor.selStart)
+        assertEquals(0, editor.setComposingTextCalls)
     }
 }

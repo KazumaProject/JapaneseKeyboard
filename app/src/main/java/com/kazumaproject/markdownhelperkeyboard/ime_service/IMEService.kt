@@ -13662,6 +13662,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             committedSelection.offsetInSentence,
                         )
                     }
+                    floatingCursor?.updateSelection(cursorSelectionMode, !hasCursorPreedit())
                     return
                 }
                 is SelectionEventResult.ClosedByExternalSelection -> {
@@ -45557,7 +45558,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             !(cursorNativeComposingRange != null && !committedPreeditCoordinator.isOpen)
         ) {
             val desiredCursorInText = when {
-                followPreeditBoundary && cursorPreviewGesture == null && !isHenkan.get() &&
+                followPreeditBoundary && !composingTextArbiter.isPreviewVisible() && !isHenkan.get() &&
                     cursorPosition == 1 && tail.isNotEmpty() && visible.endsWith(tail) ->
                     visible.length - tail.length
                 cursorPosition > 0 -> (visible.length + cursorPosition - 1).coerceIn(0, visible.length)
