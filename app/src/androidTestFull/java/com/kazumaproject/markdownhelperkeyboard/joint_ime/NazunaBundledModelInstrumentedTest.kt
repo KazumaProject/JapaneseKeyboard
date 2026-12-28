@@ -10,6 +10,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.security.MessageDigest
 import java.util.Locale
 
 /**
@@ -21,6 +22,24 @@ import java.util.Locale
  */
 @RunWith(AndroidJUnit4::class)
 class NazunaBundledModelInstrumentedTest {
+
+    @Test
+    fun bundledModelMatchesItsModelCard() {
+        val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+        val expected = assets.open("software-licenses/nazuna-model-card.txt").bufferedReader().useLines { lines ->
+            lines.single { it.startsWith("SHA-256: ") }.removePrefix("SHA-256: ")
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        assets.open(CandidateRerankerProvider.BUNDLED_ASSET_PATH).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        assertEquals(expected, digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) })
+    }
 
     @Test
     fun bundledNazunaExtractsLoadsAndScoresContextAndHomophones() = runBlocking {

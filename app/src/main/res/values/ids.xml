@@ -25,4 +25,14 @@
     <item name="responsive_settings_base_padding_tag" type="id" />
     <item name="responsive_settings_layout_listener_tag" type="id" />
     <item name="candidate_preview_natural_height_tag" type="id" />
+    <item name="conversion_cursor_preview_reset" type="id" />
+    <item name="conversion_cursor_preview_editor_text" type="id" />
+    <item name="conversion_cursor_preview_range_status" type="id" />
+    <item name="conversion_cursor_preview_candidates" type="id" />
+    <item name="conversion_cursor_preview_left" type="id" />
+    <item name="conversion_cursor_preview_convert" type="id" />
+    <item name="conversion_cursor_preview_right" type="id" />
+    <item name="conversion_cursor_preview_confirm" type="id" />
+    <item name="conversion_cursor_preview_feedback" type="id" />
+    <item name="conversion_cursor_preview_try_real" type="id" />
 </resources>

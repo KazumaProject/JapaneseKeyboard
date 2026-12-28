@@ -147,6 +147,9 @@ class UsabilityOnboardingEntryAndLeakTest {
         val activePreviewField = UsabilityOnboardingFragment::class.java
             .getDeclaredField("activePreviewView")
             .apply { isAccessible = true }
+        val cursorRangePreviewField = UsabilityOnboardingFragment::class.java
+            .getDeclaredField("conversionCursorRangePreviewView")
+            .apply { isAccessible = true }
         val bindingField = UsabilityOnboardingFragment::class.java
             .getDeclaredField("_binding")
             .apply { isAccessible = true }
@@ -158,6 +161,17 @@ class UsabilityOnboardingEntryAndLeakTest {
             val stepContainer = fragment.view?.findViewById<android.view.ViewGroup>(R.id.onboarding_step_container)
             assertNotNull("Step $step must have step container", stepContainer)
             assertTrue("Step $step must render child views", (stepContainer?.childCount ?: 0) > 0)
+            if (step == OnboardingStep.CONVERSION) {
+                assertNotNull(
+                    "CONVERSION step must mount ConversionCursorRangePreviewView",
+                    cursorRangePreviewField.get(fragment),
+                )
+            } else {
+                assertNull(
+                    "Non-CONVERSION step $step must release conversionCursorRangePreviewView",
+                    cursorRangePreviewField.get(fragment),
+                )
+            }
         }
 
         // Go back to INPUT_FEEL and start the interactive toggle tester animator + coroutine.
@@ -206,6 +220,7 @@ class UsabilityOnboardingEntryAndLeakTest {
 
         assertNull("Binding must be cleared on onDestroyView", bindingField.get(fragment))
         assertNull("Preview view reference must be cleared on onDestroyView", activePreviewField.get(fragment))
+        assertNull("Conversion cursor preview reference must be cleared on onDestroyView", cursorRangePreviewField.get(fragment))
         assertNull("Toggle animator must be cleared on onDestroyView", animatorField.get(fragment))
         assertNull("Toggle job must be cleared on onDestroyView", toggleJobField.get(fragment))
         assertNull(

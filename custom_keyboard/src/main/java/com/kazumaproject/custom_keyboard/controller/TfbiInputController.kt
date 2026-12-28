@@ -380,7 +380,8 @@ class TfbiInputController(
             deltaX = dx,
             deltaY = dy,
             thresholdPx = config.flickThresholdPx,
-            thresholdShape = config.flickThresholdShape
+            thresholdShape = config.flickThresholdShape,
+            profile = config.flickGestureProfile
         )
     }
 
@@ -613,7 +614,8 @@ class TfbiInputController(
                 deltaX = dx,
                 deltaY = dy,
                 thresholdPx = threshold,
-                thresholdShape = config.flickThresholdShape
+                thresholdShape = config.flickThresholdShape,
+                profile = config.flickGestureProfile
             )
         ) {
             return TfbiFlickDirection.TAP

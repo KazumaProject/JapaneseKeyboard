@@ -193,6 +193,7 @@ import com.kazumaproject.core.domain.extensions.toRomajiQwertyOutputChar
 import com.kazumaproject.core.domain.extensions.toZenkaku
 import com.kazumaproject.core.domain.extensions.toZenkakuAlphabet
 import com.kazumaproject.core.domain.extensions.toZenkakuKatakana
+import com.kazumaproject.core.domain.flick.FlickGestureProfile
 import com.kazumaproject.core.domain.flick.FlickThresholdShape
 import com.kazumaproject.core.domain.flick.FlickTextPreviewListener
 import com.kazumaproject.core.domain.flick.MutableRuntimeGestureSettingsSource
@@ -443,6 +444,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.state.CandidateTab
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.PreeditCompositionState
+import com.kazumaproject.markdownhelperkeyboard.ime_service.state.PreeditSnapshot
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.BigramContextReranker
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.PersonalCandidateMerger
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
@@ -1011,6 +1013,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var bunsetsuSeparation: Boolean? = false
     private var bunsetsuCursorMove: Boolean? = false
     private var keepComposingTextOnConversion: Boolean = false
+    private var conversionCursorResizeRange: Boolean = false
+    private var pendingConversionRangeResizeAutoApplyInput: String? = null
+    private var pendingConversionRangeResizeFromPhysicalKeyboard: Boolean = false
     private var reconversionEnabledPreference: Boolean = false
     private var bunsetsuPositionList: List<Int>? = emptyList()
     private var bunsetsuSplitPatterns: List<List<Int>> = emptyList()
@@ -1467,6 +1472,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.LONG_PRESS_TIMEOUT_KEY,
         AppPreference.INDEPENDENT_MULTI_TOUCH_KEY,
         AppPreference.DELETE_LONG_PRESS_CONVERSION_BEHAVIOR_KEY,
+        AppPreference.CONVERSION_CURSOR_RESIZE_RANGE_KEY,
         AppPreference.CONVERSION_KEEP_COMPOSING_TEXT_KEY,
         AppPreference.BUNSETSU_EDIT_BAR_KEY,
         AppPreference.BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY,
@@ -3695,6 +3701,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isHenkan.set(false)
         henkanPressedWithBunsetsuDetect = false
         suggestionClickNum = 0
+        pendingConversionRangeResizeAutoApplyInput = null
+        pendingConversionRangeResizeFromPhysicalKeyboard = false
         pendingTailPromotionAfterCommit = false
         tailPromotedDuringCommit = false
         clearBunsetsuConversionSession(resetMultipleDetect = resetMultipleDetect)
@@ -4019,6 +4027,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var flickSensitivityPreferenceValue: Int? = 100
     private var flickThresholdShapePreferenceValue: FlickThresholdShape =
         FlickThresholdShape.Radial
+    private var flickGestureProfilePreferenceValue: FlickGestureProfile =
+        FlickGestureProfile.DEFAULT
+    private var qwertyFlickSettingsPreferenceValue: com.kazumaproject.core.domain.flick.FlickSurfaceSettings =
+        com.kazumaproject.core.domain.flick.FlickSurfaceSettings.DEFAULT
     private var tfbiDiagonalRecognitionMode = TfbiDiagonalRecognitionMode.LEGACY
     private var longPressTimeoutPreferenceValue: Int? = 300
     private var deleteLongPressConversionBehavior =
@@ -6448,7 +6460,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     CursorOperation.CONVERSION -> {
                         val previous = move.direction.towardsStart
                         val suggestions = suggestionAdapter?.suggestions.orEmpty()
-                        if (previous) handleDeleteKeyInHenkan(suggestions, inputString.value)
+                        if (
+                            (move.direction == CursorDirection.LEFT || move.direction == CursorDirection.RIGHT) &&
+                            shouldResizeConversionRangeOnCursorKey()
+                        ) {
+                            handleConversionRangeResizeStep(
+                                direction = if (move.direction == CursorDirection.LEFT) {
+                                    ConversionCursorResizeDirection.SHRINK_LEFT
+                                } else {
+                                    ConversionCursorResizeDirection.EXTEND_RIGHT
+                                }
+                            )
+                        } else if (previous) handleDeleteKeyInHenkan(suggestions, inputString.value)
                         else if (isKeyboardFloatingMode == true) floatingKeyboardBinding?.let {
                             handleJapaneseModeSpaceKeyFloating(it, suggestions, inputString.value)
                         } else mainLayoutBinding?.let { handleJapaneseModeSpaceKey(it, suggestions, inputString.value) }
@@ -7236,6 +7259,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             appPreference.custom_direct_input_replace_composing_preference
         keepComposingTextOnConversion =
             appPreference.conversion_keep_composing_text_preference
+        conversionCursorResizeRange =
+            appPreference.conversion_cursor_resize_range_preference
 
         val previousBunsetsuEditBarConfig = bunsetsuEditBarConfig
         val updatedBunsetsuEditBarConfig = BunsetsuEditBarConfig(
@@ -7299,6 +7324,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val thresholdShape = FlickThresholdShape.fromPreferenceValue(
             appPreference.flick_threshold_shape_preference
         )
+        val gestureProfile = appPreference.flickGestureProfile
+        val qwertyFlickSettings = appPreference.qwertyFlickSettings
         val diagonalMode = appPreference.tfbi_diagonal_recognition_mode_preference
         val longPressTimeout =
             (appPreference.long_press_timeout_preference ?: 300).coerceIn(100, 2000)
@@ -7325,6 +7352,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         flickSensitivityPreferenceValue = sensitivity
         flickThresholdShapePreferenceValue = thresholdShape
+        flickGestureProfilePreferenceValue = gestureProfile
+        qwertyFlickSettingsPreferenceValue = qwertyFlickSettings
         tfbiDiagonalRecognitionMode = diagonalMode
         longPressTimeoutPreferenceValue = longPressTimeout
         flickEditorPreviewPreference = appPreference.flick_editor_preview_preference
@@ -7376,6 +7405,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         runtimeGestureSettingsSource.update(
             flickSensitivity = sensitivity,
             flickThresholdShape = thresholdShape,
+            flickGestureProfile = gestureProfile,
+            qwertyFlickSettings = qwertyFlickSettings,
             tfbiDiagonalRecognitionMode = diagonalMode,
             independentMultiTouchEnabled = appPreference.independent_multi_touch_preference,
             longPressTimeoutMillis = longPressTimeout.toLong()
@@ -7385,6 +7416,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             keyboardViewOrNull?.apply {
                 setFlickSensitivityValue(sensitivity)
                 setFlickThresholdShape(thresholdShape)
+                setFlickGestureProfile(gestureProfile)
                 setLongPressTimeout(longPressTimeout.toLong())
                 setFlickGuideEnabled(
                     japaneseEnabled = tenkeyKeymapGuideSettings.japanese,
@@ -7395,11 +7427,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             gojuonViewOrNull?.apply {
                 setFlickSensitivityValue(sensitivity)
                 setFlickThresholdShape(thresholdShape)
+                setFlickGestureProfile(gestureProfile)
                 setLongPressTimeout(longPressTimeout.toLong())
             }
             qwertyViewOrNull?.apply {
-                setFlickSensitivityValue(sensitivity)
-                setFlickThresholdShape(thresholdShape)
+                setFlickSensitivityValue(qwertyFlickSettings.sensitivity)
+                setFlickThresholdShape(qwertyFlickSettings.thresholdShape)
+                setFlickGestureProfile(qwertyFlickSettings.profile)
                 setLongPressTimeout(longPressTimeout.toLong())
             }
             customLayoutDefaultOrNull?.apply {
@@ -7410,6 +7444,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floatingKeyboardBinding?.apply {
             keyboardViewFloating.setFlickSensitivityValue(sensitivity)
             keyboardViewFloating.setFlickThresholdShape(thresholdShape)
+            keyboardViewFloating.setFlickGestureProfile(gestureProfile)
             keyboardViewFloating.setLongPressTimeout(longPressTimeout.toLong())
             keyboardViewFloating.setFlickGuideEnabled(
                 japaneseEnabled = tenkeyKeymapGuideSettings.japanese,
@@ -7418,12 +7453,26 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
             gojuonViewFloating.setFlickSensitivityValue(sensitivity)
             gojuonViewFloating.setFlickThresholdShape(thresholdShape)
+            gojuonViewFloating.setFlickGestureProfile(gestureProfile)
             gojuonViewFloating.setLongPressTimeout(longPressTimeout.toLong())
-            qwertyViewFloating.setFlickSensitivityValue(sensitivity)
-            qwertyViewFloating.setFlickThresholdShape(thresholdShape)
+            qwertyViewFloating.setFlickSensitivityValue(qwertyFlickSettings.sensitivity)
+            qwertyViewFloating.setFlickThresholdShape(qwertyFlickSettings.thresholdShape)
+            qwertyViewFloating.setFlickGestureProfile(qwertyFlickSettings.profile)
             qwertyViewFloating.setLongPressTimeout(longPressTimeout.toLong())
             customLayoutFloating.setTfbiPopupPresentationMode(tfbiPopupPresentationMode)
             customLayoutFloating.setTfbiFlickStartPositionMode(tfbiFlickStartPositionMode)
+        }
+        buildList {
+            floatingKeyboardBinding?.qwertyViewFloating?.let(::add)
+            savedSingleFloatingBinding?.qwertyViewFloating?.let(::add)
+            splitInputs.values.forEach { add(it.binding.qwertyViewFloating) }
+        }.distinct().forEach { qwertyView ->
+            qwertyView.apply {
+                setFlickSensitivityValue(qwertyFlickSettings.sensitivity)
+                setFlickThresholdShape(qwertyFlickSettings.thresholdShape)
+                setFlickGestureProfile(qwertyFlickSettings.profile)
+                setLongPressTimeout(longPressTimeout.toLong())
+            }
         }
         buildList {
             mainLayoutBinding?.customLayoutDefaultOrNull?.let(::add)
@@ -7637,6 +7686,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         flickThresholdShapePreferenceValue = FlickThresholdShape.fromPreferenceValue(
             preferences.flickThresholdShapePreferenceValue
         )
+        flickGestureProfilePreferenceValue = preferences.flickGestureProfile.normalized()
+        qwertyFlickSettingsPreferenceValue = preferences.qwertyFlickSettings.normalized()
         tfbiDiagonalRecognitionMode = TfbiDiagonalRecognitionMode.fromPreferenceValue(
             preferences.tfbiDiagonalRecognitionModePreferenceValue
         )
@@ -7794,6 +7845,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         keyboardCornerBottomRight = preferences.keyboardCornerBottomRight
         bunsetsuSeparation = preferences.bunsetsuSeparation
         bunsetsuCursorMove = preferences.bunsetsuCursorMove
+        conversionCursorResizeRange = preferences.conversionCursorResizeRange
         keepComposingTextOnConversion = preferences.keepComposingTextOnConversion
         val previousBunsetsuEditBarConfig = bunsetsuEditBarConfig
         bunsetsuEditBarConfig = preferences.bunsetsuEditBarConfig
@@ -10597,6 +10649,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         lastCandidate = null
         flickSensitivityPreferenceValue = null
         flickThresholdShapePreferenceValue = FlickThresholdShape.Radial
+        flickGestureProfilePreferenceValue = FlickGestureProfile.DEFAULT
+        qwertyFlickSettingsPreferenceValue = com.kazumaproject.core.domain.flick.FlickSurfaceSettings.DEFAULT
         longPressTimeoutPreferenceValue = null
         qwertyShowIMEButtonPreference = null
         qwertyShowEmojiButtonPreference = null
@@ -10775,6 +10829,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         bunsetsuSeparation = null
         bunsetsuCursorMove = null
         keepComposingTextOnConversion = false
+        conversionCursorResizeRange = false
+        pendingConversionRangeResizeAutoApplyInput = null
+        pendingConversionRangeResizeFromPhysicalKeyboard = false
         reconversionEnabledPreference = false
         conversionKeySwipePreference = null
         bunsetsuPositionList = null
@@ -13352,11 +13409,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         binding.floatingSymbolKeyboard.setDefaultEmojiSkinTone(defaultEmojiSkinTonePreference)
         val sensitivity = flickSensitivityPreferenceValue ?: 100
         val thresholdShape = flickThresholdShapePreferenceValue
+        val gestureProfile = flickGestureProfilePreferenceValue
         val longPressTimeout = (longPressTimeoutPreferenceValue ?: 300).toLong()
         val multiTouch = appPreference.independent_multi_touch_preference
         binding.keyboardViewFloating.apply {
             setFlickSensitivityValue(sensitivity)
             setFlickThresholdShape(thresholdShape)
+            setFlickGestureProfile(gestureProfile)
             setLongPressTimeout(longPressTimeout)
             setIndependentMultiTouchEnabled(multiTouch)
             setSpecialKeyLabelScales(appPreference.tenkeySpecialKeyLabelScales)
@@ -13370,12 +13429,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         binding.gojuonViewFloating.apply {
             setFlickSensitivityValue(sensitivity)
             setFlickThresholdShape(thresholdShape)
+            setFlickGestureProfile(gestureProfile)
             setLongPressTimeout(longPressTimeout)
             setIndependentMultiTouchEnabled(multiTouch)
         }
         binding.qwertyViewFloating.apply {
-            setFlickSensitivityValue(sensitivity)
-            setFlickThresholdShape(thresholdShape)
+            setFlickSensitivityValue(qwertyFlickSettingsPreferenceValue.sensitivity)
+            setFlickThresholdShape(qwertyFlickSettingsPreferenceValue.thresholdShape)
+            setFlickGestureProfile(qwertyFlickSettingsPreferenceValue.profile)
             setLongPressTimeout(longPressTimeout)
             setIndependentMultiTouchEnabled(multiTouch)
         }
@@ -13406,6 +13467,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun applyMainTenKeySessionConfig(tenKey: TenKey) {
         tenKey.setFlickSensitivityValue(flickSensitivityPreferenceValue ?: 100)
         tenKey.setFlickThresholdShape(flickThresholdShapePreferenceValue)
+        tenKey.setFlickGestureProfile(flickGestureProfilePreferenceValue)
         tenKey.setIndependentMultiTouchEnabled(appPreference.independent_multi_touch_preference)
         tenKey.setLongPressTimeout((longPressTimeoutPreferenceValue ?: 300).toLong())
         tenKey.applyPopupViewStyle(currentTenKeyPopupViewStyle())
@@ -13441,6 +13503,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ModeKeySizing.applyGojuon(gojuonView)
         gojuonView.setFlickSensitivityValue(flickSensitivityPreferenceValue ?: 100)
         gojuonView.setFlickThresholdShape(flickThresholdShapePreferenceValue)
+        gojuonView.setFlickGestureProfile(flickGestureProfilePreferenceValue)
         gojuonView.setIndependentMultiTouchEnabled(appPreference.independent_multi_touch_preference)
         gojuonView.setLongPressTimeout((longPressTimeoutPreferenceValue ?: 300).toLong())
     }
@@ -13465,8 +13528,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             qwertyView,
             shouldShowQwertySwitchNumberLayoutKey()
         )
-        qwertyView.setFlickSensitivityValue(flickSensitivityPreferenceValue ?: 100)
-        qwertyView.setFlickThresholdShape(flickThresholdShapePreferenceValue)
+        qwertyView.setFlickSensitivityValue(qwertyFlickSettingsPreferenceValue.sensitivity)
+        qwertyView.setFlickThresholdShape(qwertyFlickSettingsPreferenceValue.thresholdShape)
+        qwertyView.setFlickGestureProfile(qwertyFlickSettingsPreferenceValue.profile)
         qwertyView.setIndependentMultiTouchEnabled(appPreference.independent_multi_touch_preference)
         qwertyView.setLongPressTimeout((longPressTimeoutPreferenceValue ?: 300).toLong())
         qwertyView.applyPopupViewStyleSet(currentQwertyPopupViewStyleSet())
@@ -13872,7 +13936,36 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             focusBunsetsuSegmentFromEditor(written, offset)
             return
         }
-        if (isHenkan.get() || currentInputType.isPassword()) return
+        if (currentInputType.isPassword()) return
+        if (isHenkan.get()) {
+            if (!shouldResizeConversionRangeOnCursorKey()) return
+            val input = inputString.value
+            val tail = stringInTail.get()
+            val reading = input + tail
+            if (reading.isEmpty()) return
+            val characters = AndroidBreakIterator.getCharacterInstance().apply { setText(reading) }
+            val boundary = when {
+                written.text == reading -> offset.takeIf(characters::isBoundary) ?: return
+                written.text.endsWith(tail) && tail.isNotEmpty() && offset >= written.text.length - tail.length ->
+                    (reading.length - (written.text.length - offset)).takeIf(characters::isBoundary) ?: return
+                else -> return
+            }
+            if (boundary !in 1..reading.length || !characters.isBoundary(boundary)) return
+            if (boundary == input.length) {
+                cursorWrittenComposing = written.copy(caretOffset = offset)
+                return
+            }
+            stopCursorInputGestures()
+            editorMutationRevision.advance()
+            applyConversionRangeResizeTarget(
+                next = PreeditSnapshot(
+                    input = reading.substring(0, boundary),
+                    tail = reading.substring(boundary),
+                ),
+                fromPhysicalKeyboard = false,
+            )
+            return
+        }
         val input = inputString.value
         val tail = stringInTail.get()
         val reading = input + tail
@@ -14971,6 +15064,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (moveFocusedBunsetsuSegment(delta = -1)) {
             return true
         }
+        if (shouldResizeConversionRangeOnCursorKey(fromPhysicalKeyboard = true)) {
+            handleConversionRangeResizeStep(
+                direction = ConversionCursorResizeDirection.SHRINK_LEFT,
+                fromPhysicalKeyboard = true,
+            )
+            return true
+        }
         if (isHenkan.get()) {
             if (physicalKeyboardEnable.replayCache.firstOrNull() != true) {
                 handleDeleteKeyInHenkan(
@@ -14998,6 +15098,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun handleJapaneseDpadRight(event: KeyEvent, insertString: String): Boolean {
         if (moveFocusedBunsetsuSegment(delta = 1)) {
+            return true
+        }
+        if (shouldResizeConversionRangeOnCursorKey(fromPhysicalKeyboard = true)) {
+            handleConversionRangeResizeStep(
+                direction = ConversionCursorResizeDirection.EXTEND_RIGHT,
+                fromPhysicalKeyboard = true,
+            )
             return true
         }
         if (isHenkan.get()) {
@@ -17701,6 +17808,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floatingKeyboardLayoutBinding.keyboardViewFloating.setFlickThresholdShape(
             flickThresholdShapePreferenceValue
         )
+        floatingKeyboardLayoutBinding.keyboardViewFloating.setFlickGestureProfile(
+            flickGestureProfilePreferenceValue
+        )
         floatingKeyboardLayoutBinding.keyboardViewFloating.setFlickGuideEnabled(
             japaneseEnabled = tenkeyKeymapGuideSettings.japanese,
             englishEnabled = tenkeyKeymapGuideSettings.english,
@@ -18615,6 +18725,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             MorseCommand.CURSOR_LEFT -> {
                 if (moveFocusedBunsetsuSegment(delta = -1)) {
                     // handled by bunsetsu cursor move session
+                } else if (shouldResizeConversionRangeOnCursorKey()) {
+                    handleConversionRangeResizeStep(ConversionCursorResizeDirection.SHRINK_LEFT)
                 } else if (isHenkan.get()) {
                     handleDeleteKeyInHenkan(candidates, text)
                 } else {
@@ -18624,6 +18736,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             MorseCommand.CURSOR_RIGHT -> {
                 if (moveFocusedBunsetsuSegment(delta = 1)) {
                     // handled by bunsetsu cursor move session
+                } else if (shouldResizeConversionRangeOnCursorKey()) {
+                    handleConversionRangeResizeStep(ConversionCursorResizeDirection.EXTEND_RIGHT)
                 } else if (isHenkan.get()) {
                     handleJapaneseModeSpaceKey(main, candidates, text)
                 } else {
@@ -18777,6 +18891,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 val candidates = suggestionAdapter?.suggestions ?: emptyList()
                 if (moveFocusedBunsetsuSegment(delta = -1)) {
                     // Handled by bunsetsu cursor move session.
+                } else if (shouldResizeConversionRangeOnCursorKey()) {
+                    handleConversionRangeResizeStep(ConversionCursorResizeDirection.SHRINK_LEFT)
                 } else if (isHenkan.get()) {
                     handleDeleteKeyInHenkan(candidates, text)
                 } else {
@@ -18791,6 +18907,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 val candidates = suggestionAdapter?.suggestions ?: emptyList()
                 if (moveFocusedBunsetsuSegment(delta = 1)) {
                     // Handled by bunsetsu cursor move session.
+                } else if (shouldResizeConversionRangeOnCursorKey()) {
+                    handleConversionRangeResizeStep(ConversionCursorResizeDirection.EXTEND_RIGHT)
                 } else if (isHenkan.get()) {
                     if (isKeyboardFloatingMode == true && floatingKeyboardBinding != null) {
                         handleJapaneseModeSpaceKeyFloating(floatingKeyboardBinding!!, candidates, text)
@@ -19341,6 +19459,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle.read(this@IMEService, keyboardSkinId).apply(this)
             setFlickSensitivityValue(flickSensitivityPreferenceValue ?: 100)
             setFlickThresholdShape(flickThresholdShapePreferenceValue)
+            setFlickGestureProfile(flickGestureProfilePreferenceValue)
             setIndependentMultiTouchEnabled(appPreference.independent_multi_touch_preference)
             setLongPressTimeout((longPressTimeoutPreferenceValue ?: 300).toLong())
             setOnFlickListener(object : FlickListener {
@@ -19480,6 +19599,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             Key.SideKeyCursorLeft -> {
                 if (!leftCursorKeyLongKeyPressed.get()) {
                     if (moveFocusedBunsetsuSegment(delta = -1)) {
+                    } else if (shouldResizeConversionRangeOnCursorKey()) {
+                        handleConversionRangeResizeStep(ConversionCursorResizeDirection.SHRINK_LEFT)
                     } else if (isHenkan.get()) {
                         handleDeleteKeyInHenkan(suggestions, insertString)
                     } else {
@@ -19492,6 +19613,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             Key.SideKeyCursorRight -> {
                 if (!rightCursorKeyLongKeyPressed.get()) {
                     if (moveFocusedBunsetsuSegment(delta = 1)) {
+                    } else if (shouldResizeConversionRangeOnCursorKey()) {
+                        handleConversionRangeResizeStep(ConversionCursorResizeDirection.EXTEND_RIGHT)
                     } else if (isHenkan.get()) {
                         handleJapaneseModeSpaceKey(
                             mainView, suggestions, insertString
@@ -19687,6 +19810,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             Key.SideKeyCursorLeft -> {
                 if (!leftCursorKeyLongKeyPressed.get()) {
                     if (moveFocusedBunsetsuSegment(delta = -1, floatingKeyboardLayoutBinding)) {
+                    } else if (shouldResizeConversionRangeOnCursorKey()) {
+                        handleConversionRangeResizeStep(ConversionCursorResizeDirection.SHRINK_LEFT)
                     } else if (isHenkan.get()) {
                         handleDeleteKeyInHenkan(suggestions, insertString)
                     } else {
@@ -19699,6 +19824,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             Key.SideKeyCursorRight -> {
                 if (!rightCursorKeyLongKeyPressed.get()) {
                     if (moveFocusedBunsetsuSegment(delta = 1, floatingKeyboardLayoutBinding)) {
+                    } else if (shouldResizeConversionRangeOnCursorKey()) {
+                        handleConversionRangeResizeStep(ConversionCursorResizeDirection.EXTEND_RIGHT)
                     } else if (isHenkan.get()) {
                         handleJapaneseModeSpaceKeyFloating(
                             floatingKeyboardLayoutBinding, suggestions, insertString
@@ -23510,6 +23637,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             clearDeletedBufferWithoutResetLayout()
                         } else {
                             if (moveFocusedBunsetsuSegment(delta = -1)) {
+                            } else if (shouldResizeConversionRangeOnCursorKey()) {
+                                clearDeletedBuffer()
                             } else if (isHenkan.get()) {
                                 handleDeleteKeyInHenkan(suggestions, insertString)
                             } else {
@@ -23530,6 +23659,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             clearDeletedBufferWithoutResetLayout()
                         } else {
                             if (moveFocusedBunsetsuSegment(delta = 1)) {
+                            } else if (shouldResizeConversionRangeOnCursorKey()) {
+                                clearDeletedBuffer()
                             } else if (isHenkan.get()) {
                                 handleJapaneseModeSpaceKey(
                                     mainView, suggestions, insertString
@@ -23815,6 +23946,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             clearDeletedBufferWithoutResetLayout()
                         } else {
                             if (moveFocusedBunsetsuSegment(delta = -1)) {
+                            } else if (shouldResizeConversionRangeOnCursorKey()) {
+                                clearDeletedBuffer()
                             } else if (isHenkan.get()) {
                                 handleDeleteKeyInHenkan(suggestions, insertString)
                             } else {
@@ -23835,6 +23968,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             clearDeletedBufferWithoutResetLayout()
                         } else {
                             if (moveFocusedBunsetsuSegment(delta = 1)) {
+                            } else if (shouldResizeConversionRangeOnCursorKey()) {
+                                clearDeletedBuffer()
                             } else if (isHenkan.get()) {
                                 handleJapaneseModeSpaceKey(
                                     mainView, suggestions, insertString
@@ -24530,6 +24665,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         val suggestions = suggestionAdapter?.suggestions ?: emptyList()
                         if (!leftCursorKeyLongKeyPressed.get()) {
                             if (moveFocusedBunsetsuSegment(delta = -1)) {
+                            } else if (shouldResizeConversionRangeOnCursorKey()) {
+                                handleConversionRangeResizeStep(ConversionCursorResizeDirection.SHRINK_LEFT)
                             } else if (isHenkan.get()) {
                                 handleDeleteKeyInHenkan(suggestions, insertString)
                             } else {
@@ -24545,6 +24682,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         val suggestions = suggestionAdapter?.suggestions ?: emptyList()
                         if (!rightCursorKeyLongKeyPressed.get()) {
                             if (moveFocusedBunsetsuSegment(delta = 1)) {
+                            } else if (shouldResizeConversionRangeOnCursorKey()) {
+                                handleConversionRangeResizeStep(ConversionCursorResizeDirection.EXTEND_RIGHT)
                             } else if (isHenkan.get()) {
                                 handleJapaneseModeSpaceKey(
                                     mainView, suggestions, insertString
@@ -31453,6 +31592,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 return
             }
             if (suppressSuggestions) {
+                pendingConversionRangeResizeAutoApplyInput = null
+                pendingConversionRangeResizeFromPhysicalKeyboard = false
                 setComposingText(string + stringInTail.get(), 1)
                 refreshReconversionUi()
                 return
@@ -31616,10 +31757,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      */
     private fun handleTenKeyQwertyInput(string: String) {
         captureRerankerAnchorIfIdle()
+        val wasPendingConversionRangeResize =
+            isHenkan.get() && pendingConversionRangeResizeAutoApplyInput == string
         val spannable = createSpannableWithTail(string)
         // Dispatch conversion on kanaKanjiConversionDispatcher before the synchronous
         // setComposingText Binder IPC so conversion overlaps with editor IPC in parallel.
         requestCandidateRefresh(CandidateShowFlag.Updating, string, typing = true)
+        if (wasPendingConversionRangeResize) {
+            deferredLiveComposingInput = null
+            if (pendingConversionRangeResizeAutoApplyInput == string && isHenkan.get()) {
+                renderProvisionalConversionRangeComposingText(string)
+            }
+            return
+        }
         if (isLiveConversionEnable != true) {
             deferredLiveComposingInput = null
             // ライブ変換が無効な場合は、入力されたテキストを編集後スタイルで 1 回の IPC で表示します。
@@ -31661,8 +31811,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      */
     private fun handleDefaultInput(string: String) {
         captureRerankerAnchorIfIdle()
+        val wasPendingConversionRangeResize =
+            isHenkan.get() && pendingConversionRangeResizeAutoApplyInput == string
         if (qwertyMode.value == TenKeyQWERTYMode.Custom) {
             requestCandidateRefresh(CandidateShowFlag.Updating, string, typing = true)
+            if (wasPendingConversionRangeResize) {
+                customToggleRenderedInput = null
+                deferredLiveComposingInput = null
+                if (pendingConversionRangeResizeAutoApplyInput == string && isHenkan.get()) {
+                    renderProvisionalConversionRangeComposingText(string)
+                }
+                return
+            }
             if (customToggleRenderedInput == string &&
                 customToggleRemainingMillis() > 0 &&
                 !isCustomToggleDirectInput() &&
@@ -31685,6 +31845,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // Dispatch conversion on kanaKanjiConversionDispatcher before the synchronous
         // setComposingText Binder IPC so conversion overlaps with editor IPC in parallel.
         requestCandidateRefresh(CandidateShowFlag.Updating, string, typing = true)
+        if (wasPendingConversionRangeResize) {
+            deferredLiveComposingInput = null
+            if (pendingConversionRangeResizeAutoApplyInput == string && isHenkan.get()) {
+                renderProvisionalConversionRangeComposingText(string)
+            }
+            return
+        }
         if (!shouldDeferComposingForLiveConversion(string)) {
             deferredLiveComposingInput = null
             setComposingTextPreEdit(
@@ -31767,7 +31934,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     internal fun isCustomRomajiPendingLatinInput(input: String): Boolean =
         qwertyMode.value == TenKeyQWERTYMode.Custom &&
             isCustomLayoutRomajiMode &&
-            input.lastOrNull()?.let { it.isLatinAlphabet() || it in 'ａ'..'ｚ' } == true
+            input.lastOrNull()?.let { it.isLatinAlphabet() || it in 'ａ'..'ｚ' || it in 'Ａ'..'Ｚ' } == true
 
     private fun shouldStartLiveConversion(input: String): Boolean {
         if (committedPreeditDeleteHoldActive) return false
@@ -36650,8 +36817,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         applyCurrentQwertyTheme(qwertyView)
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation.qwerty(qwertyView, shouldShowQwertySwitchNumberLayoutKey())
         qwertyView.apply {
-            setFlickSensitivityValue(flickSensitivityPreferenceValue ?: 100)
-            setFlickThresholdShape(flickThresholdShapePreferenceValue)
+            setFlickSensitivityValue(qwertyFlickSettingsPreferenceValue.sensitivity)
+            setFlickThresholdShape(qwertyFlickSettingsPreferenceValue.thresholdShape)
+            setFlickGestureProfile(qwertyFlickSettingsPreferenceValue.profile)
             setIndependentMultiTouchEnabled(appPreference.independent_multi_touch_preference)
             setLongPressTimeout((longPressTimeoutPreferenceValue ?: 300).toLong())
             applyPopupViewStyleSet(currentQwertyPopupViewStyleSet())
@@ -36959,6 +37127,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             if (!leftCursorKeyLongKeyPressed.get()) {
                                 if (moveFocusedBunsetsuSegment(delta = -1)) {
                                     // handled by bunsetsu cursor move session
+                                } else if (shouldResizeConversionRangeOnCursorKey()) {
+                                    handleConversionRangeResizeStep(ConversionCursorResizeDirection.SHRINK_LEFT)
                                 } else if (isHenkan.get()) {
                                     val suggestions = suggestionAdapter?.suggestions ?: emptyList()
                                     handleDeleteKeyInHenkan(suggestions, insertString)
@@ -36975,6 +37145,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             if (!rightCursorKeyLongKeyPressed.get()) {
                                 if (moveFocusedBunsetsuSegment(delta = 1)) {
                                     // handled by bunsetsu cursor move session
+                                } else if (shouldResizeConversionRangeOnCursorKey()) {
+                                    handleConversionRangeResizeStep(ConversionCursorResizeDirection.EXTEND_RIGHT)
                                 } else if (isHenkan.get()) {
                                     val suggestions = suggestionAdapter?.suggestions ?: emptyList()
                                     handleJapaneseModeSpaceKey(
@@ -39680,6 +39852,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isHenkan.set(false)
         henkanPressedWithBunsetsuDetect = false
         suggestionClickNum = 0
+        pendingConversionRangeResizeAutoApplyInput = null
+        pendingConversionRangeResizeFromPhysicalKeyboard = false
         englishSpaceKeyPressed.set(false)
         onDeleteLongPressUp.set(false)
         _dakutenPressed.value = false
@@ -40394,6 +40568,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mode: CandidateQueryMode,
     ): Boolean {
         if (mode == CandidateQueryMode.EISUKANA) return false
+        if (pendingConversionRangeResizeAutoApplyInput == insertString) return false
         if (!shouldStartLiveConversion(insertString) || hasConvertedKatakana) return false
         if (currentInputModeForSession != InputMode.ModeJapanese) return false
         if (stringInTail.get().isNotEmpty()) return false
@@ -40599,7 +40774,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return@coroutineScope
         }
         val shouldApplyLiveConversion =
-            shouldStartLiveConversion(insertString) && !hasConvertedKatakana
+            shouldStartLiveConversion(insertString) &&
+                !hasConvertedKatakana &&
+                pendingConversionRangeResizeAutoApplyInput != insertString
         val jointRerankerMayReorder = CandidateRerankerProvider.isSupported &&
             appPreference.enable_joint_ime_reranker_preference &&
             candidateReranker.isReady &&
@@ -40640,6 +40817,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return@coroutineScope
         }
         if (tryContinueSoftwareMultiBunsetsuSplitOnMain(mainView, effectiveDisplayedCandidates, insertString, token)) {
+            return@coroutineScope
+        }
+        if (applyPendingConversionRangeResizeCandidateIfNeededOnMain(effectiveDisplayedCandidates, insertString, token)) {
             return@coroutineScope
         }
 
@@ -40763,7 +40943,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return@coroutineScope
         }
         val shouldApplyLiveConversion =
-            shouldStartLiveConversion(insertString) && !hasConvertedKatakana
+            shouldStartLiveConversion(insertString) &&
+                !hasConvertedKatakana &&
+                pendingConversionRangeResizeAutoApplyInput != insertString
         val jointRerankerMayReorder = CandidateRerankerProvider.isSupported &&
             appPreference.enable_joint_ime_reranker_preference &&
             candidateReranker.isReady &&
@@ -40804,6 +40986,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return@coroutineScope
         }
         if (tryContinueSoftwareMultiBunsetsuSplitOnMain(mainView, effectiveDisplayedCandidates, insertString, token)) {
+            return@coroutineScope
+        }
+        if (applyPendingConversionRangeResizeCandidateIfNeededOnMain(effectiveDisplayedCandidates, insertString, token)) {
             return@coroutineScope
         }
 
@@ -40912,8 +41097,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (tryContinueSoftwareMultiBunsetsuSplitOnMain(mainView, effectiveDisplayedCandidates, insertString, token)) {
             return
         }
+        if (applyPendingConversionRangeResizeCandidateIfNeededOnMain(effectiveDisplayedCandidates, insertString, token)) {
+            return
+        }
         val shouldApplyLiveConversion =
-            shouldStartLiveConversion(insertString) && !hasConvertedKatakana
+            shouldStartLiveConversion(insertString) &&
+                !hasConvertedKatakana &&
+                pendingConversionRangeResizeAutoApplyInput != insertString
         if (henkanPressedWithBunsetsuDetect && !hasConvertedKatakana) {
             if (!shouldApplyCandidateResult(insertString, token)) {
                 return
@@ -43695,6 +43885,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         suggestions: List<Candidate>, currentInputMode: InputMode, insertString: String
     ) {
         if (suggestions.isEmpty() || isDisplayedCandidateStaleForInput(insertString)) {
+            if (pendingConversionRangeResizeAutoApplyInput == insertString && stringInTail.get().isNotEmpty()) {
+                commitAndClearInput(insertString)
+                val shouldClearAfterFullCommit = !tailPromotedDuringCommit && stringInTail.get().isEmpty()
+                if (shouldClearAfterFullCommit) {
+                    clearSuggestionStateAfterCommit()
+                }
+                resetFlagsEnterKey()
+                if (shouldClearAfterFullCommit) {
+                    consumePendingZeroQueryAfterCommit()
+                }
+                return
+            }
             finishInputEnterKey()
             return
         }
@@ -44123,6 +44325,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             onLeftKeyLongPressUp.set(false)
             suggestionClickNum = 0
             asyncLeftLongPress()
+        } else if (shouldResizeConversionRangeOnCursorKey()) {
+            onLeftKeyLongPressUp.set(false)
+            asyncLeftLongPress()
         }
     }
 
@@ -44134,6 +44339,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             lastFlickConvertedNextHiragana.set(true)
             isContinuousTapInputEnabled.set(true)
             asyncRightLongPress()
+        } else if (shouldResizeConversionRangeOnCursorKey()) {
+            onRightKeyLongPressUp.set(false)
+            asyncRightLongPress()
         }
     }
 
@@ -44142,12 +44350,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (leftLongPressJob?.isActive == true) return
         leftLongPressJob = scope.launch {
             var finalSuggestionFlag: CandidateShowFlag? = null
+            var performedConversionRangeResize = false
 
             while (isActive && leftCursorKeyLongKeyPressed.get() && !onLeftKeyLongPressUp.get()) {
 
                 val insertString = inputString.value
 
                 Timber.d("asyncLeftLongPress called while loop")
+
+                if (shouldResizeConversionRangeOnCursorKey()) {
+                    performedConversionRangeResize = true
+                    if (!handleConversionRangeResizeStep(ConversionCursorResizeDirection.SHRINK_LEFT)) {
+                        break
+                    }
+                    delay(LONG_DELAY_TIME)
+                    continue
+                }
 
                 // tail があり composing が空 → Idle で抜ける
                 if (stringInTail.get().isNotEmpty() && insertString.isEmpty()) {
@@ -44165,10 +44383,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
                 delay(LONG_DELAY_TIME)
             }
-            requestCandidateRefresh(
-                finalSuggestionFlag
-                    ?: if (inputString.value.isEmpty()) CandidateShowFlag.Idle else CandidateShowFlag.Updating
-            )
+            if (!(performedConversionRangeResize && isHenkan.get())) {
+                requestCandidateRefresh(
+                    finalSuggestionFlag
+                        ?: if (inputString.value.isEmpty()) CandidateShowFlag.Idle else CandidateShowFlag.Updating
+                )
+            }
         }
     }
 
@@ -44176,8 +44396,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (rightLongPressJob?.isActive == true) return
         rightLongPressJob = scope.launch {
             var finalSuggestionFlag: CandidateShowFlag? = null
+            var performedConversionRangeResize = false
             while (isActive && rightCursorKeyLongKeyPressed.get() && !onRightKeyLongPressUp.get()) {
                 val insertString = inputString.value
+                if (shouldResizeConversionRangeOnCursorKey()) {
+                    performedConversionRangeResize = true
+                    if (!handleConversionRangeResizeStep(ConversionCursorResizeDirection.EXTEND_RIGHT)) {
+                        break
+                    }
+                    delay(LONG_DELAY_TIME)
+                    continue
+                }
                 if (stringInTail.get().isEmpty() && insertString.isNotEmpty()) {
                     finalSuggestionFlag = CandidateShowFlag.Updating
                     break
@@ -44185,11 +44414,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 actionInRightKeyPressed(insertString)
                 delay(LONG_DELAY_TIME)
             }
-            requestCandidateRefresh(
-                finalSuggestionFlag
-                    ?: if (inputString.value.isNotEmpty()) CandidateShowFlag.Updating else CandidateShowFlag.Idle
-            )
-
+            if (!(performedConversionRangeResize && isHenkan.get())) {
+                requestCandidateRefresh(
+                    finalSuggestionFlag
+                        ?: if (inputString.value.isNotEmpty()) CandidateShowFlag.Updating else CandidateShowFlag.Idle
+                )
+            }
         }
     }
 
@@ -45283,6 +45513,240 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
             }
         }
+    }
+
+    private fun shouldResizeConversionRangeOnCursorKey(
+        fromPhysicalKeyboard: Boolean = false,
+    ): Boolean = ConversionCursorRangePolicy.shouldResizeRangeOnCursorKey(
+        cursorResizeRangeEnabled = conversionCursorResizeRange,
+        isHenkan = isHenkan.get(),
+        isBunsetsuSessionActive = isBunsetsuCursorMoveSessionActive(),
+        fromPhysicalKeyboard = fromPhysicalKeyboard,
+        isPhysicalFloatingCandidateActive = isPhysicalFloatingCandidatePathActive(),
+    )
+
+    private fun resolveHighlightedPartialCandidateLength(insertString: String): Int? {
+        if (suggestionClickNum <= 0) return null
+        val suggestions = suggestionAdapter?.suggestions.orEmpty()
+        if (suggestions.isEmpty() || isDisplayedCandidateStaleForInput(insertString)) return null
+        val index = resolveNonLoadingCandidateIndex(
+            suggestions = suggestions,
+            insertString = insertString,
+            requestedIndex = (suggestionClickNum - 1).coerceAtLeast(0),
+        ) ?: return null
+        val candidate = suggestions[index]
+        val keepSuffix = supportsPartialCandidateSuffix(candidate.type.toInt()) ||
+            (candidate.type == CANDIDATE_TYPE_CONVERSION && hasPreservedReadingSelection())
+        if (!keepSuffix) return null
+        val length = candidate.effectiveLength
+        return length.takeIf { it in 1 until insertString.length }
+    }
+
+    private fun handleConversionRangeResizeStep(
+        direction: ConversionCursorResizeDirection,
+        fromPhysicalKeyboard: Boolean = false,
+    ): Boolean {
+        if (!shouldResizeConversionRangeOnCursorKey(fromPhysicalKeyboard = fromPhysicalKeyboard)) {
+            return false
+        }
+        val insertString = inputString.value
+        if (insertString.isEmpty()) return false
+        val next = ConversionCursorRangePolicy.resolveResizeStep(
+            input = insertString,
+            tail = stringInTail.get(),
+            direction = direction,
+            highlightedPartialLength = resolveHighlightedPartialCandidateLength(insertString),
+        ) ?: return false
+        return applyConversionRangeResizeTarget(
+            next = next,
+            fromPhysicalKeyboard = fromPhysicalKeyboard,
+        )
+    }
+
+    private fun applyConversionRangeResizeTarget(
+        next: PreeditSnapshot,
+        fromPhysicalKeyboard: Boolean = false,
+    ): Boolean {
+        if (next.input.isEmpty()) return false
+        val previousInput = inputString.value
+        val previousTail = stringInTail.get()
+        notifyVoiceSessionOfUserEdit()
+        clearZeroQueryCommittedContext()
+        clearZeroQueryAllState(refresh = false)
+        romajiConverter?.clear()
+        resetCustomToggleState()
+        clearFunctionKeyConversionSource()
+        englishSpaceKeyPressed.set(false)
+        lastFlickConvertedNextHiragana.set(true)
+        isContinuousTapInputEnabled.set(true)
+        hasConvertedKatakana = false
+        liveConversionDisplay = null
+        deferredZenzLiveApplyJob?.cancel()
+        deferredZenzLiveApplyJob = null
+        clearZenzLiveSlot("conversion range resize")
+        beginZenzRerankRequest()
+        cancelKanaTypoTask()
+        spatialTouchBuffer.clear()
+        clearGemmaFloating()
+        bunsetsuPositionList = emptyList()
+        bunsetsuSplitPatterns = emptyList()
+        bunsetusMultipleDetect = false
+        henkanPressedWithBunsetsuDetect = false
+
+        if (next.input == previousInput && next.tail == previousTail) {
+            val currentSuggestions = suggestionAdapter?.suggestions.orEmpty()
+            if (currentSuggestions.isNotEmpty() && !isDisplayedCandidateStaleForInput(next.input)) {
+                pendingConversionRangeResizeAutoApplyInput = null
+                pendingConversionRangeResizeFromPhysicalKeyboard = false
+                applyConversionRangeResizeCandidateOnMain(
+                    candidates = currentSuggestions,
+                    insertString = next.input,
+                    fromPhysicalKeyboard = fromPhysicalKeyboard,
+                    preferFullLength = true,
+                )
+            } else {
+                pendingConversionRangeResizeAutoApplyInput = next.input
+                pendingConversionRangeResizeFromPhysicalKeyboard = fromPhysicalKeyboard
+                suggestionClickNum = 0
+                syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
+                if (!suppressSuggestions) {
+                    requestCandidateRefresh(CandidateShowFlag.Updating, next.input)
+                }
+            }
+            return true
+        }
+
+        preeditState.transition(nextInput = next.input, nextTail = next.tail) {
+            isHenkan.set(true)
+            henkanPressedWithBunsetsuDetect = false
+            bunsetusMultipleDetect = false
+            suggestionClickNum = 0
+            pendingTailPromotionAfterCommit = false
+            tailPromotedDuringCommit = false
+            pendingConversionRangeResizeAutoApplyInput = next.input
+            pendingConversionRangeResizeFromPhysicalKeyboard = fromPhysicalKeyboard
+            syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
+        }
+        return true
+    }
+
+    private fun applyConversionRangeResizeCandidateOnMain(
+        candidates: List<Candidate>,
+        insertString: String,
+        fromPhysicalKeyboard: Boolean,
+        preferFullLength: Boolean = false,
+    ) {
+        val targetIndex = if (preferFullLength) {
+            candidates.indexOfFirst {
+                !it.isZenzLiveLoadingPlaceholder() && it.effectiveLength == insertString.length
+            }.takeIf { it >= 0 }
+                ?: resolveNonLoadingCandidateIndex(
+                    suggestions = candidates,
+                    insertString = insertString,
+                    requestedIndex = 0,
+                )
+        } else {
+            resolveNonLoadingCandidateIndex(
+                suggestions = candidates,
+                insertString = insertString,
+                requestedIndex = 0,
+            )
+        }
+        if (targetIndex == null) {
+            suggestionClickNum = 0
+            syncSoftwareCandidateHighlight(RecyclerView.NO_POSITION)
+            renderProvisionalConversionRangeComposingText(insertString)
+            return
+        }
+        suggestionClickNum = targetIndex + 1
+        if (isKeyboardFloatingMode == true && floatingKeyboardBinding != null) {
+            floatingKeyboardBinding?.let { floatingView ->
+                setConvertLetterInJapaneseFromButtonFloating(
+                    suggestions = candidates,
+                    isSpaceKey = false,
+                    floatingKeyboardLayoutBinding = floatingView,
+                    insertString = insertString,
+                    fromPhysicalKeyboard = fromPhysicalKeyboard,
+                )
+                floatingView.suggestionRecyclerView.smoothScrollToPosition(targetIndex)
+            }
+        } else {
+            mainLayoutBinding?.let { mainView ->
+                setConvertLetterInJapaneseFromButton(
+                    suggestions = candidates,
+                    isSpaceKey = false,
+                    mainView = mainView,
+                    insertString = insertString,
+                    fromPhysicalKeyboard = fromPhysicalKeyboard,
+                )
+                activeSuggestionRecyclerView(mainView).smoothScrollToPosition(targetIndex)
+            } ?: setSuggestionComposingText(
+                suggestions = candidates,
+                insertString = insertString,
+                fromPhysicalKeyboard = fromPhysicalKeyboard,
+            )
+        }
+        syncSoftwareCandidateHighlight(targetIndex, scrollToPosition = targetIndex)
+        if (shouldPreserveComposingTextDuringConversion(fromPhysicalKeyboard)) {
+            renderProvisionalConversionRangeComposingText(insertString)
+        }
+    }
+
+    private fun renderProvisionalConversionRangeComposingText(insertString: String) {
+        val backgroundColor = if (customComposingTextPreference == true) {
+            inputCompositionAfterBackgroundColor
+                ?: getColor(com.kazumaproject.core.R.color.blue)
+        } else {
+            getColor(com.kazumaproject.core.R.color.blue)
+        }
+        val textColor = if (customComposingTextPreference == true) {
+            inputCompositionTextColor
+        } else {
+            null
+        }
+        applyComposingText(
+            text = insertString + stringInTail.get(),
+            highlightLength = insertString.length,
+            backgroundColor = backgroundColor,
+            textColor = textColor,
+        )
+    }
+
+    internal fun applyPendingConversionRangeResizeCandidateNowOnMain(
+        candidates: List<Candidate>,
+        insertString: String,
+        token: CandidateRequestToken?,
+    ): Boolean {
+        if (pendingConversionRangeResizeAutoApplyInput != insertString) {
+            return false
+        }
+        if (!shouldApplyCandidateResult(insertString, token) || !isHenkan.get()) {
+            return false
+        }
+        val fromPhysical = pendingConversionRangeResizeFromPhysicalKeyboard
+        pendingConversionRangeResizeAutoApplyInput = null
+        pendingConversionRangeResizeFromPhysicalKeyboard = false
+        val effectiveCandidates = suggestionAdapter?.suggestions
+            ?.takeIf { it.isNotEmpty() && !isDisplayedCandidateStaleForInput(insertString) }
+            ?: candidates
+        applyConversionRangeResizeCandidateOnMain(
+            candidates = effectiveCandidates,
+            insertString = insertString,
+            fromPhysicalKeyboard = fromPhysical,
+        )
+        return true
+    }
+
+    private suspend fun applyPendingConversionRangeResizeCandidateIfNeededOnMain(
+        candidates: List<Candidate>,
+        insertString: String,
+        token: CandidateRequestToken?,
+    ): Boolean = withContext(Dispatchers.Main.immediate) {
+        applyPendingConversionRangeResizeCandidateNowOnMain(
+            candidates = candidates,
+            insertString = insertString,
+            token = token,
+        )
     }
 
     private fun setSuggestionComposingText(

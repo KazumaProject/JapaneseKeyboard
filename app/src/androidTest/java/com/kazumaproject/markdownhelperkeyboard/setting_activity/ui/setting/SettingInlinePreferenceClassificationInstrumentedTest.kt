@@ -1,15 +1,19 @@
 package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
 
 import android.content.Context
+import androidx.appcompat.view.ContextThemeWrapper
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceGroup
 import androidx.preference.PreferenceManager
+import androidx.preference.SeekBarPreference
 import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,100 +36,113 @@ class SettingInlinePreferenceClassificationInstrumentedTest {
         controller = SettingCardEditorController(context)
     }
 
-    @Test
-    fun switchPreferenceXmlItemIsClassifiedAsSwitchPreference() {
-        val destination = destinationForKey("keyboard_floating_preference")
-        val target = destination.destination as SettingDestinationType.SwitchPreference
+    // Common, theme and candidate settings are edited on their owning pages in both modes.
+    private fun assertPageDestination(key: String, destinationId: Int) {
+        for (scope in SettingSearchScope.entries) {
+            val item = SettingSearchIndex.searchable(context, scope).single { it.key == key }
+            assertEquals(SettingDestinationType.NavDestination(destinationId, key), item.destination)
+            assertNull(controller.currentValueLabel(item))
+            assertFalse(controller.handleClick(item) { error("Navigation must not write $key") })
+        }
+    }
 
-        assertEquals("keyboard_floating_preference", target.preferenceKey)
-        assertFalse(target.defaultValue)
-        assertEquals(R.id.legacyCommonSectionFragment, target.destinationId)
+    private inline fun <reified T : Preference> pagePreference(key: String, xml: Int, destinationId: Int): T {
+        assertPageDestination(key, destinationId)
+        val themed = ContextThemeWrapper(context, R.style.Theme_MarkdownKeyboard)
+        val screen = PreferenceManager(themed).inflateFromResource(themed, xml, null)
+        return requireNotNull(screen.findPreference<T>(key))
+    }
+
+    @Test
+    fun floatingSwitchOpensCommonSettingsAndDefaultsToOff() {
+        val target = pagePreference<SwitchPreferenceCompat>(
+            "keyboard_floating_preference", R.xml.pref_common_legacy, R.id.legacyCommonSectionFragment,
+        )
+        assertFalse(target.isChecked)
     }
 
     @Test
     fun fullscreenPreferenceUsesDeviceResourceDefaultInSearchAndAppPreference() {
         val key = AppPreference.ALLOW_FULLSCREEN_MODE_KEY
         val deviceDefault = context.resources.getBoolean(R.bool.config_allow_fullscreen_mode)
-        val target = destinationForKey(key).destination as SettingDestinationType.SwitchPreference
         val preferences = PreferenceManager.getDefaultSharedPreferences(context)
-
-        assertEquals(deviceDefault, target.defaultValue)
         assertEquals(deviceDefault, AppPreference.isFullscreenModeAllowed(deviceDefault))
-
+        val target = pagePreference<SwitchPreferenceCompat>(
+            key, R.xml.pref_common_legacy, R.id.legacyCommonSectionFragment,
+        )
+        assertEquals(deviceDefault, target.isChecked)
         preferences.edit().putBoolean(key, !deviceDefault).commit()
-
         assertEquals(!deviceDefault, AppPreference.isFullscreenModeAllowed(deviceDefault))
     }
 
     @Test
     fun fullscreenPreferenceIsAvailableInNewAndLegacySettings() {
         val key = AppPreference.ALLOW_FULLSCREEN_MODE_KEY
-
-        assertTrue(key in realPreferenceKeys(listOf(R.xml.pref_keyboard_display)))
         assertTrue(key in realPreferenceKeys(listOf(R.xml.pref_common_legacy)))
+        assertPageDestination(key, R.id.legacyCommonSectionFragment)
     }
 
     @Test
-    fun listPreferenceXmlItemIsClassifiedWithEntriesAndEntryValues() {
-        val destination = destinationForKey("candidate_column_preference")
-        val target = destination.destination as SettingDestinationType.ListPreference
-        val entries = context.resources.getStringArray(target.entriesResId)
-        val entryValues = context.resources.getStringArray(target.entryValuesResId)
-
-        assertEquals("candidate_column_preference", target.preferenceKey)
-        assertEquals("1", target.defaultValue)
-        assertTrue(entries.isNotEmpty())
-        assertEquals(entries.size, entryValues.size)
+    fun candidateColumnsOpenCandidateDisplayWithMatchingEntriesAndValues() {
+        val target = pagePreference<ListPreference>(
+            "candidate_column_preference", R.xml.pref_candidate_display, R.id.candidateDisplayPreferenceFragment,
+        )
+        assertEquals("1", target.value)
+        assertEquals(listOf("1", "2", "3"), target.entryValues.map { it.toString() })
+        assertEquals(target.entries.size, target.entryValues.size)
     }
 
     @Test
     fun keyboardTouchEffectTypeIncludesLiquidInkAsListPreference() {
-        val destination = destinationForKey("keyboard_touch_effect_type_preference")
-        val target = destination.destination as SettingDestinationType.ListPreference
-        val entries = context.resources.getStringArray(target.entriesResId)
-        val entryValues = context.resources.getStringArray(target.entryValuesResId)
-
-        assertEquals("keyboard_touch_effect_type_preference", target.preferenceKey)
-        assertEquals("none", target.defaultValue)
-        assertEquals(entries.size, entryValues.size)
-        assertTrue("liquid_ink" in entryValues)
+        val target = pagePreference<ListPreference>(
+            "keyboard_touch_effect_type_preference", R.xml.pref_theme, R.id.keyboardThemeFragment,
+        )
+        assertEquals("none", target.value)
+        assertEquals(target.entries.size, target.entryValues.size)
+        assertTrue("liquid_ink" in target.entryValues)
     }
 
     @Test
     fun keyboardTouchEffectColorModeIsClassifiedAsListPreference() {
-        val destination = destinationForKey("keyboard_touch_effect_color_mode_preference")
-        val target = destination.destination as SettingDestinationType.ListPreference
-        val entries = context.resources.getStringArray(target.entriesResId)
-        val entryValues = context.resources.getStringArray(target.entryValuesResId)
+        val target = pagePreference<ListPreference>(
+            "keyboard_touch_effect_color_mode_preference", R.xml.pref_theme, R.id.keyboardThemeFragment,
+        )
+        assertEquals("random", target.value)
+        assertEquals(target.entries.size, target.entryValues.size)
+        assertEquals(listOf("random", "fixed", "palette", "theme"), target.entryValues.map { it.toString() })
+    }
 
-        assertEquals("keyboard_touch_effect_color_mode_preference", target.preferenceKey)
-        assertEquals("random", target.defaultValue)
-        assertEquals(entries.size, entryValues.size)
-        assertEquals(listOf("random", "fixed", "palette", "theme"), entryValues.toList())
+    @Test
+    fun flickSensitivityOpensCommonSettingsWithBoundsAndDefaultValue() {
+        val target = pagePreference<SeekBarPreference>(
+            "flick_sensitivity_preference", R.xml.pref_common_legacy, R.id.legacyCommonSectionFragment,
+        )
+        assertEquals(1, target.min)
+        assertEquals(200, target.max)
+        assertEquals(5, target.seekBarIncrement)
+        assertEquals(100, target.value)
     }
 
     @Test
     fun seekBarPreferenceXmlItemIsClassifiedWithBoundsAndDefaultValue() {
-        val destination = destinationForKey("flick_sensitivity_preference")
-        val target = destination.destination as SettingDestinationType.SeekBarPreference
-
-        assertEquals("flick_sensitivity_preference", target.preferenceKey)
+        val key = "tenkey_restore_input_mode_timeout_minutes_preference"
+        val target = destinationForKey(key).destination as SettingDestinationType.SeekBarPreference
+        assertEquals(key, target.preferenceKey)
         assertEquals(1, target.min)
-        assertEquals(200, target.max)
-        assertEquals(5, target.increment)
-        assertEquals(100, target.defaultValue)
+        assertEquals(60, target.max)
+        assertEquals(1, target.increment)
+        assertEquals(5, target.defaultValue)
+        assertEquals(R.id.kanaPreferenceFragment, target.destinationId)
     }
 
     @Test
     fun flickThresholdShapeIsClassifiedAsRadialDefaultListPreference() {
-        val destination = destinationForKey("flick_threshold_shape_preference")
-        val target = destination.destination as SettingDestinationType.ListPreference
-        val entryValues = context.resources.getStringArray(target.entryValuesResId)
-
-        assertEquals("flick_threshold_shape_preference", target.preferenceKey)
-        assertEquals("radial", target.defaultValue)
-        assertEquals(listOf("radial", "rectangular"), entryValues.toList())
-        assertEquals(R.id.legacyCommonSectionFragment, target.destinationId)
+        val target = pagePreference<ListPreference>(
+            "flick_threshold_shape_preference", R.xml.pref_common_legacy, R.id.legacyCommonSectionFragment,
+        )
+        val entryValues = target.entryValues.map { it.toString() }
+        assertEquals("radial", target.value)
+        assertEquals(listOf("radial", "elliptical", "rectangular", "diamond"), entryValues)
     }
 
     @Test
@@ -144,11 +161,8 @@ class SettingInlinePreferenceClassificationInstrumentedTest {
     fun managementKeysAreNotClassifiedAsDirectInlineEditors() {
         val userDictionary =
             destinationForKey("user_dictionary_preference").destination
-        val candidateTabOrder =
-            destinationForKey("candidate_tab_order_preference").destination
-
         assertTrue(userDictionary is SettingDestinationType.ManagementDestination)
-        assertTrue(candidateTabOrder is SettingDestinationType.ManagementDestination)
+        assertPageDestination("candidate_tab_order_preference", R.id.candidateDisplayPreferenceFragment)
     }
 
     @Test
@@ -157,8 +171,10 @@ class SettingInlinePreferenceClassificationInstrumentedTest {
             setOf("long_press_timeout_preference"),
             SettingDestinations.inlineEditExceptionKeysForTesting,
         )
+        val key = "long_press_timeout_preference"
+        assertPageDestination(key, R.id.legacyCommonSectionFragment)
         assertTrue(
-            destinationForKey("long_press_timeout_preference").destination
+            SettingDestinations.plainPreferenceInlineEditException(key, R.id.legacyCommonSectionFragment, key)
                 is SettingDestinationType.IntPreferenceDialog
         )
     }
@@ -178,7 +194,12 @@ class SettingInlinePreferenceClassificationInstrumentedTest {
 
     @Test
     fun switchClickSavesSharedPreferenceAndUpdatesCardValueLabel() {
-        val destination = destinationForKey("keyboard_floating_preference")
+        val key = "tenkey_kana_english_qwerty_preference"
+        val destination = destinationForKey(key)
+        val target = destination.destination as SettingDestinationType.SwitchPreference
+        assertEquals(key, target.preferenceKey)
+        assertFalse(target.defaultValue)
+        assertEquals(R.id.kanaPreferenceFragment, target.destinationId)
         val preferences = PreferenceManager.getDefaultSharedPreferences(context)
         var changed = false
 
@@ -193,7 +214,7 @@ class SettingInlinePreferenceClassificationInstrumentedTest {
 
         assertTrue(handled)
         assertTrue(changed)
-        assertTrue(preferences.getBoolean("keyboard_floating_preference", false))
+        assertTrue(preferences.getBoolean(key, false))
         assertEquals(
             context.getString(R.string.setting_status_enabled),
             controller.currentValueLabel(destination),
@@ -202,15 +223,21 @@ class SettingInlinePreferenceClassificationInstrumentedTest {
 
     @Test
     fun listPreferenceDisplayUsesEntryLabelAndFallsBackToRawUnknownValue() {
-        val destination = destinationForKey("candidate_column_preference")
+        val key = "tenkey_flick_popup_position_preference"
+        val destination = destinationForKey(key)
         val preferences = PreferenceManager.getDefaultSharedPreferences(context)
         val target = destination.destination as SettingDestinationType.ListPreference
         val entries = context.resources.getStringArray(target.entriesResId)
 
-        preferences.edit().putString("candidate_column_preference", "2").commit()
+        val entryValues = context.resources.getStringArray(target.entryValuesResId)
+        assertEquals(key, target.preferenceKey)
+        assertEquals("around_key", target.defaultValue)
+        assertEquals(listOf("around_key", "above_key"), entryValues.toList())
+        assertEquals(entries.size, entryValues.size)
+        preferences.edit().putString(key, "above_key").commit()
         assertEquals(entries[1], controller.currentValueLabel(destination))
 
-        preferences.edit().putString("candidate_column_preference", "unexpected").commit()
+        preferences.edit().putString(key, "unexpected").commit()
         assertEquals("unexpected", controller.currentValueLabel(destination))
     }
 
@@ -231,7 +258,10 @@ class SettingInlinePreferenceClassificationInstrumentedTest {
         val legacyKeys = SettingSearchIndex.searchable(context, SettingSearchScope.LEGACY_TABS)
             .map { it.key }
 
-        assertFalse(legacyKeys.any { it.startsWith("setting_route_") })
+        assertEquals(
+            listOf("setting_route_utility_candidates"),
+            legacyKeys.filter { it.startsWith("setting_route_") },
+        )
         assertFalse(legacyKeys.contains("setting_route_clipboard_shortcut"))
         assertFalse(legacyKeys.contains("setting_route_legacy_settings"))
     }
@@ -280,7 +310,7 @@ class SettingInlinePreferenceClassificationInstrumentedTest {
             context.getString(
                 R.string.setting_search_legacy_location,
                 context.getString(R.string.category_common),
-            ),
+            ) + " › " + context.getString(R.string.settings_common_clipboard_title),
             destination.location,
         )
     }

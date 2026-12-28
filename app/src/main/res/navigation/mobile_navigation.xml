@@ -94,6 +94,9 @@
             android:id="@+id/action_navigation_setting_to_circularFlickSettingsFragment"
             app:destination="@id/circularFlickSettingsFragment" />
         <action
+            android:id="@+id/action_navigation_setting_to_flickSensitivityStudioFragment"
+            app:destination="@id/flickSensitivityStudioFragment" />
+        <action
             android:id="@+id/action_navigation_setting_to_circularSlotActionSettingFragment"
             app:destination="@id/circularSlotActionSettingFragment" />
         <action
@@ -163,6 +166,7 @@
         android:label="@string/setting_category_keyboard_display_title" />
 
     <fragment android:id="@+id/inputFlickPreferenceFragment" android:name="com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.InputFlickPreferenceFragment" android:label="@string/settings_input_flick_title" />
+    <fragment android:id="@+id/flickSensitivityStudioFragment" android:name="com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.flick_sensitivity.FlickSensitivityStudioFragment" android:label="@string/flick_sensitivity_studio_title" />
 
     <fragment android:id="@+id/aiVoicePreferenceFragment" android:name="com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.AiVoicePreferenceFragment" android:label="@string/settings_ai_voice_title" />
 

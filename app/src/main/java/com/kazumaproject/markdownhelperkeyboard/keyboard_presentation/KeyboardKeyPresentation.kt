@@ -47,6 +47,8 @@ internal object KeyboardKeyPresentation {
             inputMode = mode,
             useThreeStateKeyboard = tenkey_use_three_state_keyboard_preference,
             tenKeyScales = tenkeySpecialKeyLabelScales,
+            tenKeyWidthPercent = tenkey_key_width_scale_percent ?: 100,
+            tenKeyHeightPercent = tenkey_key_height_scale_percent ?: 100,
             numberSymbolKeyGapDp = tenkey_number_symbol_key_gap_preference,
             showImeSwitchIcon = tenkey_show_language_button_preference,
             showFlickGuide = guides,
@@ -85,6 +87,9 @@ internal object KeyboardKeyPresentation {
             guideTextSizeSp = qwerty_symbol_keymap_text_size ?: 9f,
             specialKeyTextSizeSp = qwerty_special_key_text_size ?: 12f,
             specialIconSizeDp = qwerty_special_key_icon_size ?: 18f,
+            qwertyHorizontalGapDp = qwerty_key_horizontal_gap ?: 2f,
+            qwertyVerticalMarginDp = qwerty_key_vertical_margin ?: 5f,
+            qwertySideMarginDp = qwerty_key_side_margin ?: 4f,
         )
     }
 

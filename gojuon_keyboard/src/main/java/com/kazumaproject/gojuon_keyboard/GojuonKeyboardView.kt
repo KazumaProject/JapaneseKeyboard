@@ -61,6 +61,8 @@ import com.kazumaproject.core.domain.extensions.setMarginEnd
 import com.kazumaproject.core.domain.extensions.setStartToEndOf
 import com.kazumaproject.core.domain.flick.FlickDirection as CoreFlickDirection
 import com.kazumaproject.core.domain.flick.FlickGestureMath
+import com.kazumaproject.core.domain.flick.FlickGestureProfile
+import com.kazumaproject.core.domain.flick.FlickGestureTracker
 import com.kazumaproject.core.domain.flick.FlickThresholdShape
 import com.kazumaproject.core.domain.key.Key
 import com.kazumaproject.core.domain.key.KeyInfo
@@ -139,6 +141,7 @@ class GojuonKeyboardView @JvmOverloads constructor(
             hitTest = ::pressedKeyByMotionEvent,
             threshold = { flickThresholdPx },
             thresholdShape = { flickThresholdShape },
+            gestureProfile = { flickGestureProfile },
             longPressTimeout = { longPressTimeout },
             isExclusiveKey = ::isIndependentExclusiveKey,
             isExclusiveMode = { false },
@@ -171,6 +174,9 @@ class GojuonKeyboardView @JvmOverloads constructor(
     private var flickSensitivity: Int = 100
     private var flickThresholdPx: Float = resolveFlickThresholdPx(flickSensitivity)
     private var flickThresholdShape: FlickThresholdShape = FlickThresholdShape.Radial
+    private var flickGestureProfile: FlickGestureProfile = FlickGestureProfile.DEFAULT
+    private val primaryGestureTracker = FlickGestureTracker()
+    private var activeGestureTracker: FlickGestureTracker = primaryGestureTracker
     private var longPressTimeout: Long = ViewConfiguration.getLongPressTimeout().toLong()
 
     // All AppCompatButton keys (all the character keys)
@@ -1148,25 +1154,12 @@ class GojuonKeyboardView @JvmOverloads constructor(
             }
             when (event.action and MotionEvent.ACTION_MASK) {
                 MotionEvent.ACTION_DOWN -> {
+                    activeGestureTracker.reset(0f, 0f, event.eventTime)
                     val key = pressedKeyByMotionEvent(event, 0)
                     flickListener?.onFlick(
                         gestureType = GestureType.Down, key = key, char = null
                     )
-                    pressedKey = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        PressedKey(
-                            key = key,
-                            pointer = 0,
-                            initialX = event.getRawX(event.actionIndex),
-                            initialY = event.getRawY(event.actionIndex),
-                        )
-                    } else {
-                        PressedKey(
-                            key = key,
-                            pointer = 0,
-                            initialX = event.getX(event.actionIndex),
-                            initialY = event.getY(event.actionIndex),
-                        )
-                    }
+                    pressedKey = pressedKeyForDown(event, key)
                     setKeyPressed()
                     if (currentInputMode.get() == InputMode.ModeEnglish &&
                         key == Key.KeyKuten
@@ -1230,7 +1223,7 @@ class GojuonKeyboardView @JvmOverloads constructor(
                     val suppressImeSwitchTap = isLongPressed && pressedKey.key == Key.SideKeyImeSwitch
                     resetLongPressAction()
                     if (pressedKey.pointer == event.getPointerId(event.actionIndex)) {
-                        val gestureType = getGestureType(event)
+                        val gestureType = getGestureType(event, isRelease = true)
                         val keyInfo = currentInputMode.get().next(
                             keyMap = keyMap, key = pressedKey.key, isGojuon = true
                         )
@@ -1365,10 +1358,9 @@ class GojuonKeyboardView @JvmOverloads constructor(
                 }
 
                 MotionEvent.ACTION_MOVE -> {
-                    val gestureType =
-                        if (event.pointerCount == 1) getGestureType(event, 0) else getGestureType(
-                            event, pressedKey.pointer
-                        )
+                    val index = event.findPointerIndex(pressedKey.pointer)
+                    if (index < 0) return false
+                    val gestureType = getGestureType(event, index)
                     when (gestureType) {
                         GestureType.Null -> {}
                         GestureType.Down -> {}
@@ -1393,9 +1385,8 @@ class GojuonKeyboardView @JvmOverloads constructor(
                     longPressJob?.cancel()
                     if (event.pointerCount == 2) {
                         isLongPressed = false
-                        val pointer = event.getPointerId(event.actionIndex)
-                        val key = pressedKeyByMotionEvent(event, pointer)
-                        val gestureType2 = getGestureType(event, if (pointer == 0) 1 else 0)
+                        val key = pressedKeyByMotionEvent(event, event.actionIndex)
+                        val gestureType2 = getGestureType(event, 1 - event.actionIndex, isRelease = true)
                         val keyInfo = currentInputMode.get()
                             .next(keyMap = keyMap, key = pressedKey.key, isGojuon = true)
                         if (keyInfo == KeyInfo.Null && !suppressImeSwitchTap) {
@@ -1458,28 +1449,8 @@ class GojuonKeyboardView @JvmOverloads constructor(
                                 }
                             }
                         }
-                        pressedKey = pressedKey.copy(
-                            key = key,
-                            pointer = pointer,
-                            initialX = if (pointer == 0) if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                event.getRawX(0)
-                            } else {
-                                event.getX(0)
-                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                event.getRawX(1)
-                            } else {
-                                event.getX(1)
-                            },
-                            initialY = if (pointer == 0) if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                event.getRawY(0)
-                            } else {
-                                event.getY(0)
-                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                event.getRawY(1)
-                            } else {
-                                event.getY(1)
-                            },
-                        )
+                        pressedKey = pressedKeyForDown(event, key)
+                        activeGestureTracker.reset(0f, 0f, event.eventTime)
                         setKeyPressed()
                         longPressJob?.cancel()
                         longPressJob = uiScope.launch {
@@ -1499,8 +1470,7 @@ class GojuonKeyboardView @JvmOverloads constructor(
                         if (pressedKey.pointer == event.getPointerId(event.actionIndex)) {
                             val suppressImeSwitchTap = isLongPressed && pressedKey.key == Key.SideKeyImeSwitch
                             resetLongPressAction()
-                            val gestureType =
-                                getGestureType(event, event.getPointerId(event.actionIndex))
+                            val gestureType = getGestureType(event, event.actionIndex, isRelease = true)
                             val keyInfo = currentInputMode.get()
                                 .next(keyMap = keyMap, key = pressedKey.key, isGojuon = true)
                             if (keyInfo == KeyInfo.Null && !suppressImeSwitchTap) {
@@ -1730,12 +1700,16 @@ class GojuonKeyboardView @JvmOverloads constructor(
         usePopups(popups)
         val previousThreshold = flickThresholdPx
         val previousShape = flickThresholdShape
+        val previousProfile = flickGestureProfile
+        val previousTracker = activeGestureTracker
         val previousTimeout = longPressTimeout
         pressedKey = session.pressedKey
         longPressJob = session.longPressJob
         isLongPressed = session.isLongPressed
         flickThresholdPx = session.thresholdPx
         flickThresholdShape = session.thresholdShape
+        flickGestureProfile = session.gestureProfile
+        activeGestureTracker = session.gestureTracker
         longPressTimeout = session.longPressTimeoutMillis
         try {
             action()
@@ -1745,6 +1719,8 @@ class GojuonKeyboardView @JvmOverloads constructor(
             session.isLongPressed = isLongPressed
             flickThresholdPx = previousThreshold
             flickThresholdShape = previousShape
+            flickGestureProfile = previousProfile
+            activeGestureTracker = previousTracker
             longPressTimeout = previousTimeout
             popups.guide = skinGuidePopup
             usePopups(previousPopups)
@@ -1791,27 +1767,61 @@ class GojuonKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun getGestureType(event: MotionEvent, pointer: Int = 0): GestureType {
+    private fun pressedKeyForDown(event: MotionEvent, key: Key): PressedKey {
+        val index = event.actionIndex
+        return PressedKey(
+            key = key,
+            pointer = event.getPointerId(index),
+            initialX = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) event.getRawX(index) else event.getX(index),
+            initialY = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) event.getRawY(index) else event.getY(index),
+        )
+    }
+
+    private fun getGestureType(event: MotionEvent, pointerIndex: Int = 0, isRelease: Boolean = false): GestureType {
         val finalX = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            event.getRawX(pointer)
+            event.getRawX(pointerIndex)
         } else {
-            event.getX(pointer)
+            event.getX(pointerIndex)
         }
         val finalY = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            event.getRawY(pointer)
+            event.getRawY(pointerIndex)
         } else {
-            event.getY(pointer)
+            event.getY(pointerIndex)
         }
         val distanceX = finalX - pressedKey.initialX
         val distanceY = finalY - pressedKey.initialY
-        return when (
+        val direction = if (
+            flickGestureProfile.isDefault &&
+            (flickThresholdShape == FlickThresholdShape.Radial || flickThresholdShape == FlickThresholdShape.Rectangular)
+        ) {
             FlickGestureMath.cardinalDirection(
                 deltaX = distanceX,
                 deltaY = distanceY,
                 thresholdPx = flickThresholdPx,
                 thresholdShape = flickThresholdShape
             )
-        ) {
+        } else if (isRelease) {
+            activeGestureTracker.resolveRelease(
+                deltaX = distanceX,
+                deltaY = distanceY,
+                eventTimeMillis = event.eventTime,
+                baseThresholdPx = flickThresholdPx,
+                thresholdShape = flickThresholdShape,
+                profile = flickGestureProfile,
+                densityPxPerDp = resources.displayMetrics.density,
+            ).direction
+        } else {
+            activeGestureTracker.update(
+                deltaX = distanceX,
+                deltaY = distanceY,
+                eventTimeMillis = event.eventTime,
+                baseThresholdPx = flickThresholdPx,
+                thresholdShape = flickThresholdShape,
+                profile = flickGestureProfile,
+                densityPxPerDp = resources.displayMetrics.density,
+            ).direction
+        }
+        return when (direction) {
             CoreFlickDirection.Tap -> GestureType.Tap
             CoreFlickDirection.Left -> GestureType.FlickLeft
             CoreFlickDirection.Top -> GestureType.FlickTop
@@ -3578,8 +3588,8 @@ class GojuonKeyboardView @JvmOverloads constructor(
         ),
     )
 
-    private fun pressedKeyByMotionEvent(event: MotionEvent, pointer: Int): Key {
-        val (x, y) = getRawCoordinates(event, pointer)
+    private fun pressedKeyByMotionEvent(event: MotionEvent, pointerIndex: Int): Key {
+        val (x, y) = getRawCoordinates(event, pointerIndex)
 
         val keyRects = when (currentInputMode.get()) {
             InputMode.ModeEnglish -> buildKeyRectsEnglish()
@@ -4007,6 +4017,10 @@ class GojuonKeyboardView @JvmOverloads constructor(
 
     fun setFlickThresholdShape(shape: FlickThresholdShape) {
         flickThresholdShape = shape
+    }
+
+    fun setFlickGestureProfile(profile: FlickGestureProfile) {
+        flickGestureProfile = profile.normalized()
     }
 
     fun setLongPressTimeout(timeoutMillis: Long) {

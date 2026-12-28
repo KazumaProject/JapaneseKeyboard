@@ -52,6 +52,18 @@
 
         <SwitchPreferenceCompat
             android:defaultValue="false"
+            android:key="conversion_cursor_resize_range_preference"
+            android:summaryOff="@string/conversion_cursor_resize_range_summary_off"
+            android:summaryOn="@string/conversion_cursor_resize_range_summary_on"
+            android:title="@string/conversion_cursor_resize_range_title"
+            app:iconSpaceReserved="false" />
+
+        <com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ConversionCursorRangePreviewPreference
+            android:key="conversion_cursor_resize_range_preview"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
             android:key="reconversion_preference"
             android:title="@string/reconversion_preference_title"
             app:summary="@string/reconversion_preference_summary" />

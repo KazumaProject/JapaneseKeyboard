@@ -60,6 +60,8 @@ jobs:
 
       - name: Run architectural contract tests only
         if: ${{ inputs.scope == 'contracts_only' }}
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           ./gradlew :app:testFullStandardDebugUnitTest \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.PreeditStateOrderingContractTest" \
@@ -69,6 +71,8 @@ jobs:
 
       - name: Run core IME regression suites (Full + Lite)
         if: ${{ inputs.scope == 'core' }}
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           ./gradlew :app:testFullStandardDebugUnitTest \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.PreeditStateOrderingContractTest" \
