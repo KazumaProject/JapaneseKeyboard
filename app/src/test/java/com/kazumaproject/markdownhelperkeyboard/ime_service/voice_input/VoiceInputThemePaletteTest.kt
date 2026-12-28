@@ -164,7 +164,8 @@ class VoiceInputThemePaletteTest {
                 phase = SystemVoiceInputPhase.PREPARING,
                 continuous = true,
                 uiStyle = VoiceInputUiStyle.BAR,
-                language = "ja-JP",
+                showLanguageSelector = false,
+                activeLanguage = "ja-JP",
             ),
         )
         val barRoot = barHost.getChildAt(0) as LinearLayout
@@ -179,11 +180,24 @@ class VoiceInputThemePaletteTest {
                 phase = SystemVoiceInputPhase.LISTENING,
                 continuous = true,
                 uiStyle = VoiceInputUiStyle.OVERLAY,
-                language = "en-US",
+                showLanguageSelector = false,
+                activeLanguage = "en-US",
             ),
         )
         val overlayRoot = overlayHost.getChildAt(0) as LinearLayout
         assertTrue(findTextViews(overlayRoot).any { it.text.toString() == ctx.getString(R.string.voice_keyboard_lang_en) && it.visibility == android.view.View.VISIBLE })
+        val badge = findTextViews(overlayRoot).single { it.text.toString() == "EN" }
+        val korean = SystemVoiceUiState(
+            phase = SystemVoiceInputPhase.LISTENING,
+            uiStyle = VoiceInputUiStyle.OVERLAY,
+            activeLanguage = "ko-KR",
+            showLanguageSelector = false,
+        )
+        controller.render(korean)
+        assertEquals("한국어", badge.text.toString())
+        controller.render(korean.copy(showLanguageSelector = true))
+        assertEquals(android.view.View.GONE, badge.visibility)
+
         val barViewsObj = org.robolectric.util.ReflectionHelpers.getField<Any>(controller, "barViews")
         val overlayViewsObj = org.robolectric.util.ReflectionHelpers.getField<Any>(controller, "overlayViews")
         val barStop = org.robolectric.util.ReflectionHelpers.getField<android.view.View>(barViewsObj, "stopButton")

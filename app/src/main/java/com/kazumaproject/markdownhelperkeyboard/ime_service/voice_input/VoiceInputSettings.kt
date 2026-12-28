@@ -36,6 +36,10 @@ data class VoiceInputSettings(
     val readingCandidatesEnabled: Boolean = true,
     val voiceKeyboardAutoStart: Boolean = true,
     val switchLanguageOnDifferentKeyPress: Boolean = true,
+    val showLanguageSelector: Boolean = true,
+    val preferredLanguage: String = VoiceInputLanguage.DEFAULT_TAG,
+    val quickLanguages: List<String> = VoiceInputLanguage.DEFAULT_QUICK_TAGS,
+    val languageMode: VoiceInputLanguageMode = VoiceInputLanguageMode.FOLLOW_KEYBOARD_MODE,
 ) {
     fun isJapanese(recognitionLanguage: String): Boolean =
         recognitionLanguage.substringBefore('-').equals("ja", ignoreCase = true)
@@ -54,7 +58,7 @@ data class VoiceInputSettings(
 
     fun segmentSeparator(recognitionLanguage: String): String {
         if (!isJapanese(recognitionLanguage)) {
-            return " "
+            return if (VoiceInputLanguage.usesSpaceBetweenSegments(recognitionLanguage)) " " else ""
         }
         if (!enabled) {
             return ""

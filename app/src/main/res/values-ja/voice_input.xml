@@ -89,4 +89,23 @@
     <string name="voice_keyboard_permission_granted_toast">マイク権限を許可しました</string>
     <string name="voice_keyboard_permission_denied_toast">音声キーボードの利用にはマイク権限が必要です</string>
     <string name="voice_keyboard_only_voice_warning">パスワードや数値入力のため、音声キーボード以外の通常キーボードも1つ以上有効にしてください。</string>
+    <string name="voice_input_language_category_title">音声入力の言語</string>
+    <string name="voice_input_show_language_selector_title">言語選択の表示</string>
+    <string name="voice_input_show_language_selector_summary">音声キーボード・候補バー・オーバーレイに言語選択UIを表示します。</string>
+    <string name="voice_input_language_title">音声入力の言語</string>
+    <string name="voice_input_quick_languages_title">クイック切替する言語</string>
+    <string name="voice_input_quick_languages_summary">1タップ切替や候補バー・オーバーレイに並べる言語を選択します。</string>
+    <string name="voice_input_quick_languages_min_one">少なくとも1つの言語を選択してください。</string>
+    <string name="voice_input_language_mode_title">通常キーボードでの言語の決め方</string>
+    <string name="voice_input_language_mode_follow_keyboard">入力モードに連動（日本語⇔英語）</string>
+    <string name="voice_input_language_mode_fixed">常に指定した音声入力の言語を使用</string>
+    <string name="voice_input_support_on_device">端末内対応</string>
+    <string name="voice_input_support_online">オンライン</string>
+    <string name="voice_input_status_switching_language">言語を切替中…</string>
+    <string name="voice_keyboard_open_language_picker_cd">音声入力の言語を選択</string>
+    <string name="voice_keyboard_language_picker_title">音声入力の言語</string>
+    <string name="voice_keyboard_language_picker_back">戻る</string>
+    <string name="voice_keyboard_language_picker_hint">★＝1タップ切替</string>
+    <string name="voice_keyboard_language_picker_edit">設定で編集</string>
+    <string name="voice_input_more_languages_cd">他の言語を選択</string>
 </resources>

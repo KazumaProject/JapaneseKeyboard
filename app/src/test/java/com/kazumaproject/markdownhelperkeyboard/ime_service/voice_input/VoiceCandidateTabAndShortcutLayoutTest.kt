@@ -128,6 +128,7 @@ class VoiceCandidateTabAndShortcutLayoutTest {
     private fun assertAllFourMatrixCombinations(
         candidateTabVisible: Boolean,
         shortcutToolbarIntegrated: Boolean,
+        showLanguageSelector: Boolean = true,
     ) {
         val harness = createHarness(
             candidateTabVisible = candidateTabVisible,
@@ -135,6 +136,7 @@ class VoiceCandidateTabAndShortcutLayoutTest {
             shortcutToolbarIntegrated = shortcutToolbarIntegrated,
             mode = TenKeyQWERTYMode.Default,
         )
+        AppPreference.voice_input_show_language_selector = showLanguageSelector
         val service = harness.service
         val binding = harness.binding
 
@@ -159,6 +161,9 @@ class VoiceCandidateTabAndShortcutLayoutTest {
             rmsNormalized = 0.4f,
             continuous = true,
             uiStyle = VoiceInputUiStyle.BAR,
+            activeLanguage = "ja-JP",
+            quickLanguages = listOf("ja-JP", "en-US", "ko-KR"),
+            showLanguageSelector = showLanguageSelector,
         )
         invokeMethod(service, "onSystemVoiceUiStateChanged", listeningState)
         layoutContainer(harness.container, binding)
@@ -260,6 +265,73 @@ class VoiceCandidateTabAndShortcutLayoutTest {
     @Test
     fun matrix_candidateTabOff_integratedToolbarOff() {
         assertAllFourMatrixCombinations(candidateTabVisible = false, shortcutToolbarIntegrated = false)
+    }
+
+    @Test
+    fun matrix_languageSelectorHidden_candidateTabOn_integratedToolbarOn() {
+        assertAllFourMatrixCombinations(candidateTabVisible = true, shortcutToolbarIntegrated = true, showLanguageSelector = false)
+    }
+
+    @Test
+    fun matrix_languageSelectorHidden_candidateTabOn_integratedToolbarOff() {
+        assertAllFourMatrixCombinations(candidateTabVisible = true, shortcutToolbarIntegrated = false, showLanguageSelector = false)
+    }
+
+    @Test
+    fun matrix_languageSelectorHidden_candidateTabOff_integratedToolbarOn() {
+        assertAllFourMatrixCombinations(candidateTabVisible = false, shortcutToolbarIntegrated = true, showLanguageSelector = false)
+    }
+
+    @Test
+    fun matrix_languageSelectorHidden_candidateTabOff_integratedToolbarOff() {
+        assertAllFourMatrixCombinations(candidateTabVisible = false, shortcutToolbarIntegrated = false, showLanguageSelector = false)
+    }
+
+    @Test
+    fun togglingLanguageSelectorShrinksBarHeightWithoutOverlap() {
+        val harness = createHarness(
+            candidateTabVisible = true,
+            shortcutToolbarVisible = true,
+            shortcutToolbarIntegrated = true,
+            mode = TenKeyQWERTYMode.Default,
+        )
+        val service = harness.service
+        val binding = harness.binding
+        AppPreference.voice_input_show_language_selector = true
+        invokeMethod(
+            service,
+            "onSystemVoiceUiStateChanged",
+            SystemVoiceUiState(
+                phase = SystemVoiceInputPhase.LISTENING,
+                continuous = true,
+                uiStyle = VoiceInputUiStyle.BAR,
+            ),
+        )
+        @Suppress("UNCHECKED_CAST")
+        (getField(service, "_inputString") as MutableStateFlow<String>).value = "今日は"
+        invokeMethod(service, "publishVoiceCandidatesOnMain", "今日は", sampleVoiceCandidates())
+        layoutContainer(harness.container, binding)
+        val heightShown = binding.voiceInputBarContainer.height
+        assertTrue(binding.voiceInputBarContainer.bottom <= binding.suggestionRecyclerView.top)
+
+        AppPreference.voice_input_show_language_selector = false
+        invokeMethod(
+            service,
+            "onSystemVoiceUiStateChanged",
+            SystemVoiceUiState(
+                phase = SystemVoiceInputPhase.LISTENING,
+                continuous = true,
+                uiStyle = VoiceInputUiStyle.BAR,
+            ),
+        )
+        layoutContainer(harness.container, binding)
+        val heightHidden = binding.voiceInputBarContainer.height
+        assertTrue(
+            "Expected 2-row voice bar ($heightShown) > 1-row voice bar ($heightHidden)",
+            heightShown > heightHidden,
+        )
+        assertTrue(binding.voiceInputBarContainer.bottom <= binding.suggestionRecyclerView.top)
+        AppPreference.voice_input_show_language_selector = true
     }
 
     @Test

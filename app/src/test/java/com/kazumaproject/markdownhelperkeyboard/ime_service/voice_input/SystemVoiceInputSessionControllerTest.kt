@@ -492,18 +492,13 @@ class SystemVoiceInputSessionControllerTest {
     fun singleShotLanguageSwitchAllowsOneInitialTransientRetry() {
         val singleShot = VoiceInputSettings(continuousListening = false)
 
-        // Normal single-shot start fails immediately on ERROR_SERVER_DISCONNECTED / ERROR_RECOGNIZER_BUSY
-        for (code in listOf(
-            SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-        )) {
-            val normal = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
-            assertTrue(normal.controller.start("en-US", singleShot))
-            normal.lastListener!!.onError(code)
-            assertEquals(SystemVoiceInputPhase.IDLE, normal.controller.uiState.phase)
-            assertTrue(normal.pendingTasks.isEmpty())
-            assertEquals(listOf(code), normal.errors)
-        }
+        // Normal single-shot starts do not retry a disconnect. Busy always has its own retry.
+        val normal = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(normal.controller.start("en-US", singleShot))
+        normal.lastListener!!.onError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
+        assertEquals(SystemVoiceInputPhase.IDLE, normal.controller.uiState.phase)
+        assertTrue(normal.pendingTasks.isEmpty())
+        assertEquals(listOf(SpeechRecognizer.ERROR_SERVER_DISCONNECTED), normal.errors)
 
         // After a language switch recreate, single-shot allows one transient retry and reaches LISTENING
         for (code in listOf(
@@ -511,13 +506,19 @@ class SystemVoiceInputSessionControllerTest {
             SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
         )) {
             val switched = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
-            assertTrue(switched.controller.start("en-US", singleShot, allowInitialTransientRetry = true))
+            assertTrue(switched.controller.start("ja-JP", singleShot))
+            assertTrue(switched.controller.restartForLanguageChange("en-US", singleShot))
+            switched.runNextScheduled()
             switched.lastListener!!.onError(code)
             assertEquals(1, switched.pendingTasks.size)
             switched.runNextScheduled()
             switched.lastListener!!.onReadyForSpeech(Bundle())
             assertEquals(SystemVoiceInputPhase.LISTENING, switched.controller.uiState.phase)
             assertTrue(switched.errors.isEmpty())
+            switched.lastListener!!.onError(code)
+            assertEquals(SystemVoiceInputPhase.IDLE, switched.controller.uiState.phase)
+            assertEquals(listOf(code), switched.errors)
+            assertTrue(switched.pendingTasks.isEmpty())
         }
     }
 
@@ -863,6 +864,274 @@ class SystemVoiceInputSessionControllerTest {
         assertEquals(SystemVoiceInputPhase.STOPPING, h.controller.uiState.phase)
     }
 
+    @Test
+    fun restartForLanguageChangeTearsDownRecognizerAndDelaysRestartWithNewLanguage() {
+        val harness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        val settings = VoiceInputSettings(continuousListening = true)
+        assertTrue(harness.controller.start("ja-JP", settings))
+        val oldListener = harness.lastListener!!
+        oldListener.onReadyForSpeech(null)
+        assertEquals(SystemVoiceInputPhase.LISTENING, harness.controller.uiState.phase)
+
+        // Simulate switching language while listening: must cancel + release old recognizer,
+        // stay in PREPARING, and NOT call startListening immediately at 0ms.
+        assertTrue(harness.controller.restartForLanguageChange("en-US", settings))
+        assertEquals(1, harness.cancelCount)
+        assertEquals(1, harness.releaseCount)
+        assertEquals(1, harness.startCount)
+        assertEquals(SystemVoiceInputPhase.PREPARING, harness.controller.uiState.phase)
+        assertEquals(1, harness.pendingTasks.size)
+        assertEquals(
+            SystemVoiceInputSessionController.LANGUAGE_SWITCH_RESTART_DELAY_MS,
+            harness.pendingTasks.first().first,
+        )
+
+        // Late callbacks from old listener during cooldown must be completely ignored.
+        oldListener.onError(SpeechRecognizer.ERROR_CLIENT)
+        oldListener.onEndOfSegmentedSession()
+        assertTrue(harness.controller.isActive)
+        assertEquals(SystemVoiceInputPhase.PREPARING, harness.controller.uiState.phase)
+        assertTrue(harness.errors.isEmpty())
+        assertEquals(1, harness.pendingTasks.size)
+
+        // After 250ms cooldown, starts fresh listener with the new language.
+        harness.runNextScheduled()
+        assertEquals(2, harness.startCount)
+        assertEquals("en-US", harness.lastIntent?.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE))
+        assertEquals("en-US", harness.controller.activeLanguage)
+        assertTrue(harness.isListening)
+    }
+
+    @Test
+    fun rapidLanguageToggleDebouncesToLatestLanguageWithSingleRestart() {
+        val harness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        val settings = VoiceInputSettings(continuousListening = true)
+        assertTrue(harness.controller.start("ja-JP", settings))
+        harness.lastListener!!.onReadyForSpeech(null)
+
+        assertTrue(harness.controller.restartForLanguageChange("en-US", settings))
+        harness.nowMs += 50L
+        assertTrue(harness.controller.restartForLanguageChange("ja-JP", settings))
+        harness.nowMs += 50L
+        assertTrue(harness.controller.restartForLanguageChange("en-US", settings))
+
+        assertEquals(1, harness.pendingTasks.size)
+        assertEquals(1, harness.startCount)
+        assertEquals(1, harness.cancelCount)
+        assertEquals(1, harness.releaseCount)
+
+        harness.runNextScheduled()
+        assertEquals(2, harness.startCount)
+        assertEquals("en-US", harness.lastIntent?.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE))
+    }
+
+    @Test
+    fun languageSelectionIsPublishedImmediatelyEvenWhilePreparing() {
+        val h = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        val settings = VoiceInputSettings(continuousListening = true)
+        assertTrue(h.controller.start("ja-JP", settings))
+        h.lastListener!!.onReadyForSpeech(null)
+        h.controller.restartForLanguageChange("en-US", settings)
+        h.nowMs += 50L
+        h.controller.restartForLanguageChange("ko-KR", settings)
+
+        assertEquals(1, h.startCount)
+        assertEquals(1, h.pendingTasks.size)
+        assertEquals(
+            listOf("ja-JP", "en-US", "ko-KR"),
+            h.states.filter { it.phase == SystemVoiceInputPhase.PREPARING }.map { it.activeLanguage },
+        )
+        h.runNextScheduled()
+        h.lastListener!!.onReadyForSpeech(null)
+        assertEquals("ko-KR", h.states.last().activeLanguage)
+        assertEquals("ko-KR", h.lastIntent?.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE))
+    }
+
+    @Test
+    fun stopOrCancelDuringLanguageSwitchCooldownAbortsPendingRestart() {
+        val settings = VoiceInputSettings(continuousListening = true)
+
+        val hStop = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(hStop.controller.start("ja-JP", settings))
+        hStop.lastListener!!.onReadyForSpeech(null)
+        assertTrue(hStop.controller.restartForLanguageChange("en-US", settings))
+        assertEquals(1, hStop.pendingTasks.size)
+        hStop.controller.stop()
+        assertEquals(SystemVoiceInputPhase.IDLE, hStop.controller.uiState.phase)
+        assertFalse(hStop.isListening)
+        assertTrue(hStop.pendingTasks.isEmpty())
+        assertEquals(1, hStop.startCount)
+
+        val hCancel = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(hCancel.controller.start("ja-JP", settings))
+        hCancel.lastListener!!.onReadyForSpeech(null)
+        assertTrue(hCancel.controller.restartForLanguageChange("en-US", settings))
+        hCancel.controller.cancel(reason = "onFinishInputView")
+        assertEquals(SystemVoiceInputPhase.IDLE, hCancel.controller.uiState.phase)
+        assertFalse(hCancel.isListening)
+        assertTrue(hCancel.pendingTasks.isEmpty())
+        assertEquals(1, hCancel.startCount)
+    }
+
+    @Test
+    fun immediateStartAfterCancelAppliesPostCancelCooldownAndRebuilds() {
+        val harness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        val settings = VoiceInputSettings(continuousListening = true)
+        assertTrue(harness.controller.start("ja-JP", settings))
+        harness.stopOrCancelImmediately()
+        assertEquals(1, harness.releaseCount)
+
+        // Starting again 80ms later must wait the remaining 170ms instead of firing 0ms startListening.
+        harness.nowMs += 80L
+        assertTrue(harness.controller.start("en-US", settings))
+        assertEquals(1, harness.startCount)
+        assertEquals(SystemVoiceInputPhase.PREPARING, harness.controller.uiState.phase)
+        assertEquals(1, harness.pendingTasks.size)
+        assertEquals(
+            SystemVoiceInputSessionController.POST_CANCEL_COOLDOWN_MS - 80L,
+            harness.pendingTasks.first().first,
+        )
+        harness.runNextScheduled()
+        assertEquals(2, harness.startCount)
+        assertEquals("en-US", harness.lastIntent?.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE))
+
+        // After >= POST_CANCEL_COOLDOWN_MS has elapsed, start fires immediately with zero delay.
+        harness.controller.cancel("reset")
+        harness.nowMs += SystemVoiceInputSessionController.POST_CANCEL_COOLDOWN_MS
+        assertTrue(harness.controller.start("ja-JP", settings))
+        assertEquals(3, harness.startCount)
+        assertTrue(harness.pendingTasks.isEmpty())
+    }
+
+    @Test
+    fun busyAndFatalRecognizerErrorsReleaseBrokenRecognizer() {
+        // 1. Single-shot mode ERROR_RECOGNIZER_BUSY tears down recognizer and retries once.
+        val singleShot = VoiceInputSettings(continuousListening = false)
+        val busySingle = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(busySingle.controller.start("ja-JP", singleShot))
+        busySingle.lastListener!!.onError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+        assertEquals(1, busySingle.cancelCount)
+        assertEquals(1, busySingle.releaseCount)
+        assertEquals(SystemVoiceInputPhase.PREPARING, busySingle.controller.uiState.phase)
+        assertEquals(1, busySingle.pendingTasks.size)
+        busySingle.runNextScheduled()
+        busySingle.lastListener!!.onError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+        assertEquals(SystemVoiceInputPhase.IDLE, busySingle.controller.uiState.phase)
+        assertEquals(2, busySingle.releaseCount)
+        assertEquals(listOf(SpeechRecognizer.ERROR_RECOGNIZER_BUSY), busySingle.errors)
+
+        // 2. Fatal recognizer errors release the broken instance before returning to IDLE.
+        val continuous = VoiceInputSettings(continuousListening = true)
+        for (errorCode in listOf(
+            SpeechRecognizer.ERROR_CLIENT,
+            SpeechRecognizer.ERROR_AUDIO,
+            SpeechRecognizer.ERROR_SERVER,
+            SpeechRecognizer.ERROR_TOO_MANY_REQUESTS,
+        )) {
+            val h = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+            assertTrue(h.controller.start("ja-JP", continuous))
+            h.lastListener!!.onError(errorCode)
+            assertEquals("Expected IDLE for $errorCode", SystemVoiceInputPhase.IDLE, h.controller.uiState.phase)
+            assertEquals("Expected releaseRecognizer for $errorCode", 1, h.releaseCount)
+            assertEquals(listOf(errorCode), h.errors)
+        }
+
+        // 3. Stop timeout also tears down and releases the hung recognizer.
+        val timeoutHarness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        assertTrue(timeoutHarness.controller.start("ja-JP", continuous))
+        timeoutHarness.lastListener!!.onReadyForSpeech(null)
+        timeoutHarness.controller.stop()
+        assertEquals(SystemVoiceInputPhase.STOPPING, timeoutHarness.controller.uiState.phase)
+        timeoutHarness.runNextScheduled()
+        assertEquals(SystemVoiceInputPhase.IDLE, timeoutHarness.controller.uiState.phase)
+        assertEquals(1, timeoutHarness.releaseCount)
+    }
+
+    @Test
+    fun gracefulStopEndReleasesRecognizerAndProtectsImmediateRestart() {
+        // 1. Graceful stop completing via onEndOfSegmentedSession releases recognizer and applies cooldown.
+        val seg = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        val settings = VoiceInputSettings(continuousListening = true)
+        assertTrue(seg.controller.start("ja-JP", settings))
+        seg.lastListener!!.onReadyForSpeech(null)
+        seg.controller.stop()
+        seg.lastListener!!.onEndOfSegmentedSession()
+        assertEquals(SystemVoiceInputPhase.IDLE, seg.controller.uiState.phase)
+        assertEquals(1, seg.releaseCount)
+
+        seg.nowMs += 50L
+        assertTrue(seg.controller.start("en-US", settings))
+        assertEquals(1, seg.startCount)
+        assertEquals(1, seg.pendingTasks.size)
+        assertEquals(
+            SystemVoiceInputSessionController.POST_CANCEL_COOLDOWN_MS - 50L,
+            seg.pendingTasks.first().first,
+        )
+        seg.runNextScheduled()
+        assertEquals(2, seg.startCount)
+
+        // 2. Graceful stop completing via onResults releases recognizer too.
+        val res = TestHarness(sdkInt = Build.VERSION_CODES.S_V2)
+        assertTrue(res.controller.start("ja-JP", settings))
+        res.lastListener!!.onReadyForSpeech(null)
+        res.controller.stop()
+        res.lastListener!!.onResults(bundleOf("完了"))
+        assertEquals(SystemVoiceInputPhase.IDLE, res.controller.uiState.phase)
+        assertEquals(1, res.releaseCount)
+    }
+
+    @Test
+    fun stoppingWithoutSpeechReleasesRecognizerBeforeAnImmediateRestart() {
+        for (error in listOf(SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+            val h = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+            val settings = VoiceInputSettings(continuousListening = true)
+            assertTrue(h.controller.start("ja-JP", settings))
+            val previous = h.lastListener!!
+            previous.onReadyForSpeech(null)
+            h.controller.stop()
+            previous.onError(error)
+            assertEquals(SystemVoiceInputPhase.IDLE, h.controller.uiState.phase)
+            assertTrue(h.errors.isEmpty())
+            assertTrue(h.controller.start("en-US", settings))
+            assertEquals("Recognizer restarted immediately after error $error", 1, h.startCount)
+            assertEquals(1, h.releaseCount)
+            assertEquals(SystemVoiceInputSessionController.POST_CANCEL_COOLDOWN_MS, h.pendingTasks.single().first)
+            previous.onError(SpeechRecognizer.ERROR_CLIENT)
+            h.runNextScheduled()
+            assertEquals(2, h.startCount)
+            assertEquals("en-US", h.lastIntent!!.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE))
+        }
+    }
+
+    @Test
+    fun silentSessionEndsReleaseTheRecognizerWithoutRestarting() {
+        for (error in listOf(SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_NO_MATCH)) {
+            val h = TestHarness(sdkInt = Build.VERSION_CODES.S_V2)
+            assertTrue(h.controller.start("ja-JP", VoiceInputSettings(continuousListening = false)))
+            h.lastListener!!.onError(error)
+            assertEquals(SystemVoiceInputPhase.IDLE, h.controller.uiState.phase)
+            assertTrue(h.pendingTasks.isEmpty())
+            assertEquals(1, h.releaseCount)
+        }
+    }
+
+    @Test
+    fun exhaustedSilenceBudgetReleasesRecognizerOnce() {
+        for (end in listOf<(RecognitionListener) -> Unit>(
+            { it.onError(SpeechRecognizer.ERROR_NO_MATCH) },
+            { it.onResults(bundleOf()) },
+            { it.onEndOfSegmentedSession() },
+        )) {
+            val h = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+            assertTrue(h.controller.start("ja-JP", VoiceInputSettings(continuousListening = true)))
+            h.nowMs += SystemVoiceInputSessionController.MAX_SILENCE_WINDOW_MS
+            end(h.lastListener!!)
+            assertEquals(SystemVoiceInputPhase.IDLE, h.controller.uiState.phase)
+            assertEquals(1, h.releaseCount)
+            assertTrue(h.pendingTasks.isEmpty())
+        }
+    }
+
     private fun bundleOf(vararg matches: String): Bundle = Bundle().apply {
         putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, ArrayList(matches.toList()))
     }
@@ -878,9 +1147,11 @@ class SystemVoiceInputSessionControllerTest {
         var stopCount = 0
         var cancelCount = 0
         var recreateCount = 0
+        var releaseCount = 0
         var canRestart = true
         var onCancelAction: (() -> Unit)? = null
         var onRecreateAction: (() -> Unit)? = null
+        var onReleaseAction: (() -> Unit)? = null
         var lastIntent: Intent? = null
         var lastListener: RecognitionListener? = null
         val partials = mutableListOf<String>()
@@ -891,6 +1162,7 @@ class SystemVoiceInputSessionControllerTest {
         val errors = mutableListOf<Int>()
         val pendingTasks = ArrayDeque<Pair<Long, () -> Unit>>()
         var utteranceBoundaryEndCount = 0
+        val states = mutableListOf<SystemVoiceUiState>()
         val diagLogs = mutableListOf<String>()
         val diagnostics = VoiceSessionDiagnosticsLogger(
             clockMsProvider = { nowMs },
@@ -920,9 +1192,13 @@ class SystemVoiceInputSessionControllerTest {
                 recreateCount += 1
                 onRecreateAction?.invoke()
             },
+            releaseRecognizer = {
+                releaseCount += 1
+                onReleaseAction?.invoke()
+            },
             isInputViewActive = { true },
             canAutoRestart = { canRestart },
-            onStateChanged = {},
+            onStateChanged = { states.add(it) },
             onPartialText = { partials.add(it) },
             onCommitDirectSeparatorForPartial = { separator ->
                 if (commitDirectSeparatorForPartial) {
@@ -958,6 +1234,10 @@ class SystemVoiceInputSessionControllerTest {
                 )
             },
         )
+
+        fun stopOrCancelImmediately() {
+            controller.stop()
+        }
 
         fun runNextScheduled() {
             val (delay, action) = pendingTasks.removeFirst()

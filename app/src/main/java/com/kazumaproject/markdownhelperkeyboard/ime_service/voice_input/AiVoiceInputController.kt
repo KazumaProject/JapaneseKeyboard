@@ -78,6 +78,7 @@ class AiVoiceInputController(
         isVisible = false
     }
     @Volatile private var recording = false
+    @Volatile private var activeLanguage: String = ""
     @Volatile private var recorder: AudioRecord? = null
     private var job: Job? = null
     private val drainingJobsLock = Any()
@@ -114,11 +115,7 @@ class AiVoiceInputController(
         val raw = File(directory, "${UUID.randomUUID()}.pcm")
         val wav = File(directory, "${UUID.randomUUID()}.wav")
         recording = true
-        languageBadge.isVisible = language.isNotBlank()
-        if (language.isNotBlank()) {
-            val isJapanese = language.substringBefore('-').equals("ja", ignoreCase = true)
-            languageBadge.setText(if (isJapanese) R.string.voice_keyboard_lang_ja else R.string.voice_keyboard_lang_en)
-        }
+        updateLanguage(language)
         panel.isVisible = showOverlayPanel()
         if (panel.isVisible) {
             ViewCompat.requestApplyInsets(panel)
@@ -160,11 +157,12 @@ class AiVoiceInputController(
                 }
                 recording = false
                 stop.isEnabled = false
+                val transcriptionLanguage = activeLanguage.ifBlank { language }
                 status.setText(R.string.voice_input_transcribing)
                 onStateChanged?.invoke(false, true)
-                val result = manager.transcribe(wav.absolutePath, language, settings)
+                val result = manager.transcribe(wav.absolutePath, transcriptionLanguage, settings)
                 if (token == revision && inputSession == sessionId()) {
-                    onResult(settings.transform(result, language), language, settings)
+                    onResult(settings.transform(result, transcriptionLanguage), transcriptionLanguage, settings)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -191,6 +189,14 @@ class AiVoiceInputController(
             synchronized(drainingJobsLock) {
                 drainingJobs.remove(newJob)
             }
+        }
+    }
+
+    fun updateLanguage(language: String) {
+        if (recording) {
+            activeLanguage = language
+            languageBadge.isVisible = language.isNotBlank()
+            languageBadge.text = VoiceInputLanguage.shortLabelFor(language)
         }
     }
 

@@ -20,7 +20,9 @@ data class SystemVoiceUiState(
     val rmsNormalized: Float = 0f,
     val continuous: Boolean = false,
     val uiStyle: VoiceInputUiStyle = VoiceInputUiStyle.BAR,
-    val language: String = "",
+    val activeLanguage: String = VoiceInputLanguage.DEFAULT_TAG,
+    val quickLanguages: List<String> = VoiceInputLanguage.DEFAULT_QUICK_TAGS,
+    val showLanguageSelector: Boolean = true,
 ) {
     val isActive: Boolean get() = phase != SystemVoiceInputPhase.IDLE
 }
@@ -42,6 +44,7 @@ class SystemVoiceInputSessionController(
     private val stopRecognizerListening: () -> Unit,
     private val cancelRecognizer: () -> Unit,
     private val recreateRecognizer: () -> Unit = {},
+    private val releaseRecognizer: () -> Unit = {},
     private val isInputViewActive: () -> Boolean,
     private val canAutoRestart: () -> Boolean,
     private val onStateChanged: (SystemVoiceUiState) -> Unit,
@@ -66,6 +69,8 @@ class SystemVoiceInputSessionController(
         const val RESTART_AFTER_RESULT_DELAY_MS = 150L
         const val BUSY_RETRY_DELAY_MS = 600L
         const val SERVER_DISCONNECT_RETRY_DELAY_MS = 500L
+        const val LANGUAGE_SWITCH_RESTART_DELAY_MS = 250L
+        const val POST_CANCEL_COOLDOWN_MS = 250L
         const val STOP_TIMEOUT_MS = 2_000L
         const val MAX_IDLE_SILENCE_ERROR_RETRIES = 2
         const val MAX_CONSECUTIVE_SILENCE_RETRIES = 6
@@ -137,12 +142,14 @@ class SystemVoiceInputSessionController(
     private var consecutiveNetworkErrors: Int = 0
     private var consecutiveBusyErrors: Int = 0
     private var consecutiveServerDisconnects: Int = 0
-    private var allowInitialTransientRetry: Boolean = false
+    private var awaitingLanguageSwitchReady = false
     private var lastActivityMs: Long = 0L
     private var cancelScheduledRestart: (() -> Unit)? = null
     private var cancelStopTimeout: (() -> Unit)? = null
     private var attemptSequence: Long = 0L
     private var currentAttemptId: Long = 0L
+    private var lastRecognizerTeardownMs: Long = -1L
+    private var recognizerReleased: Boolean = false
     private var lastPartialRawHash: Int? = null
     private var lastPartialRawLen: Int = -1
     private var lastPartialTransformed: String? = null
@@ -150,11 +157,7 @@ class SystemVoiceInputSessionController(
     val isActive: Boolean
         get() = uiState.isActive
 
-    fun start(
-        language: String,
-        settings: VoiceInputSettings,
-        allowInitialTransientRetry: Boolean = false,
-    ): Boolean {
+    fun start(language: String, settings: VoiceInputSettings): Boolean {
         if (isActive) {
             stop()
             return false
@@ -162,7 +165,6 @@ class SystemVoiceInputSessionController(
         clearTimers()
         activeLanguage = language
         activeSettings = settings
-        this.allowInitialTransientRetry = allowInitialTransientRetry
         userRequestedStop = false
         hasReceivedAnySegmentInSession = false
         hasObservedSegmentedCallback = false
@@ -203,6 +205,27 @@ class SystemVoiceInputSessionController(
                 ),
             ),
         )
+        val cooldownMs = remainingTeardownCooldownMs(nowMs)
+        if (cooldownMs > 0L) {
+            updateState(
+                SystemVoiceUiState(
+                    phase = SystemVoiceInputPhase.PREPARING,
+                    rmsNormalized = 0f,
+                    continuous = settings.continuousListening,
+                    uiStyle = settings.uiStyle,
+                    activeLanguage = language,
+                ),
+            )
+            onListeningFlagChanged(true)
+            scheduleRestart(
+                token = token,
+                delayMs = cooldownMs,
+                language = language,
+                settings = settings,
+                trigger = "postCancelCooldown",
+            )
+            return true
+        }
         return try {
             updateState(
                 SystemVoiceUiState(
@@ -210,7 +233,7 @@ class SystemVoiceInputSessionController(
                     rmsNormalized = 0f,
                     continuous = settings.continuousListening,
                     uiStyle = settings.uiStyle,
-                    language = activeLanguage,
+                    activeLanguage = language,
                 ),
             )
             onListeningFlagChanged(true)
@@ -222,6 +245,7 @@ class SystemVoiceInputSessionController(
                 latestAttemptId = currentAttemptId,
                 details = mapOf("reason" to "initial"),
             )
+            recognizerReleased = false
             startRecognizerListening(intent, createListener(token, attemptId = attempt))
             true
         } catch (e: SecurityException) {
@@ -249,6 +273,69 @@ class SystemVoiceInputSessionController(
         }
     }
 
+    fun restartForLanguageChange(
+        language: String,
+        settings: VoiceInputSettings,
+        delayMs: Long = LANGUAGE_SWITCH_RESTART_DELAY_MS,
+    ): Boolean {
+        val prevSid = sessionId
+        val prevLang = activeLanguage
+        val prevPhase = uiState.phase
+        diagnostics.log(
+            event = "languageSwitchRestart",
+            sessionId = prevSid,
+            attemptId = currentAttemptId,
+            latestAttemptId = currentAttemptId,
+            details = mapOf(
+                "fromLang" to prevLang,
+                "toLang" to language,
+                "phase" to prevPhase,
+                "delayMs" to delayMs,
+            ),
+        )
+        clearTimers()
+        sessionId += 1L
+        invalidateCurrentAttempt()
+        teardownRecognizer()
+        awaitingLanguageSwitchReady = true
+        activeLanguage = language
+        activeSettings = settings
+        userRequestedStop = false
+        hasReceivedAnySegmentInSession = false
+        hasObservedSegmentedCallback = false
+        pendingFinalizedSegment = null
+        lastDirectCommittedSegment = null
+        inFlightPartialActive = false
+        suppressCurrentInFlightUtterance = false
+        onUtteranceBoundaryEnded()
+        resetRetryCounters()
+        lastPartialRawHash = null
+        lastPartialRawLen = -1
+        lastPartialTransformed = null
+        val nowMs = clockMsProvider()
+        lastActivityMs = nowMs
+        diagnostics.markSessionStarted(nowMs)
+        val token = ++sessionId
+        updateState(
+            SystemVoiceUiState(
+                phase = SystemVoiceInputPhase.PREPARING,
+                rmsNormalized = 0f,
+                continuous = settings.continuousListening,
+                uiStyle = settings.uiStyle,
+                activeLanguage = language,
+            ),
+        )
+        onListeningFlagChanged(true)
+        scheduleRestart(
+            token = token,
+            delayMs = delayMs.coerceAtLeast(0L),
+            language = language,
+            settings = settings,
+            trigger = "languageSwitch",
+        )
+        return true
+    }
+
     fun stop() {
         if (!isActive) return
         val hasPendingRestart = cancelScheduledRestart != null
@@ -271,7 +358,7 @@ class SystemVoiceInputSessionController(
             -> {
                 sessionId += 1L
                 invalidateCurrentAttempt()
-                runCatching { cancelRecognizer() }
+                teardownRecognizer()
                 // Keep pendingFinalizedSegment in editor so user can pick candidates
                 pendingFinalizedSegment = null
                 lastDirectCommittedSegment = null
@@ -282,7 +369,7 @@ class SystemVoiceInputSessionController(
                 if (hasPendingRestart || currentAttemptId < 0L) {
                     sessionId += 1L
                     invalidateCurrentAttempt()
-                    runCatching { cancelRecognizer() }
+                    teardownRecognizer()
                     pendingFinalizedSegment = null
                     lastDirectCommittedSegment = null
                     transitionToIdle()
@@ -300,7 +387,7 @@ class SystemVoiceInputSessionController(
                             )
                             sessionId += 1L
                             invalidateCurrentAttempt()
-                            runCatching { cancelRecognizer() }
+                            teardownRecognizer()
                             pendingFinalizedSegment = null
                             lastDirectCommittedSegment = null
                             transitionToIdle()
@@ -335,16 +422,14 @@ class SystemVoiceInputSessionController(
         }
         sessionId += 1L
         userRequestedStop = true
-        allowInitialTransientRetry = false
         pendingFinalizedSegment = null
         lastDirectCommittedSegment = null
         inFlightPartialActive = false
         suppressCurrentInFlightUtterance = false
-        clearTimers()
-        transitionToIdle()
         if (wasActive) {
-            runCatching { cancelRecognizer() }
+            teardownRecognizer()
         }
+        transitionToIdle()
     }
 
     fun notifyEditorMutatedByUser() {
@@ -382,7 +467,7 @@ class SystemVoiceInputSessionController(
                 ),
             )
             if (stale || uiState.phase == SystemVoiceInputPhase.STOPPING) return
-            allowInitialTransientRetry = false
+            awaitingLanguageSwitchReady = false
             // Do not reset consecutiveServerDisconnects / consecutiveNetworkErrors /
             // consecutiveBusyErrors here: recognizers can invoke onReadyForSpeech on every retry
             // immediately before failing again without producing any recognition result.
@@ -397,7 +482,7 @@ class SystemVoiceInputSessionController(
                     rmsNormalized = 0f,
                     continuous = readSettings().continuousListening,
                     uiStyle = readSettings().uiStyle,
-                    language = readLanguage(),
+                    activeLanguage = readLanguage(),
                 ),
             )
         }
@@ -530,17 +615,15 @@ class SystemVoiceInputSessionController(
 
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
                     consecutiveBusyErrors += 1
-                    if ((settings.continuousListening || allowInitialTransientRetry) &&
-                        canAutoRestart() && consecutiveBusyErrors == 1
-                    ) {
-                        // Invalidate current attempt before cancel() so any synchronous/asynchronous
+                    if (canAutoRestart() && consecutiveBusyErrors == 1) {
+                        // Invalidate current attempt before teardown so any synchronous/asynchronous
                         // ERROR_CLIENT emitted by cancel() cannot wipe the scheduled backoff retry.
                         invalidateCurrentAttempt()
-                        runCatching { cancelRecognizer() }
+                        teardownRecognizer()
                         val pausedPhase = if (hasReceivedAnySegmentInSession) {
                             SystemVoiceInputPhase.SEGMENT_PAUSED
                         } else {
-                            SystemVoiceInputPhase.LISTENING
+                            SystemVoiceInputPhase.PREPARING
                         }
                         updateState(uiState.copy(phase = pausedPhase, rmsNormalized = 0f))
                         scheduleRestart(
@@ -556,7 +639,7 @@ class SystemVoiceInputSessionController(
 
                 SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> {
                     consecutiveServerDisconnects += 1
-                    if ((settings.continuousListening || allowInitialTransientRetry) &&
+                    if ((settings.continuousListening || awaitingLanguageSwitchReady) &&
                         canAutoRestart() && consecutiveServerDisconnects == 1
                     ) {
                         invalidateCurrentAttempt()
@@ -1041,6 +1124,7 @@ class SystemVoiceInputSessionController(
                         "retryCount" to consecutiveSilenceRetries,
                     ),
                 )
+                recognizerReleased = false
                 startRecognizerListening(intent, createListener(token, attemptId = attempt))
             } catch (e: Exception) {
                 diagnostics.log(
@@ -1060,6 +1144,26 @@ class SystemVoiceInputSessionController(
         }
     }
 
+    private fun releaseRecognizerOnce() {
+        if (recognizerReleased) return
+        recognizerReleased = true
+        runCatching { releaseRecognizer() }
+        lastRecognizerTeardownMs = clockMsProvider()
+    }
+
+    private fun teardownRecognizer() {
+        if (!recognizerReleased) {
+            runCatching { cancelRecognizer() }
+            releaseRecognizerOnce()
+        }
+    }
+
+    private fun remainingTeardownCooldownMs(nowMs: Long): Long {
+        if (lastRecognizerTeardownMs < 0L) return 0L
+        val elapsed = (nowMs - lastRecognizerTeardownMs).coerceAtLeast(0L)
+        return (POST_CANCEL_COOLDOWN_MS - elapsed).coerceAtLeast(0L)
+    }
+
     private fun clearTimers() {
         cancelScheduledRestart?.invoke()
         cancelScheduledRestart = null
@@ -1070,7 +1174,10 @@ class SystemVoiceInputSessionController(
     private fun transitionToIdle() {
         clearTimers()
         invalidateCurrentAttempt()
-        allowInitialTransientRetry = false
+        awaitingLanguageSwitchReady = false
+        // Silence and empty results can also end a session. Protect the next start
+        // from late callbacks on the old recognizer before publishing IDLE.
+        if (isActive) releaseRecognizerOnce()
         lastDirectCommittedSegment = null
         inFlightPartialActive = false
         suppressCurrentInFlightUtterance = false
