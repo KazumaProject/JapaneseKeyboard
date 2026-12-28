@@ -210,6 +210,7 @@ internal class FloatingDictionaryController(
         private val adapter = EntryAdapter()
         private var busy = false
         private var inlineFormActive = false
+        private var suspendedToolbarDraft: View? = null
         private var pendingOnSaved: ((DictionaryEntry) -> Unit)? = null
 
         init {
@@ -298,6 +299,10 @@ internal class FloatingDictionaryController(
             onSaved: ((DictionaryEntry) -> Unit)? = null,
         ) {
             focus(null)
+            // The toolbar hides its editor without discarding the user's draft.
+            if (closeOnDone && !inlineFormActive) {
+                suspendedToolbarDraft = body.getChildAt(0)?.takeUnless { it === listPage }
+            }
             inlineFormActive = closeOnDone
             pendingOnSaved = onSaved
             val page = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -406,9 +411,15 @@ internal class FloatingDictionaryController(
         }
 
         private fun mutate(error: TextView, action: suspend () -> Unit, success: () -> Unit) {
+            val page = body.getChildAt(0)
             busy = true
             panelScope.launch {
-                try { withContext(Dispatchers.IO) { action() }; success() }
+                try {
+                    withContext(Dispatchers.IO) { action() }
+                    // A hidden inline form must not replace the restored draft on completion.
+                    if (body.getChildAt(0) === page) success()
+                    else if (suspendedToolbarDraft === page) suspendedToolbarDraft = null
+                }
                 catch (e: CancellationException) { throw e }
                 catch (_: SQLiteConstraintException) { error.setText(R.string.duplicate_item_exists) }
                 catch (_: Exception) { error.setText(R.string.update_failed) }
@@ -419,10 +430,13 @@ internal class FloatingDictionaryController(
             pendingOnSaved = null
             inlineFormActive = false
             if (ownsEditor()) focus(null)
-            body.removeAllViews(); body.addView(listPage, FrameLayout.LayoutParams(-1, -1))
+            val page = suspendedToolbarDraft ?: listPage
+            suspendedToolbarDraft = null
+            body.removeAllViews(); body.addView(page, FrameLayout.LayoutParams(-1, -1))
         }
 
         fun destroy() {
+            suspendedToolbarDraft = null
             pendingOnSaved = null
             inlineFormActive = false
             visible = false

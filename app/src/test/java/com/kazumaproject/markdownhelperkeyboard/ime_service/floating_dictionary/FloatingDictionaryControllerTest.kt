@@ -160,6 +160,37 @@ class FloatingDictionaryControllerTest {
         }
     }
 
+    @Test fun inlineRegistrationPreservesHiddenToolbarDraftOnCancelAndHide() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val store = mock<FloatingDictionaryStore>()
+        DictionaryKind.entries.forEach { whenever(store.observe(it)).thenReturn(flowOf(emptyList())) }
+        val controller = FloatingDictionaryController(activity, store,
+            { CandidatePanelColors(-1, -1, -16777216, -1, -16777216, -1) }, {}, {})
+        try {
+            controller.toggle(DictionaryKind.USER)
+            val root = root(controller, DictionaryKind.USER)
+            fun clickText(id: Int) = descendants(root).filterIsInstance<TextView>()
+                .first { it.text == activity.getString(id) }.performClick()
+            fun reading() = descendants(root).filterIsInstance<EditText>()
+                .firstOrNull { it.contentDescription == activity.getString(R.string.floating_dictionary_reading) }
+            clickText(R.string.floating_dictionary_add)
+            requireNotNull(reading()).setText("みほぞん")
+            for (cancel in listOf(true, false)) {
+                controller.toggle(DictionaryKind.USER)
+                assertTrue(controller.openAddForm(DictionaryKind.USER, "きもの", "着物", closeOnDone = true))
+                assertEquals("きもの", reading()?.text.toString())
+                if (cancel) clickText(R.string.cancel_string) else controller.toggle(DictionaryKind.USER)
+                assertFalse(DictionaryKind.USER.shortcut in controller.activeShortcuts)
+                controller.toggle(DictionaryKind.USER)
+                assertEquals("みほぞん", reading()?.text?.toString())
+            }
+        } finally {
+            controller.destroy()
+            shadowOf(Looper.getMainLooper()).idle()
+            activity.finish()
+        }
+    }
+
     @Test fun openAddFormPrefillsFieldsFocusesWordOmitsDeleteAndClosesOnSave() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         PreferenceManager.getDefaultSharedPreferences(activity).edit().clear().commit()
