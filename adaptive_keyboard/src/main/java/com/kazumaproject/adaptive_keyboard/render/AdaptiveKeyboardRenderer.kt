@@ -47,6 +47,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
     private var pixelOwners = ByteArray(0)
     private var pressedPixels = IntArray(0)
     private var bounds = emptyArray<Rect>()
+    private var cachedKeyIds: List<String> = emptyList()
     private var pressedIndex = -1
     private var cachedWidth = 0
     private var cachedHeight = 0
@@ -77,6 +78,16 @@ class AdaptiveKeyboardRenderer(context: Context) {
 
     fun isBitmapAllocatedForTesting(): Boolean = cachedBitmap != null && cachedBitmap?.isRecycled == false
 
+    internal fun keyBoundsInView(keyId: String, index: Int, viewWidth: Int, viewHeight: Int): RectF? {
+        if (cachedWidth <= 0 || cachedHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) return null
+        if (cachedKeyIds.getOrNull(index) != keyId) return null
+        val box = bounds.getOrNull(index) ?: return null
+        if (box.isEmpty) return null
+        val sx = viewWidth.toFloat() / cachedWidth.toFloat()
+        val sy = viewHeight.toFloat() / cachedHeight.toFloat()
+        return RectF(box.left * sx, box.top * sy, box.right * sx, box.bottom * sy)
+    }
+
     fun release() {
         icons.clear()
         val bmp = cachedBitmap
@@ -86,6 +97,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
         }
         pixelBuffer = IntArray(0)
         bounds = emptyArray()
+        cachedKeyIds = emptyList()
         pixelOwners = ByteArray(0)
         pressedPixels = IntArray(0)
         pressedIndex = -1
@@ -303,6 +315,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
             drawSkinSurfaces(bitmap, skin, keys, layoutKind, scale, selectedKeyId, swapTargetKeyId)
         }
         bitmap.setPixels(pixelBuffer, 0, targetW, 0, 0, targetW, targetH)
+        cachedKeyIds = keys.map { it.id }
         pressedIndex = -1
         cachedKeySignature = sig
         cachedLowRes = lowRes

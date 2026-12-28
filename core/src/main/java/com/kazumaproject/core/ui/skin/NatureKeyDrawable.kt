@@ -126,10 +126,17 @@ internal class NatureKeyDrawable(
         spring?.finish(down)
     }
 
+    override fun setVisible(visible: Boolean, restart: Boolean): Boolean {
+        val changed = super.setVisible(visible, restart)
+        if (!visible) spring?.finish(down)
+        return changed
+    }
+
     override fun draw(canvas: Canvas) {
         val opacity = (drawableAlpha * skin.palette.keyAlpha + 127) / 255
         if (face.isEmpty || opacity == 0) return
         val active = down || selected
+        spring?.advance()
         canvas.withSave {
             if (spring != null) {
                 spring.transform(this, face, depth)
