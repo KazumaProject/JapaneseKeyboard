@@ -3,6 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.setting_activity
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import android.view.View
 import androidx.navigation.fragment.NavHostFragment
 import androidx.preference.Preference
 import androidx.preference.PreferenceGroup
@@ -39,6 +40,16 @@ class PurposeSettingsPagesInstrumentedTest {
         fail(message)
     }
 
+    private fun awaitInitialNavigation(scenario: ActivityScenario<MainActivity>) {
+        scenario.awaitSettingsContentReady()
+        // The home page can still redirect to keyboard setup after the nav host is ready.
+        await(scenario, "Initial keyboard status check did not finish") { activity ->
+            val current = host(activity).childFragmentManager.primaryNavigationFragment
+            current?.isResumed == true &&
+                current.view?.findViewById<View>(R.id.settings_loading_overlay)?.visibility != View.VISIBLE
+        }
+    }
+
     @Test fun commonIndexOpensAllTenSectionsAndRestoresItsPositionInBothModes() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assumeTrue(context.packageName.endsWith(".settingsuxreview"))
@@ -48,7 +59,7 @@ class PurposeSettingsPagesInstrumentedTest {
             for (newHome in listOf(false, true)) {
                 prefs.edit().putBoolean("setting_use_new_home_screen_preference", newHome).commit()
                 ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { scenario ->
-                    scenario.awaitSettingsContentReady()
+                    awaitInitialNavigation(scenario)
                     scenario.onActivity { host(it).navController.navigate(R.id.legacyCommonPreferenceFragment) }
                     val shortcuts = buildList {
                         add("setting_route_optimization")
@@ -144,7 +155,7 @@ class PurposeSettingsPagesInstrumentedTest {
                     ?: com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingDestinations.destinationId(result.destination)
                 assertEquals(R.id.legacyCommonSectionFragment, destination)
                 ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { scenario ->
-                    scenario.awaitSettingsContentReady()
+                    awaitInitialNavigation(scenario)
                     scenario.onActivity {
                         host(it).navController.navigate(destination!!, android.os.Bundle().apply { putString(com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CommonPreferenceFragment.ARG_HIGHLIGHT_PREFERENCE_KEY, key) })
                     }
