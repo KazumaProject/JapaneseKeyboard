@@ -347,6 +347,24 @@
 
     <string name="clipboard_history_fragment_title">Clipboard History</string>
     <string name="clipboard_history_fragment_summary">Show clipboard history</string>
+    <string name="clipboard_history_search_hint">Search clipboard history</string>
+    <string name="clipboard_history_content_hint">Enter text or snippet…</string>
+    <string name="clipboard_history_filter_all">All</string>
+    <string name="clipboard_history_filter_pinned">Pinned</string>
+    <string name="clipboard_history_filter_text">Text</string>
+    <string name="clipboard_history_filter_image">Images</string>
+    <string name="clipboard_history_empty_title">No clipboard history yet</string>
+    <string name="clipboard_history_empty_message">Copied text and images will appear here. Tap + to add a snippet.</string>
+    <string name="clipboard_history_no_results_title">No matching items</string>
+    <string name="clipboard_history_no_results_message">Try a different search term or filter.</string>
+    <string name="clipboard_history_add_title">Add new clip</string>
+    <string name="clipboard_history_pin_checkbox">Pin this item</string>
+    <string name="clipboard_history_deleted_single">Deleted 1 item</string>
+    <string name="clipboard_history_deleted_multiple">Deleted %1$d items</string>
+    <string name="clipboard_history_undo">Undo</string>
+    <string name="clipboard_history_pin_action">Pin</string>
+    <string name="clipboard_history_unpin_action">Unpin</string>
+    <string name="clipboard_history_empty_error">Enter text to save.</string>
 
     <string name="sumire_input_method_title">Key Layout</string>
     <string name="sumire_input_method_dialog_title">Select method</string>
