@@ -55,6 +55,8 @@ class FlickSensitivityPreviewPreference @JvmOverloads constructor(
 
         radar?.clearCallbacks()
         openButton?.setOnClickListener(null)
+        presetChips.values.forEach { it.setOnClickListener(null) }
+        presetChips.clear()
 
         radar = boundRadar
         badgeView = boundBadge

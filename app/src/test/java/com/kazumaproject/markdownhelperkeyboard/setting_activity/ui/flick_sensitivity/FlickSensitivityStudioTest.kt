@@ -232,4 +232,33 @@ class FlickSensitivityStudioTest {
         assertEquals(75, lastState?.profile?.downScalePercent)
         studio.clearCallbacks()
     }
+
+    @Test
+    fun previewPreferenceRebindClearsPreviousChipAndRadarListeners() {
+        val pref = FlickSensitivityPreviewPreference(context)
+        val firstRoot = LayoutInflater.from(context).inflate(
+            R.layout.flick_sensitivity_preview_preference,
+            FrameLayout(context),
+            false,
+        )
+        pref.onBindViewHolder(PreferenceViewHolder.createInstanceForTests(firstRoot))
+        val firstRadar = firstRoot.findViewById<FlickSensitivityRadarView>(R.id.flick_preview_radar)
+        val firstGroup = firstRoot.findViewById<com.google.android.material.chip.ChipGroup>(R.id.flick_preview_presets)
+        val firstChip = firstGroup.getChildAt(0)
+        assertTrue(firstChip.hasOnClickListeners())
+        assertNotNull(firstRadar.onGestureSample)
+
+        val secondRoot = LayoutInflater.from(context).inflate(
+            R.layout.flick_sensitivity_preview_preference,
+            FrameLayout(context),
+            false,
+        )
+        pref.onBindViewHolder(PreferenceViewHolder.createInstanceForTests(secondRoot))
+        assertFalse(firstChip.hasOnClickListeners())
+        assertNull(firstRadar.onGestureSample)
+
+        pref.onDetached()
+        val secondGroup = secondRoot.findViewById<com.google.android.material.chip.ChipGroup>(R.id.flick_preview_presets)
+        assertFalse(secondGroup.getChildAt(0).hasOnClickListeners())
+    }
 }

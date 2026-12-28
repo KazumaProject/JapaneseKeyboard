@@ -1138,6 +1138,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
         valueOverride: Int? = null,
     ) {
         preference ?: return
+        if (!isAdded || context == null) return
         val targetValue = valueOverride ?: preference.value
         preference.summary = when (targetValue) {
             in 0..50 -> getString(R.string.sensitivity_very_high)
@@ -1150,6 +1151,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
     }
 
     private fun syncFlickPreferencesFromStorage() {
+        if (!isAdded || context == null) return
         val storedSensitivity = (appPreference.flick_sensitivity_preference ?: 100).coerceIn(1, 200)
         findPreference<SeekBarPreference>("flick_sensitivity_preference")?.apply {
             if (value != storedSensitivity) value = storedSensitivity
@@ -1170,8 +1172,15 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
         flickPrefChangeListener?.let { listener ->
             flickObservedPreferences?.unregisterOnSharedPreferenceChangeListener(listener)
         }
+        flickPrefChangeListener = null
+        flickObservedPreferences = null
+        val hasFlickControls =
+            findPreference<Preference>("flick_sensitivity_studio_preference") != null ||
+                findPreference<Preference>("flick_sensitivity_preference") != null
+        if (!hasFlickControls) return
         val prefs = preferenceManager?.sharedPreferences ?: return
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (!isAdded || context == null || view == null) return@OnSharedPreferenceChangeListener
             if (key == null || key.startsWith("flick_")) {
                 syncFlickPreferencesFromStorage()
             }

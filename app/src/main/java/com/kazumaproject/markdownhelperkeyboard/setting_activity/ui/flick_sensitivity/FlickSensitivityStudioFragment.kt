@@ -75,7 +75,7 @@ class FlickSensitivityStudioFragment : Fragment(), SharedPreferences.OnSharedPre
     }
 
     override fun onSharedPreferenceChanged(preferences: SharedPreferences?, key: String?) {
-        if (writingPreferences) return
+        if (writingPreferences || !isAdded || view == null) return
         if (key == null || key.startsWith("flick_")) {
             syncFromPreferences()
         }
