@@ -26,6 +26,11 @@ data class AdaptiveKeyAppearance(
     val specialKeyTextSizeSp: Float = 12f,
     val specialIconSizeDp: Float = 18f,
     val editorEnterDrawable: Drawable? = null,
+    val tenKeyWidthPercent: Int = 100,
+    val tenKeyHeightPercent: Int = 100,
+    val qwertyHorizontalGapDp: Float = 2f,
+    val qwertyVerticalMarginDp: Float = 5f,
+    val qwertySideMarginDp: Float = 4f,
 ) {
     /** The two-state number and symbol buttons share a single editable profile anchor. */
     internal fun previewKeys(profile: AdaptiveProfile): List<AdaptiveKeySpec> =

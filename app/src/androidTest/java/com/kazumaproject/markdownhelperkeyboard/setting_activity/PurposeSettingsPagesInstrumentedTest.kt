@@ -3,6 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.setting_activity
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import android.view.View
 import androidx.navigation.fragment.NavHostFragment
 import androidx.preference.Preference
 import androidx.preference.PreferenceGroup
@@ -12,6 +13,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.LegacyCommonPreferenceFragment
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingSearchIndex
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingSearchScope
@@ -38,6 +40,16 @@ class PurposeSettingsPagesInstrumentedTest {
         fail(message)
     }
 
+    private fun awaitInitialNavigation(scenario: ActivityScenario<MainActivity>) {
+        scenario.awaitSettingsContentReady()
+        // The home page can still redirect to keyboard setup after the nav host is ready.
+        await(scenario, "Initial keyboard status check did not finish") { activity ->
+            val current = host(activity).childFragmentManager.primaryNavigationFragment
+            current?.isResumed == true &&
+                current.view?.findViewById<View>(R.id.settings_loading_overlay)?.visibility != View.VISIBLE
+        }
+    }
+
     @Test fun commonIndexOpensAllTenSectionsAndRestoresItsPositionInBothModes() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assumeTrue(context.packageName.endsWith(".settingsuxreview"))
@@ -47,18 +59,45 @@ class PurposeSettingsPagesInstrumentedTest {
             for (newHome in listOf(false, true)) {
                 prefs.edit().putBoolean("setting_use_new_home_screen_preference", newHome).commit()
                 ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { scenario ->
-                    scenario.awaitSettingsContentReady()
+                    awaitInitialNavigation(scenario)
                     scenario.onActivity { host(it).navController.navigate(R.id.legacyCommonPreferenceFragment) }
-                    await(scenario, "Common index did not load") { page(it)?.preferenceScreen?.preferenceCount == 10 && page(it)?.listView?.adapter != null }
-                    val keys = mutableListOf<String>()
+                    val shortcuts = buildList {
+                        add("setting_route_optimization")
+                        if (CandidateRerankerProvider.isSupported) add("setting_route_nazuna_preferences")
+                    }
+                    val keys = listOf(
+                        "selection", "size", "touch", "editing", "candidates",
+                        "clipboard", "symbols", "feedback", "privacy", "app",
+                    ).map { "settings_common_$it" }
+                    val index = shortcuts + keys
+                    fun indexReady(activity: MainActivity): Boolean {
+                        val fragment = page(activity) ?: return false
+                        return fragment.preferenceScreen?.preferenceCount == index.size && fragment.listView.adapter != null
+                    }
+                    await(scenario, "Common index did not load", ::indexReady)
+                    val expected = mutableMapOf<String, List<String>>()
                     scenario.onActivity { activity ->
                         val screen = page(activity)!!.preferenceScreen
-                        repeat(screen.preferenceCount) { index ->
-                            val item = screen.getPreference(index)
+                        index.forEachIndexed { position, key ->
+                            val item = screen.getPreference(position)
+                            assertEquals(key, item.key)
                             assertFalse("Index entries must be destinations", item is PreferenceGroup)
-                            keys += item.key
+                        }
+                        // Compare every page with its original XML group, including previews and hidden items.
+                        val original = PreferenceManager(activity).inflateFromResource(activity, R.xml.pref_common_legacy, null)
+                        for (key in keys) {
+                            val group = requireNotNull(original.findPreference<PreferenceGroup>(key))
+                            expected[key] = (0 until group.preferenceCount).map { group.getPreference(it).key }
                         }
                     }
+                    // The optional delete scrubber adds a switch and a preview as a pair.
+                    val scrubber = listOf(
+                        "delete_key_long_press_scrubber_preference",
+                        "delete_key_long_press_scrubber_preview",
+                    )
+                    val editing = expected.getValue("settings_common_editing")
+                    val additions = editing.filter { it in scrubber }
+                    if (additions.isNotEmpty()) assertEquals(scrubber, additions)
                     var total = 0
                     for (key in keys) {
                         scenario.onActivity { page(it)!!.findPreference<Preference>(key)!!.performClick() }
@@ -66,14 +105,17 @@ class PurposeSettingsPagesInstrumentedTest {
                         scenario.onActivity { activity ->
                             val group = page(activity)!!.preferenceScreen.getPreference(0) as PreferenceGroup
                             assertEquals(key, group.key)
-                            assertTrue(group.preferenceCount in 2..12)
+                            val children = (0 until group.preferenceCount).map { group.getPreference(it).key }
+                            assertEquals(key, expected.getValue(key), children)
+                            val extra = if (key == "settings_common_editing") additions.size else 0
+                            assertTrue(key, group.preferenceCount - extra in 2..12)
                             assertFalse(group.isSelectable)
                             total += group.preferenceCount
                             assertTrue(host(activity).navController.popBackStack())
                         }
-                        await(scenario, "Common index did not return") { page(it)?.preferenceScreen?.preferenceCount == 10 && page(it)?.listView?.adapter != null }
+                        await(scenario, "Common index did not return", ::indexReady)
                     }
-                    assertEquals("Every original setting must remain reachable", 64, total)
+                    assertEquals("Every original setting must remain reachable", 65 + additions.size, total)
                     var position = 0
                     var offset = 0
                     scenario.onActivity { (page(it)!!.listView.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(7, 0) }
@@ -90,7 +132,7 @@ class PurposeSettingsPagesInstrumentedTest {
                     scenario.onActivity { assertTrue(host(it).navController.popBackStack()) }
                     await(scenario, "Index scroll position was lost") {
                         val manager = page(it)?.listView?.layoutManager as? LinearLayoutManager
-                        page(it)?.preferenceScreen?.preferenceCount == 10 && manager?.findFirstVisibleItemPosition() == position && manager.findViewByPosition(position)?.top == offset
+                        indexReady(it) && manager?.findFirstVisibleItemPosition() == position && manager.findViewByPosition(position)?.top == offset
                     }
                 }
             }
@@ -113,7 +155,7 @@ class PurposeSettingsPagesInstrumentedTest {
                     ?: com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingDestinations.destinationId(result.destination)
                 assertEquals(R.id.legacyCommonSectionFragment, destination)
                 ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { scenario ->
-                    scenario.awaitSettingsContentReady()
+                    awaitInitialNavigation(scenario)
                     scenario.onActivity {
                         host(it).navController.navigate(destination!!, android.os.Bundle().apply { putString(com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CommonPreferenceFragment.ARG_HIGHLIGHT_PREFERENCE_KEY, key) })
                     }

@@ -23,6 +23,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowPausedLooper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -157,6 +159,172 @@ class FloatingDictionaryControllerTest {
                 fillAndSave(activity, root, "　き ", " き　")
                 assertEquals("　き ", requireNotNull(saved.poll(5, TimeUnit.SECONDS)).first.word)
             }
+        }
+    }
+
+    @Test fun inlineRegistrationPreservesHiddenToolbarDraftOnCancelAndHide() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val store = mock<FloatingDictionaryStore>()
+        DictionaryKind.entries.forEach { whenever(store.observe(it)).thenReturn(flowOf(emptyList())) }
+        val controller = FloatingDictionaryController(activity, store,
+            { CandidatePanelColors(-1, -1, -16777216, -1, -16777216, -1) }, {}, {})
+        try {
+            controller.toggle(DictionaryKind.USER)
+            val root = root(controller, DictionaryKind.USER)
+            fun clickText(id: Int) = descendants(root).filterIsInstance<TextView>()
+                .first { it.text == activity.getString(id) }.performClick()
+            fun reading() = descendants(root).filterIsInstance<EditText>()
+                .firstOrNull { it.contentDescription == activity.getString(R.string.floating_dictionary_reading) }
+            clickText(R.string.floating_dictionary_add)
+            requireNotNull(reading()).setText("みほぞん")
+            for (cancel in listOf(true, false)) {
+                controller.toggle(DictionaryKind.USER)
+                assertTrue(controller.openAddForm(DictionaryKind.USER, "きもの", "着物", closeOnDone = true))
+                assertEquals("きもの", reading()?.text.toString())
+                if (cancel) clickText(R.string.cancel_string) else controller.toggle(DictionaryKind.USER)
+                assertFalse(DictionaryKind.USER.shortcut in controller.activeShortcuts)
+                controller.toggle(DictionaryKind.USER)
+                assertEquals("みほぞん", reading()?.text?.toString())
+            }
+        } finally {
+            controller.destroy()
+            shadowOf(Looper.getMainLooper()).idle()
+            activity.finish()
+        }
+    }
+
+    @LooperMode(LooperMode.Mode.PAUSED)
+    @Test fun openAddFormPrefillsFieldsFocusesWordOmitsDeleteAndClosesOnSave() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        PreferenceManager.getDefaultSharedPreferences(activity).edit().clear().commit()
+        val store = mock<FloatingDictionaryStore>()
+        val saved = LinkedBlockingQueue<Pair<DictionaryEntry, Boolean>>()
+        val callbackEntries = mutableListOf<DictionaryEntry>()
+        var target: EditText? = null
+        DictionaryKind.entries.forEach { whenever(store.observe(it)).thenReturn(flowOf(emptyList())) }
+        runBlocking {
+            whenever(store.save(any(), any(), any())).thenAnswer {
+                saved.add(it.getArgument<DictionaryEntry>(1) to it.getArgument<Boolean>(2))
+                Unit
+            }
+        }
+        val controller = FloatingDictionaryController(activity, store,
+            { CandidatePanelColors(-1, -1, -16777216, -1, -16777216, -1) }, { target = it }, {})
+        try {
+            val opened = controller.openAddForm(
+                kind = DictionaryKind.USER,
+                initialReading = "きものを",
+                initialWord = "着物を",
+                closeOnDone = true,
+                onSaved = { callbackEntries.add(it) },
+            )
+            assertTrue(opened)
+            assertTrue(DictionaryKind.USER.shortcut in controller.activeShortcuts)
+
+            val root = root(controller, DictionaryKind.USER)
+            val editors = descendants(root).filterIsInstance<EditText>().toList()
+            val reading = editors.first { it.contentDescription == activity.getString(R.string.floating_dictionary_reading) }
+            val word = editors.first { it.contentDescription == activity.getString(R.string.floating_dictionary_word) }
+            assertEquals("きものを", reading.text.toString())
+            assertEquals("着物を", word.text.toString())
+            assertSame(word, target)
+            assertFalse(descendants(root).filterIsInstance<TextView>().any {
+                it.text == activity.getString(R.string.delete_string)
+            })
+
+            descendants(root).filterIsInstance<TextView>()
+                .first { it.text == activity.getString(R.string.save_string) }.performClick()
+            val persisted = requireNotNull(saved.poll(5, TimeUnit.SECONDS))
+            // The mock reports the write on IO before the save coroutine resumes on Main.
+            val main = shadowOf(Looper.getMainLooper()) as ShadowPausedLooper
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (callbackEntries.isEmpty()) {
+                val remaining = deadline - System.nanoTime()
+                assertTrue("Timed out waiting for onSaved", remaining > 0)
+                main.poll(TimeUnit.NANOSECONDS.toMillis(remaining).coerceAtLeast(1))
+                main.idle()
+            }
+            assertEquals(true, persisted.second)
+            assertEquals("きものを", persisted.first.reading)
+            assertEquals("着物を", persisted.first.word)
+            assertEquals(1, callbackEntries.size)
+            assertEquals("着物を", callbackEntries.first().word)
+            assertFalse(DictionaryKind.USER.shortcut in controller.activeShortcuts)
+            assertNull(target)
+
+            // Re-opening via toolbar toggle must show the list page, not the closed inline form.
+            controller.toggle(DictionaryKind.USER)
+            assertTrue(descendants(root).filterIsInstance<TextView>().any {
+                it.text == activity.getString(R.string.floating_dictionary_add)
+            })
+        } finally {
+            controller.destroy()
+            shadowOf(Looper.getMainLooper()).idle()
+            activity.finish()
+        }
+    }
+
+    @Test fun openAddFormBlankReadingFocusesReadingAndCancelOrHideResetsToList() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        PreferenceManager.getDefaultSharedPreferences(activity).edit().clear().commit()
+        val store = mock<FloatingDictionaryStore>()
+        var target: EditText? = null
+        var callbackCount = 0
+        DictionaryKind.entries.forEach { whenever(store.observe(it)).thenReturn(flowOf(emptyList())) }
+        val controller = FloatingDictionaryController(activity, store,
+            { CandidatePanelColors(-1, -1, -16777216, -1, -16777216, -1) }, { target = it }, {})
+        try {
+            // Blank reading focuses reading editor; cancel hides and resets to list.
+            assertTrue(
+                controller.openAddForm(
+                    kind = DictionaryKind.USER,
+                    initialReading = "",
+                    initialWord = "",
+                    closeOnDone = true,
+                    onSaved = { callbackCount++ },
+                ),
+            )
+            val root = root(controller, DictionaryKind.USER)
+            val reading = descendants(root).filterIsInstance<EditText>()
+                .first { it.contentDescription == activity.getString(R.string.floating_dictionary_reading) }
+            assertSame(reading, target)
+            descendants(root).filterIsInstance<TextView>()
+                .first { it.text == activity.getString(R.string.cancel_string) }.performClick()
+            assertFalse(DictionaryKind.USER.shortcut in controller.activeShortcuts)
+            assertNull(target)
+            assertEquals(0, callbackCount)
+
+            controller.toggle(DictionaryKind.USER)
+            assertTrue(descendants(root).filterIsInstance<TextView>().any {
+                it.text == activity.getString(R.string.floating_dictionary_add)
+            })
+            controller.toggle(DictionaryKind.USER)
+
+            // Hide (×) during inline form resets to list and clears pending callback.
+            assertTrue(
+                controller.openAddForm(
+                    kind = DictionaryKind.USER,
+                    initialReading = "はきものを",
+                    initialWord = "履物を",
+                    closeOnDone = true,
+                    onSaved = { callbackCount++ },
+                ),
+            )
+            descendants(root).first { it.contentDescription == activity.getString(R.string.floating_dictionary_hide) }.performClick()
+            assertFalse(DictionaryKind.USER.shortcut in controller.activeShortcuts)
+            assertNull(target)
+            assertEquals(0, callbackCount)
+
+            controller.toggle(DictionaryKind.USER)
+            assertTrue(descendants(root).filterIsInstance<TextView>().any {
+                it.text == activity.getString(R.string.floating_dictionary_add)
+            })
+            val panel = panel(controller, DictionaryKind.USER)
+            assertNull(panel.javaClass.getDeclaredField("pendingOnSaved").apply { isAccessible = true }.get(panel))
+        } finally {
+            controller.destroy()
+            shadowOf(Looper.getMainLooper()).idle()
+            activity.finish()
         }
     }
 

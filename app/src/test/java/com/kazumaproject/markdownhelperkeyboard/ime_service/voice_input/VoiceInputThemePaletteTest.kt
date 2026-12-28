@@ -11,6 +11,7 @@ import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -148,6 +149,86 @@ class VoiceInputThemePaletteTest {
         controller.applyPalette(lightPalette)
         val overlayLightText = findFirstTextView(overlayRoot)!!.currentTextColor
         assertNotEquals("Overlay text color must update dynamically on theme switch", overlayDarkText, overlayLightText)
+    }
+
+    @Test
+    fun statusControllerDisplaysLanguageBadgeAndClearsViewsOnDestroy() {
+        val ctx = ContextThemeWrapper(ApplicationProvider.getApplicationContext(), R.style.Theme_MarkdownKeyboard)
+        val barHost = FrameLayout(ctx)
+        val overlayHost = FrameLayout(ctx)
+        val controller = VoiceInputStatusViewController(ctx, {}, {})
+        controller.attachHosts(barHost, overlayHost)
+
+        controller.render(
+            SystemVoiceUiState(
+                phase = SystemVoiceInputPhase.PREPARING,
+                continuous = true,
+                uiStyle = VoiceInputUiStyle.BAR,
+                showLanguageSelector = false,
+                activeLanguage = "ja-JP",
+            ),
+        )
+        val barRoot = barHost.getChildAt(0) as LinearLayout
+        val barTitle = findFirstTextView(barRoot)!!
+        val barTitleParams = barTitle.layoutParams as LinearLayout.LayoutParams
+        assertEquals(0, barTitleParams.width)
+        assertEquals(1f, barTitleParams.weight, 0.001f)
+        assertTrue(findTextViews(barRoot).any { it.text.toString() == ctx.getString(R.string.voice_keyboard_lang_ja) && it.visibility == android.view.View.VISIBLE })
+
+        controller.render(
+            SystemVoiceUiState(
+                phase = SystemVoiceInputPhase.LISTENING,
+                continuous = true,
+                uiStyle = VoiceInputUiStyle.OVERLAY,
+                showLanguageSelector = false,
+                activeLanguage = "en-US",
+            ),
+        )
+        val overlayRoot = overlayHost.getChildAt(0) as LinearLayout
+        assertTrue(findTextViews(overlayRoot).any { it.text.toString() == ctx.getString(R.string.voice_keyboard_lang_en) && it.visibility == android.view.View.VISIBLE })
+        val badge = findTextViews(overlayRoot).single { it.text.toString() == "EN" }
+        val korean = SystemVoiceUiState(
+            phase = SystemVoiceInputPhase.LISTENING,
+            uiStyle = VoiceInputUiStyle.OVERLAY,
+            activeLanguage = "ko-KR",
+            showLanguageSelector = false,
+        )
+        controller.render(korean)
+        assertEquals("한국어", badge.text.toString())
+        controller.render(korean.copy(showLanguageSelector = true))
+        assertEquals(android.view.View.GONE, badge.visibility)
+
+        val barViewsObj = org.robolectric.util.ReflectionHelpers.getField<Any>(controller, "barViews")
+        val overlayViewsObj = org.robolectric.util.ReflectionHelpers.getField<Any>(controller, "overlayViews")
+        val barStop = org.robolectric.util.ReflectionHelpers.getField<android.view.View>(barViewsObj, "stopButton")
+        val barCancel = org.robolectric.util.ReflectionHelpers.getField<android.view.View>(barViewsObj, "cancelButton")
+        val overlayMic = org.robolectric.util.ReflectionHelpers.getField<android.view.View>(overlayViewsObj, "micButton")
+        val overlayStop = org.robolectric.util.ReflectionHelpers.getField<android.view.View>(overlayViewsObj, "stopButton")
+        val overlayCancel = org.robolectric.util.ReflectionHelpers.getField<android.view.View>(overlayViewsObj, "cancelButton")
+        assertTrue(barStop.hasOnClickListeners())
+        assertTrue(overlayStop.hasOnClickListeners())
+
+        controller.destroy()
+        assertEquals(0, barHost.childCount)
+        assertEquals(0, overlayHost.childCount)
+        assertEquals(false, barStop.hasOnClickListeners())
+        assertEquals(false, barCancel.hasOnClickListeners())
+        assertEquals(false, overlayMic.hasOnClickListeners())
+        assertEquals(false, overlayStop.hasOnClickListeners())
+        assertEquals(false, overlayCancel.hasOnClickListeners())
+        org.junit.Assert.assertNull(org.robolectric.util.ReflectionHelpers.getField(controller, "barViews"))
+        org.junit.Assert.assertNull(org.robolectric.util.ReflectionHelpers.getField(controller, "overlayViews"))
+        org.junit.Assert.assertNull(org.robolectric.util.ReflectionHelpers.getField(controller, "currentBarHost"))
+        org.junit.Assert.assertNull(org.robolectric.util.ReflectionHelpers.getField(controller, "currentOverlayHost"))
+    }
+
+    private fun findTextViews(group: LinearLayout): List<TextView> = buildList {
+        for (i in 0 until group.childCount) {
+            when (val child = group.getChildAt(i)) {
+                is TextView -> add(child)
+                is LinearLayout -> addAll(findTextViews(child))
+            }
+        }
     }
 
     private fun findFirstTextView(group: LinearLayout): TextView? {

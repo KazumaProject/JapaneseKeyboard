@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960"
+    android:tint="@color/keyboard_icon_color">
+    <group
+        android:scaleX="0.82"
+        android:scaleY="0.82"
+        android:translateX="-138"
+        android:translateY="32">
+        <path
+            android:fillColor="@color/keyboard_icon_color"
+            android:pathData="M480,560Q430,560 395,525Q360,490 360,440L360,200Q360,150 395,115Q430,80 480,80Q530,80 565,115Q600,150 600,200L600,440Q600,490 565,525Q530,560 480,560ZM440,840L440,716Q336,702 268,623.5Q200,545 200,440L280,440Q280,523 338.5,581.5Q397,640 480,640Q563,640 621.5,581.5Q680,523 680,440L760,440Q760,545 692,623.5Q624,702 520,716L520,840L440,840ZM480,480Q497,480 508.5,468.5Q520,457 520,440L520,200Q520,183 508.5,171.5Q497,160 480,160Q463,160 451.5,171.5Q440,183 440,200L440,440Q440,457 451.5,468.5Q463,480 480,480Z" />
+    </group>
+    <path
+        android:fillColor="@color/keyboard_icon_color"
+        android:pathData="M515,500 H695 V556 H571 V662 H676 V718 H571 V829 H695 V885 H515 Z" />
+    <path
+        android:fillColor="@color/keyboard_icon_color"
+        android:pathData="M731,885 V500 H787 L884,762 V500 H940 V885 H884 L787,623 V885 Z" />
+</vector>

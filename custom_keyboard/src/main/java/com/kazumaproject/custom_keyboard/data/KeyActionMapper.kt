@@ -11,8 +11,30 @@ data class DisplayAction(
 
 object KeyActionMapper {
     private const val MOVE_TO_CUSTOM_KEYBOARD_PREFIX = "MoveToCustomKeyboard:"
+    private const val VOICE_INPUT_PREFIX = "VoiceInput:"
     private const val TEXT_PREFIX = "Text:"
     private const val INPUT_TEXT_PREFIX = "InputText:"
+
+    fun displayNameForVoiceInputType(context: Context, type: VoiceInputType): String = when (type) {
+        VoiceInputType.AUTO -> context.getString(R.string.voice_input_type_auto)
+        VoiceInputType.JAPANESE -> context.getString(R.string.voice_input_type_japanese)
+        VoiceInputType.ENGLISH -> context.getString(R.string.voice_input_type_english)
+    }
+
+    fun displayNameForAction(context: Context, action: KeyAction?): String? = when (action) {
+        is KeyAction.VoiceInput -> when (action.type) {
+            VoiceInputType.AUTO -> context.getString(R.string.voice_input)
+            VoiceInputType.JAPANESE,
+            VoiceInputType.ENGLISH -> context.getString(
+                R.string.voice_input_with_type,
+                displayNameForVoiceInputType(context, action.type)
+            )
+        }
+        null -> null
+        else -> getDisplayActions(context)
+            .firstOrNull { it.action::class == action::class }
+            ?.displayName
+    }
 
     /**
      * Generates a list of DisplayAction objects using localized strings.
@@ -215,7 +237,7 @@ object KeyActionMapper {
                 com.kazumaproject.core.R.drawable.katakana
             ),
             DisplayAction(
-                KeyAction.VoiceInput,
+                KeyAction.VoiceInput(),
                 context.getString(R.string.voice_input),
                 com.kazumaproject.core.R.drawable.settings_voice_24px
             )
@@ -266,7 +288,11 @@ object KeyActionMapper {
             KeyAction.SwitchToEnglishLayout -> com.kazumaproject.core.R.drawable.input_mode_english_custom
             KeyAction.SwitchToNumberLayout -> com.kazumaproject.core.R.drawable.input_mode_number_select_custom
             KeyAction.ToggleKatakana -> com.kazumaproject.core.R.drawable.katakana
-            KeyAction.VoiceInput -> com.kazumaproject.core.R.drawable.settings_voice_24px
+            is KeyAction.VoiceInput -> when (action.type) {
+                VoiceInputType.AUTO -> com.kazumaproject.core.R.drawable.settings_voice_24px
+                VoiceInputType.JAPANESE -> com.kazumaproject.core.R.drawable.settings_voice_ja_24px
+                VoiceInputType.ENGLISH -> com.kazumaproject.core.R.drawable.settings_voice_en_24px
+            }
             else -> null
         }
     }
@@ -329,7 +355,9 @@ object KeyActionMapper {
             is KeyAction.DeleteAfterCursorUntilSymbol -> "DeleteAfterCursorUntilSymbol"
             is KeyAction.DeleteAfterCursor -> "DeleteAfterCursor"
             is KeyAction.ToggleKatakana -> "SwitchKatakana"
-            is KeyAction.VoiceInput -> "VoiceInput"
+            is KeyAction.VoiceInput -> keyAction.type.serializedValue
+                ?.let { "$VOICE_INPUT_PREFIX$it" }
+                ?: "VoiceInput"
             is KeyAction.SwitchDirectMode -> "SwitchDirectMode"
             is KeyAction.ForceHalfWidthSpace -> "ForceHalfWidthSpace"
             is KeyAction.ForceFullWidthSpace -> "ForceFullWidthSpace"
@@ -342,6 +370,10 @@ object KeyActionMapper {
         if (actionString?.startsWith(MOVE_TO_CUSTOM_KEYBOARD_PREFIX) == true) {
             val stableId = actionString.removePrefix(MOVE_TO_CUSTOM_KEYBOARD_PREFIX)
             return stableId.takeIf { it.isNotBlank() }?.let { KeyAction.MoveToCustomKeyboard(it) }
+        }
+        if (actionString?.startsWith(VOICE_INPUT_PREFIX) == true) {
+            val rawType = actionString.removePrefix(VOICE_INPUT_PREFIX)
+            return KeyAction.VoiceInput(VoiceInputType.fromSerializedValue(rawType))
         }
         if (actionString?.startsWith(TEXT_PREFIX) == true) {
             return KeyAction.Text(actionString.removePrefix(TEXT_PREFIX))
@@ -398,7 +430,7 @@ object KeyActionMapper {
             "DeleteAfterCursor" -> KeyAction.DeleteAfterCursor
             "SwitchKatakana" -> KeyAction.ToggleKatakana
             "SwitchRomajiEnglish" -> KeyAction.SwitchRomajiEnglish
-            "VoiceInput" -> KeyAction.VoiceInput
+            "VoiceInput" -> KeyAction.VoiceInput()
             "ForceNewLine" -> KeyAction.ForceNewLine
             "SwitchDirectMode" -> KeyAction.SwitchDirectMode
             "ForceHalfWidthSpace" -> KeyAction.ForceHalfWidthSpace

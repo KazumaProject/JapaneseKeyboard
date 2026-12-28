@@ -9,7 +9,9 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.data.clicked_symbol.SymbolMode
+import com.kazumaproject.core.domain.flick.FlickGestureProfile
 import com.kazumaproject.core.domain.flick.FlickThresholdShape
+import com.kazumaproject.core.domain.flick.RuntimeGestureSettings
 import com.kazumaproject.core.domain.flick.TfbiDiagonalRecognitionMode
 import com.kazumaproject.core.data.popup.TfbiFlickStartPositionMode
 import com.kazumaproject.core.data.popup.TfbiPopupPresentationMode
@@ -38,6 +40,8 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SkinFlo
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SprayPaintSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.CandidateTab
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputLanguage
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputLanguageMode
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSpaceReplacement
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputUiStyle
@@ -76,6 +80,11 @@ object AppPreference {
     const val VOICE_INPUT_CONTINUOUS_LISTENING_KEY = "voice_input_continuous_listening"
     const val VOICE_INPUT_READING_CANDIDATES_ENABLED_KEY = "voice_input_reading_candidates_enabled"
     const val VOICE_INPUT_KEYBOARD_AUTO_START_KEY = "voice_input_keyboard_auto_start"
+    const val VOICE_INPUT_SWITCH_LANGUAGE_ON_KEY_PRESS_KEY = "voice_input_switch_language_on_key_press"
+    const val VOICE_INPUT_SHOW_LANGUAGE_SELECTOR_KEY = "voice_input_show_language_selector"
+    const val VOICE_INPUT_LANGUAGE_KEY = "voice_input_language"
+    const val VOICE_INPUT_QUICK_LANGUAGES_KEY = "voice_input_quick_languages"
+    const val VOICE_INPUT_LANGUAGE_MODE_KEY = "voice_input_language_mode"
     const val VOICE_AUDIO_PERMISSION_REQUESTED_ONCE_KEY = "voice_audio_permission_requested_once"
     const val VOICE_AUDIO_PERMISSION_PERMANENTLY_DENIED_KEY = "voice_audio_permission_permanently_denied"
 
@@ -106,6 +115,53 @@ object AppPreference {
         get() = preferences.getBoolean(VOICE_INPUT_KEYBOARD_AUTO_START_KEY, true)
         set(value) = preferences.edit {
             it.putBoolean(VOICE_INPUT_KEYBOARD_AUTO_START_KEY, value)
+        }
+    var voice_input_switch_language_on_key_press: Boolean
+        get() = preferences.getBoolean(VOICE_INPUT_SWITCH_LANGUAGE_ON_KEY_PRESS_KEY, true)
+        set(value) = preferences.edit {
+            it.putBoolean(VOICE_INPUT_SWITCH_LANGUAGE_ON_KEY_PRESS_KEY, value)
+        }
+    var voice_input_show_language_selector: Boolean
+        get() = preferences.getBoolean(VOICE_INPUT_SHOW_LANGUAGE_SELECTOR_KEY, true)
+        set(value) = preferences.edit {
+            it.putBoolean(VOICE_INPUT_SHOW_LANGUAGE_SELECTOR_KEY, value)
+        }
+    var voice_input_language: String
+        get() = VoiceInputLanguage.normalizeTag(
+            preferences.getString(VOICE_INPUT_LANGUAGE_KEY, VoiceInputLanguage.DEFAULT_TAG),
+        )
+        set(value) = preferences.edit {
+            it.putString(VOICE_INPUT_LANGUAGE_KEY, VoiceInputLanguage.normalizeTag(value))
+        }
+    var voice_input_quick_languages: String
+        get() = VoiceInputLanguage.serializeQuickLanguages(
+            VoiceInputLanguage.parseQuickLanguages(
+                preferences.getString(
+                    VOICE_INPUT_QUICK_LANGUAGES_KEY,
+                    VoiceInputLanguage.DEFAULT_QUICK_TAGS_RAW,
+                ),
+            ),
+        )
+        set(value) = preferences.edit {
+            it.putString(
+                VOICE_INPUT_QUICK_LANGUAGES_KEY,
+                VoiceInputLanguage.serializeQuickLanguages(
+                    VoiceInputLanguage.parseQuickLanguages(value),
+                ),
+            )
+        }
+    var voice_input_language_mode: String
+        get() = VoiceInputLanguageMode.fromPreference(
+            preferences.getString(
+                VOICE_INPUT_LANGUAGE_MODE_KEY,
+                VoiceInputLanguageMode.FOLLOW_KEYBOARD_MODE.preferenceValue,
+            ),
+        ).preferenceValue
+        set(value) = preferences.edit {
+            it.putString(
+                VOICE_INPUT_LANGUAGE_MODE_KEY,
+                VoiceInputLanguageMode.fromPreference(value).preferenceValue,
+            )
         }
     var voice_audio_permission_requested_once: Boolean
         get() = preferences.getBoolean(VOICE_AUDIO_PERMISSION_REQUESTED_ONCE_KEY, false)
@@ -148,6 +204,11 @@ object AppPreference {
             continuousListening = voice_input_continuous_listening,
             readingCandidatesEnabled = voice_input_reading_candidates_enabled,
             voiceKeyboardAutoStart = voice_input_keyboard_auto_start,
+            switchLanguageOnDifferentKeyPress = voice_input_switch_language_on_key_press,
+            showLanguageSelector = voice_input_show_language_selector,
+            preferredLanguage = voice_input_language,
+            quickLanguages = VoiceInputLanguage.parseQuickLanguages(voice_input_quick_languages),
+            languageMode = VoiceInputLanguageMode.fromPreference(voice_input_language_mode),
         )
 
     const val PRESERVE_DICTIONARY_WORD_WHITESPACE_KEY =
@@ -199,6 +260,26 @@ object AppPreference {
         "gemma_handwriting_pen_color_preference"
     const val FLICK_SENSITIVITY_KEY = "flick_sensitivity_preference"
     const val FLICK_THRESHOLD_SHAPE_KEY = "flick_threshold_shape_preference"
+    const val FLICK_UP_SCALE_PERCENT_KEY = "flick_threshold_up_scale_percent_preference"
+    const val FLICK_DOWN_SCALE_PERCENT_KEY = "flick_threshold_down_scale_percent_preference"
+    const val FLICK_LEFT_SCALE_PERCENT_KEY = "flick_threshold_left_scale_percent_preference"
+    const val FLICK_RIGHT_SCALE_PERCENT_KEY = "flick_threshold_right_scale_percent_preference"
+    const val FLICK_TILT_ANGLE_DEGREES_KEY = "flick_tilt_angle_degrees_preference"
+    const val FLICK_HORIZONTAL_SECTOR_DEGREES_KEY = "flick_horizontal_sector_degrees_preference"
+    const val FLICK_RETURN_HYSTERESIS_PERCENT_KEY = "flick_return_hysteresis_percent_preference"
+    const val FLICK_DIRECTION_LOCK_DEGREES_KEY = "flick_direction_lock_degrees_preference"
+    const val FLICK_FAST_ASSIST_KEY = "flick_fast_assist_preference"
+    const val QWERTY_FLICK_SENSITIVITY_KEY = "qwerty_flick_sensitivity_preference"
+    const val QWERTY_FLICK_THRESHOLD_SHAPE_KEY = "qwerty_flick_threshold_shape_preference"
+    const val QWERTY_FLICK_UP_SCALE_PERCENT_KEY = "qwerty_flick_threshold_up_scale_percent_preference"
+    const val QWERTY_FLICK_DOWN_SCALE_PERCENT_KEY = "qwerty_flick_threshold_down_scale_percent_preference"
+    const val QWERTY_FLICK_LEFT_SCALE_PERCENT_KEY = "qwerty_flick_threshold_left_scale_percent_preference"
+    const val QWERTY_FLICK_RIGHT_SCALE_PERCENT_KEY = "qwerty_flick_threshold_right_scale_percent_preference"
+    const val QWERTY_FLICK_TILT_ANGLE_DEGREES_KEY = "qwerty_flick_tilt_angle_degrees_preference"
+    const val QWERTY_FLICK_HORIZONTAL_SECTOR_DEGREES_KEY = "qwerty_flick_horizontal_sector_degrees_preference"
+    const val QWERTY_FLICK_RETURN_HYSTERESIS_PERCENT_KEY = "qwerty_flick_return_hysteresis_percent_preference"
+    const val QWERTY_FLICK_DIRECTION_LOCK_DEGREES_KEY = "qwerty_flick_direction_lock_degrees_preference"
+    const val QWERTY_FLICK_FAST_ASSIST_KEY = "qwerty_flick_fast_assist_preference"
     const val TFBI_DIAGONAL_RECOGNITION_MODE_KEY = "tfbi_diagonal_recognition_mode_preference"
     const val SUMIRE_FLICK_ROTATION_KEY = "sumire_flick_rotation_preference"
     const val SUMIRE_MODE_KEY_HIGHLIGHT_KEY = "sumire_mode_key_highlight_preference"
@@ -850,6 +931,16 @@ object AppPreference {
         Pair("keyboard_corner_bottom_right_preference", true)
 
     const val CONVERSION_KEEP_COMPOSING_TEXT_KEY = "conversion_keep_composing_text_preference"
+    const val CONVERSION_CURSOR_RESIZE_RANGE_KEY = "conversion_cursor_resize_range_preference"
+
+    const val BUNSETSU_EDIT_BAR_KEY = "bunsetsu_edit_bar_preference"
+    const val BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY = "bunsetsu_edit_bar_hide_candidates_preference"
+    const val BUNSETSU_EDIT_BAR_MAX_LINES_KEY = "bunsetsu_edit_bar_max_lines_preference"
+    const val BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_KEY = "bunsetsu_edit_bar_highlight_uncertain_preference"
+
+    const val COMMITTED_PREEDIT_INPUT_KEY = "committed_preedit_input_preference"
+    const val COMMITTED_PREEDIT_ENTER_BEHAVIOR_KEY = "committed_preedit_enter_behavior"
+    const val COMMITTED_PREEDIT_HOLD_ON_DELETE_KEY = "committed_preedit_hold_on_delete_preference"
 
     private val BUNSETSU_SEPARATION_PREFERENCE =
         Pair("conversion_bunsetsu_separation_preference", false)
@@ -857,8 +948,26 @@ object AppPreference {
     private val BUNSETSU_CURSOR_MOVE_PREFERENCE =
         Pair("conversion_bunsetsu_cursor_move_preference", false)
 
+    private val CONVERSION_CURSOR_RESIZE_RANGE_PREFERENCE =
+        Pair(CONVERSION_CURSOR_RESIZE_RANGE_KEY, false)
+
     private val CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE =
         Pair(CONVERSION_KEEP_COMPOSING_TEXT_KEY, false)
+
+    private val BUNSETSU_EDIT_BAR_PREFERENCE = Pair(BUNSETSU_EDIT_BAR_KEY, false)
+    private val BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_PREFERENCE =
+        Pair(BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY, true)
+    private val BUNSETSU_EDIT_BAR_MAX_LINES_PREFERENCE =
+        Pair(BUNSETSU_EDIT_BAR_MAX_LINES_KEY, "1")
+    private val BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_PREFERENCE =
+        Pair(BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_KEY, true)
+
+    private val COMMITTED_PREEDIT_INPUT_PREFERENCE =
+        Pair(COMMITTED_PREEDIT_INPUT_KEY, false)
+    private val COMMITTED_PREEDIT_ENTER_BEHAVIOR_PREFERENCE =
+        Pair(COMMITTED_PREEDIT_ENTER_BEHAVIOR_KEY, "newline")
+    private val COMMITTED_PREEDIT_HOLD_ON_DELETE_PREFERENCE =
+        Pair(COMMITTED_PREEDIT_HOLD_ON_DELETE_KEY, false)
 
     private val RECONVERSION_PREFERENCE =
         Pair("reconversion_preference", false)
@@ -1160,15 +1269,30 @@ object AppPreference {
             SAVE_LAST_USED_KEYBOARD_POSITION.first, KEYBOARD_ORDER.first,
             TENKEY_SWITCH_QWERTY_PREFERENCE.first, TABLET_TENKEY_SWITCH_QWERTY_PREFERENCE.first,
             FLICK_INPUT_ONLY.first, TIME_SAME_PRONOUNCE_TYPING.first, FLICK_SENSITIVITY.first,
+            FLICK_THRESHOLD_SHAPE_KEY,
+            FLICK_UP_SCALE_PERCENT_KEY, FLICK_DOWN_SCALE_PERCENT_KEY,
+            FLICK_LEFT_SCALE_PERCENT_KEY, FLICK_RIGHT_SCALE_PERCENT_KEY,
+            FLICK_TILT_ANGLE_DEGREES_KEY, FLICK_HORIZONTAL_SECTOR_DEGREES_KEY,
+            FLICK_RETURN_HYSTERESIS_PERCENT_KEY, FLICK_DIRECTION_LOCK_DEGREES_KEY,
+            FLICK_FAST_ASSIST_KEY,
+            QWERTY_FLICK_SENSITIVITY_KEY,
+            QWERTY_FLICK_THRESHOLD_SHAPE_KEY,
+            QWERTY_FLICK_UP_SCALE_PERCENT_KEY, QWERTY_FLICK_DOWN_SCALE_PERCENT_KEY,
+            QWERTY_FLICK_LEFT_SCALE_PERCENT_KEY, QWERTY_FLICK_RIGHT_SCALE_PERCENT_KEY,
+            QWERTY_FLICK_TILT_ANGLE_DEGREES_KEY, QWERTY_FLICK_HORIZONTAL_SECTOR_DEGREES_KEY,
+            QWERTY_FLICK_RETURN_HYSTERESIS_PERCENT_KEY, QWERTY_FLICK_DIRECTION_LOCK_DEGREES_KEY,
+            QWERTY_FLICK_FAST_ASSIST_KEY,
             TENKEY_KEYMAP_GUIDE_PREFERENCE.first, SUMIRE_KEYMAP_GUIDE_JAPANESE_PREFERENCE.first,
             NEW_SUMIRE_STYLE_KEY, SUMIRE_ENGLISH_QWERTY_PREFERENCE.first,
             SPACE_HANKAKU_ENABLE.first, "tenkey_space_flick_preference",
             CONVERSION_KEEP_COMPOSING_TEXT_KEY, BUNSETSU_SEPARATION_PREFERENCE.first,
+            BUNSETSU_EDIT_BAR_KEY, COMMITTED_PREEDIT_INPUT_KEY,
             NEW_SUMIRE_METHOD_KEY, QWERTY_ROMAJI_GLIDE_INPUT_PREFERENCE.first,
             QWERTY_GLIDE_INPUT_PREFERENCE.first, QWERTY_SHOW_NUMBER_BUTTONS.first,
             CONVERSION_KEY_SWIPE_CURSOR_MOVE_PREFERENCE.first, DELETE_KEY_LEFT_FLICK_PREFERENCE.first,
             LIVE_CONVERSION_ENABLE.first, LIVE_CONVERSION_START_LENGTH.first,
-            LIVE_CONVERSION_CANDIDATE_YOMI.first, ZERO_QUERY_SUGGESTION_PREFERENCE.first,
+            LIVE_CONVERSION_CANDIDATE_YOMI.first, CONVERSION_CURSOR_RESIZE_RANGE_KEY,
+            ZERO_QUERY_SUGGESTION_PREFERENCE.first,
             ENABLE_SMART_JAPANESE_CORRECTION.first, TYPO_CORRECTION_JA_FLICK.first, OMISSION_SEARCH.first,
             ENABLE_JOINT_IME_RERANKER.first, JOINT_IME_RERANKER_STYLE.first,
             CANDIDATE_COLUMN_PREFERENCE.first, CANDIDATE_TAB_PREFERENCE.first,
@@ -2227,6 +2351,233 @@ object AppPreference {
                 FLICK_THRESHOLD_SHAPE.first,
                 FlickThresholdShape.fromPreferenceValue(value).preferenceValue
             )
+        }
+
+    var flick_threshold_up_scale_percent_preference: Int
+        get() = preferences.getInt(
+            FLICK_UP_SCALE_PERCENT_KEY,
+            FlickGestureProfile.DEFAULT_SCALE_PERCENT
+        ).coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_UP_SCALE_PERCENT_KEY,
+                value.coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+            )
+        }
+
+    var flick_threshold_down_scale_percent_preference: Int
+        get() = preferences.getInt(
+            FLICK_DOWN_SCALE_PERCENT_KEY,
+            FlickGestureProfile.DEFAULT_SCALE_PERCENT
+        ).coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_DOWN_SCALE_PERCENT_KEY,
+                value.coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+            )
+        }
+
+    var flick_threshold_left_scale_percent_preference: Int
+        get() = preferences.getInt(
+            FLICK_LEFT_SCALE_PERCENT_KEY,
+            FlickGestureProfile.DEFAULT_SCALE_PERCENT
+        ).coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_LEFT_SCALE_PERCENT_KEY,
+                value.coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+            )
+        }
+
+    var flick_threshold_right_scale_percent_preference: Int
+        get() = preferences.getInt(
+            FLICK_RIGHT_SCALE_PERCENT_KEY,
+            FlickGestureProfile.DEFAULT_SCALE_PERCENT
+        ).coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_RIGHT_SCALE_PERCENT_KEY,
+                value.coerceIn(FlickGestureProfile.MIN_SCALE_PERCENT, FlickGestureProfile.MAX_SCALE_PERCENT)
+            )
+        }
+
+    var flick_tilt_angle_degrees_preference: Int
+        get() = preferences.getInt(
+            FLICK_TILT_ANGLE_DEGREES_KEY,
+            FlickGestureProfile.DEFAULT_TILT_DEGREES
+        ).coerceIn(FlickGestureProfile.MIN_TILT_DEGREES, FlickGestureProfile.MAX_TILT_DEGREES)
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_TILT_ANGLE_DEGREES_KEY,
+                value.coerceIn(FlickGestureProfile.MIN_TILT_DEGREES, FlickGestureProfile.MAX_TILT_DEGREES)
+            )
+        }
+
+    var flick_horizontal_sector_degrees_preference: Int
+        get() = preferences.getInt(
+            FLICK_HORIZONTAL_SECTOR_DEGREES_KEY,
+            FlickGestureProfile.DEFAULT_HORIZONTAL_SECTOR_DEGREES
+        ).coerceIn(
+            FlickGestureProfile.MIN_HORIZONTAL_SECTOR_DEGREES,
+            FlickGestureProfile.MAX_HORIZONTAL_SECTOR_DEGREES
+        )
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_HORIZONTAL_SECTOR_DEGREES_KEY,
+                value.coerceIn(
+                    FlickGestureProfile.MIN_HORIZONTAL_SECTOR_DEGREES,
+                    FlickGestureProfile.MAX_HORIZONTAL_SECTOR_DEGREES
+                )
+            )
+        }
+
+    var flick_return_hysteresis_percent_preference: Int
+        get() = preferences.getInt(
+            FLICK_RETURN_HYSTERESIS_PERCENT_KEY,
+            FlickGestureProfile.DEFAULT_HYSTERESIS_PERCENT
+        ).coerceIn(
+            FlickGestureProfile.MIN_HYSTERESIS_PERCENT,
+            FlickGestureProfile.MAX_HYSTERESIS_PERCENT
+        )
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_RETURN_HYSTERESIS_PERCENT_KEY,
+                value.coerceIn(
+                    FlickGestureProfile.MIN_HYSTERESIS_PERCENT,
+                    FlickGestureProfile.MAX_HYSTERESIS_PERCENT
+                )
+            )
+        }
+
+    var flick_direction_lock_degrees_preference: Int
+        get() = preferences.getInt(
+            FLICK_DIRECTION_LOCK_DEGREES_KEY,
+            FlickGestureProfile.DEFAULT_DIRECTION_LOCK_DEGREES
+        ).coerceIn(
+            FlickGestureProfile.MIN_DIRECTION_LOCK_DEGREES,
+            FlickGestureProfile.MAX_DIRECTION_LOCK_DEGREES
+        )
+        set(value) = preferences.edit {
+            it.putInt(
+                FLICK_DIRECTION_LOCK_DEGREES_KEY,
+                value.coerceIn(
+                    FlickGestureProfile.MIN_DIRECTION_LOCK_DEGREES,
+                    FlickGestureProfile.MAX_DIRECTION_LOCK_DEGREES
+                )
+            )
+        }
+
+    var flick_fast_assist_preference: Boolean
+        get() = preferences.getBoolean(FLICK_FAST_ASSIST_KEY, false)
+        set(value) = preferences.edit {
+            it.putBoolean(FLICK_FAST_ASSIST_KEY, value)
+        }
+
+    var flickGestureProfile: FlickGestureProfile
+        get() = FlickGestureProfile(
+            upScalePercent = flick_threshold_up_scale_percent_preference,
+            downScalePercent = flick_threshold_down_scale_percent_preference,
+            leftScalePercent = flick_threshold_left_scale_percent_preference,
+            rightScalePercent = flick_threshold_right_scale_percent_preference,
+            tiltAngleDegrees = flick_tilt_angle_degrees_preference,
+            horizontalSectorDegrees = flick_horizontal_sector_degrees_preference,
+            returnHysteresisPercent = flick_return_hysteresis_percent_preference,
+            directionLockDegrees = flick_direction_lock_degrees_preference,
+            fastFlickAssistEnabled = flick_fast_assist_preference,
+        ).normalized()
+        set(value) {
+            val normalized = value.normalized()
+            preferences.edit {
+                it.putInt(FLICK_UP_SCALE_PERCENT_KEY, normalized.upScalePercent)
+                it.putInt(FLICK_DOWN_SCALE_PERCENT_KEY, normalized.downScalePercent)
+                it.putInt(FLICK_LEFT_SCALE_PERCENT_KEY, normalized.leftScalePercent)
+                it.putInt(FLICK_RIGHT_SCALE_PERCENT_KEY, normalized.rightScalePercent)
+                it.putInt(FLICK_TILT_ANGLE_DEGREES_KEY, normalized.tiltAngleDegrees)
+                it.putInt(FLICK_HORIZONTAL_SECTOR_DEGREES_KEY, normalized.horizontalSectorDegrees)
+                it.putInt(FLICK_RETURN_HYSTERESIS_PERCENT_KEY, normalized.returnHysteresisPercent)
+                it.putInt(FLICK_DIRECTION_LOCK_DEGREES_KEY, normalized.directionLockDegrees)
+                it.putBoolean(FLICK_FAST_ASSIST_KEY, normalized.fastFlickAssistEnabled)
+            }
+        }
+
+    var qwerty_flick_sensitivity_preference: Int
+        get() = preferences.getInt(
+            QWERTY_FLICK_SENSITIVITY_KEY,
+            RuntimeGestureSettings.DEFAULT_FLICK_SENSITIVITY
+        ).coerceIn(
+            RuntimeGestureSettings.MIN_FLICK_SENSITIVITY,
+            RuntimeGestureSettings.MAX_FLICK_SENSITIVITY
+        )
+        set(value) = preferences.edit {
+            it.putInt(
+                QWERTY_FLICK_SENSITIVITY_KEY,
+                value.coerceIn(
+                    RuntimeGestureSettings.MIN_FLICK_SENSITIVITY,
+                    RuntimeGestureSettings.MAX_FLICK_SENSITIVITY
+                )
+            )
+        }
+
+    var qwerty_flick_threshold_shape_preference: String
+        get() = preferences.getString(
+            QWERTY_FLICK_THRESHOLD_SHAPE_KEY,
+            FlickThresholdShape.Radial.preferenceValue
+        ) ?: FlickThresholdShape.Radial.preferenceValue
+        set(value) = preferences.edit {
+            it.putString(
+                QWERTY_FLICK_THRESHOLD_SHAPE_KEY,
+                FlickThresholdShape.fromPreferenceValue(value).preferenceValue
+            )
+        }
+
+    var qwertyFlickGestureProfile: FlickGestureProfile
+        get() = FlickGestureProfile(
+            upScalePercent = preferences.getInt(QWERTY_FLICK_UP_SCALE_PERCENT_KEY, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+            downScalePercent = preferences.getInt(QWERTY_FLICK_DOWN_SCALE_PERCENT_KEY, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+            leftScalePercent = preferences.getInt(QWERTY_FLICK_LEFT_SCALE_PERCENT_KEY, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+            rightScalePercent = preferences.getInt(QWERTY_FLICK_RIGHT_SCALE_PERCENT_KEY, FlickGestureProfile.DEFAULT_SCALE_PERCENT),
+            tiltAngleDegrees = preferences.getInt(QWERTY_FLICK_TILT_ANGLE_DEGREES_KEY, FlickGestureProfile.DEFAULT_TILT_DEGREES),
+            horizontalSectorDegrees = preferences.getInt(QWERTY_FLICK_HORIZONTAL_SECTOR_DEGREES_KEY, FlickGestureProfile.DEFAULT_HORIZONTAL_SECTOR_DEGREES),
+            returnHysteresisPercent = preferences.getInt(QWERTY_FLICK_RETURN_HYSTERESIS_PERCENT_KEY, FlickGestureProfile.DEFAULT_HYSTERESIS_PERCENT),
+            directionLockDegrees = preferences.getInt(QWERTY_FLICK_DIRECTION_LOCK_DEGREES_KEY, FlickGestureProfile.DEFAULT_DIRECTION_LOCK_DEGREES),
+            fastFlickAssistEnabled = preferences.getBoolean(QWERTY_FLICK_FAST_ASSIST_KEY, false),
+        ).normalized()
+        set(value) {
+            val normalized = value.normalized()
+            preferences.edit {
+                it.putInt(QWERTY_FLICK_UP_SCALE_PERCENT_KEY, normalized.upScalePercent)
+                it.putInt(QWERTY_FLICK_DOWN_SCALE_PERCENT_KEY, normalized.downScalePercent)
+                it.putInt(QWERTY_FLICK_LEFT_SCALE_PERCENT_KEY, normalized.leftScalePercent)
+                it.putInt(QWERTY_FLICK_RIGHT_SCALE_PERCENT_KEY, normalized.rightScalePercent)
+                it.putInt(QWERTY_FLICK_TILT_ANGLE_DEGREES_KEY, normalized.tiltAngleDegrees)
+                it.putInt(QWERTY_FLICK_HORIZONTAL_SECTOR_DEGREES_KEY, normalized.horizontalSectorDegrees)
+                it.putInt(QWERTY_FLICK_RETURN_HYSTERESIS_PERCENT_KEY, normalized.returnHysteresisPercent)
+                it.putInt(QWERTY_FLICK_DIRECTION_LOCK_DEGREES_KEY, normalized.directionLockDegrees)
+                it.putBoolean(QWERTY_FLICK_FAST_ASSIST_KEY, normalized.fastFlickAssistEnabled)
+            }
+        }
+
+    var qwertyFlickSettings: com.kazumaproject.core.domain.flick.FlickSurfaceSettings
+        get() = com.kazumaproject.core.domain.flick.FlickSurfaceSettings(
+            sensitivity = qwerty_flick_sensitivity_preference,
+            thresholdShape = FlickThresholdShape.fromPreferenceValue(qwerty_flick_threshold_shape_preference),
+            profile = qwertyFlickGestureProfile,
+        ).normalized()
+        set(value) {
+            val normalized = value.normalized()
+            preferences.edit {
+                it.putInt(QWERTY_FLICK_SENSITIVITY_KEY, normalized.sensitivity)
+                it.putString(QWERTY_FLICK_THRESHOLD_SHAPE_KEY, normalized.thresholdShape.preferenceValue)
+                it.putInt(QWERTY_FLICK_UP_SCALE_PERCENT_KEY, normalized.profile.upScalePercent)
+                it.putInt(QWERTY_FLICK_DOWN_SCALE_PERCENT_KEY, normalized.profile.downScalePercent)
+                it.putInt(QWERTY_FLICK_LEFT_SCALE_PERCENT_KEY, normalized.profile.leftScalePercent)
+                it.putInt(QWERTY_FLICK_RIGHT_SCALE_PERCENT_KEY, normalized.profile.rightScalePercent)
+                it.putInt(QWERTY_FLICK_TILT_ANGLE_DEGREES_KEY, normalized.profile.tiltAngleDegrees)
+                it.putInt(QWERTY_FLICK_HORIZONTAL_SECTOR_DEGREES_KEY, normalized.profile.horizontalSectorDegrees)
+                it.putInt(QWERTY_FLICK_RETURN_HYSTERESIS_PERCENT_KEY, normalized.profile.returnHysteresisPercent)
+                it.putInt(QWERTY_FLICK_DIRECTION_LOCK_DEGREES_KEY, normalized.profile.directionLockDegrees)
+                it.putBoolean(QWERTY_FLICK_FAST_ASSIST_KEY, normalized.profile.fastFlickAssistEnabled)
+            }
         }
 
     var tfbi_diagonal_recognition_mode_preference: TfbiDiagonalRecognitionMode
@@ -4484,6 +4835,15 @@ object AppPreference {
             it.putBoolean(BUNSETSU_CURSOR_MOVE_PREFERENCE.first, value)
         }
 
+    var conversion_cursor_resize_range_preference: Boolean
+        get() = preferences.getBoolean(
+            CONVERSION_CURSOR_RESIZE_RANGE_PREFERENCE.first,
+            CONVERSION_CURSOR_RESIZE_RANGE_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(CONVERSION_CURSOR_RESIZE_RANGE_PREFERENCE.first, value)
+        }
+
     var conversion_keep_composing_text_preference: Boolean
         get() = preferences.getBoolean(
             CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE.first,
@@ -4491,6 +4851,72 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE.first, value)
+        }
+
+    var bunsetsu_edit_bar_preference: Boolean
+        get() = preferences.getBoolean(
+            BUNSETSU_EDIT_BAR_PREFERENCE.first,
+            BUNSETSU_EDIT_BAR_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(BUNSETSU_EDIT_BAR_PREFERENCE.first, value)
+        }
+
+    var bunsetsu_edit_bar_hide_candidates_preference: Boolean
+        get() = preferences.getBoolean(
+            BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_PREFERENCE.first,
+            BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_PREFERENCE.first, value)
+        }
+
+    var bunsetsu_edit_bar_max_lines_preference: String
+        get() = preferences.getString(
+            BUNSETSU_EDIT_BAR_MAX_LINES_PREFERENCE.first,
+            BUNSETSU_EDIT_BAR_MAX_LINES_PREFERENCE.second
+        ) ?: BUNSETSU_EDIT_BAR_MAX_LINES_PREFERENCE.second
+        set(value) = preferences.edit {
+            it.putString(
+                BUNSETSU_EDIT_BAR_MAX_LINES_PREFERENCE.first,
+                if (value == "2") "2" else "1"
+            )
+        }
+
+    var bunsetsu_edit_bar_highlight_uncertain_preference: Boolean
+        get() = preferences.getBoolean(
+            BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_PREFERENCE.first,
+            BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_PREFERENCE.first, value)
+        }
+
+    var committed_preedit_input_preference: Boolean
+        get() = preferences.getBoolean(
+            COMMITTED_PREEDIT_INPUT_PREFERENCE.first,
+            COMMITTED_PREEDIT_INPUT_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(COMMITTED_PREEDIT_INPUT_PREFERENCE.first, value)
+        }
+
+    var committed_preedit_enter_behavior: String
+        get() = preferences.getString(
+            COMMITTED_PREEDIT_ENTER_BEHAVIOR_PREFERENCE.first,
+            COMMITTED_PREEDIT_ENTER_BEHAVIOR_PREFERENCE.second
+        ) ?: COMMITTED_PREEDIT_ENTER_BEHAVIOR_PREFERENCE.second
+        set(value) = preferences.edit {
+            it.putString(COMMITTED_PREEDIT_ENTER_BEHAVIOR_PREFERENCE.first, value)
+        }
+
+    var committed_preedit_hold_on_delete_preference: Boolean
+        get() = preferences.getBoolean(
+            COMMITTED_PREEDIT_HOLD_ON_DELETE_PREFERENCE.first,
+            COMMITTED_PREEDIT_HOLD_ON_DELETE_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(COMMITTED_PREEDIT_HOLD_ON_DELETE_PREFERENCE.first, value)
         }
 
     var reconversion_preference: Boolean

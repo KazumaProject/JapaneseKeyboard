@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.core.domain.flick.FlickThresholdShape
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.ClassifiedDictionaries
@@ -171,6 +172,24 @@ class UsabilityOnboardingApplierTest {
         assertTrue(store.isOptionalBundledEnabled(DictionaryCategory.CLASSIFIED_FACILITY_HERITAGE_CASTLE))
         assertTrue(store.isOptionalBundledEnabled(DictionaryCategory.CLASSIFIED_PLACE))
         assertFalse(store.isOptionalBundledEnabled(DictionaryCategory.CLASSIFIED_STATION))
+    }
+
+    @Test
+    fun editingOnlyTheFlickShapePreservesTheExactStudioSensitivity() {
+        AppPreference.flick_sensitivity_preference = 55
+        val initial = applier.readCurrentDraft(false, false, true)
+        val draft = UsabilityOnboardingDraft.fromBundle(initial.toBundle(), false, false)
+        assertEquals(55, draft.effectiveFlickSensitivity())
+
+        val edited = draft.editing(OnboardingOption.FLICK_SENSITIVITY)
+            .editing(OnboardingOption.FLICK_CUSTOMIZATION)
+            .copy(
+                flickSensitivityValue = draft.effectiveFlickSensitivity(),
+                flickThresholdShape = FlickThresholdShape.Diamond,
+            )
+        applier.applyDraft(edited, isTablet = false, isRerankerSupported = true, markCompleted = true)
+        assertEquals(55, AppPreference.flick_sensitivity_preference)
+        assertEquals(FlickThresholdShape.Diamond.preferenceValue, AppPreference.flick_threshold_shape_preference)
     }
 
     @Test
@@ -379,6 +398,36 @@ class UsabilityOnboardingApplierTest {
     }
 
     @Test
+    fun conversionCursorResizeRangeDefaultsOffAcrossPresetsPersistsRoundTripsAndRollsBack() {
+        OnboardingPresetId.selectable.forEach { presetId ->
+            assertFalse(
+                "Preset $presetId must preserve default OFF for conversionCursorResizeRange",
+                UsabilityOnboardingDraft.preset(presetId).conversionCursorResizeRange,
+            )
+        }
+        assertFalse(AppPreference.conversion_cursor_resize_range_preference)
+
+        val snapshot = applier.captureSnapshot()
+        val draft = applier.readCurrentDraft(isTablet = false, isNightMode = false, isRerankerSupported = true)
+            .editing(OnboardingOption.CONVERSION_CURSOR_RESIZE_RANGE)
+            .copy(conversionCursorResizeRange = true)
+            .normalized(isTablet = false, isNightMode = false, isRerankerSupported = true)
+        assertEquals(OnboardingPresetId.CUSTOM, draft.selectedPreset)
+
+        val restored = UsabilityOnboardingDraft.fromBundle(draft.toBundle(), isTablet = false, isNightMode = false)
+        assertTrue(restored.conversionCursorResizeRange)
+
+        applier.applyDraft(restored, isTablet = false, isRerankerSupported = true, markCompleted = false)
+        assertTrue(AppPreference.conversion_cursor_resize_range_preference)
+
+        val reread = applier.readCurrentDraft(isTablet = false, isNightMode = false, isRerankerSupported = true)
+        assertTrue(reread.conversionCursorResizeRange)
+
+        applier.restoreSnapshot(snapshot)
+        assertFalse(AppPreference.conversion_cursor_resize_range_preference)
+    }
+
+    @Test
     fun presetMatchingIgnoresDormantSubSettings() {
         val simpleFlick = UsabilityOnboardingDraft.preset(
             id = OnboardingPresetId.SIMPLE_FLICK,
@@ -435,6 +484,58 @@ class UsabilityOnboardingApplierTest {
         assertEquals(450, base.copy(toggleTimeMs = 460).snappedToggleTimeMs())
         assertEquals(UsabilityOnboardingDraft.MIN_TOGGLE_MS, base.copy(toggleTimeMs = 100).snappedToggleTimeMs())
         assertEquals(UsabilityOnboardingDraft.MAX_TOGGLE_MS, base.copy(toggleTimeMs = 1500).snappedToggleTimeMs())
+    }
+
+    @Test
+    fun bunsetsuEditBarOptionAppliesAndRestoresViaSnapshotAndDefaultsOff() {
+        assertFalse(AppPreference.bunsetsu_edit_bar_preference)
+        val snapshot = applier.captureSnapshot()
+
+        val initialDraft = applier.readCurrentDraft(
+            isTablet = false,
+            isNightMode = false,
+            isRerankerSupported = true,
+        )
+        assertFalse(initialDraft.bunsetsuEditBar)
+
+        val edited = initialDraft.editing(OnboardingOption.BUNSETSU_EDIT_BAR).copy(bunsetsuEditBar = true)
+        val restoredDraft = UsabilityOnboardingDraft.fromBundle(edited.toBundle(), isTablet = false, isNightMode = false)
+        assertTrue(restoredDraft.bunsetsuEditBar)
+
+        applier.applyDraft(restoredDraft, isTablet = false, isRerankerSupported = true, markCompleted = false)
+        assertTrue(AppPreference.bunsetsu_edit_bar_preference)
+
+        applier.restoreSnapshot(snapshot)
+        assertFalse(AppPreference.bunsetsu_edit_bar_preference)
+    }
+
+    @Test
+    fun committedPreeditInputOptionAppliesAndRestoresViaSnapshotAndDefaultsOff() {
+        assertFalse(AppPreference.committed_preedit_input_preference)
+        val snapshot = applier.captureSnapshot()
+
+        val initialDraft = applier.readCurrentDraft(
+            isTablet = false,
+            isNightMode = false,
+            isRerankerSupported = true,
+        )
+        assertFalse(initialDraft.committedPreeditInput)
+
+        val edited = initialDraft
+            .editing(OnboardingOption.COMMITTED_PREEDIT_INPUT)
+            .copy(committedPreeditInput = true)
+        val restoredDraft = UsabilityOnboardingDraft.fromBundle(
+            edited.toBundle(),
+            isTablet = false,
+            isNightMode = false,
+        )
+        assertTrue(restoredDraft.committedPreeditInput)
+
+        applier.applyDraft(restoredDraft, isTablet = false, isRerankerSupported = true, markCompleted = false)
+        assertTrue(AppPreference.committed_preedit_input_preference)
+
+        applier.restoreSnapshot(snapshot)
+        assertFalse(AppPreference.committed_preedit_input_preference)
     }
 
     private fun resolveProjectFile(vararg candidates: String): File =
