@@ -6563,11 +6563,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         forwardDeleteCoordinator.onSelectionChanged(start, end)
     }
 
-    private fun toggleDictionaryFloat(type: ShortcutType) {
-        val host = mainLayoutBinding?.keyboardTouchEffectContainer ?: return
-        val kind = DictionaryKind.entries
-            .first { it.shortcut == type }
-        val controller = dictionaryFloats ?: FloatingDictionaryController(
+    private fun getOrCreateFloatingDictionaryController(): FloatingDictionaryController? {
+        val host = mainLayoutBinding?.keyboardTouchEffectContainer ?: return null
+        return dictionaryFloats ?: FloatingDictionaryController(
             host.context,
             FloatingDictionaryStore(
                 learnRepository, userDictionaryRepository, userTemplateRepository),
@@ -6576,6 +6574,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             ::updateShortcutActiveStates,
             ::onDictionaryEditorSelectionChanged,
         ).also { dictionaryFloats = it; it.attach(host) }
+    }
+
+    private fun toggleDictionaryFloat(type: ShortcutType) {
+        val kind = DictionaryKind.entries
+            .first { it.shortcut == type }
+        val controller = getOrCreateFloatingDictionaryController() ?: return
         controller.toggle(kind)
     }
 
@@ -32358,6 +32362,43 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
+    private fun canRegisterBunsetsuSegmentWord(): Boolean =
+        !suppressSuggestions &&
+            currentInputType !in passwordTypes &&
+            !isPrivateMode &&
+            dictionaryInputConnection == null &&
+            mainLayoutBinding?.keyboardTouchEffectContainer != null
+
+    private fun openBunsetsuInlineWordRegister(segmentIndex: Int) {
+        if (!canRegisterBunsetsuSegmentWord() || !shouldShowBunsetsuEditBar()) return
+        val segment = bunsetsuEditBarController.currentState().segments.getOrNull(segmentIndex) ?: return
+        val reading = segment.reading.trim()
+        if (reading.isEmpty()) return
+        val surface = segment.displayText.trim().ifEmpty { reading }
+        val controller = getOrCreateFloatingDictionaryController() ?: return
+        ngWordRegistrationPopup?.dismiss()
+        mainBunsetsuEditBarView?.dismissDragPopup()
+        floatingBunsetsuEditBarView?.dismissDragPopup()
+        val opened = controller.openAddForm(
+            kind = DictionaryKind.USER,
+            initialReading = reading,
+            initialWord = surface,
+            closeOnDone = true,
+            onSaved = { savedEntry ->
+                ioScope.launch {
+                    runCatching { userDictionaryRepository.warmConversionSnapshot() }
+                }
+                showToastMessage(
+                    getString(R.string.bunsetsu_edit_bar_word_registered_toast, savedEntry.word),
+                )
+            },
+        )
+        if (opened) {
+            hideBunsetsuEditBarPopupsAndTimers()
+            vibrate()
+        }
+    }
+
     private fun createBunsetsuEditBarListener(): BunsetsuEditBarView.Listener =
         object : BunsetsuEditBarView.Listener {
             override fun onSegmentTapped(segmentIndex: Int) {
@@ -32385,6 +32426,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             override fun onConfirmClicked() {
                 commitBunsetsuEditBarAll()
+            }
+
+            override fun onRegisterWordClicked(segmentIndex: Int) {
+                openBunsetsuInlineWordRegister(segmentIndex)
             }
         }
 
@@ -32471,6 +32516,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     maxLines = bunsetsuEditBarConfig.maxLines,
                     highlightUncertain = bunsetsuEditBarConfig.highlightUncertain,
                     undoRemainingMs = bunsetsuEditBarController.undoRemainingMs(),
+                    allowWordRegister = canRegisterBunsetsuSegmentWord(),
                 )
                 container.isVisible = true
                 if (hideCandidates) {
@@ -32502,6 +32548,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     maxLines = bunsetsuEditBarConfig.maxLines,
                     highlightUncertain = bunsetsuEditBarConfig.highlightUncertain,
                     undoRemainingMs = bunsetsuEditBarController.undoRemainingMs(),
+                    allowWordRegister = canRegisterBunsetsuSegmentWord(),
                 )
                 container.isVisible = true
                 if (hideCandidates) {

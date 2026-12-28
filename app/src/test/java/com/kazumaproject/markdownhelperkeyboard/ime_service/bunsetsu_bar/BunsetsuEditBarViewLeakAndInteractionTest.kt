@@ -156,7 +156,80 @@ class BunsetsuEditBarViewLeakAndInteractionTest {
             assertFalse(bar.isDragPopupShowing())
             assertEquals(0, bar.findViewById<ViewGroup>(R.id.bunsetsu_bar_band_single).childCount)
             assertFalse(bar.findViewById<View>(R.id.bunsetsu_bar_confirm_button).hasOnClickListeners())
+            assertFalse(bar.findViewById<View>(R.id.bunsetsu_bar_register_word_button).hasOnClickListeners())
         }
+    }
+
+    @Test
+    fun registerWordButtonVisibilityAndDispatchAndRelease() {
+        val bar = createBar()
+        var registeredIndex = -1
+        bar.listener = object : BunsetsuEditBarView.Listener {
+            override fun onSegmentTapped(segmentIndex: Int) = Unit
+            override fun onBoundaryTapJoin(rightSegmentIndex: Int) = Unit
+            override fun onBoundaryEditCommitted(outcome: BoundaryEditOutcome) = Unit
+            override fun onUndoJoinClicked() = Unit
+            override fun onConfirmClicked() = Unit
+            override fun onRegisterWordClicked(segmentIndex: Int) {
+                registeredIndex = segmentIndex
+            }
+        }
+        val registerBtn = bar.findViewById<ImageButton>(R.id.bunsetsu_bar_register_word_button)
+
+        // Unfocused -> hidden.
+        bar.render(
+            items = sampleItems(),
+            focusedIndex = -1,
+            undoSegmentIndex = -1,
+            maxLines = 1,
+            highlightUncertain = true,
+            undoRemainingMs = 0L,
+            allowWordRegister = true,
+        )
+        assertEquals(View.GONE, registerBtn.visibility)
+
+        // Focused + allowed -> visible and dispatches focused segment index.
+        bar.render(
+            items = sampleItems(),
+            focusedIndex = 1,
+            undoSegmentIndex = -1,
+            maxLines = 1,
+            highlightUncertain = true,
+            undoRemainingMs = 0L,
+            allowWordRegister = true,
+        )
+        assertEquals(View.VISIBLE, registerBtn.visibility)
+        assertTrue(registerBtn.performClick())
+        assertEquals(1, registeredIndex)
+
+        // Focused + disallowed -> hidden.
+        bar.render(
+            items = sampleItems(),
+            focusedIndex = 1,
+            undoSegmentIndex = -1,
+            maxLines = 1,
+            highlightUncertain = true,
+            undoRemainingMs = 0L,
+            allowWordRegister = false,
+        )
+        assertEquals(View.GONE, registerBtn.visibility)
+
+        // Focused + blank reading -> hidden.
+        bar.render(
+            items = listOf(BunsetsuBandItem(" ", "   ")),
+            focusedIndex = 0,
+            undoSegmentIndex = -1,
+            maxLines = 1,
+            highlightUncertain = true,
+            undoRemainingMs = 0L,
+            allowWordRegister = true,
+        )
+        assertEquals(View.GONE, registerBtn.visibility)
+
+        // Release clears click listener.
+        assertTrue(registerBtn.hasOnClickListeners())
+        bar.release()
+        assertFalse(registerBtn.hasOnClickListeners())
     }
 
     @Test
@@ -176,6 +249,10 @@ class BunsetsuEditBarViewLeakAndInteractionTest {
         assertTrue(source.contains("attachCandidateSegments || needBunsetsuForEditBar"))
         assertTrue(source.contains("bunsetsuEditBarLoadedCandidatesReading != focusedSegment.reading"))
         assertTrue(source.contains("override fun onUndoJoinClicked()"))
+        assertTrue(source.contains("override fun onRegisterWordClicked("))
+        assertTrue(source.contains("openBunsetsuInlineWordRegister("))
+        assertTrue(source.contains("canRegisterBunsetsuSegmentWord()"))
+        assertTrue(source.contains("allowWordRegister = canRegisterBunsetsuSegmentWord()"))
     }
 
     @Test

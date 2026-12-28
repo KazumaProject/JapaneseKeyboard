@@ -52,6 +52,18 @@
         </ScrollView>
 
         <ImageButton
+            android:id="@+id/bunsetsu_bar_register_word_button"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/bunsetsu_edit_bar_register_word_cd"
+            android:padding="6dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_bunsetsu_word_register_24"
+            android:visibility="gone" />
+
+        <ImageButton
             android:id="@+id/bunsetsu_bar_split_button"
             android:layout_width="34dp"
             android:layout_height="34dp"

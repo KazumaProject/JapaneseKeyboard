@@ -733,6 +733,7 @@ class UsabilityOnboardingFragment : Fragment() {
         // Changing an option rebuilds the step. Keep the guides' selection and one-shot demos.
         val guideCard = container.findViewById<View>(R.id.bunsetsu_cursor_guide)?.parent as? MaterialCardView
         val editBarGuideCard = container.findViewById<View>(R.id.bunsetsu_edit_bar_guide)?.parent as? MaterialCardView
+        val committedGuideCard = container.findViewById<View>(R.id.committed_preedit_guide)?.parent as? MaterialCardView
         container.removeAllViews()
 
         // Choosing a preset is explicit. Other edits need the user's actual settings as a base.
@@ -744,7 +745,7 @@ class UsabilityOnboardingFragment : Fragment() {
             OnboardingStep.PRESET -> buildPresetStep(container)
             OnboardingStep.KEYBOARDS -> buildKeyboardsStep(container)
             OnboardingStep.INPUT_FEEL -> buildInputFeelStep(container)
-            OnboardingStep.CONVERSION -> buildConversionStep(container, guideCard, editBarGuideCard)
+            OnboardingStep.CONVERSION -> buildConversionStep(container, guideCard, editBarGuideCard, committedGuideCard)
             OnboardingStep.CANDIDATE_BAR -> buildCandidateBarStep(container)
             OnboardingStep.DICTIONARIES -> buildDictionariesStep(container)
             OnboardingStep.FINISH_AND_TRY -> buildFinishAndTryStep(container)
@@ -1442,6 +1443,7 @@ class UsabilityOnboardingFragment : Fragment() {
         container: LinearLayout,
         guideCard: MaterialCardView?,
         editBarGuideCard: MaterialCardView?,
+        committedGuideCard: MaterialCardView?,
     ) {
         val ctx = requireContext()
 
@@ -1638,6 +1640,11 @@ class UsabilityOnboardingFragment : Fragment() {
             },
             verticalCardParams(topDp = 10),
         )
+
+        val committedPreeditDemoCard = committedGuideCard ?: createOutlinedCard(highlighted = false).apply {
+            layoutInflater.inflate(R.layout.view_committed_preedit_guide, this, true)
+        }
+        container.addView(committedPreeditDemoCard, verticalCardParams(topDp = 10))
 
         container.addView(
             createSwitchCard(
