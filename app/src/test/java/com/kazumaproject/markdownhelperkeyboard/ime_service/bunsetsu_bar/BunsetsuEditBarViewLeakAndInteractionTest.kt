@@ -174,6 +174,8 @@ class BunsetsuEditBarViewLeakAndInteractionTest {
         assertTrue(source.contains("val needBunsetsuForEditBar = shouldCollectBunsetsuForEditBar()"))
         assertTrue(source.contains("bunsetsuSeparation = (bunsetsuSeparation == true) || needBunsetsuForEditBar"))
         assertTrue(source.contains("attachCandidateSegments || needBunsetsuForEditBar"))
+        assertTrue(source.contains("bunsetsuEditBarLoadedCandidatesReading != focusedSegment.reading"))
+        assertTrue(source.contains("override fun onUndoJoinClicked()"))
     }
 
     @Test
@@ -199,5 +201,8 @@ class BunsetsuEditBarViewLeakAndInteractionTest {
             val child = wrapBand.getChildAt(i) as ViewGroup
             assertEquals(2, child.childCount)
         }
+        assertTrue(bar.hasPendingWrapResize())
+        bar.release()
+        assertFalse(bar.hasPendingWrapResize())
     }
 }

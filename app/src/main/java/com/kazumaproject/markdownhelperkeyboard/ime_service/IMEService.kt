@@ -1017,6 +1017,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var floatingBunsetsuEditBarView: BunsetsuEditBarView? = null
     private var bunsetsuEditBarLoadJob: Job? = null
     private var bunsetsuEditBarCandidateModeActive: Boolean = false
+    private var bunsetsuEditBarLoadedCandidatesReading: String? = null
     private var pendingReconversionEntry: ReconversionEntry? = null
     private var pendingReconversionValid: Boolean = false
     private val reconversionValidationRequestId = AtomicLong(0L)
@@ -32114,7 +32115,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             override fun onUndoJoinClicked() {
                 val restored = bunsetsuEditBarController.undoJoin() ?: return
                 bunsetsuEditBarCandidateModeActive = false
+                bunsetsuEditBarLoadedCandidatesReading = null
                 applyBunsetsuEditBarComposingText(restored)
+                syncVoiceBarSuggestionVisibility()
                 syncBunsetsuEditBarUi()
                 refreshBunsetsuEditBarLayoutIfDocked()
             }
@@ -32176,6 +32179,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
             if (updated.focusedIndex < 0) {
                 bunsetsuEditBarCandidateModeActive = false
+                bunsetsuEditBarLoadedCandidatesReading = null
             }
             syncBunsetsuEditBarUi()
             refreshBunsetsuEditBarLayoutIfDocked()
@@ -32242,6 +32246,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (hideCandidates) {
                     floatingView.suggestionRecyclerView.isVisible = false
                     floatingView.suggestionVisibility.isVisible = false
+                } else {
+                    showCandidateFullscreenButtonIfNeeded()
                 }
             } else {
                 floatingBunsetsuEditBarView?.dismissDragPopup()
@@ -32286,6 +32292,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         bunsetsuEditBarLoadJob = null
         if (next.focusedIndex < 0) {
             bunsetsuEditBarCandidateModeActive = false
+            bunsetsuEditBarLoadedCandidatesReading = null
             syncVoiceBarSuggestionVisibility()
             syncBunsetsuEditBarUi()
             if (!bunsetsuEditBarConfig.hideCandidatesUntilFocus) {
@@ -32316,6 +32323,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val expectedRevision = currentConversionCancelRevision()
         val focusedIdx = next.focusedIndex
         if (target.state.candidatesLoaded && target.state.candidates.isNotEmpty()) {
+            bunsetsuEditBarLoadedCandidatesReading = target.reading
             setSuggestionAdaptersOnMain(
                 candidates = target.state.candidates,
                 fullCandidates = target.state.candidates,
@@ -32326,6 +32334,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
             return
         }
+        // Clear previous whole-sentence candidates while segment candidates load asynchronously
+        // so a fast tap cannot commit a whole sentence into a single segment.
+        bunsetsuEditBarLoadedCandidatesReading = null
+        setSuggestionAdaptersOnMain(
+            candidates = emptyList(),
+            fullCandidates = emptyList(),
+            input = target.reading,
+        )
         bunsetsuEditBarLoadJob = scope.launch {
             val result = queryBunsetsuConversion(target.reading)
             if (currentConversionCancelRevision() != expectedRevision || !shouldShowBunsetsuEditBar()) {
@@ -32337,6 +32353,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 displayText = ::displayTextFromCandidate,
             ).copy(bestNBestCandidate = result.bestNBestCandidate)
             withContext(Dispatchers.Main.immediate) {
+                if (currentConversionCancelRevision() != expectedRevision || !shouldShowBunsetsuEditBar()) {
+                    return@withContext
+                }
                 val updated = bunsetsuEditBarController.replaceSegmentCandidates(
                     expectedGeneration = expectedGen,
                     segmentIndex = focusedIdx,
@@ -32344,6 +32363,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     displayText = ::displayTextFromCandidate,
                 ) ?: return@withContext
                 if (updated.focusedIndex == focusedIdx && merged.candidates.isNotEmpty()) {
+                    bunsetsuEditBarLoadedCandidatesReading = target.reading
                     setSuggestionAdaptersOnMain(
                         candidates = merged.candidates,
                         fullCandidates = merged.candidates,
@@ -32365,7 +32385,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ): Boolean {
         if (!bunsetsuEditBarCandidateModeActive || !shouldShowBunsetsuEditBar()) return false
         val current = bunsetsuEditBarController.currentState()
-        if (current.focusedIndex !in current.segments.indices) return false
+        val focusedSegment = current.focusedSegment ?: return false
+        if (bunsetsuEditBarLoadedCandidatesReading != focusedSegment.reading) {
+            return true
+        }
         val next = bunsetsuEditBarController.selectCandidateForFocusedSegment(
             candidate = candidate,
             candidateIndex = position,
@@ -32373,6 +32396,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             hideCandidatesAfterSelect = bunsetsuEditBarConfig.hideCandidatesUntilFocus,
         ) ?: return false
         bunsetsuEditBarCandidateModeActive = next.focusedIndex >= 0
+        if (next.focusedIndex < 0) {
+            bunsetsuEditBarLoadedCandidatesReading = null
+        }
         applyBunsetsuEditBarComposingText(next)
         if (next.focusedIndex < 0) {
             syncVoiceBarSuggestionVisibility()
@@ -32435,6 +32461,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 withContext(Dispatchers.Main.immediate) {
                     if (currentConversionCancelRevision() != expectedRevision) return@withContext
                     bunsetsuEditBarCandidateModeActive = false
+                    bunsetsuEditBarLoadedCandidatesReading = null
                     applyBunsetsuEditBarComposingText(updated)
                     syncVoiceBarSuggestionVisibility()
                     syncBunsetsuEditBarUi()
@@ -32507,6 +32534,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         bunsetsuEditBarLoadJob?.cancel()
         bunsetsuEditBarLoadJob = null
         bunsetsuEditBarCandidateModeActive = false
+        bunsetsuEditBarLoadedCandidatesReading = null
         bunsetsuEditBarController.clear()
         if (hideUi) {
             runOnMainThread {

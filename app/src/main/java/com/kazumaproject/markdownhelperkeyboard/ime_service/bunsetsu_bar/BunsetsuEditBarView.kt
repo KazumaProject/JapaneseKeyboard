@@ -114,6 +114,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     private val touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
     private val undoClearHandler = Handler(Looper.getMainLooper())
     private var undoClearRunnable: Runnable? = null
+    private var wrapResizeRunnable: Runnable? = null
 
     private var dragPopupWindow: PopupWindow? = null
     private var dragPopupContent: LinearLayout? = null
@@ -176,10 +177,12 @@ class BunsetsuEditBarView @JvmOverloads constructor(
 
         singleScroll.visibility = if (currentMaxLines == 1) View.VISIBLE else View.GONE
         wrapScroll.visibility = if (currentMaxLines == 2) View.VISIBLE else View.GONE
+        clearWrapResizeRunnable()
         if (currentMaxLines == 2) {
-            wrapScroll.post {
+            val resizeRunnable = Runnable {
+                wrapResizeRunnable = null
                 val maxWrapHeight = dp(96)
-                val lp = wrapScroll.layoutParams
+                val lp = wrapScroll.layoutParams ?: return@Runnable
                 if (wrapBand.measuredHeight > maxWrapHeight) {
                     if (lp.height != maxWrapHeight) {
                         lp.height = maxWrapHeight
@@ -190,6 +193,8 @@ class BunsetsuEditBarView @JvmOverloads constructor(
                     wrapScroll.layoutParams = lp
                 }
             }
+            wrapResizeRunnable = resizeRunnable
+            wrapScroll.post(resizeRunnable)
         }
 
         rebuildSegments()
@@ -199,6 +204,14 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     fun isDragPopupShowing(): Boolean = dragPopupWindow?.isShowing == true
 
     fun hasPendingUndoTimer(): Boolean = undoClearRunnable != null
+
+    fun hasPendingWrapResize(): Boolean = wrapResizeRunnable != null
+
+    private fun clearWrapResizeRunnable() {
+        val runnable = wrapResizeRunnable ?: return
+        wrapResizeRunnable = null
+        wrapScroll.removeCallbacks(runnable)
+    }
 
     fun dismissDragPopup() {
         val popup = dragPopupWindow
@@ -222,6 +235,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     fun release() {
         dismissDragPopup()
         clearUndoTimer()
+        clearWrapResizeRunnable()
         listener = null
         confirmButton.setOnClickListener(null)
         splitButton.setOnTouchListener(null)
@@ -234,12 +248,14 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         if (visibility != View.VISIBLE) {
             dismissDragPopup()
             clearUndoTimer()
+            clearWrapResizeRunnable()
         }
     }
 
     override fun onDetachedFromWindow() {
         dismissDragPopup()
         clearUndoTimer()
+        clearWrapResizeRunnable()
         super.onDetachedFromWindow()
     }
 
