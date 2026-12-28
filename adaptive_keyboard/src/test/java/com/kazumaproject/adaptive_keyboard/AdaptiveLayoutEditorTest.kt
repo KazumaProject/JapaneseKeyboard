@@ -1,11 +1,14 @@
 package com.kazumaproject.adaptive_keyboard
 
+import android.graphics.Canvas
+import android.graphics.Rect
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptiveHitTest
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.geometry.CapsuleVoronoiField
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveGripTag
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
@@ -13,6 +16,7 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfileCodec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSettings
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveVisualStyle
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyAppearance
+import com.kazumaproject.adaptive_keyboard.render.AdaptiveSkinBridge
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveLayoutEditorView
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView
 import org.junit.Assert.assertEquals
@@ -110,9 +114,23 @@ class AdaptiveLayoutEditorTest {
         }
     }
 
+    private fun AdaptiveLayoutEditorView.assertCentersHit(profile: AdaptiveProfile) {
+        val keys = keyAppearance.previewKeys(profile)
+        val prepared = CapsuleVoronoiField.prepare(keys, width, height, profile.layoutKind)
+        for (key in prepared) {
+            val hit = AdaptiveHitTest.resolvePrepared(key.cx, key.cy, prepared, width, profile.layoutKind)
+            assertEquals("Center of ${key.spec.id}", key.spec.id, hit?.key?.id)
+        }
+    }
+
+    private fun assertNotSwapped(origin: AdaptiveKeySpec, neighbor: AdaptiveKeySpec) {
+        val distance = hypot((neighbor.x - origin.x) * width, (neighbor.y - origin.y) * height)
+        assertTrue("${neighbor.id} swapped with ${origin.id}", distance > 1f)
+    }
+
     @Test
     @Config(qualifiers = "w640dp-h360dp-land-mdpi")
-    fun disablingSwapSavesOnlyTheDraggedAnchorAtTheReleasePosition() {
+    fun disablingSwapSavesTheDraggedAnchorAtTheReleasePosition() {
         val editor = AdaptiveLayoutEditorView(RuntimeEnvironment.getApplication())
         editor.layout(0, 0, width, height)
         editor.keyAppearance = AdaptiveKeyAppearance(useThreeStateKeyboard = false)
@@ -122,12 +140,14 @@ class AdaptiveLayoutEditorTest {
             editor.bind(profile, AdaptiveSettings.defaultFor(profile.layoutKind))
             val from = editor.keyAppearance.previewKeys(profile).single { it.id == fromId }
             val target = requireNotNull(profile.keyById(targetId))
-            val offsetX = from.x - requireNotNull(profile.keyById(anchorId)).x
+            val anchor = requireNotNull(profile.keyById(anchorId))
+            val offsetX = from.x - anchor.x
             // Release just inside the swap radius, after passing over the target's center.
             val dy = if (profile.layoutKind == AdaptiveLayoutKind.TENKEY) 24f else 16f
             val drop = target.copy(x = target.x - 6f / width, y = target.y + dy / height)
             var saved = ""
             editor.onProfileChanged = { saved = AdaptiveProfileCodec.encodeProfile(it) }
+            editor.draw(Canvas())
             editor.touch(MotionEvent.ACTION_DOWN, from)
             editor.touch(MotionEvent.ACTION_MOVE, target)
             editor.touch(MotionEvent.ACTION_UP, drop)
@@ -138,11 +158,8 @@ class AdaptiveLayoutEditorTest {
             assertEquals(fromId, drop.y, moved.y, 0.0001f)
             assertEquals(fromId, moved.x, moved.baseX, 0.0001f)
             assertEquals(fromId, moved.y, moved.baseY, 0.0001f)
-            assertEquals(
-                fromId,
-                profile.keys.filterNot { it.id == anchorId },
-                restored.keys.filterNot { it.id == anchorId },
-            )
+            assertNotSwapped(anchor, requireNotNull(restored.keyById(targetId)))
+            editor.assertCentersHit(restored)
         }
 
         checkDrop(original, "a", "k")
@@ -162,6 +179,7 @@ class AdaptiveLayoutEditorTest {
         editor.layout(0, 0, width, height)
         editor.bind(profile, settings)
         editor.swapOnDropEnabled = false
+        editor.draw(Canvas())
         editor.touch(MotionEvent.ACTION_DOWN, f)
         editor.touch(MotionEvent.ACTION_MOVE, g)
         val preview = requireNotNull(editor.currentProfile().keyById("f"))
@@ -169,12 +187,15 @@ class AdaptiveLayoutEditorTest {
 
         val saved = editor.currentProfile()
         val moved = requireNotNull(saved.keyById("f"))
-        assertEquals(g, saved.keyById("g"))
+        val neighbor = requireNotNull(saved.keyById("g"))
+        assertEquals(g.x, moved.x, 0.0001f)
+        assertEquals(g.y, moved.y, 0.0001f)
         assertEquals(preview.x, moved.x, 0.0001f)
         assertEquals(preview.y, moved.y, 0.0001f)
-        assertTrue(moved.x > f.x)
-        assertTrue(hypot((g.x - moved.x) * width, (g.y - moved.y) * height) > settings.gutterDp)
-        for (key in listOf(moved, g)) {
+        assertNotSwapped(f, neighbor)
+        editor.assertCentersHit(saved)
+        for (key in listOf(moved, neighbor)) {
+            editor.draw(Canvas())
             editor.touch(MotionEvent.ACTION_DOWN, key)
             assertEquals(key.id, editor.selectedKeyId)
             editor.touch(MotionEvent.ACTION_UP, key)
@@ -183,7 +204,7 @@ class AdaptiveLayoutEditorTest {
 
     @Test
     @Config(qualifiers = "w640dp-h360dp-land-mdpi")
-    fun draggingAcrossAnotherKeyMovesAroundItWithoutJumpingToTheFarSide() {
+    fun draggingAcrossAnotherKeyTracksTheFingerAndCancelRestoresAllKeys() {
         val profile = original.copy(keys = AdaptivePresets.createQwertyBase())
         val editor = AdaptiveLayoutEditorView(RuntimeEnvironment.getApplication())
         editor.layout(0, 0, width, height)
@@ -191,23 +212,138 @@ class AdaptiveLayoutEditorTest {
         editor.swapOnDropEnabled = false
         val f = requireNotNull(profile.keyById("f"))
         val g = requireNotNull(profile.keyById("g"))
+        editor.onProfileChanged = { error("A cancelled drag must not save the profile") }
+        editor.draw(Canvas())
         editor.touch(MotionEvent.ACTION_DOWN, f)
         var previous = f
         for (offset in -52..30 step 2) {
-            // Crossing the center line by a pixel must not switch sides mid-drag.
+            // Small jitter across the center line must not cause a jump.
             val jitter = if (offset < 0) -1f else 1f
             val finger = g.copy(x = g.x + offset.toFloat() / width, y = g.y + jitter / height)
             editor.touch(MotionEvent.ACTION_MOVE, finger)
             val moved = requireNotNull(editor.currentProfile().keyById("f"))
             val step = hypot((moved.x - previous.x) * width, (moved.y - previous.y) * height)
             assertTrue("jump at $offset: $step", step < 10f)
-            assertTrue(hypot((g.x - moved.x) * width, (g.y - moved.y) * height) > settings.gutterDp)
-            assertEquals(g, editor.currentProfile().keyById("g"))
+            assertEquals(finger.x, moved.x, 0.0001f)
+            assertEquals(finger.y, moved.y, 0.0001f)
+            assertNotSwapped(f, requireNotNull(editor.currentProfile().keyById("g")))
+            editor.assertCentersHit(editor.currentProfile())
             previous = moved
         }
         assertTrue(previous.x > g.x)
         editor.touch(MotionEvent.ACTION_CANCEL, previous)
         assertEquals(profile.keys, editor.currentProfile().keys)
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land-mdpi")
+    fun draggedKeyKeepsItsRenderedSizeDuringMovementAndAfterFreeDropReload() {
+        val editor = AdaptiveLayoutEditorView(RuntimeEnvironment.getApplication())
+        editor.layout(0, 0, width, height)
+        val palette = AdaptiveSkinBridge.resolve(editor.context).fieldPalette
+        val owners = ByteArray(width * height)
+        val pixels = IntArray(owners.size)
+
+        fun renderedBounds(profile: AdaptiveProfile, id: String): Rect {
+            val layout = profile.layoutKind
+            val style = AdaptiveSettings.defaultFor(layout)
+            val keys = editor.keyAppearance.previewKeys(profile)
+            val index = keys.indexOfFirst { it.id == id }
+            require(index >= 0)
+            CapsuleVoronoiField.renderToPixels(
+                prepared = CapsuleVoronoiField.prepare(keys, width, height, layout),
+                width = width,
+                height = height,
+                layoutKind = layout,
+                palette = palette,
+                gutterPx = style.gutterDp,
+                cornerRadiusPx = style.cornerRadiusDp,
+                padPx = 3f,
+                pixels = pixels,
+                ownerOut = owners,
+            )
+            val box = Rect()
+            for (i in owners.indices) {
+                if (owners[i].toInt() != index) continue
+                val x = i % width
+                val y = i / width
+                box.union(x, y, x + 1, y + 1)
+            }
+            assertTrue("Missing key $id", !box.isEmpty)
+            return box
+        }
+
+        fun checkDrag(profile: AdaptiveProfile, id: String, vararg stops: AdaptiveKeySpec) {
+            val from = requireNotNull(profile.keyById(id))
+            val initial = renderedBounds(profile, id)
+            fun assertSizeAt(stage: String, current: AdaptiveProfile, stop: AdaptiveKeySpec) {
+                val actual = renderedBounds(current, id)
+                val message = "$id $stage swap=${editor.swapOnDropEnabled}"
+                val moved = requireNotNull(current.keyById(id))
+                assertEquals("$message x", stop.x, moved.x, 0.0001f)
+                assertEquals("$message y", stop.y, moved.y, 0.0001f)
+                assertEquals("$message width", initial.width().toDouble(), actual.width().toDouble(), 3.0)
+                assertEquals("$message height", initial.height().toDouble(), actual.height().toDouble(), 3.0)
+            }
+            for (swap in listOf(true, false)) {
+                editor.swapOnDropEnabled = swap
+                editor.bind(profile, AdaptiveSettings.defaultFor(profile.layoutKind))
+                var saved = ""
+                editor.onProfileChanged = { saved = AdaptiveProfileCodec.encodeProfile(it) }
+                editor.draw(Canvas())
+                editor.touch(MotionEvent.ACTION_DOWN, from)
+                for ((step, stop) in stops.withIndex()) {
+                    editor.touch(MotionEvent.ACTION_MOVE, stop)
+                    assertSizeAt("move $step", editor.currentProfile(), stop)
+                }
+                editor.touch(MotionEvent.ACTION_UP, stops.last())
+                if (!swap) {
+                    val restored = requireNotNull(AdaptiveProfileCodec.decodeProfile(saved))
+                    assertSizeAt("reloaded", restored, stops.last())
+                    editor.assertCentersHit(restored)
+                }
+            }
+        }
+
+        val qwerty = AdaptivePresets.builtInProfiles(kind).single { it.gripTag == AdaptiveGripTag.STANDARD }
+        val g = requireNotNull(qwerty.keyById("g"))
+        val h = requireNotNull(qwerty.keyById("h"))
+        checkDrag(qwerty, "f", g, g.copy(x = (g.x + h.x) / 2f))
+        val tenKey = AdaptivePresets.builtInProfiles(AdaptiveLayoutKind.TENKEY)
+            .single { it.gripTag == AdaptiveGripTag.STANDARD }
+        val na = requireNotNull(tenKey.keyById("na"))
+        checkDrag(tenKey, "ta", na, na.copy(x = na.x + 10f / width))
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land-mdpi")
+    fun edgeAndRepeatedDropsLeaveEveryCenterSelectable() {
+        val editor = AdaptiveLayoutEditorView(RuntimeEnvironment.getApplication())
+        editor.layout(0, 0, width, height)
+        editor.swapOnDropEnabled = false
+        fun checkDrops(layout: AdaptiveLayoutKind, vararg moves: Pair<String, String>) {
+            val grid = AdaptivePresets.builtInProfiles(layout).single { it.gripTag == AdaptiveGripTag.STANDARD }
+            editor.bind(grid, AdaptiveSettings.defaultFor(layout))
+            for ((from, to) in moves) {
+                editor.draw(Canvas())
+                val source = requireNotNull(editor.currentProfile().keyById(from))
+                val target = requireNotNull(editor.currentProfile().keyById(to))
+                editor.touch(MotionEvent.ACTION_DOWN, source)
+                assertEquals(from, editor.selectedKeyId)
+                for (step in 1..10) {
+                    editor.touch(MotionEvent.ACTION_MOVE, source.copy(
+                        x = source.x + (target.x - source.x) * step / 10f,
+                        y = source.y + (target.y - source.y) * step / 10f,
+                    ))
+                }
+                editor.touch(MotionEvent.ACTION_UP, target)
+                editor.assertCentersHit(editor.currentProfile())
+            }
+        }
+        checkDrops(kind, "q" to "w")
+        checkDrops(kind, "space" to "p")
+        checkDrops(kind, "a" to "space", "space" to "z")
+        checkDrops(AdaptiveLayoutKind.TENKEY, "na" to "ha", "ya" to "ha")
     }
 
     @Test

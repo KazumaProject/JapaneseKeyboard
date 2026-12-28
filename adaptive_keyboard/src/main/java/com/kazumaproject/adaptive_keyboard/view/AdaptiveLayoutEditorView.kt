@@ -11,7 +11,8 @@ import android.view.View
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptiveHitTest
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.geometry.CapsuleVoronoiField
-import com.kazumaproject.adaptive_keyboard.geometry.PreparedKeyGeometry
+import com.kazumaproject.adaptive_keyboard.geometry.ManualKeyDrag
+import com.kazumaproject.adaptive_keyboard.geometry.placedAt
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
@@ -63,11 +64,9 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
     private var startX: Float = 0f
     private var startY: Float = 0f
-    private var origNormX: Float = 0f
-    private var origNormY: Float = 0f
     private var splitKeyOffsetX = 0f
-    private var movingKeys = emptyList<PreparedKeyGeometry>()
-    private var otherKeys = emptyList<PreparedKeyGeometry>()
+    private var dragStart = profile
+    private var drag: ManualKeyDrag? = null
     private var dragging: Boolean = false
     private var swapTargetId: String? = null
 
@@ -96,7 +95,9 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
 
     fun updateSelectedKey(transform: (AdaptiveKeySpec) -> AdaptiveKeySpec) {
         val nextKeys = profile.keys.map { k ->
-            if (k.id == selectedKeyId) transform(k).sanitized() else k
+            if (k.id != selectedKeyId) return@map k
+            val edited = transform(k).sanitized()
+            if (edited.sizeWeight != k.sizeWeight) edited.copy(manualFrame = null) else edited
         }
         profile = profile.copy(keys = nextKeys, updatedAtEpochMs = System.currentTimeMillis()).sanitized()
         renderer.invalidateCache()
@@ -130,15 +131,21 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                 selectedKeyId = anchor.id
                 startX = event.x
                 startY = event.y
-                origNormX = anchor.x
-                origNormY = anchor.y
                 splitKeyOffsetX = hit.key.x - anchor.x
-                val (moving, others) = geometry.partition {
+                dragStart = profile
+                val moving = geometry.filter {
                     it.spec.id == anchor.id ||
                         (anchor.id == AdaptivePresets.KEY_ID_SYM && it.spec.id == AdaptivePresets.KEY_ID_NUMBER)
                 }
-                movingKeys = moving
-                otherKeys = others
+                val frame = anchor.manualFrame ?: renderer.keyFrame(
+                    anchor, moving.map { it.index }, settings.gutterDp * resources.displayMetrics.density,
+                )
+                drag = frame?.let {
+                    ManualKeyDrag(
+                        profile, anchor, it, width, height,
+                        profile.layoutKind == AdaptiveLayoutKind.TENKEY && !keyAppearance.useThreeStateKeyboard,
+                    )
+                }
                 dragging = false
                 swapTargetId = null
 
@@ -160,10 +167,7 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                     val (nx, ny) = dragPosition(x, y)
                     swapTargetId = if (swapOnDropEnabled) findSwapTarget(nx, ny) else null
 
-                    val nextKeys = profile.keys.map { k ->
-                        if (k.id == selectedKeyId) k.copy(x = nx, y = ny).sanitized() else k
-                    }
-                    profile = profile.copy(keys = nextKeys)
+                    profile = place(nx, ny)
                     renderer.invalidateCache()
                     invalidate()
                 }
@@ -180,23 +184,22 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                 dragging = false
 
                 if (wasDragging) {
-                    // Manual edits redefine the reference position for both rendering and
-                    // bounded adaptation. Keep the original anchors untouched until release.
-                    val target = targetSwap?.let(profile::keyById)
-                    val moved = profile.keys.map { key ->
-                        when (key.id) {
-                            selectedKeyId -> if (swapOnDropEnabled) {
-                                key.placedAt(target?.x ?: key.x, target?.y ?: key.y)
-                            } else {
-                                // The release can land beyond the last MOVE event.
-                                val (nx, ny) = dragPosition(event.x, event.y)
-                                key.placedAt(nx, ny)
+                    val target = targetSwap?.let(dragStart::keyById)
+                    profile = if (target != null) {
+                        val original = requireNotNull(dragStart.keyById(selectedKeyId))
+                        dragStart.copy(keys = dragStart.keys.map { key ->
+                            when (key.id) {
+                                selectedKeyId -> key.placedAt(target.x, target.y)
+                                target.id -> key.placedAt(original.x, original.y)
+                                else -> key
                             }
-                            targetSwap -> key.placedAt(origNormX, origNormY)
-                            else -> key
-                        }
+                        })
+                    } else {
+                        // The release can land beyond the last MOVE event.
+                        val (nx, ny) = dragPosition(event.x, event.y)
+                        place(nx, ny)
                     }
-                    profile = profile.copy(keys = moved, updatedAtEpochMs = System.currentTimeMillis())
+                    profile = profile.copy(updatedAtEpochMs = System.currentTimeMillis())
                     onProfileChanged?.invoke(profile)
                     profile.keyById(selectedKeyId)?.let { onKeySelected?.invoke(it) }
                 }
@@ -212,10 +215,7 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                 swapTargetId = null
                 if (dragging) {
                     dragging = false
-                    val reverted = profile.keys.map { k ->
-                        if (k.id == selectedKeyId) k.copy(x = origNormX, y = origNormY).sanitized() else k
-                    }
-                    profile = profile.copy(keys = reverted)
+                    profile = dragStart
                 }
                 renderer.invalidateCache()
                 invalidate()
@@ -228,63 +228,20 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
     private fun dragPosition(x: Float, y: Float): Pair<Float, Float> {
         val nx = (x / width - splitKeyOffsetX).coerceIn(0.05f, 0.95f)
         val ny = (y / height).coerceIn(0.07f, 0.93f)
-        if (swapOnDropEnabled) return nx to ny
-
-        // Use the same visible centers and capsule segments as hit testing, including
-        // both halves of the number/symbol key and the full length of the space bar.
-        val tenKey = profile.layoutKind == AdaptiveLayoutKind.TENKEY
-        val density = resources.displayMetrics.density
-        val clearance = minOf(
-            (settings.gutterDp + if (tenKey) 18f else 13f) * density,
-            width * (if (tenKey) 0.08f else 0.048f),
-            height * 0.1f,
-        )
-        val scratch = FloatArray(3)
-        fun fits(px: Float, py: Float): Boolean {
-            if (px !in 0.05f..0.95f || py !in 0.07f..0.93f) return false
-            val dx = (px - origNormX) * width
-            val dy = (py - origNormY) * height
-            for (key in movingKeys) for (other in otherKeys) {
-                CapsuleVoronoiField.evalDistAndGrad(other, key.cx + dx, key.cy + dy, scratch)
-                if (scratch[0] + other.effectiveRadiusPx < clearance) return false
-                if (key.hasSegment) {
-                    CapsuleVoronoiField.evalDistAndGrad(key, other.cx - dx, other.cy - dy, scratch)
-                    if (scratch[0] + key.effectiveRadiusPx < clearance) return false
-                }
-            }
-            return true
-        }
-        if (fits(nx, ny)) return nx to ny
-
-        // Slide around the obstruction instead of jumping through its center. Search
-        // across the drag path in 1 dp steps and stay on the side used by the preview.
-        val previous = requireNotNull(profile.keyById(selectedKeyId))
-        val dx = (nx - origNormX) * width
-        val dy = (ny - origNormY) * height
-        val length = hypot(dx, dy)
-        if (length == 0f) return origNormX to origNormY
-        val stepX = -dy / length * density / width
-        val stepY = dx / length * density / height
-        val maxSteps = (clearance * 2 / density).toInt() + 1
-        fun firstFree(direction: Int): Pair<Float, Float>? {
-            for (i in 1..maxSteps) {
-                val px = nx + i * direction * stepX
-                val py = ny + i * direction * stepY
-                if (fits(px, py)) return px to py
-            }
-            return null
-        }
-        return listOfNotNull(firstFree(1), firstFree(-1)).minByOrNull { (px, py) ->
-            hypot((px - previous.x) * width, (py - previous.y) * height)
-        } ?: (previous.x to previous.y)
+        return nx to ny
     }
+
+    private fun place(nx: Float, ny: Float): AdaptiveProfile =
+        drag?.place(nx, ny, profile) ?: dragStart.copy(keys = dragStart.keys.map {
+            if (it.id == selectedKeyId) it.placedAt(nx, ny) else it
+        })
 
     private fun findSwapTarget(nx: Float, ny: Float): String? {
         val tenKey = profile.layoutKind == AdaptiveLayoutKind.TENKEY
         val split = tenKey && !keyAppearance.useThreeStateKeyboard
         var bestDist = (if (tenKey) 28f else 20f) * resources.displayMetrics.density
         var bestSwap: String? = null
-        for (other in profile.keys) {
+        for (other in dragStart.keys) {
             if (other.id == selectedKeyId) continue
             // Either side of a swap can be the number/symbol pair. Measure
             // from the span between its visible centers, then swap the anchor.
@@ -300,9 +257,6 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
         }
         return bestSwap
     }
-
-    private fun AdaptiveKeySpec.placedAt(x: Float, y: Float) =
-        copy(baseX = x, baseY = y, x = x, y = y).sanitized()
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -336,8 +290,8 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
             showFlickAxesOverlay = true,
         )
 
-        // Draw "Drop to swap" hint badge over swap target
-        val swapKey = swapTargetId?.let { profile.keyById(it) }
+        // The target can move aside during preview. Keep the badge clear of the labels.
+        val swapKey = swapTargetId?.let { dragStart.keyById(it) }
         if (swapKey != null) {
             badgeText.color = theme.selectedTextColor
             badgeText.textSize = 11f * density
@@ -345,7 +299,17 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
             val bw = (badgeText.measureText(swapHintText) + 22f * density).coerceAtLeast(88f * density)
             val bh = 24f * density
             val cx = (swapKey.x * width).coerceIn(bw / 2f + 6f * density, width - bw / 2f - 6f * density)
-            val cy = (swapKey.y * height - 32f * density).coerceAtLeast(bh / 2f + 4f * density)
+            val nearby = profile.keys.filter { abs(it.x * width - cx) < bw / 2f + 12f * density }
+            val cy = (0..4).map { row ->
+                (row * height / 4f).coerceIn(bh / 2f, height - bh / 2f)
+            }.maxBy { y ->
+                val clearance = nearby.minOfOrNull { key ->
+                    val room = if (key.id == selectedKeyId) height / 8f else 12f * density
+                    abs(key.y * height - y) - room
+                } ?: bh
+                // Prefer the closest row gap once the text fits.
+                minOf(clearance, bh / 2f) - abs(swapKey.y * height - y) * 0.02f
+            }
             badgeRect.set(cx - bw / 2f, cy - bh / 2f, cx + bw / 2f, cy + bh / 2f)
             badgeFill.color = theme.accentColor
             canvas.drawRoundRect(badgeRect, bh / 2f, bh / 2f, badgeFill)

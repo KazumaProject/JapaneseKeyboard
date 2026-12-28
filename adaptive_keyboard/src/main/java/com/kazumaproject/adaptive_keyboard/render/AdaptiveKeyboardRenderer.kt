@@ -19,6 +19,7 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickVectors
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeyRole
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
+import com.kazumaproject.adaptive_keyboard.model.ManualKeyFrame
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSettings
 import com.kazumaproject.core.domain.extensions.KEY_ENGLISH_SIZE
 import com.kazumaproject.core.domain.extensions.KEY_JAPANESE_SIZE
@@ -71,6 +72,21 @@ class AdaptiveKeyboardRenderer(context: Context) {
     }
     private val popupRect = RectF()
     private val dstRect = Rect()
+
+    /** Capture the rendered extent once, including any custom sizing or split side key. */
+    internal fun keyFrame(anchor: AdaptiveKeySpec, indices: List<Int>, gutterPx: Float): ManualKeyFrame? {
+        val box = Rect()
+        for (i in indices) bounds.getOrNull(i)?.let { box.union(it) }
+        if (box.isEmpty || cachedWidth == 0 || cachedHeight == 0) return null
+        // The owner map includes the antialiased fringe on either side of the gutter.
+        val inset = gutterPx * cachedWidth / dstRect.width() * 0.5f - CapsuleVoronoiField.AA_PX
+        return ManualKeyFrame(
+            anchor.x - (box.left - inset - 0.5f) / cachedWidth,
+            anchor.y - (box.top - inset - 0.5f) / cachedHeight,
+            (box.right + inset - 0.5f) / cachedWidth - anchor.x,
+            (box.bottom + inset - 0.5f) / cachedHeight - anchor.y,
+        ).takeIf { it.isValid() }
+    }
 
     fun invalidateCache() {
         cachedKeySignature = 0L
@@ -193,6 +209,29 @@ class AdaptiveKeyboardRenderer(context: Context) {
             layoutKind = layoutKind,
             visualMorphStrength = visualMorph,
         )
+        // Draw the moving face at display resolution. A low-resolution outline
+        // would visibly gain or lose a few pixels as it crosses the bitmap grid.
+        if (isInteractingFast && selectedKeyId != null) {
+            val inset = settings.gutterDp * density / 2f
+            val radius = settings.cornerRadiusDp * density * 0.8f
+            val palette = theme.fieldPalette
+            val border = palette.borderWidthPx ?: (widthPx * 0.002f)
+            for (g in displayPrepared) {
+                val frame = g.frame ?: continue
+                if (!g.spec.isSelectedForEditing(selectedKeyId, null)) continue
+                val pairInset = appearance.numberSymbolKeyGapDp * density / 2f
+                val split = layoutKind == AdaptiveLayoutKind.TENKEY && !appearance.useThreeStateKeyboard
+                val left = if (split && g.spec.id == AdaptivePresets.KEY_ID_SYM) pairInset else inset
+                val right = if (split && g.spec.id == AdaptivePresets.KEY_ID_NUMBER) pairInset else inset
+                popupRect.set(frame.left + left, frame.top + inset, frame.right - right, frame.bottom - inset)
+                fillPaint.color = palette.borderArgb
+                canvas.drawRoundRect(popupRect, radius, radius, fillPaint)
+                popupRect.inset(border, border)
+                fillPaint.color = palette.selectedKeyArgb
+                canvas.drawRoundRect(popupRect, radius, radius, fillPaint)
+            }
+        }
+
         if (showFlickAxesOverlay && layoutKind == AdaptiveLayoutKind.TENKEY && inflateProgress > 0.7f) {
             drawFlickAxes(canvas, displayPrepared, widthPx.toFloat(), density, settings.skewFlickEnabled, theme, pressedKeyId, selectedKeyId, subLabelsResolver)
         }
@@ -303,7 +342,11 @@ class AdaptiveKeyboardRenderer(context: Context) {
         for (y in 0 until bitmap.height) {
             for (x in 0 until width) {
                 val owner = pixelOwners[y * width + x].toInt()
-                if (owner >= 0) bounds[owner].union(x, y, x + 1, y + 1)
+                if (owner < 0) continue
+                bounds[owner].union(x, y, x + 1, y + 1)
+                if (lowRes && selectedKeyId != null && keys[owner].manualFrame != null &&
+                    keys[owner].isSelectedForEditing(selectedKeyId, null)
+                ) pixelBuffer[y * width + x] = theme.fieldPalette.backgroundArgb
             }
         }
         theme.skin?.let { skin ->
@@ -614,6 +657,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
         for (k in keys) {
             mix(k.id.hashCode().toLong())
             mix(k.role.ordinal.toLong())
+            mix(k.manualFrame.hashCode().toLong())
             mix(k.baseX.toBits().toLong())
             mix(k.baseY.toBits().toLong())
             mix((k.x * 10000f).toLong())

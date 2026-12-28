@@ -2257,7 +2257,7 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_calibration_saved_toast">位置合わせを保存しました。配置を微調整できます。</string>
     <string name="fit_editor_swap_on_drop">重なったキーを入れ替える</string>
     <string name="fit_editor_hint">タップで選択、ドラッグで移動します。他のキーに重ねて離すと、位置が入れ替わります。</string>
-    <string name="fit_editor_place_hint">ドラッグした位置に配置します。他のキーは動かさず、中心が重なるときだけ少し間隔を空けます。</string>
+    <string name="fit_editor_place_hint">キーの大きさを保ったままドラッグできます。周りのキーは自動で移動して場所を空けます。</string>
     <string name="fit_editor_reset_key">このキーを戻す</string>
     <string name="fit_editor_selected_key">選択中のキー: 「%1$s」</string>
     <string name="fit_editor_size_label">キーの大きさ: %1$d%%</string>

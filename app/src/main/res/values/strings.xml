@@ -2262,7 +2262,7 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_calibration_saved_toast">Calibration saved. You can fine-tune the layout now.</string>
     <string name="fit_editor_swap_on_drop">Swap overlapping keys</string>
     <string name="fit_editor_hint">Tap to select a key or drag to move it. Drop it on another key to swap their positions.</string>
-    <string name="fit_editor_place_hint">Drag a key into place without moving other keys. A small gap keeps overlapping keys visible.</string>
+    <string name="fit_editor_place_hint">The key keeps its size as you drag. Nearby keys move aside to make room.</string>
     <string name="fit_editor_reset_key">Reset key</string>
     <string name="fit_editor_selected_key">Selected key: \"%1$s\"</string>
     <string name="fit_editor_size_label">Key size: %1$d%%</string>
