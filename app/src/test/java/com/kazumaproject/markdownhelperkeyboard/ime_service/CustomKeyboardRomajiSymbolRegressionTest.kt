@@ -973,11 +973,16 @@ class CustomKeyboardRomajiSymbolRegressionTest {
             flickHold(aKey, dx = 0f, holdMillis = 350L)
             assertEquals("んや", input.value)
 
-            // "n" -> left flick + long press ("Ax") -> "んやっ"
+            // "n" -> left flick + long press ("Ax") -> "んやっ" (raw romaji tracked cleanly)
             input.value = ""
             tap(nKey)
             flickHold(aKey, dx = -80f, holdMillis = 350L)
             assertEquals("んやっ", input.value)
+            val romajiTracker = ReflectionHelpers.getField<com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.ComposingRomajiTracker>(
+                service,
+                "composingRomajiTracker",
+            )
+            assertEquals("nAx", romajiTracker.rawRomajiFor("んやっ"))
 
             // "c" -> right flick + long press ("Ax-") -> "きゃっー"
             input.value = ""
@@ -994,6 +999,16 @@ class CustomKeyboardRomajiSymbolRegressionTest {
             flickHold(aKey, dx = -80f, holdMillis = 0L)
             assertEquals("かっ", input.value)
 
+            // One-shot shift bypasses conversion on "Ax" and resets cleanly for subsequent input
+            input.value = ""
+            ReflectionHelpers.setField(service, "customKeyboardShiftState", CustomKeyboardShiftState.ONE_SHOT)
+            flickHold(aKey, dx = -80f, holdMillis = 350L)
+            assertEquals("AX", input.value)
+            input.value = ""
+            tap(cKey)
+            flickHold(aKey, dx = -80f, holdMillis = 350L)
+            assertEquals("きゃっ", input.value)
+
             // Detaching FlickKeyboardView cancels controller and clears all retained view/service references
             root.removeView(flickKeyboardView)
             shadowOf(Looper.getMainLooper()).idle()
@@ -1003,6 +1018,17 @@ class CustomKeyboardRomajiSymbolRegressionTest {
             assertNull(ReflectionHelpers.getField<Any?>(controllerRef, "popupWindowAnchorProvider"))
             assertNull(ReflectionHelpers.getField<Any?>(controllerRef, "popupWindow"))
             assertNull(ReflectionHelpers.getField<Any?>(controllerRef, "popupView"))
+
+            // Re-attaching FlickKeyboardView restores controllers cleanly and preserves conversion
+            root.addView(flickKeyboardView, FrameLayout.LayoutParams(800, 200))
+            root.measure(widthSpec, heightSpec)
+            root.layout(0, 0, 800, 200)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1, controllers.size)
+            input.value = ""
+            tap(cKey)
+            flickHold(aKey, dx = -80f, holdMillis = 350L)
+            assertEquals("きゃっ", input.value)
         } finally {
             if (flickKeyboardView.parent != null) {
                 root.removeView(flickKeyboardView)
