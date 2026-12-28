@@ -72,11 +72,13 @@ class AdaptiveQwertyView @JvmOverloads constructor(
     private var enableDeleteLeftFlick = false
     private var enableDeleteUpFlick = false
     private var enableDeleteDownFlick = false
+    private var enableReturnDownFlick = false
     private var spaceUpFlickEnabled = false
     private var englishSpaceUpFlickEnabled = false
     private var onDeleteLeftFlickListener: (() -> Unit)? = null
     private var onDeleteUpFlickListener: (() -> Unit)? = null
     private var onDeleteDownFlickListener: (() -> Unit)? = null
+    private var onReturnDownFlickListener: (() -> Unit)? = null
     private var onSpaceUpFlickListener: (() -> Unit)? = null
 
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
@@ -107,12 +109,14 @@ class AdaptiveQwertyView @JvmOverloads constructor(
     fun setDeleteLeftFlickEnabled(enabled: Boolean) { enableDeleteLeftFlick = enabled }
     fun setDeleteUpFlickEnabled(enabled: Boolean) { enableDeleteUpFlick = enabled }
     fun setDeleteDownFlickEnabled(enabled: Boolean) { enableDeleteDownFlick = enabled }
+    fun setReturnDownFlickEnabled(enabled: Boolean) { enableReturnDownFlick = enabled }
     fun setSpaceUpFlickEnabled(enabled: Boolean) { spaceUpFlickEnabled = enabled }
     fun setEnglishSpaceUpFlickEnabled(enabled: Boolean) { englishSpaceUpFlickEnabled = enabled }
 
     fun setOnDeleteLeftFlickListener(listener: () -> Unit) { onDeleteLeftFlickListener = listener }
     fun setOnDeleteUpFlickListener(listener: () -> Unit) { onDeleteUpFlickListener = listener }
     fun setOnDeleteDownFlickListener(listener: () -> Unit) { onDeleteDownFlickListener = listener }
+    fun setOnReturnDownFlickListener(listener: (() -> Unit)?) { onReturnDownFlickListener = listener }
     fun setOnSpaceUpFlickListener(listener: () -> Unit) { onSpaceUpFlickListener = listener }
 
     fun resetShiftState(notifyListener: Boolean = false) {
@@ -137,7 +141,7 @@ class AdaptiveQwertyView @JvmOverloads constructor(
             else -> "space"
         }
         AdaptivePresets.KEY_ID_ENTER -> when {
-            hasComposingText -> if (romajiMode || useJapaneseLabelsInEnglish) "確定" else "done"
+            hasComposingText && !useEditorEnterWhileComposing -> if (romajiMode || useJapaneseLabelsInEnglish) "確定" else "done"
             else -> editorEnterLabel ?: resources.getString(
                 if (romajiMode || useJapaneseLabelsInEnglish) R.string.return_japanese else R.string.return_english
             )
@@ -209,7 +213,10 @@ class AdaptiveQwertyView @JvmOverloads constructor(
                     activePopupChar = null
                     mainHandler.removeCallbacks(longPressRunnable)
                     activeGesture = gestureSettings.snapshot()
-                    flickThresholdPx = FlickGestureMath.qwertyThresholdPx(activeGesture.flickSensitivity, touchSlop)
+                    flickThresholdPx = FlickGestureMath.qwertyThresholdPx(
+                        activeGesture.qwertyFlickSettings.sensitivity,
+                        touchSlop,
+                    )
                     // Only these keys have long-press actions on Fit. The ordinary QWERTY
                     // space cursor gesture requires QWERTYKeyboardView.
                     if (coreKey == QWERTYKey.QWERTYKeyDelete || coreKey == QWERTYKey.QWERTYKeySwitchDefaultLayout) {
@@ -252,13 +259,26 @@ class AdaptiveQwertyView @JvmOverloads constructor(
     private fun specialFlick(x: Float, y: Float): (() -> Unit)? {
         val key = activeHit?.key ?: return null
         if (longPressTriggered ||
-            (key.id != AdaptivePresets.KEY_ID_DELETE && key.id != AdaptivePresets.KEY_ID_SPACE)
+            (key.id != AdaptivePresets.KEY_ID_DELETE &&
+                key.id != AdaptivePresets.KEY_ID_SPACE &&
+                key.id != AdaptivePresets.KEY_ID_ENTER)
         ) return null
 
         val (dx, dy) = KeyboardGeometryMath.localDelta(x - downX, y - downY, key.angleDeg)
         val direction = FlickGestureMath.cardinalDirection(
-            dx, dy, flickThresholdPx, activeGesture.flickThresholdShape,
+            dx,
+            dy,
+            flickThresholdPx,
+            activeGesture.qwertyFlickSettings.thresholdShape,
+            activeGesture.qwertyFlickSettings.profile,
         )
+        if (key.id == AdaptivePresets.KEY_ID_ENTER) {
+            return if (direction == FlickDirection.Bottom) {
+                onReturnDownFlickListener.takeIf { enableReturnDownFlick }
+            } else {
+                null
+            }
+        }
         if (key.id == AdaptivePresets.KEY_ID_SPACE) {
             if (direction != FlickDirection.Top) return null
             if (!romajiMode) return onSpaceUpFlickListener.takeIf { englishSpaceUpFlickEnabled }
@@ -382,6 +402,7 @@ class AdaptiveQwertyView @JvmOverloads constructor(
         onDeleteLeftFlickListener = null
         onDeleteUpFlickListener = null
         onDeleteDownFlickListener = null
+        onReturnDownFlickListener = null
         onSpaceUpFlickListener = null
         super.releaseResources()
     }

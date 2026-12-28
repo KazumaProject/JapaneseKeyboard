@@ -210,8 +210,15 @@ object AdaptivePresets {
         val offset = TWO_STATE_KEY_OFFSET_X
         val center = symbol.x.coerceIn(offset, 1f - offset)
         return keys.toMutableList().apply {
-            set(index, symbol.copy(baseX = symbol.baseX + offset, x = center + offset))
-            add(index, symbol.copy(id = KEY_ID_NUMBER, label = "123", baseX = symbol.baseX - offset, x = center - offset))
+            val frame = symbol.manualFrame
+            set(index, symbol.copy(
+                baseX = symbol.baseX + offset, x = center + offset,
+                manualFrame = frame?.copy(left = offset, right = frame.right - offset),
+            ))
+            add(index, symbol.copy(
+                id = KEY_ID_NUMBER, label = "123", baseX = symbol.baseX - offset, x = center - offset,
+                manualFrame = frame?.copy(left = frame.left - offset, right = offset),
+            ))
         }
     }
 

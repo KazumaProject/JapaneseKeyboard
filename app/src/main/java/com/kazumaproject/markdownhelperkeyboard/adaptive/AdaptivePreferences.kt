@@ -44,6 +44,13 @@ class AdaptivePreferences(context: Context) {
         AdaptiveLayoutKind.QWERTY -> "fit_qwerty"
     }
 
+    fun swapOnDropEnabled(kind: AdaptiveLayoutKind): Boolean =
+        prefs.getBoolean("${prefix(kind)}_swap_on_drop", true)
+
+    fun setSwapOnDropEnabled(kind: AdaptiveLayoutKind, enabled: Boolean) {
+        prefs.edit().putBoolean("${prefix(kind)}_swap_on_drop", enabled).apply()
+    }
+
     fun settings(kind: AdaptiveLayoutKind): AdaptiveSettings {
         val p = prefix(kind)
         val def = AdaptiveSettings.defaultFor(kind)

@@ -1,9 +1,10 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect
 
-import android.animation.ValueAnimator
 import android.graphics.Canvas
+import android.graphics.Point
 import android.graphics.Rect
 import android.os.Build
+import android.os.IBinder
 import android.os.SystemClock
 import android.util.SparseArray
 import android.view.Gravity
@@ -14,7 +15,9 @@ import android.widget.PopupWindow
 import androidx.preference.PreferenceManager
 import com.kazumaproject.core.R as CoreR
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.core.ui.skin.SkinPopupWindowHost
 import com.kazumaproject.markdownhelperkeyboard.R
+import timber.log.Timber
 import kotlin.math.hypot
 
 /** Observes touches for in-keyboard drawing or an IME subwindow without intercepting input. */
@@ -22,6 +25,7 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
     private val prefs by lazy { PreferenceManager.getDefaultSharedPreferences(host.context) }
     private val points = SparseArray<FloatArray>()
     private val board = Rect()
+    private val overlay = Rect()
     private val origin = IntArray(2)
     private var popup: PopupWindow? = null
     private var flow: SkinFlowView? = null
@@ -55,6 +59,7 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
         popup?.dismiss()
         popup = null
         flow = null
+        overlay.setEmpty()
         lastInkTime = 0L
         points.clear()
     }
@@ -68,7 +73,8 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
         if (action == MotionEvent.ACTION_DOWN) {
             points.clear()
             val id = KeyboardSkinId.fromPreference(prefs.getString(KeyboardSkinId.PREFERENCE_KEY, null))
-            if ((!id.hasFlow && !id.isKeyGesture) || (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled())) {
+            if (!id.hasFlow && !id.isKeyGesture) {
+                host.rootView.setTag(CoreR.id.skin_key_feedback, null)
                 dismiss()
                 return
             }
@@ -89,24 +95,42 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
             keys.rootView.getLocationOnScreen(origin)
             board.offset(origin[0], origin[1])
             if (!board.contains(event.rawX.toInt(), event.rawY.toInt())) return
+            val overlayBounds = resolveOverlayBounds().apply { union(board) }
+            if (flow != null && (popup?.isShowing != true || overlay != overlayBounds)) {
+                dismiss()
+            }
             if (flow == null) {
+                var createdLayer: SkinFlowView? = null
                 val layer = SkinFlowView(host.context, settings) {
-                    if (points.size() == 0) host.post(clear)
+                    if (flow === createdLayer && points.size() == 0) host.post(clear)
                 }
-                val metrics = host.resources.displayMetrics
-                val window = PopupWindow(layer, metrics.widthPixels, metrics.heightPixels, false).apply {
+                createdLayer = layer
+                val subWindowHost = usesSubWindowHost()
+                val window = PopupWindow(layer, overlayBounds.width(), overlayBounds.height(), false).apply {
                     isTouchable = false
                     isClippingEnabled = false
                     animationStyle = 0
                     inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
+                    if (Build.VERSION.SDK_INT >= 29) setIsLaidOutInScreen(true)
+                    if (subWindowHost) {
+                        windowLayoutType = WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL
+                    }
                 }
+                val anchor = if (subWindowHost) resolveApplicationWindowAnchor() else host
+                if (anchor == null) return
                 try {
-                    window.showAtLocation(host, Gravity.BOTTOM or Gravity.LEFT, 0, 0)
-                } catch (_: WindowManager.BadTokenException) {
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        window.showAtLocation(anchor, Gravity.TOP or Gravity.LEFT, overlayBounds.left, overlayBounds.top)
+                    } else {
+                        window.showAtLocation(anchor, Gravity.BOTTOM or Gravity.LEFT, 0, 0)
+                    }
+                } catch (error: WindowManager.BadTokenException) {
+                    Timber.w(error, "Skin flow overlay could not attach to window.")
                     return // The IME was hidden during dispatch.
                 }
                 popup = window
                 flow = layer
+                overlay.set(overlayBounds)
             }
         }
         val layer = flow ?: return
@@ -160,5 +184,56 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
                 if (points.size() == 0) host.postDelayed(clear, layer.lifetimeMs + 100L)
             }
         }
+    }
+
+    private fun resolveOverlayBounds(): Rect {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val bounds = runCatching {
+                host.context.getSystemService(WindowManager::class.java)?.currentWindowMetrics?.bounds
+            }.getOrNull()
+            if (bounds != null && !bounds.isEmpty) return Rect(bounds)
+        } else if (Build.VERSION.SDK_INT == 29) {
+            val size = Point()
+            val resolved = runCatching {
+                @Suppress("DEPRECATION")
+                host.context.getSystemService(WindowManager::class.java)?.defaultDisplay?.getRealSize(size)
+                size.x > 0 && size.y > 0
+            }.getOrDefault(false)
+            if (resolved) return Rect(0, 0, size.x, size.y)
+        }
+        val metrics = host.resources.displayMetrics
+        return Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+    }
+
+    /** Floating and split keyboards live in TYPE_APPLICATION_PANEL child windows. */
+    private fun usesSubWindowHost(): Boolean {
+        val windowToken = host.windowToken ?: return false
+        val appToken = host.applicationWindowToken ?: return false
+        return windowToken != appToken
+    }
+
+    /** Sub-windows cannot attach to another sub-window; attach to the parent IME window token. */
+    private fun resolveApplicationWindowAnchor(): View? {
+        val token = host.applicationWindowToken ?: return null
+        var current: View? = host
+        while (current != null) {
+            val applicationView = (current as? SkinPopupWindowHost)?.applicationWindowView
+            if (applicationView != null && applicationView.windowToken == token) {
+                return applicationView
+            }
+            current = current.parent as? View
+        }
+        return ApplicationWindowTokenView(host, token)
+    }
+
+    private class ApplicationWindowTokenView(
+        anchor: View,
+        private val token: IBinder,
+    ) : View(anchor.context) {
+        private val root = anchor.rootView
+
+        override fun getWindowToken(): IBinder = token
+        override fun getApplicationWindowToken(): IBinder = token
+        override fun getRootView(): View = root
     }
 }

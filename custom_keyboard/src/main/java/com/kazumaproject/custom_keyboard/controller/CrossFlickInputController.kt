@@ -16,6 +16,7 @@ import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.domain.flick.FixedGestureSessionConfigSource
 import com.kazumaproject.core.domain.flick.FlickDirection as CoreFlickDirection
 import com.kazumaproject.core.domain.flick.FlickGestureMath
+import com.kazumaproject.core.domain.flick.FlickGestureTracker
 import com.kazumaproject.core.domain.flick.GestureSessionConfig
 import com.kazumaproject.core.domain.flick.GestureSessionConfigSource
 import com.kazumaproject.custom_keyboard.data.FlickAction
@@ -121,6 +122,7 @@ class CrossFlickInputController(
     private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop
     private var currentDirection = FlickDirection.TAP
     private var activeGestureConfig: GestureSessionConfig? = null
+    private val gestureTracker = FlickGestureTracker()
 
     private var flickActionMap: Map<FlickDirection, FlickAction> = emptyMap()
     private var previewsActionText = false
@@ -201,6 +203,7 @@ class CrossFlickInputController(
         cancelLongPressAction()
         listener?.onCanceled()
         activeGestureConfig = null
+        gestureTracker.reset()
         restoreOriginalButtonText()
         dismissAllPopups(clearDirectionalCache = true)
     }
@@ -241,6 +244,7 @@ class CrossFlickInputController(
                 cancelLongPressAction()
                 val gestureConfig = gestureConfigSource.snapshot()
                 activeGestureConfig = gestureConfig
+                gestureTracker.reset(0f, 0f, event.eventTime)
                 view.isPressed = true
                 view.drawableHotspotChanged(event.x, event.y)
 
@@ -281,14 +285,15 @@ class CrossFlickInputController(
                         deltaX = dx,
                         deltaY = dy,
                         thresholdPx = cancelThreshold,
-                        thresholdShape = currentGestureConfig().flickThresholdShape
+                        thresholdShape = currentGestureConfig().flickThresholdShape,
+                        profile = currentGestureConfig().flickGestureProfile
                     )
                     if (movedEnoughForFlick) {
                         longPressJob?.cancel()
                     }
                 }
 
-                val newDirection = calculateDirection(dx, dy)
+                val newDirection = calculateDirection(dx, dy, event.eventTime, isRelease = false)
 
                 if (newDirection != currentDirection) {
                     currentDirection = newDirection
@@ -323,7 +328,7 @@ class CrossFlickInputController(
                 if (event.action == MotionEvent.ACTION_UP) {
                     if (inputMode == InputMode.TEXT && !isLongPressMode) {
                         val (dx, dy) = touchDelta(event)
-                        currentDirection = calculateDirection(dx, dy)
+                        currentDirection = calculateDirection(dx, dy, event.eventTime, isRelease = true)
                     }
                     longPressSelection = null
                     commitAction()
@@ -337,6 +342,7 @@ class CrossFlickInputController(
                 dismissAllPopups()
                 anchorView = null
                 activeGestureConfig = null
+        gestureTracker.reset()
                 return true
             }
         }
@@ -494,9 +500,46 @@ class CrossFlickInputController(
 
     // 初期タッチ位置からの直線距離と主軸を FlickDirection に変換する。
     // LEFT は UP_LEFT_FAR、RIGHT は UP_RIGHT_FAR で表現する（フォールバック候補は getDirectionCandidates が担う）。
-    private fun calculateDirection(dx: Float, dy: Float): FlickDirection {
+    private fun calculateDirection(
+        dx: Float,
+        dy: Float,
+        eventTimeMillis: Long = 0L,
+        isRelease: Boolean = false,
+    ): FlickDirection {
+        val config = currentGestureConfig()
+        val profile = config.flickGestureProfile
+        if (!profile.isDefault) {
+            val evaluated = if (isRelease) {
+                gestureTracker.resolveRelease(
+                    deltaX = dx,
+                    deltaY = dy,
+                    eventTimeMillis = eventTimeMillis,
+                    baseThresholdPx = config.flickThresholdPx,
+                    thresholdShape = config.flickThresholdShape,
+                    profile = profile,
+                    densityPxPerDp = context.resources.displayMetrics.density,
+                )
+            } else {
+                gestureTracker.update(
+                    deltaX = dx,
+                    deltaY = dy,
+                    eventTimeMillis = eventTimeMillis,
+                    baseThresholdPx = config.flickThresholdPx,
+                    thresholdShape = config.flickThresholdShape,
+                    profile = profile,
+                    densityPxPerDp = context.resources.displayMetrics.density,
+                )
+            }
+            return when (evaluated.direction) {
+                CoreFlickDirection.Tap -> FlickDirection.TAP
+                CoreFlickDirection.Left -> FlickDirection.UP_LEFT_FAR
+                CoreFlickDirection.Top -> FlickDirection.UP
+                CoreFlickDirection.Right -> FlickDirection.UP_RIGHT_FAR
+                CoreFlickDirection.Bottom -> FlickDirection.DOWN
+            }
+        }
         return resolveTextFlickDirection(
-            dx, dy, currentGestureConfig(), currentDirection,
+            dx, dy, config, currentDirection,
             touchSlopPx = if (inputMode == InputMode.TEXT && !isLongPressMode) touchSlopPx else 0
         ) { direction ->
             when (direction) {
