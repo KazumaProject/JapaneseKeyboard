@@ -286,6 +286,34 @@ class CandidateStripShiftRegressionTest {
     }
 
     @Test
+    @Config(qualifiers = "mdpi")
+    fun integratedMenuAndShortcutFitMinimumHeightAndRecoverAfterResize() {
+        val (service, container, binding, adapter) = createDockedHarness(
+            candidateColumns = "1",
+            clipboardText = "",
+        )
+        adapter.setOnShortcutMenuClickListener {}
+        invokeMethod(service, "refreshCandidateStripContent", false, false, false)
+        val strip = binding.suggestionRecyclerView
+        for (height in listOf(60, 30, 60)) {
+            setField(service, "candidateViewHeightEmptyPreferenceValue", height)
+            invokeMethod(service, "updateKeyboardLayout", binding, null, false, false)
+            layoutContainer(container, binding, widthPx = 360)
+            assertEquals(minOf(height, 58), strip.height)
+            for ((index, iconId) in listOf(R.id.shortcut_entry_image, R.id.item_image).withIndex()) {
+                val cell = requireNotNull(strip.findViewHolderForAdapterPosition(index)).itemView
+                val icon = cell.findViewById<View>(iconId)
+                val visible = Rect()
+                assertTrue(icon.getLocalVisibleRect(visible))
+                assertEquals(Rect(0, 0, icon.width, icon.height), visible)
+                assertEquals(strip.height, cell.height)
+                if (index == 0) assertEquals(minOf(height, 36), icon.width)
+            }
+        }
+        adapter.release()
+    }
+
+    @Test
     fun floatingStripUsesLinearHorizontalLayoutWithoutTopClippingOrRightPaddingShift() {
         val themedCtx = ContextThemeWrapper(
             ApplicationProvider.getApplicationContext(),
@@ -460,9 +488,14 @@ class CandidateStripShiftRegressionTest {
         layoutContainer(container, binding)
 
         assertEquals("日本語です", editor.text.toString())
-        assertTrue(adapter.itemCount > 0)
-        for (index in 0 until adapter.itemCount) {
-            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(index))
+        val shortcuts = getField(service, "currentShortcutItems") as List<*>
+        assertEquals(1 + shortcuts.size, adapter.itemCount)
+        assertEquals(
+            SuggestionAdapter.SuggestionDisplayItemKind.ShortcutMenuItem,
+            adapter.buildDisplayItemKindsForTesting().first(),
+        )
+        for (index in shortcuts.indices) {
+            assertEquals(SuggestionAdapter.VIEW_TYPE_SHORTCUT, adapter.getItemViewType(index + 1))
         }
         connection.closeConnection()
         adapter.release()

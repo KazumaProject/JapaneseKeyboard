@@ -184,10 +184,12 @@ internal class KeyboardPreviewCarousel(
     private class Page(val column: LinearLayout) : RecyclerView.ViewHolder(column)
     private fun description(type: KeyboardType): String = context.getString(when (type) {
         KeyboardType.TENKEY -> R.string.keyboard_preview_tenkey
+        KeyboardType.ADAPTIVE_TENKEY -> R.string.keyboard_preview_fit_tenkey
         KeyboardType.GOJUON -> R.string.keyboard_preview_gojuon
         KeyboardType.SUMIRE -> R.string.keyboard_preview_sumire
         KeyboardType.QWERTY -> R.string.keyboard_preview_qwerty
         KeyboardType.ROMAJI -> R.string.keyboard_preview_romaji
+        KeyboardType.ADAPTIVE_QWERTY -> R.string.keyboard_preview_fit_qwerty
         KeyboardType.CUSTOM -> R.string.keyboard_preview_custom
         KeyboardType.SPLIT -> R.string.keyboard_preview_split
         KeyboardType.MORSE -> R.string.keyboard_preview_morse
@@ -196,7 +198,7 @@ internal class KeyboardPreviewCarousel(
     private fun description(target: KeyboardPreviewTarget, preview: KeyboardPreviewView): String {
         if (preview.visualType != target.type) return context.getString(R.string.keyboard_preview_showing_layout,
             context.getKeyboardDisplayName(preview.visualType))
-        if (target.type !in listOf(KeyboardType.QWERTY, KeyboardType.ROMAJI, KeyboardType.SPLIT, KeyboardType.MORSE, KeyboardType.VOICE)) {
+        if (target.type !in listOf(KeyboardType.QWERTY, KeyboardType.ROMAJI, KeyboardType.ADAPTIVE_QWERTY, KeyboardType.SPLIT, KeyboardType.MORSE, KeyboardType.VOICE)) {
             if (preview.previewInputMode == InputMode.ModeEnglish) return context.getString(R.string.keyboard_preview_english_mode)
             if (preview.previewInputMode == InputMode.ModeNumber) return context.getString(R.string.keyboard_preview_number_mode)
         }

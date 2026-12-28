@@ -144,12 +144,22 @@ class KeyboardFontGlyphDrawable private constructor(
         val sizeSp = smallKeySizeSp ?: return drawStandard(canvas)
         val view = smallKeyView?.get()
         val imageScale = view?.imageMatrix?.mapRadius(1f)?.takeIf { it > 0f } ?: 1f
+        drawSmallKey(
+            canvas, sizeSp,
+            view?.run { width - paddingLeft - paddingRight } ?: 0,
+            view?.run { height - paddingTop - paddingBottom } ?: 0,
+            imageScale,
+        )
+    }
+
+    /** Draw the same sized modifier glyph on an ImageView or directly on a keyboard Canvas. */
+    fun drawSmallKey(canvas: Canvas, sizeSp: Float, widthPx: Int, heightPx: Int, imageScale: Float = 1f) {
         // CENTER can put a 100dp drawable in a much smaller key. Limit the ink to the
         // actual content area, leaving a pixel on each edge for antialiasing.
         fun available(pixels: Int): Float =
             if (pixels > 0) (pixels - 2).coerceAtLeast(1) / imageScale else Float.POSITIVE_INFINITY
-        val width = available(view?.run { width - paddingLeft - paddingRight } ?: 0)
-        val height = available(view?.run { height - paddingTop - paddingBottom } ?: 0)
+        val width = available(widthPx)
+        val height = available(heightPx)
         val textSizePx = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP,
             sizeSp,

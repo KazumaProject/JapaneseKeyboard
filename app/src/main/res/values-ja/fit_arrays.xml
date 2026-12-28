@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="fit_visual_style_entries">
+        <item>フル有機的（曲線ボロノイ変形）</item>
+        <item>ソフト適応（落ち着いたカーブ）</item>
+        <item>ステルス適応（見た目は標準・判定のみ適応）</item>
+    </string-array>
+    <string-array name="fit_visual_style_values">
+        <item>organic_full</item>
+        <item>soft</item>
+        <item>stealth</item>
+    </string-array>
+</resources>

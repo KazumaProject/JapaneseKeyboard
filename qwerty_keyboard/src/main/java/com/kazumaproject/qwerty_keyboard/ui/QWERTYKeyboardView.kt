@@ -70,6 +70,7 @@ import com.kazumaproject.core.data.qwerty.QWERTYKeys
 import com.kazumaproject.core.data.qwerty.VariationInfo
 import com.kazumaproject.core.domain.extensions.disableAnimations
 import com.kazumaproject.core.domain.extensions.dpToPx
+import com.kazumaproject.core.domain.extensions.qwertyRomajiEnglishSwitchLabel
 import com.kazumaproject.core.domain.extensions.setBorder
 import com.kazumaproject.core.domain.extensions.setDrawableAlpha
 import com.kazumaproject.core.domain.extensions.setDrawableSolidColor
@@ -566,6 +567,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         QWERTYKey.QWERTYKeyCursorRight
     )
 
+    var onReturnToLetterLayout: (() -> Unit)? = null
     private var onSpaceUpFlickListener: (() -> Unit)? = null
     private var spaceUpFlickEnabled = false
     private var englishSpaceUpFlickEnabled = false
@@ -2848,12 +2850,8 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     }
 
     private fun resolveFlickThresholdPx(sensitivity: Int): Float {
-        return FlickGestureMath.thresholdPxForSensitivity(
-            sensitivity = sensitivity,
-            scaledTouchSlopPx = ViewConfiguration.get(context).scaledTouchSlop,
-            sensitiveMultiplier = 1.5f,
-            normalMultiplier = 2f,
-            stableMultiplier = 2.5f
+        return FlickGestureMath.qwertyThresholdPx(
+            sensitivity, ViewConfiguration.get(context).scaledTouchSlop,
         )
     }
 
@@ -3570,7 +3568,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
                     _qwertyMode.update { QWERTYMode.Number }
                 }
 
-                QWERTYMode.Number, QWERTYMode.Symbol -> _qwertyMode.update { QWERTYMode.Default }
+                QWERTYMode.Number, QWERTYMode.Symbol -> {
+                    _qwertyMode.update { QWERTYMode.Default }
+                    onReturnToLetterLayout?.invoke()
+                }
             }
             return
         }
@@ -3944,42 +3945,7 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     }
 
     fun setRomajiEnglishSwitchKeyTextWithStyle(showRomajiEnglishKey: Boolean) {
-        val text = "あa"
-        val spannableString = SpannableString(text)
-        if (showRomajiEnglishKey) {
-            spannableString.setSpan(
-                StyleSpan(Typeface.BOLD),
-                0,
-                1,
-                Spannable.SPAN_INCLUSIVE_INCLUSIVE
-            )
-            spannableString.setSpan(
-                StyleSpan(Typeface.NORMAL),
-                1,
-                2,
-                Spannable.SPAN_INCLUSIVE_INCLUSIVE
-            )
-        } else {
-            spannableString.setSpan(
-                StyleSpan(Typeface.NORMAL),
-                0,
-                1,
-                Spannable.SPAN_INCLUSIVE_INCLUSIVE
-            )
-            spannableString.setSpan(
-                StyleSpan(Typeface.BOLD),
-                1,
-                2,
-                Spannable.SPAN_INCLUSIVE_INCLUSIVE
-            )
-            spannableString.setSpan(
-                RelativeSizeSpan(1.7f),
-                1,
-                2,
-                Spannable.SPAN_INCLUSIVE_INCLUSIVE
-            )
-        }
-        binding.switchRomajiEnglish.text = spannableString
+        binding.switchRomajiEnglish.text = qwertyRomajiEnglishSwitchLabel(showRomajiEnglishKey)
     }
 
     /**

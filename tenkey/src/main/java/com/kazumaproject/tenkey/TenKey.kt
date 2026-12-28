@@ -68,7 +68,6 @@ import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.InputMode.ModeEnglish.next
 import com.kazumaproject.core.domain.state.PressedKey
 import com.kazumaproject.core.domain.state.TwoStateNumberReturnTarget
-import com.kazumaproject.core.domain.state.toInputMode
 import com.kazumaproject.core.domain.state.toTwoStateNumberReturnTargetOrNull
 import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.domain.flick.FlickDirection as CoreFlickDirection
@@ -788,19 +787,22 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
             bubbleViewCenter.skinId = keyboardSkinId
             popTextCenter = centerBinding.popupText
         }
-        disablePopupWindowAnimations()
+        configureGuideWindows()
         applyPopupTextSize()
         applyPopupColors()
         applyPopupKeyboardFont()
     }
 
-    private fun disablePopupWindowAnimations() {
-        popupWindowActive.disableAnimations()
-        popupWindowLeft.disableAnimations()
-        popupWindowTop.disableAnimations()
-        popupWindowRight.disableAnimations()
-        popupWindowBottom.disableAnimations()
-        popupWindowCenter.disableAnimations()
+    private fun configureGuideWindows() {
+        // A guide can still cover the next key while Android removes its window.
+        // All touches belong to the keyboard, including the next finger down.
+        for (popup in arrayOf(
+            popupWindowActive, popupWindowLeft, popupWindowTop,
+            popupWindowRight, popupWindowBottom, popupWindowCenter,
+        )) {
+            popup.isTouchable = false
+            popup.disableAnimations()
+        }
     }
 
     private fun setCustomPopupViewTheme(inflater: LayoutInflater) {
@@ -880,7 +882,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
         popTextCenter = centerBinding.popupText
         bubbleViewCenter.setBubbleColor(customSpecialKeyColor)
         popTextCenter.setTextColor(customSpecialKeyTextColor)
-        disablePopupWindowAnimations()
+        configureGuideWindows()
         applyPopupTextSize()
         applyPopupColors()
         applyPopupKeyboardFont()
@@ -3022,13 +3024,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
     )
 
     private fun resolveFlickThresholdPx(sensitivity: Int): Float {
-        return FlickGestureMath.thresholdPxForSensitivity(
-            sensitivity = sensitivity,
-            scaledTouchSlopPx = ViewConfiguration.get(context).scaledTouchSlop,
-            sensitiveMultiplier = 1.5f,
-            normalMultiplier = 2.5f,
-            stableMultiplier = 4.25f
-        )
+        return FlickGestureMath.tenKeyThresholdPx(sensitivity, ViewConfiguration.get(context).scaledTouchSlop)
     }
 
     /** Visually indicate which key is pressed **/
@@ -3576,20 +3572,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
 
     /** Cycle through input modes when the switch key is clicked **/
     private fun handleClickInputModeSwitch() {
-        // ← READ from StateFlow.value:
-        val newInputMode = if (useThreeStateKeyboard) {
-            when (currentInputMode.value) {
-                InputMode.ModeJapanese -> InputMode.ModeEnglish
-                InputMode.ModeEnglish -> InputMode.ModeNumber
-                InputMode.ModeNumber -> InputMode.ModeJapanese
-            }
-        } else {
-            when (currentInputMode.value) {
-                InputMode.ModeJapanese -> InputMode.ModeEnglish
-                InputMode.ModeEnglish -> InputMode.ModeJapanese
-                InputMode.ModeNumber -> twoStateNumberReturnTarget.toInputMode()
-            }
-        }
+        val newInputMode = currentInputMode.value.nextTenKeyMode(
+            useThreeStateKeyboard, twoStateNumberReturnTarget
+        )
         // Apply base mode UI synchronously before notifying IME listeners so that
         // subsequent IME-specific icon overrides (e.g., 変換 / ゛゜小 / a/A) are not
         // overwritten on the next main-looper frame by the StateFlow collector.

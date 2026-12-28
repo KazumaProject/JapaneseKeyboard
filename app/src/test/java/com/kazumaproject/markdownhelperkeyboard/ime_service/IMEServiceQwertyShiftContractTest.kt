@@ -3,26 +3,27 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 class IMEServiceQwertyShiftContractTest {
 
     @Test
     fun softwareQwertyShiftDoesNotOverwritePhysicalShiftState() {
-        val source = imeServiceSource()
-        val releaseHandler = source.functionBody(
+        val source = qwertyContractSource()
+        val releaseHandler = source.standardQwertyListener().functionBody(
             start = "override fun onReleasedQWERTYKey(",
             end = "override fun onQWERTYShiftStateChanged("
         )
 
-        assertTrue(releaseHandler.contains("softwareQwertyShiftPressed = true"))
-        assertFalse(releaseHandler.contains("QWERTYKey.QWERTYKeyShift -> {\n                            hardKeyboardShiftPressd = true"))
+        assertTrue(releaseHandler.contains("handleQwertyKeyRelease(qwertyKey, tap, variations, GestureType.Tap)"))
+        val shift = releaseHandler.functionBody("QWERTYKey.QWERTYKeyShift ->", "QWERTYKey.QWERTYKeyDelete ->")
+        assertTrue(shift.contains("softwareQwertyShiftPressed = true"))
+        assertFalse(shift.contains("hardKeyboardShiftPressd"))
         assertTrue(source.contains("get() = hardKeyboardShiftPressd || softwareQwertyShiftPressed"))
     }
 
     @Test
     fun capsLockOffClearsOnlySoftwareQwertyShiftState() {
-        val callback = imeServiceSource().functionBody(
+        val callback = qwertyContractSource().standardQwertyListener().functionBody(
             start = "override fun onQWERTYShiftStateChanged(",
             end = "override fun onLongPressQWERTYKey("
         )
@@ -35,14 +36,14 @@ class IMEServiceQwertyShiftContractTest {
 
     @Test
     fun compositionAndDeleteBoundariesPreserveCapsLockButClearOneShotLatch() {
-        val source = imeServiceSource()
+        val source = qwertyContractSource()
 
         assertTrue(source.contains("private var softwareQwertyCapsLockOn = false"))
         assertTrue(source.contains("private fun resetSoftwareQwertyShiftAfterCompositionBoundary()"))
         assertTrue(source.contains("softwareQwertyShiftPressed = if (isDefaultRomajiHenkanMap)"))
         assertTrue(source.contains("resetSoftwareQwertyShiftAfterCompositionBoundary()"))
 
-        val qwertyReleaseHandler = source.functionBody(
+        val qwertyReleaseHandler = source.standardQwertyListener().functionBody(
             start = "override fun onReleasedQWERTYKey(",
             end = "override fun onQWERTYShiftStateChanged("
         )
@@ -59,7 +60,7 @@ class IMEServiceQwertyShiftContractTest {
 
     @Test
     fun splitStateStoresCapsLockAlongsideSoftwareShiftState() {
-        val source = imeServiceSource()
+        val source = qwertyContractSource()
 
         assertTrue(source.contains("var softwareQwertyCapsLock: Boolean = false"))
         assertTrue(source.contains("softwareQwertyCapsLock = softwareQwertyCapsLockOn"))
@@ -68,7 +69,7 @@ class IMEServiceQwertyShiftContractTest {
 
     @Test
     fun physicalShiftStillSetsThePhysicalShiftState() {
-        val handler = imeServiceSource().functionBody(
+        val handler = qwertyContractSource().functionBody(
             start = "private fun handleJapaneseShiftPressed(",
             end = "private fun handleJapaneseCtrlPressed("
         )
@@ -76,12 +77,6 @@ class IMEServiceQwertyShiftContractTest {
         assertTrue(handler.contains("hardKeyboardShiftPressd = true"))
         assertFalse(handler.contains("softwareQwertyShiftPressed"))
     }
-
-    private fun imeServiceSource(): String =
-        listOf(
-            File("app/src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/IMEService.kt"),
-            File("src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/IMEService.kt")
-        ).first { it.isFile }.readText()
 
     private fun String.functionBody(start: String, end: String): String {
         val startIndex = indexOf(start)

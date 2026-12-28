@@ -40,7 +40,7 @@ class CustomKeyboardRomajiMapPersistenceTest {
         val dbName = "custom-kb-romaji-mig-${System.nanoTime()}.db"
 
         fun openDb(): AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_56_57)
+            .addMigrations(AppDatabase.MIGRATION_56_57, AppDatabase.MIGRATION_57_58)
             .allowMainThreadQueries()
             .build()
 

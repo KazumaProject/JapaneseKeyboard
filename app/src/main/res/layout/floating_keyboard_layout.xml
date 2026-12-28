@@ -176,6 +176,22 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
+            <com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
+                android:id="@+id/adaptive_tenkey_view_floating"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="gone" />
+
+            <com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView
+                android:id="@+id/adaptive_qwerty_view_floating"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="gone" />
+
             <com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceKeyboardView
                 android:id="@+id/voice_view_floating"
                 android:layout_width="match_parent"

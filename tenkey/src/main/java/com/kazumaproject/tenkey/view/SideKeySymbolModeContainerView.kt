@@ -15,6 +15,7 @@ import com.kazumaproject.core.domain.extensions.setBorder
 import com.kazumaproject.core.domain.extensions.setDrawableAlpha
 import com.kazumaproject.core.domain.extensions.setDrawableSolidColor
 import com.kazumaproject.core.domain.key.Key
+import com.kazumaproject.core.ui.KeyLabelInk
 import com.kazumaproject.core.ui.ScalableKeyLabelButton
 import com.kazumaproject.core.ui.font.KeyboardFontAware
 import com.kazumaproject.core.ui.font.KeyboardFontApplicator
@@ -27,8 +28,8 @@ class SideKeySymbolModeContainerView @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : LinearLayout(context, attrs, defStyleAttr), KeyboardFontAware {
 
-    private val numberButton = createButton("number_mode").apply { setLabelInkFractions(.74f, .48f) }
-    private val symbolButton = createButton("symbol").apply { setLabelInkFractions(.44f, .78f) }
+    private val numberButton = createButton("number_mode").apply { labelInk = KeyLabelInk.NUMBER }
+    private val symbolButton = createButton("symbol").apply { labelInk = KeyLabelInk.SYMBOL }
     private var useThreeStateKeyboard: Boolean = true
     private var iconPadding: Int = 0
     private var keyboardFontSnapshot = KeyboardFontApplicator.processSnapshot
