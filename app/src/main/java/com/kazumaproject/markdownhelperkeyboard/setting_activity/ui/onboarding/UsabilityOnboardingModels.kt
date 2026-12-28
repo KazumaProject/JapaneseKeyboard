@@ -381,6 +381,8 @@ internal enum class OnboardingOption(val inGeneralPreset: Boolean = true) {
     VIBRATION, KEY_SOUND, HEIGHT, SKIN,
     SUMIRE_STYLE(false), SUMIRE_ENGLISH_QWERTY(false), SPACE_HALF_WIDTH(false),
     TENKEY_SPACE_FLICK(false), KEEP_READING(false), BUNSETSU(false),
+    BUNSETSU_EDIT_BAR(false),
+    COMMITTED_PREEDIT_INPUT(false),
 }
 
 internal data class UsabilityOnboardingDraft(
@@ -418,6 +420,8 @@ internal data class UsabilityOnboardingDraft(
     val tenkeySpaceFlick: Boolean = true,
     val keepReading: Boolean = false,
     val bunsetsu: Boolean = false,
+    val bunsetsuEditBar: Boolean = false,
+    val committedPreeditInput: Boolean = false,
     val templateShortcuts: Boolean = false,
     // Customizing a style may change its display name to CUSTOM without changing the intended layout.
     val startWithFirstKeyboard: Boolean = false,
@@ -625,6 +629,8 @@ internal data class UsabilityOnboardingDraft(
         putBoolean(KEY_SPACE_FLICK, tenkeySpaceFlick)
         putBoolean(KEY_KEEP_READING, keepReading)
         putBoolean(KEY_BUNSETSU, bunsetsu)
+        putBoolean(KEY_BUNSETSU_EDIT_BAR, bunsetsuEditBar)
+        putBoolean(KEY_COMMITTED_PREEDIT_INPUT, committedPreeditInput)
         putBoolean(KEY_TEMPLATE_SHORTCUTS, templateShortcuts)
         putBoolean(KEY_START_WITH_FIRST, startWithFirstKeyboard)
         putBoolean(KEY_QWERTY_GLIDE, qwertyGlide)
@@ -684,6 +690,8 @@ internal data class UsabilityOnboardingDraft(
         private const val KEY_SPACE_FLICK = "draft.tenkeySpaceFlick"
         private const val KEY_KEEP_READING = "draft.keepReading"
         private const val KEY_BUNSETSU = "draft.bunsetsu"
+        private const val KEY_BUNSETSU_EDIT_BAR = "draft.bunsetsuEditBar"
+        private const val KEY_COMMITTED_PREEDIT_INPUT = "draft.committedPreeditInput"
         private const val KEY_TEMPLATE_SHORTCUTS = "draft.templateShortcuts"
         private const val KEY_START_WITH_FIRST = "draft.startWithFirstKeyboard"
         private const val KEY_QWERTY_GLIDE = "draft.qwertyGlide"
@@ -902,6 +910,8 @@ internal data class UsabilityOnboardingDraft(
                 tenkeySpaceFlick = bundle.getBoolean(KEY_SPACE_FLICK, fallback.tenkeySpaceFlick),
                 keepReading = bundle.getBoolean(KEY_KEEP_READING, fallback.keepReading),
                 bunsetsu = bundle.getBoolean(KEY_BUNSETSU, fallback.bunsetsu),
+                bunsetsuEditBar = bundle.getBoolean(KEY_BUNSETSU_EDIT_BAR, fallback.bunsetsuEditBar),
+                committedPreeditInput = bundle.getBoolean(KEY_COMMITTED_PREEDIT_INPUT, fallback.committedPreeditInput),
                 templateShortcuts = bundle.getBoolean(KEY_TEMPLATE_SHORTCUTS, fallback.templateShortcuts),
                 startWithFirstKeyboard = bundle.getBoolean(KEY_START_WITH_FIRST, presetId in OnboardingPresetId.inputStyles),
                 qwertyGlide = bundle.getBoolean(KEY_QWERTY_GLIDE, fallback.qwertyGlide),

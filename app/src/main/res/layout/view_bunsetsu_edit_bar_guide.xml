@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.BunsetsuEditBarGuideView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/bunsetsu_edit_bar_guide"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/bunsetsu_edit_bar_guide_title"
+        android:textColor="?attr/colorOnSurface"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="@string/bunsetsu_edit_bar_guide_intro"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:textSize="13sp" />
+
+    <FrameLayout
+        android:id="@+id/demo_stage"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:minHeight="104dp" />
+
+    <TextView
+        android:id="@+id/demo_caption"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:gravity="center"
+        android:text="@string/bunsetsu_edit_bar_guide_caption_before"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:textSize="12sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:layoutDirection="ltr">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_before"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:maxLines="2"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="@string/bunsetsu_edit_bar_guide_before"
+            app:icon="@drawable/outline_arrow_right_alt_24"
+            app:iconGravity="textEnd" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_slide_left"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:maxLines="2"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="@string/bunsetsu_edit_bar_guide_after"
+            app:icon="@drawable/outline_arrow_left_alt_24"
+            app:iconGravity="textStart" />
+    </LinearLayout>
+</com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.BunsetsuEditBarGuideView>

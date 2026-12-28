@@ -437,6 +437,58 @@ class UsabilityOnboardingApplierTest {
         assertEquals(UsabilityOnboardingDraft.MAX_TOGGLE_MS, base.copy(toggleTimeMs = 1500).snappedToggleTimeMs())
     }
 
+    @Test
+    fun bunsetsuEditBarOptionAppliesAndRestoresViaSnapshotAndDefaultsOff() {
+        assertFalse(AppPreference.bunsetsu_edit_bar_preference)
+        val snapshot = applier.captureSnapshot()
+
+        val initialDraft = applier.readCurrentDraft(
+            isTablet = false,
+            isNightMode = false,
+            isRerankerSupported = true,
+        )
+        assertFalse(initialDraft.bunsetsuEditBar)
+
+        val edited = initialDraft.editing(OnboardingOption.BUNSETSU_EDIT_BAR).copy(bunsetsuEditBar = true)
+        val restoredDraft = UsabilityOnboardingDraft.fromBundle(edited.toBundle(), isTablet = false, isNightMode = false)
+        assertTrue(restoredDraft.bunsetsuEditBar)
+
+        applier.applyDraft(restoredDraft, isTablet = false, isRerankerSupported = true, markCompleted = false)
+        assertTrue(AppPreference.bunsetsu_edit_bar_preference)
+
+        applier.restoreSnapshot(snapshot)
+        assertFalse(AppPreference.bunsetsu_edit_bar_preference)
+    }
+
+    @Test
+    fun committedPreeditInputOptionAppliesAndRestoresViaSnapshotAndDefaultsOff() {
+        assertFalse(AppPreference.committed_preedit_input_preference)
+        val snapshot = applier.captureSnapshot()
+
+        val initialDraft = applier.readCurrentDraft(
+            isTablet = false,
+            isNightMode = false,
+            isRerankerSupported = true,
+        )
+        assertFalse(initialDraft.committedPreeditInput)
+
+        val edited = initialDraft
+            .editing(OnboardingOption.COMMITTED_PREEDIT_INPUT)
+            .copy(committedPreeditInput = true)
+        val restoredDraft = UsabilityOnboardingDraft.fromBundle(
+            edited.toBundle(),
+            isTablet = false,
+            isNightMode = false,
+        )
+        assertTrue(restoredDraft.committedPreeditInput)
+
+        applier.applyDraft(restoredDraft, isTablet = false, isRerankerSupported = true, markCompleted = false)
+        assertTrue(AppPreference.committed_preedit_input_preference)
+
+        applier.restoreSnapshot(snapshot)
+        assertFalse(AppPreference.committed_preedit_input_preference)
+    }
+
     private fun resolveProjectFile(vararg candidates: String): File =
         candidates.asSequence().map(::File).firstOrNull(File::exists)
             ?: error("Could not locate any of ${candidates.toList()}")

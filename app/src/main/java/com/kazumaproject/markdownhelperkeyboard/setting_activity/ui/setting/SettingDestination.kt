@@ -6,6 +6,7 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.IdRes
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig
 import com.kazumaproject.core.R as CoreR
 
@@ -565,6 +566,11 @@ object SettingDestinations {
         "enable_typo_correction_qwerty_english_keyboard_preference",
         "omission_search_preference",
         "conversion_keep_composing_text_preference",
+        AppPreference.BUNSETSU_EDIT_BAR_KEY,
+        AppPreference.BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY,
+        AppPreference.COMMITTED_PREEDIT_INPUT_KEY,
+        AppPreference.COMMITTED_PREEDIT_ENTER_BEHAVIOR_KEY,
+        AppPreference.COMMITTED_PREEDIT_HOLD_ON_DELETE_KEY,
         "reconversion_preference",
         "keyboard_selection_preference",
         "setting_route_sumire_preferences",

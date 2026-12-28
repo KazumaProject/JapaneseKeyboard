@@ -851,6 +851,15 @@ object AppPreference {
 
     const val CONVERSION_KEEP_COMPOSING_TEXT_KEY = "conversion_keep_composing_text_preference"
 
+    const val BUNSETSU_EDIT_BAR_KEY = "bunsetsu_edit_bar_preference"
+    const val BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY = "bunsetsu_edit_bar_hide_candidates_preference"
+    const val BUNSETSU_EDIT_BAR_MAX_LINES_KEY = "bunsetsu_edit_bar_max_lines_preference"
+    const val BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_KEY = "bunsetsu_edit_bar_highlight_uncertain_preference"
+
+    const val COMMITTED_PREEDIT_INPUT_KEY = "committed_preedit_input_preference"
+    const val COMMITTED_PREEDIT_ENTER_BEHAVIOR_KEY = "committed_preedit_enter_behavior"
+    const val COMMITTED_PREEDIT_HOLD_ON_DELETE_KEY = "committed_preedit_hold_on_delete_preference"
+
     private val BUNSETSU_SEPARATION_PREFERENCE =
         Pair("conversion_bunsetsu_separation_preference", false)
 
@@ -859,6 +868,21 @@ object AppPreference {
 
     private val CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE =
         Pair(CONVERSION_KEEP_COMPOSING_TEXT_KEY, false)
+
+    private val BUNSETSU_EDIT_BAR_PREFERENCE = Pair(BUNSETSU_EDIT_BAR_KEY, false)
+    private val BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_PREFERENCE =
+        Pair(BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY, true)
+    private val BUNSETSU_EDIT_BAR_MAX_LINES_PREFERENCE =
+        Pair(BUNSETSU_EDIT_BAR_MAX_LINES_KEY, "1")
+    private val BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_PREFERENCE =
+        Pair(BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_KEY, true)
+
+    private val COMMITTED_PREEDIT_INPUT_PREFERENCE =
+        Pair(COMMITTED_PREEDIT_INPUT_KEY, false)
+    private val COMMITTED_PREEDIT_ENTER_BEHAVIOR_PREFERENCE =
+        Pair(COMMITTED_PREEDIT_ENTER_BEHAVIOR_KEY, "newline")
+    private val COMMITTED_PREEDIT_HOLD_ON_DELETE_PREFERENCE =
+        Pair(COMMITTED_PREEDIT_HOLD_ON_DELETE_KEY, false)
 
     private val RECONVERSION_PREFERENCE =
         Pair("reconversion_preference", false)
@@ -1164,6 +1188,7 @@ object AppPreference {
             NEW_SUMIRE_STYLE_KEY, SUMIRE_ENGLISH_QWERTY_PREFERENCE.first,
             SPACE_HANKAKU_ENABLE.first, "tenkey_space_flick_preference",
             CONVERSION_KEEP_COMPOSING_TEXT_KEY, BUNSETSU_SEPARATION_PREFERENCE.first,
+            BUNSETSU_EDIT_BAR_KEY, COMMITTED_PREEDIT_INPUT_KEY,
             NEW_SUMIRE_METHOD_KEY, QWERTY_ROMAJI_GLIDE_INPUT_PREFERENCE.first,
             QWERTY_GLIDE_INPUT_PREFERENCE.first, QWERTY_SHOW_NUMBER_BUTTONS.first,
             CONVERSION_KEY_SWIPE_CURSOR_MOVE_PREFERENCE.first, DELETE_KEY_LEFT_FLICK_PREFERENCE.first,
@@ -4491,6 +4516,72 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE.first, value)
+        }
+
+    var bunsetsu_edit_bar_preference: Boolean
+        get() = preferences.getBoolean(
+            BUNSETSU_EDIT_BAR_PREFERENCE.first,
+            BUNSETSU_EDIT_BAR_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(BUNSETSU_EDIT_BAR_PREFERENCE.first, value)
+        }
+
+    var bunsetsu_edit_bar_hide_candidates_preference: Boolean
+        get() = preferences.getBoolean(
+            BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_PREFERENCE.first,
+            BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_PREFERENCE.first, value)
+        }
+
+    var bunsetsu_edit_bar_max_lines_preference: String
+        get() = preferences.getString(
+            BUNSETSU_EDIT_BAR_MAX_LINES_PREFERENCE.first,
+            BUNSETSU_EDIT_BAR_MAX_LINES_PREFERENCE.second
+        ) ?: BUNSETSU_EDIT_BAR_MAX_LINES_PREFERENCE.second
+        set(value) = preferences.edit {
+            it.putString(
+                BUNSETSU_EDIT_BAR_MAX_LINES_PREFERENCE.first,
+                if (value == "2") "2" else "1"
+            )
+        }
+
+    var bunsetsu_edit_bar_highlight_uncertain_preference: Boolean
+        get() = preferences.getBoolean(
+            BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_PREFERENCE.first,
+            BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_PREFERENCE.first, value)
+        }
+
+    var committed_preedit_input_preference: Boolean
+        get() = preferences.getBoolean(
+            COMMITTED_PREEDIT_INPUT_PREFERENCE.first,
+            COMMITTED_PREEDIT_INPUT_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(COMMITTED_PREEDIT_INPUT_PREFERENCE.first, value)
+        }
+
+    var committed_preedit_enter_behavior: String
+        get() = preferences.getString(
+            COMMITTED_PREEDIT_ENTER_BEHAVIOR_PREFERENCE.first,
+            COMMITTED_PREEDIT_ENTER_BEHAVIOR_PREFERENCE.second
+        ) ?: COMMITTED_PREEDIT_ENTER_BEHAVIOR_PREFERENCE.second
+        set(value) = preferences.edit {
+            it.putString(COMMITTED_PREEDIT_ENTER_BEHAVIOR_PREFERENCE.first, value)
+        }
+
+    var committed_preedit_hold_on_delete_preference: Boolean
+        get() = preferences.getBoolean(
+            COMMITTED_PREEDIT_HOLD_ON_DELETE_PREFERENCE.first,
+            COMMITTED_PREEDIT_HOLD_ON_DELETE_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(COMMITTED_PREEDIT_HOLD_ON_DELETE_PREFERENCE.first, value)
         }
 
     var reconversion_preference: Boolean

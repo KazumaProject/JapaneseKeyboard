@@ -118,6 +118,8 @@ internal class UsabilityOnboardingApplier(
             tenkeySpaceFlick = appPreference.tenkey_space_flick_preference,
             keepReading = appPreference.conversion_keep_composing_text_preference,
             bunsetsu = appPreference.bunsetsu_separation_preference,
+            bunsetsuEditBar = appPreference.bunsetsu_edit_bar_preference,
+            committedPreeditInput = appPreference.committed_preedit_input_preference,
             qwertyGlide = appPreference.qwerty_romaji_glide_input_preference ||
                 appPreference.qwerty_glide_input_preference,
             qwertyNumberRow = appPreference.qwerty_show_number_buttons == true,
@@ -204,6 +206,8 @@ internal class UsabilityOnboardingApplier(
                 OnboardingOption.TENKEY_SPACE_FLICK -> appPreference.tenkey_space_flick_preference = draft.tenkeySpaceFlick
                 OnboardingOption.KEEP_READING -> appPreference.conversion_keep_composing_text_preference = draft.keepReading
                 OnboardingOption.BUNSETSU -> appPreference.bunsetsu_separation_preference = draft.bunsetsu
+                OnboardingOption.BUNSETSU_EDIT_BAR -> appPreference.bunsetsu_edit_bar_preference = draft.bunsetsuEditBar
+                OnboardingOption.COMMITTED_PREEDIT_INPUT -> appPreference.committed_preedit_input_preference = draft.committedPreeditInput
                 OnboardingOption.QWERTY_GLIDE -> {
                     appPreference.qwerty_romaji_glide_input_preference = draft.qwertyGlide
                     appPreference.qwerty_glide_input_preference = draft.qwertyGlide

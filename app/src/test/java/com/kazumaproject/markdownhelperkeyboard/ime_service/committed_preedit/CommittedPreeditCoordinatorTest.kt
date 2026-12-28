@@ -600,4 +600,35 @@ class CommittedPreeditCoordinatorTest {
         coordinator.closeAndCommit(bridge, "汽車の運行予定")
         assertFalse(coordinator.isOpen)
     }
+
+    @Test
+    fun refreshesStaleCursorFromExtractedRangeAndIgnoresLateEchoAfterClearingToEmpty() {
+        val scheduler = FakeScheduler()
+        val coordinator = CommittedPreeditCoordinator(clockMs = { scheduler.nowMs }, scheduler = scheduler)
+        val bridge = FakeEditorBridge()
+
+        // Stale lastSelStart (e.g., 5 after external clear/delete) must be corrected by live ExtractedText (0).
+        coordinator.onSelectionUpdated(bridge, 5, 5, -1, -1)
+        bridge.selStart = 0
+        bridge.selEnd = 0
+        assertEquals(PreeditWriteResult.Applied, coordinator.updateOpenPreedit(bridge, "あ"))
+        assertEquals(0, coordinator.openStart)
+        assertEquals("あ", bridge.text.toString())
+
+        // Clearing open sentence to empty must record unreported deletion cursor so a delayed echo does not close next sentence.
+        assertEquals(PreeditWriteResult.Applied, coordinator.updateOpenPreedit(bridge, "あいう"))
+        assertEquals(PreeditWriteResult.Applied, coordinator.updateOpenPreedit(bridge, ""))
+        assertFalse(coordinator.isOpen)
+        assertEquals("", bridge.text.toString())
+
+        // Open the next sentence before the editor delivers the delayed echo at 0..3.
+        assertEquals(PreeditWriteResult.Applied, coordinator.updateOpenPreedit(bridge, "ここ"))
+        assertTrue(coordinator.isOpen)
+        assertEquals(
+            SelectionEventResult.IgnoredLatePreSentence,
+            coordinator.onSelectionUpdated(bridge, 3, 3, -1, -1),
+        )
+        assertTrue(coordinator.isOpen)
+        assertEquals("ここ", bridge.text.toString())
+    }
 }

@@ -98,6 +98,31 @@ object SettingSearchIndex {
             "次候補", "プレビュー", "書き換えない", "そのまま", "既存優先",
             "keep composing", "composing text", "preview", "confirm", "iphone",
         ),
+        AppPreference.BUNSETSU_EDIT_BAR_KEY to listOf(
+            "文節編集バー", "文節", "スライド", "境界", "結合", "分割", "ルビ", "ふりがな",
+            "やり直し", "確定", "segment", "bunsetsu", "bar", "slide", "boundary", "split", "join", "ruby",
+        ),
+        AppPreference.BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY to listOf(
+            "文節編集バー", "候補を隠す", "候補欄", "タップ", "コンパクト", "bunsetsu", "hide candidates", "focus",
+        ),
+        AppPreference.BUNSETSU_EDIT_BAR_MAX_LINES_KEY to listOf(
+            "文節編集バー", "表示行数", "1行", "2行", "折り返し", "bunsetsu", "lines", "wrap",
+        ),
+        AppPreference.BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_KEY to listOf(
+            "文節編集バー", "あいまい", "強調", "ハイライト", "変換", "bunsetsu", "uncertain", "highlight",
+        ),
+        AppPreference.COMMITTED_PREEDIT_INPUT_KEY to listOf(
+            "確定なし", "確定なし入力", "下線なし", "直接入力", "未確定なし", "ライブ",
+            "committed", "preedit", "underline", "no underline", "direct",
+        ),
+        AppPreference.COMMITTED_PREEDIT_ENTER_BEHAVIOR_KEY to listOf(
+            "確定なし", "Enter", "改行", "確定のみ", "下スワイプ", "エンター",
+            "committed", "enter", "newline", "commit", "swipe",
+        ),
+        AppPreference.COMMITTED_PREEDIT_HOLD_ON_DELETE_KEY to listOf(
+            "確定なし", "削除", "Backspace", "ライブ変換", "保留", "修正",
+            "committed", "delete", "backspace", "hold", "live conversion",
+        ),
         "henkan_delete_tap_action" to listOf(
             "候補ハイライト時の削除キー動作", "変換解除", "変換モード", "変換を取り消す", "長押し", "前の候補",
             "cancel conversion", "previous candidate", "long press",
