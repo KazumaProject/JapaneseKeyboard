@@ -34,6 +34,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /** Run with investigation/custom-toggle.init.gradle and surface=normal, floating, or split.
+ * Use keyboard=ADAPTIVE_TENKEY to exercise Sumire under Fit (12-key).
  * The deletion regression also accepts keyboard=TENKEY, GOJUON, SUMIRE, or CUSTOM.
  */
 @RunWith(AndroidJUnit4::class)
@@ -42,14 +43,15 @@ class SumireInputLifecycleDeviceTest {
     private val automation get() = ins.uiAutomation
     private val context get() = ins.targetContext
     private val surface = InstrumentationRegistry.getArguments().getString("surface", "normal")
+    private val keyboard = InstrumentationRegistry.getArguments().getString("keyboard", "SUMIRE")
+    private val sumireType = if (keyboard == "ADAPTIVE_TENKEY") keyboard else "SUMIRE"
     private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
         automation.executeShellCommand(command)).bufferedReader().use { it.readText() }
 
     @Test fun deletingKanaRestoresTheRemainingCharactersDakutenAction() = runBlocking {
         assumeTrue("Use investigation/custom-toggle.init.gradle",
             context.packageName.startsWith("com.kazumaproject.customtoggletest"))
-        val keyboard = InstrumentationRegistry.getArguments().getString("keyboard", "SUMIRE")
-        check(keyboard in listOf("TENKEY", "GOJUON", "SUMIRE", "CUSTOM"))
+        check(keyboard in listOf("TENKEY", "GOJUON", "SUMIRE", "ADAPTIVE_TENKEY", "CUSTOM"))
         check(surface in listOf("normal", "floating", "split"))
         val target = "${context.packageName}/com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService"
         val oldIme = shell("settings get secure default_input_method").trim()
@@ -70,6 +72,7 @@ class SumireInputLifecycleDeviceTest {
         try {
             check(prefs.edit().clear()
                 .putString("keyboard_order_preference", "[\"${if (surface == "split") "SPLIT" else keyboard}\"]")
+                .putString("fit_tenkey_input_method", "sumire".takeIf { keyboard == "ADAPTIVE_TENKEY" })
                 .putBoolean("save_last_used_keyboard", false)
                 .putBoolean("gojuon_keyboard_type_migrated_v1", true)
                 .putBoolean("keyboard_floating_preference", surface == "floating")
@@ -99,7 +102,7 @@ class SumireInputLifecycleDeviceTest {
             editor { it.restartEditorInput(clearText = true) }
             key("あ")
             SystemClock.sleep(500)
-            fun delete() = press(if (keyboard in listOf("SUMIRE", "CUSTOM")) key("Del") else keyById("key_delete"))
+            fun delete() = press(if (keyboard in listOf("SUMIRE", "ADAPTIVE_TENKEY", "CUSTOM")) key("Del") else keyById("key_delete"))
             fun dakuten() = press(when (keyboard) {
                 "TENKEY" -> keyById("key_small_letter")
                 "GOJUON" -> keyById("key_10")
@@ -148,7 +151,8 @@ class SumireInputLifecycleDeviceTest {
         }
         try {
             check(prefs.edit().clear()
-                .putString("keyboard_order_preference", if (surface == "split") "[\"SPLIT\",\"QWERTY\"]" else "[\"SUMIRE\",\"QWERTY\"]")
+                .putString("keyboard_order_preference", if (surface == "split") "[\"SPLIT\",\"QWERTY\"]" else "[\"$sumireType\",\"QWERTY\"]")
+                .putString("fit_tenkey_input_method", "sumire".takeIf { keyboard == "ADAPTIVE_TENKEY" })
                 .putBoolean("save_last_used_keyboard", false)
                 .putBoolean("gojuon_keyboard_type_migrated_v1", true)
                 .putBoolean("keyboard_floating_preference", surface == "floating")
@@ -164,8 +168,8 @@ class SumireInputLifecycleDeviceTest {
                 .putBoolean("independent_multi_touch_preference", true)
                 .putBoolean("key_sound_preference", false)
                 .putInt("long_press_timeout_preference", 300)
-                .putString("split_keyboard_main_type", "SUMIRE")
-                .putString("split_keyboard_sub_type", "SUMIRE")
+                .putString("split_keyboard_main_type", sumireType)
+                .putString("split_keyboard_sub_type", sumireType)
                 .putFloat("split_keyboard_main_portrait_width", 170f)
                 .putFloat("split_keyboard_sub_portrait_width", 170f)
                 .putFloat("split_keyboard_main_portrait_height", 200f)
@@ -264,7 +268,8 @@ class SumireInputLifecycleDeviceTest {
         val wasEnabled = shell("ime list -s").lineSequence().any { it.trim() == target }
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
         check(prefs.edit().clear()
-            .putString("keyboard_order_preference", "[\"SUMIRE\",\"QWERTY\"]")
+            .putString("keyboard_order_preference", "[\"$sumireType\",\"QWERTY\"]")
+            .putString("fit_tenkey_input_method", "sumire".takeIf { keyboard == "ADAPTIVE_TENKEY" })
             .putBoolean("save_last_used_keyboard", false)
             .putBoolean("gojuon_keyboard_type_migrated_v1", true)
             .putString("sumire_input_method_preference", "toggle")
@@ -452,8 +457,16 @@ class SumireInputLifecycleDeviceTest {
     }
     private fun awaitKey(find: () -> Rect?): Rect {
         val until = SystemClock.uptimeMillis() + 15000
+        // Accessibility can expose off-screen keys while the IME is sliding into view.
+        var previous: Rect? = null
         while (SystemClock.uptimeMillis() < until) {
-            find()?.let { return it }
+            val bounds = find()
+            val display = context.resources.displayMetrics
+            if (bounds != null && bounds == previous &&
+                bounds.centerX() in 0 until display.widthPixels &&
+                bounds.centerY() in 0 until display.heightPixels
+            ) return bounds
+            previous = bounds
             SystemClock.sleep(100)
         }
         error("Missing key on $surface: " + nodes().joinToString { "${it.text}/${it.contentDescription}/${it.viewIdResourceName}" })

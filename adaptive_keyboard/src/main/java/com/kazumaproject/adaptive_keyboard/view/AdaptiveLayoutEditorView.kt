@@ -61,6 +61,11 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
 
     var onKeySelected: ((AdaptiveKeySpec) -> Unit)? = null
     var onProfileChanged: ((AdaptiveProfile) -> Unit)? = null
+    /** With a projected layout, slot IDs describe geometry only. */
+    var iconResolver: ((AdaptiveKeySpec) -> Int?)? = null
+
+    fun previewLabel(key: AdaptiveKeySpec): String =
+        if (iconResolver != null) key.label else keyAppearance.previewLabel(context, profile.layoutKind, key)
 
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
     private var startX: Float = 0f
@@ -266,8 +271,10 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
             settings = settings,
             theme = theme,
             appearance = keyAppearance,
-            labelResolver = { keyAppearance.previewLabel(context, profile.layoutKind, it) },
+            labelResolver = ::previewLabel,
+            iconResolver = iconResolver,
             subLabelsResolver = { key ->
+                if (iconResolver != null) return@drawKeyboard null
                 val entry = AdaptivePresets.tenkeyFlickMap(InputMode.ModeJapanese)[key.id] ?: return@drawKeyboard null
                 buildMap {
                     entry.left?.let { put(AdaptiveFlickDirection.LEFT, it) }
@@ -280,7 +287,7 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
             swapTargetKeyId = swapTargetId,
             isInteractingFast = dragging,
             forceFullVisual = true,
-            showFlickAxesOverlay = true,
+            showFlickAxesOverlay = iconResolver == null,
         )
 
         // The target can move aside during preview. Keep the badge clear of the labels.

@@ -60,6 +60,7 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
     val guideKeys: Collection<AdaptiveKeySpec> get() = baseKeysById.values
 
     private val keyIcons = AdaptiveKeyIcons(context)
+    private var iconResolver: ((AdaptiveKeySpec) -> Int?)? = null
     private var appearance = AdaptiveKeyAppearance()
     private var theme: AdaptiveRenderTheme = AdaptiveSkinBridge.resolve(context)
 
@@ -98,17 +99,19 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
         calibrationMode: CalibrationMode,
         renderTheme: AdaptiveRenderTheme = AdaptiveSkinBridge.resolve(context),
         keyAppearance: AdaptiveKeyAppearance = AdaptiveKeyAppearance(),
+        guideSlots: List<AdaptiveKeySpec>? = null,
+        guideIcon: ((AdaptiveKeySpec) -> Int?)? = null,
     ) {
         layoutKind = kind
         theme = renderTheme
         appearance = keyAppearance
-        val layout = when (kind) {
+        iconResolver = guideIcon
+        val keys = guideSlots ?: when (kind) {
             AdaptiveLayoutKind.TENKEY -> AdaptivePresets.tenkeyLayout(
                 AdaptivePresets.createTenkeyBase(), appearance.useThreeStateKeyboard,
             )
             AdaptiveLayoutKind.QWERTY -> AdaptivePresets.createQwertyBase()
-        }
-        val keys = layout.map { it.copy(label = appearance.previewLabel(context, kind, it)) }
+        }.map { it.copy(label = appearance.previewLabel(context, kind, it)) }
         baseKeysById.clear()
         keys.associateByTo(baseKeysById) { it.id }
         steps = NaturalTextCalibrator.buildSteps(kind, calibrationMode, keys)
@@ -300,8 +303,12 @@ class AdaptiveCalibrationView @JvmOverloads constructor(
     ) {
         val saved = canvas.save()
         canvas.translate(cx, cy)
+        // The modifier prompt can differ from its idle icon when entering a small kana.
+        val slot = baseKeysById[id]?.takeIf { it.label == label }
         val drewIcon = keyIcons.draw(
-            canvas, layoutKind, id, label, keyWidth.toInt(), keyHeight.toInt(), textPaint.color, theme, appearance,
+            canvas, layoutKind, if (iconResolver == null) id else "", label,
+            keyWidth.toInt(), keyHeight.toInt(), textPaint.color, theme, appearance,
+            overrideResId = slot?.let { iconResolver?.invoke(it) },
         )
         if (!drewIcon) {
             val fm = textPaint.fontMetrics

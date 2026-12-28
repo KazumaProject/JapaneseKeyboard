@@ -51,7 +51,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
     private var pressedPixels = IntArray(0)
     private var bounds = emptyArray<Rect>()
     private var cachedKeyIds: List<String> = emptyList()
-    private var pressedIndex = -1
+    private var pressed = BooleanArray(0)
     private var cachedWidth = 0
     private var cachedHeight = 0
     private var cachedKeySignature = 0L
@@ -119,7 +119,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
         cachedKeyIds = emptyList()
         pixelOwners = ByteArray(0)
         pressedPixels = IntArray(0)
-        pressedIndex = -1
+        pressed = BooleanArray(0)
         cachedWidth = 0
         cachedHeight = 0
         cachedKeySignature = 0L
@@ -134,7 +134,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
         layoutKind: AdaptiveLayoutKind,
         settings: AdaptiveSettings,
         theme: AdaptiveRenderTheme,
-        labelResolver: (AdaptiveKeySpec) -> String,
+        labelResolver: ((AdaptiveKeySpec) -> String)? = null,
         subLabelsResolver: ((AdaptiveKeySpec) -> Map<AdaptiveFlickDirection, Char>?)? = null,
         pressedKeyId: String? = null,
         selectedKeyId: String? = null,
@@ -147,10 +147,14 @@ class AdaptiveKeyboardRenderer(context: Context) {
         popupAnchorX: Float = 0f,
         popupAnchorY: Float = 0f,
         appearance: AdaptiveKeyAppearance = AdaptiveKeyAppearance(),
+        iconResolver: ((AdaptiveKeySpec) -> Int?)? = null,
+        isKeyPressed: ((Int) -> Boolean)? = null,
     ) {
         if (widthPx <= 0 || heightPx <= 0 || keys.isEmpty()) return
         dstRect.set(0, 0, widthPx, heightPx)
-        if (!forceFullVisual && settings.visualStyle == AdaptiveVisualStyle.STEALTH) {
+        // The standard grid cannot represent Sumire's multi-row keys. Its child views
+        // provide the labels, and the field uses the unwarped anchors in Stealth.
+        if (labelResolver != null && !forceFullVisual && settings.visualStyle == AdaptiveVisualStyle.STEALTH) {
             // The editor and report always show the actual touch targets. Only the input
             // keyboard and its preview switch to standard, unwarped key faces.
             if (cachedBitmap != null) release()
@@ -173,6 +177,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
                 rotateLabels = false,
                 theme = theme,
                 labelResolver = labelResolver,
+                iconResolver = iconResolver,
                 subLabelsResolver = subLabelsResolver,
                 selectedKeyId = null,
                 swapTargetKeyId = null,
@@ -252,14 +257,18 @@ class AdaptiveKeyboardRenderer(context: Context) {
         }
 
         val bmp = cachedBitmap ?: return
-        val index = if (pressedKeyId == null) -1 else keys.indexOfFirst { it.id == pressedKeyId }
-        if (index != pressedIndex) {
-            // Overlapping key rectangles are clipped by the owner map.
-            swapColors(pressedIndex)
-            swapColors(index)
-            pressedIndex = index
+        // Sumire can have a highlighted mode and one or more pressed keys at once.
+        for (index in keys.indices) {
+            val down = isKeyPressed?.invoke(index) ?: (keys[index].id == pressedKeyId)
+            if (down != pressed[index]) {
+                swapColors(index)
+                pressed[index] = down
+            }
         }
         canvas.drawBitmap(bmp, null, dstRect, bitmapPaint)
+
+        // Sumire uses its own key views for labels, guides and icons.
+        if (labelResolver == null) return
 
         // Draw optional flick axes overlay
         val displayPrepared = CapsuleVoronoiField.prepare(
@@ -309,6 +318,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
             rotateLabels = settings.rotateLabels,
             theme = theme,
             labelResolver = labelResolver,
+            iconResolver = iconResolver,
             subLabelsResolver = subLabelsResolver,
             selectedKeyId = selectedKeyId,
             swapTargetKeyId = swapTargetKeyId,
@@ -415,7 +425,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
         }
         bitmap.setPixels(pixelBuffer, 0, targetW, 0, 0, targetW, targetH)
         cachedKeyIds = keys.map { it.id }
-        pressedIndex = -1
+        pressed = BooleanArray(keys.size)
         cachedKeySignature = sig
         cachedLowRes = lowRes
     }
@@ -551,6 +561,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
         rotateLabels: Boolean,
         theme: AdaptiveRenderTheme,
         labelResolver: (AdaptiveKeySpec) -> String,
+        iconResolver: ((AdaptiveKeySpec) -> Int?)?,
         subLabelsResolver: ((AdaptiveKeySpec) -> Map<AdaptiveFlickDirection, Char>?)?,
         selectedKeyId: String?,
         swapTargetKeyId: String?,
@@ -609,10 +620,10 @@ class AdaptiveKeyboardRenderer(context: Context) {
             val splitSideKey = tenKey && !appearance.useThreeStateKeyboard &&
                 (k.id == AdaptivePresets.KEY_ID_SYM || k.id == AdaptivePresets.KEY_ID_NUMBER)
             val iconDrawn = icons.draw(
-                canvas, layoutKind, k.id, label,
+                canvas, layoutKind, if (iconResolver == null) k.id else "", label,
                 if (prepared == null) box.width() else if (splitSideKey) splitWidth else keyWidth,
                 if (prepared == null) box.height() else keyHeight,
-                labelPaint.color, theme, appearance,
+                labelPaint.color, theme, appearance, overrideResId = iconResolver?.invoke(k),
             )
             val subs = if (tenKey && (isSelected || showFlickGuide)) subLabelsResolver?.invoke(k) else null
             var offX = 18f * density

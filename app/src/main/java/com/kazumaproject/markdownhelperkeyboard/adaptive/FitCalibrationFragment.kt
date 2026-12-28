@@ -8,6 +8,7 @@ import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.ImageSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -37,6 +38,7 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveGripTag
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveRenderTheme
+import com.kazumaproject.core.ui.font.KeyboardFontGlyphDrawable
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPresentationContext
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveCalibrationView
@@ -44,7 +46,9 @@ import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.navigateSafely
+import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.SumireSpecialKeyRepository
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 /**
  * Guided calibration screen with multi-layer visual guides:
@@ -56,7 +60,10 @@ import dagger.hilt.android.AndroidEntryPoint
 @AndroidEntryPoint
 class FitCalibrationFragment : Fragment() {
 
+    @Inject lateinit var sumireKeys: SumireSpecialKeyRepository
+    private var sumireGuide: FitSumireGuide? = null
     private lateinit var layoutKind: AdaptiveLayoutKind
+    private lateinit var prefs: AdaptivePreferences
     private lateinit var theme: AdaptiveRenderTheme
     private var calibrationMode: CalibrationMode = CalibrationMode.QUICK
 
@@ -92,7 +99,7 @@ class FitCalibrationFragment : Fragment() {
         val density = resources.displayMetrics.density
         fun dp(v: Float) = (v * density).toInt()
 
-        val prefs = AdaptivePreferences(ctx)
+        prefs = AdaptivePreferences(ctx)
         val surface = AdaptivePreferences.currentOrientationSurface(ctx)
         if (!prefs.canSaveCalibration(layoutKind, prefs.calibrationProfileId(layoutKind, surface))) {
             return TextView(ctx).apply {
@@ -368,8 +375,18 @@ class FitCalibrationFragment : Fragment() {
         rootScroll = scroll
         contentContainer = content
         ResponsiveSettingsLayout.applyCenteredMaxWidth(content)
-        restartCalibration()
         return scroll
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        val content = contentContainer ?: return
+        if (layoutKind == AdaptiveLayoutKind.TENKEY && prefs.isFitSumire) {
+            loadFitSumireGuide(sumireKeys, content) {
+                sumireGuide = it
+                restartCalibration()
+            }
+        } else restartCalibration()
     }
 
     private fun restartCalibration() {
@@ -380,11 +397,27 @@ class FitCalibrationFragment : Fragment() {
             btn.setBackgroundColor(if (active) theme.accentColor else theme.fieldPalette.specialKeyArgb)
             btn.setTextColor(if (active) theme.selectedTextColor else theme.specialTextColor)
         }
-        val appearance = when (layoutKind) {
-            AdaptiveLayoutKind.TENKEY -> KeyboardKeyPresentation.adaptiveTenkeyAppearance()
-            AdaptiveLayoutKind.QWERTY -> KeyboardKeyPresentation.adaptiveQwertyAppearance()
+        val guide = sumireGuide
+        val appearance = when {
+            guide != null -> fitSumireAppearance()
+            layoutKind == AdaptiveLayoutKind.TENKEY -> KeyboardKeyPresentation.adaptiveTenkeyAppearance()
+            else -> KeyboardKeyPresentation.adaptiveQwertyAppearance()
         }
-        calibrationView?.startSession(layoutKind, calibrationMode, theme, appearance)
+        calibrationView?.startSession(
+            layoutKind, calibrationMode, theme, appearance, guide?.calibrationKeys, guide?.let { it::icon },
+        )
+    }
+
+    private fun TextView.guideLabel(id: String, label: String, size: Int): CharSequence {
+        val guide = sumireGuide ?: return label
+        val slot = guide.calibrationKeys.firstOrNull { it.id == id && it.label == label } ?: return label
+        val resId = guide.icon(slot) ?: return label
+        val icon = KeyboardFontGlyphDrawable.create(context, resId, theme.iconFont)?.mutate() ?: return label
+        icon.setBounds(0, 0, size, size)
+        icon.setTint(currentTextColor)
+        return SpannableStringBuilder(label).apply {
+            setSpan(ImageSpan(icon), 0, length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
     }
 
     private fun renderGuideForStep(step: CalibrationStep, idx: Int, total: Int) {
@@ -396,9 +429,9 @@ class FitCalibrationFragment : Fragment() {
         progressBar?.progress = if (total > 0) ((idx * 100) / total) else 0
 
         val spaceLabel = getString(R.string.fit_calibration_space_label)
-        val glyphText = if (step.keyId == AdaptivePresets.KEY_ID_SPACE) spaceLabel else step.targetLabel
+        val glyphText = if (sumireGuide == null && step.keyId == AdaptivePresets.KEY_ID_SPACE) spaceLabel else step.targetLabel
         targetGlyphView?.apply {
-            text = glyphText
+            text = guideLabel(step.keyId, glyphText, dp(24f))
             val size = when (glyphText.codePointCount(0, glyphText.length)) {
                 1 -> 24f
                 2, 3 -> 16f
@@ -500,11 +533,10 @@ class FitCalibrationFragment : Fragment() {
                 }
                 val chip = TextView(ctx).apply {
                     val label = when {
-                        key.id == AdaptivePresets.KEY_ID_SPACE -> spaceLabel
+                        sumireGuide == null && key.id == AdaptivePresets.KEY_ID_SPACE -> spaceLabel
                         isCurrent -> step.keyLabel
                         else -> key.label
                     }
-                    text = if (isDone) "$label✓" else label
                     gravity = Gravity.CENTER
                     isSingleLine = true
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, if (layoutKind == AdaptiveLayoutKind.TENKEY) 11f else 9.5f)
@@ -516,6 +548,8 @@ class FitCalibrationFragment : Fragment() {
                             else -> theme.specialTextColor
                         },
                     )
+                    val glyph = guideLabel(key.id, label, dp(15f))
+                    text = if (isDone) SpannableStringBuilder(glyph).append("✓") else glyph
                     background = GradientDrawable().apply {
                         setColor(
                             when {
@@ -538,7 +572,6 @@ class FitCalibrationFragment : Fragment() {
 
     private fun handleCalibrationFinished(recordedSamples: List<CalibrationSample>) {
         val ctx = context ?: return
-        val prefs = AdaptivePreferences(ctx)
         val surface = AdaptivePreferences.currentOrientationSurface(ctx)
         val calibrationProfileId = prefs.calibrationProfileId(layoutKind, surface)
         val baseName = getString(
@@ -600,6 +633,7 @@ class FitCalibrationFragment : Fragment() {
         calibrationView?.onStepRejected = null
         calibrationView?.onCalibrationCompleted = null
         calibrationView = null
+        sumireGuide = null
         modeButtons.clear()
         rootScroll = null
         progressBar = null

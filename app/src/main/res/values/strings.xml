@@ -2397,6 +2397,8 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_editor_title">Adjust Key Layout</string>
     <string name="fit_report_title">Finger Habit Report</string>
     <string name="fit_settings_category_profile">Profiles &amp; Calibration</string>
+    <string name="fit_settings_input_method">12-key input method</string>
+    <string name="fit_settings_input_method_summary">Each method saves its own Fit settings and profiles. Sumire β uses your Sumire layout and gestures.</string>
     <string name="fit_settings_category_adaptation">Touch and gesture controls</string>
     <string name="fit_settings_category_visual">Appearance &amp; Style</string>
     <string name="fit_settings_category_data">Habit Report &amp; Data</string>
