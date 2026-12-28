@@ -234,13 +234,19 @@ class ClipboardHistoryViewModel @Inject constructor(
                 }
             }
         }
+        if (entries.any { it.itemType == ItemType.IMAGE && it.tempImagePath == null }) {
+            withContext(ioDispatcher) { deleteUndoFiles(entries) }
+            onDeleted(0)
+            return@launch
+        }
+        repository.deleteByIds(targets.map { it.id })
+        // Publish the buffer and its Snackbar together, without suspending in between.
         val previous = pendingUndoEntries
         pendingUndoEntries = entries
+        onDeleted(entries.size)
         if (previous.isNotEmpty()) {
             withContext(ioDispatcher) { deleteUndoFiles(previous) }
         }
-        repository.deleteByIds(targets.map { it.id })
-        onDeleted(entries.size)
     }
 
     fun undoLastDeletion() {
@@ -376,12 +382,13 @@ class ClipboardHistoryViewModel @Inject constructor(
     private fun copyImageForUndo(sourcePath: String): String? {
         val source = File(sourcePath)
         if (!source.exists()) return null
+        val target = File(undoDir, "undo_${UUID.randomUUID()}.png")
         return try {
             if (!undoDir.exists()) undoDir.mkdirs()
-            val target = File(undoDir, "undo_${UUID.randomUUID()}.png")
             source.copyTo(target, overwrite = true)
             target.absolutePath
         } catch (_: Exception) {
+            target.delete()
             null
         }
     }

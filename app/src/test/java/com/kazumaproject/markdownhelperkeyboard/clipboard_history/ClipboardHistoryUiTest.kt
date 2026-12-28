@@ -2,7 +2,10 @@ package com.kazumaproject.markdownhelperkeyboard.clipboard_history
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.os.Looper
 import android.view.ContextThemeWrapper
+import android.view.LayoutInflater
 import android.view.View
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
@@ -15,9 +18,12 @@ import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.Clipb
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.database.ItemType
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.ui.ClipboardHistoryAdapter
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.ui.ClipboardHistoryFilter
+import com.kazumaproject.markdownhelperkeyboard.clipboard_history.ui.ClipboardHistoryFragment
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.ui.ClipboardHistoryListItem
 import com.kazumaproject.markdownhelperkeyboard.clipboard_history.ui.ClipboardHistoryViewModel
 import com.kazumaproject.markdownhelperkeyboard.repository.ClipboardHistoryRepository
+import java.io.File
+import java.time.Duration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,11 +39,15 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.spy
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -204,5 +214,71 @@ class ClipboardHistoryUiTest {
         assertTrue(vm.selectedIds.value.isEmpty())
         vm.exitSelectionMode()
         vm.discardUndoBuffer()
+    }
+
+    @Test
+    fun replacingSnackbarDoesNotDiscardSecondDeletion() = runTest {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val themed = ContextThemeWrapper(activity, R.style.Theme_MarkdownKeyboard)
+            val repo = mock<ClipboardHistoryRepository>()
+            whenever(repo.allHistory).thenReturn(MutableStateFlow(sampleItems))
+            for (item in sampleItems.take(2)) {
+                whenever(repo.getFullText(item)).thenReturn(item.preview)
+            }
+            val vm = ClipboardHistoryViewModel(repo, mock(), themed).apply {
+                ioDispatcher = testDispatcher
+            }
+            val fragment = spy(ClipboardHistoryFragment())
+            doReturn(themed).whenever(fragment).context
+            val type = ClipboardHistoryFragment::class.java
+            type.getDeclaredField("viewModel\$delegate").apply {
+                isAccessible = true
+                set(fragment, lazyOf(vm))
+            }
+            val root = fragment.onCreateView(LayoutInflater.from(themed), null, null)
+            activity.setContentView(root)
+            val main = shadowOf(Looper.getMainLooper())
+            val delete = type.getDeclaredMethod("deleteItemsWithUndoSnackbar", List::class.java)
+            delete.isAccessible = true
+            for (item in sampleItems.take(2)) {
+                delete.invoke(fragment, listOf(item))
+                advanceUntilIdle()
+                main.idleFor(Duration.ofMillis(650))
+            }
+            root.findViewById<View>(com.google.android.material.R.id.snackbar_action).performClick()
+            advanceUntilIdle()
+            main.idleFor(Duration.ofMillis(650))
+            verify(repo).insertClipboardItem(
+                ClipboardItem.Text(id = 0L, text = sampleItems[1].preview, isPinned = false),
+                isPinned = false,
+            )
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun failedStagingLeavesSelectedClipsIntact() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = mock<ClipboardHistoryRepository>()
+        val source = File.createTempFile("clip-", ".png", context.filesDir)
+        val blockedCache = object : ContextWrapper(context) {
+            override fun getCacheDir() = source
+        }
+        val image = sampleItems[2].copy(contentPath = source.absolutePath)
+        val selection = listOf(sampleItems[0], image)
+        whenever(repo.allHistory).thenReturn(MutableStateFlow(selection))
+        whenever(repo.getFullText(sampleItems[0])).thenReturn(sampleItems[0].preview)
+        val vm = ClipboardHistoryViewModel(repo, mock(), blockedCache).apply {
+            ioDispatcher = testDispatcher
+        }
+        var deleted = -1
+        vm.deleteWithUndo(selection) { deleted = it }
+        advanceUntilIdle()
+
+        verify(repo, never()).deleteByIds(any())
+        assertEquals(0, deleted)
     }
 }

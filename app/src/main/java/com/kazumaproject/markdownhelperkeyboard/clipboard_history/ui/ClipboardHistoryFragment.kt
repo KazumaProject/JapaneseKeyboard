@@ -336,29 +336,34 @@ class ClipboardHistoryFragment : Fragment() {
 
     private fun deleteItemsWithUndoSnackbar(items: List<ClipboardHistoryItem>) {
         viewModel.deleteWithUndo(items) { deletedCount ->
-            val root = _binding?.root ?: return@deleteWithUndo
+            val root = _binding?.root ?: run {
+                viewModel.discardUndoBuffer()
+                return@deleteWithUndo
+            }
+            if (deletedCount == 0) {
+                Toast.makeText(root.context, R.string.update_failed, Toast.LENGTH_SHORT).show()
+                return@deleteWithUndo
+            }
             val msg = if (deletedCount == 1) {
                 getString(R.string.clipboard_history_deleted_single)
             } else {
                 getString(R.string.clipboard_history_deleted_multiple, deletedCount)
             }
-            activeSnackbar?.dismiss()
-            activeSnackbar = Snackbar.make(root, msg, Snackbar.LENGTH_LONG)
+            val snackbar = Snackbar.make(root, msg, Snackbar.LENGTH_LONG)
                 .setAnchorView(binding.fabAddClipboardItem)
-                .setAction(R.string.clipboard_history_undo) {
-                    viewModel.undoLastDeletion()
+            snackbar.setAction(R.string.clipboard_history_undo) {
+                if (activeSnackbar === snackbar) viewModel.undoLastDeletion()
+            }
+            snackbar.addCallback(object : Snackbar.Callback() {
+                override fun onDismissed(transientBottomBar: Snackbar?, event: Int) {
+                    // Material dismisses the previous bar asynchronously when showing a new one.
+                    if (activeSnackbar !== snackbar) return
+                    activeSnackbar = null
+                    if (event != DISMISS_EVENT_ACTION) viewModel.discardUndoBuffer()
                 }
-                .addCallback(object : Snackbar.Callback() {
-                    override fun onDismissed(transientBottomBar: Snackbar?, event: Int) {
-                        if (activeSnackbar === transientBottomBar) {
-                            activeSnackbar = null
-                        }
-                        if (event != DISMISS_EVENT_ACTION) {
-                            viewModel.discardUndoBuffer()
-                        }
-                    }
-                })
-                .also { it.show() }
+            })
+            activeSnackbar = snackbar
+            snackbar.show()
         }
     }
 
@@ -616,6 +621,7 @@ class ClipboardHistoryFragment : Fragment() {
         activeDialog?.dismiss()
         activeDialog = null
         activeSnackbar?.dismiss()
+        if (activeSnackbar != null) viewModel.discardUndoBuffer()
         activeSnackbar = null
         searchWatcher?.let { binding.editTextClipboardSearch.removeTextChangedListener(it) }
         searchWatcher = null
