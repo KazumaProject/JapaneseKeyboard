@@ -1085,6 +1085,13 @@
     <string name="committed_preedit_input_summary_on">Writes live text directly without underlines while keeping candidate replacement and in-sentence tap editing available. Falls back automatically on unsupported editors.</string>
     <string name="onboarding_committed_preedit_title">Underline-free live input</string>
     <string name="onboarding_committed_preedit_desc">Write directly into the text field without underlines while still converting and editing the open sentence.</string>
+    <string name="committed_preedit_enter_behavior_title">Enter key behavior in underline-free input</string>
+    <string name="committed_preedit_enter_behavior_newline">Confirm and newline/action (default)</string>
+    <string name="committed_preedit_enter_behavior_commit">Confirm only</string>
+    <string name="committed_preedit_enter_behavior_swipe">Confirm only (swipe down for newline/action)</string>
+    <string name="committed_preedit_hold_on_delete_title">Pause live conversion while deleting</string>
+    <string name="committed_preedit_hold_on_delete_summary_off">Off (default). Live conversion continues immediately after deleting.</string>
+    <string name="committed_preedit_hold_on_delete_summary_on">Pauses live reconversion after pressing Backspace until the next character is typed, making corrections easier.</string>
     <string name="pref_title_space_longpress_cursor">Move Cursor by Holding Space</string>
     <string name="pref_summary_space_longpress_cursor">When composing text, hold down the space key to move the cursor.</string>
     <string name="add_candidate_tab_title">Add candidate tab</string>

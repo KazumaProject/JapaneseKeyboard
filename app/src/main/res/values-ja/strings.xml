@@ -1034,6 +1034,13 @@
     <string name="committed_preedit_input_summary_on">下線を付けずに直接入力欄へ書き込み、文が開いている間は変換候補の選択や文中タップ編集ができます。非対応の入力欄では自動的に通常方式へ切り替わります。</string>
     <string name="onboarding_committed_preedit_title">確定なし入力</string>
     <string name="onboarding_committed_preedit_desc">下線を付けずに入力欄へ直接書き込みながら変換・修正できます。確定操作の手間を減らしたい場合におすすめです。</string>
+    <string name="committed_preedit_enter_behavior_title">確定なし入力時の Enter キー動作</string>
+    <string name="committed_preedit_enter_behavior_newline">確定して改行・実行（既定）</string>
+    <string name="committed_preedit_enter_behavior_commit">確定のみ</string>
+    <string name="committed_preedit_enter_behavior_swipe">確定のみ（下スワイプで改行・実行）</string>
+    <string name="committed_preedit_hold_on_delete_title">削除中はライブ変換を保留</string>
+    <string name="committed_preedit_hold_on_delete_summary_off">オフ（既定）。削除後もそのままライブ変換を続けます。</string>
+    <string name="committed_preedit_hold_on_delete_summary_on">削除キーを押した後は次の文字を入力するまでライブ再変換を保留し、修正しやすくします。</string>
     <string name="pref_title_space_longpress_cursor">スペース長押しでカーソル移動</string>
     <string name="pref_summary_space_longpress_cursor">未確定（プリエディット）入力中、スペースキーを長押しするとカーソルを移動します</string>
     <string name="add_candidate_tab_title">新しい候補タブを追加</string>

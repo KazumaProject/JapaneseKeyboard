@@ -115,6 +115,14 @@ object SettingSearchIndex {
             "確定なし", "確定なし入力", "下線なし", "直接入力", "未確定なし", "ライブ",
             "committed", "preedit", "underline", "no underline", "direct",
         ),
+        AppPreference.COMMITTED_PREEDIT_ENTER_BEHAVIOR_KEY to listOf(
+            "確定なし", "Enter", "改行", "確定のみ", "下スワイプ", "エンター",
+            "committed", "enter", "newline", "commit", "swipe",
+        ),
+        AppPreference.COMMITTED_PREEDIT_HOLD_ON_DELETE_KEY to listOf(
+            "確定なし", "削除", "Backspace", "ライブ変換", "保留", "修正",
+            "committed", "delete", "backspace", "hold", "live conversion",
+        ),
         "henkan_delete_tap_action" to listOf(
             "候補ハイライト時の削除キー動作", "変換解除", "変換モード", "変換を取り消す", "長押し", "前の候補",
             "cancel conversion", "previous candidate", "long press",

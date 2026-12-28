@@ -322,4 +322,10 @@
         <item>@string/bunsetsu_edit_bar_max_lines_one</item>
         <item>@string/bunsetsu_edit_bar_max_lines_two</item>
     </string-array>
+
+    <string-array name="committed_preedit_enter_behavior_entries">
+        <item>@string/committed_preedit_enter_behavior_newline</item>
+        <item>@string/committed_preedit_enter_behavior_commit</item>
+        <item>@string/committed_preedit_enter_behavior_swipe</item>
+    </string-array>
 </resources>

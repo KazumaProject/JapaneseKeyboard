@@ -7,6 +7,8 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.Bunsets
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarView
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.shouldHideCandidateStripForBunsetsuBar
 import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.CommittedPreeditCoordinator
+import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.CommittedPreeditEnterBehavior
+import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.CommittedPreeditEnterPolicy
 import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.HandlerCommittedPreeditScheduler
 import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.InputConnectionCommittedPreeditBridge
 import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.PreeditWriteResult
@@ -1024,6 +1026,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var bunsetsuEditBarCandidateModeActive: Boolean = false
     private var bunsetsuEditBarLoadedCandidatesReading: String? = null
     private var committedPreeditConfig: CommittedPreeditConfig = CommittedPreeditConfig()
+    private var committedPreeditDeleteHoldActive: Boolean = false
+    private var preserveCommittedPreeditDeleteHoldOnNextProcessInput: Boolean = false
     private val committedPreeditBridge = InputConnectionCommittedPreeditBridge { currentInputConnection }
     private val committedPreeditCoordinator by lazy {
         CommittedPreeditCoordinator(
@@ -1469,6 +1473,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.BUNSETSU_EDIT_BAR_MAX_LINES_KEY,
         AppPreference.BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_KEY,
         AppPreference.COMMITTED_PREEDIT_INPUT_KEY,
+        AppPreference.COMMITTED_PREEDIT_ENTER_BEHAVIOR_KEY,
+        AppPreference.COMMITTED_PREEDIT_HOLD_ON_DELETE_KEY,
         AppPreference.VIBRATION_KEY,
         AppPreference.VIBRATION_TIMING_KEY,
         AppPreference.KEY_SOUND_KEY,
@@ -3712,13 +3718,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         resetBunsetsuEditBarSession(hideUi = true)
         preeditState.clear {
             resetPreeditConversionFlags()
+            committedPreeditDeleteHoldActive = false
+            preserveCommittedPreeditDeleteHoldOnNextProcessInput = false
             extraBeforePublish()
         }
         if (wasTailOnlyPreedit) {
             (listOfNotNull(mainLayoutBinding?.morseViewOrNull, floatingKeyboardBinding?.morseViewFloating) +
                 splitInputs.values.map { it.binding.morseViewFloating }).distinct()
                 .forEach { it.hasComposingText = false }
-            allAdaptiveViews().forEach { it.hasComposingText = false }
+            allAdaptiveViews().forEach {
+                it.useEditorEnterWhileComposing = usesEditorEnterPresentation()
+                it.hasComposingText = false
+            }
             updateVoiceKeyboardKeyDrawables()
             composingGuide?.update(null)
             mainLayoutBinding?.let { processInputString("", it) }
@@ -5446,7 +5457,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 EditorEnterAction.Enter else EditorEnterPolicy.resolve(currentInputEditorInfo)
             val presentation = SplitKeyboardPresentation.resolve(mode, inputMode, text,
                 stringInTail.get().isNotEmpty(), isHenkan.get(), tenkeyShowIMEButtonPreference != false,
-                EditorEnterPolicy.keyStateIndex(enterAction))
+                EditorEnterPolicy.keyStateIndex(enterAction),
+                useEditorEnterWhileComposing = usesEditorEnterPresentation())
             val enterDrawable = when (enterAction) {
                 EditorEnterAction.Enter, EditorEnterAction.Newline -> cachedReturnDrawable
                 is EditorEnterAction.Action -> when (enterAction.id) {
@@ -5539,6 +5551,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             it.binding.morseViewFloating.clearCallbacks()
             it.binding.adaptiveTenkeyViewFloating.releaseResources()
             it.binding.adaptiveQwertyViewFloating.releaseResources()
+            it.binding.qwertyViewFloating.setOnReturnDownFlickListener(null)
             it.binding.bunsetsuEditBarContainer?.findViewById<BunsetsuEditBarView>(R.id.bunsetsu_edit_bar)?.release()
             it.adapter.release()
         }
@@ -6896,6 +6909,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         flickPreviewEditorSessionId += 1L
         flickInputPreviewCoordinator.resetForEditorSession()
         committedPreeditCoordinator.resetForNewEditor()
+        committedPreeditDeleteHoldActive = false
+        preserveCommittedPreeditDeleteHoldOnNextProcessInput = false
         clearGemmaFloating()
         cancelVoiceInput(discardActiveSegment = false, reason = "onStartInput(restarting=$restarting)")
         gemmaInputSessionId += 1L
@@ -7238,6 +7253,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val previousCommittedPreeditConfig = committedPreeditConfig
         val updatedCommittedPreeditConfig = CommittedPreeditConfig(
             enabled = appPreference.committed_preedit_input_preference,
+            enterBehavior = CommittedPreeditEnterBehavior.fromPreferenceValue(
+                appPreference.committed_preedit_enter_behavior,
+            ),
+            holdOnDelete = appPreference.committed_preedit_hold_on_delete_preference,
         )
         committedPreeditConfig = updatedCommittedPreeditConfig
         if (previousCommittedPreeditConfig.enabled && !updatedCommittedPreeditConfig.enabled) {
@@ -7245,6 +7264,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 committedPreeditCoordinator.closeWithoutRewrite()
             }
             committedPreeditCoordinator.resetForNewEditor()
+        }
+        if (!updatedCommittedPreeditConfig.enabled || !updatedCommittedPreeditConfig.holdOnDelete) {
+            committedPreeditDeleteHoldActive = false
+            preserveCommittedPreeditDeleteHoldOnNextProcessInput = false
+        }
+        syncCommittedPreeditReturnDownSwipeOnQwertyViews()
+        if (isInputViewActive && previousCommittedPreeditConfig != updatedCommittedPreeditConfig) {
+            refreshActiveEnterKeyPresentation()
         }
 
         val previousInlineSuggestionEnabled = inlineSuggestionEnabled
@@ -7780,6 +7807,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 committedPreeditCoordinator.closeWithoutRewrite()
             }
             committedPreeditCoordinator.resetForNewEditor()
+        }
+        if (!committedPreeditConfig.enabled || !committedPreeditConfig.holdOnDelete) {
+            committedPreeditDeleteHoldActive = false
+            preserveCommittedPreeditDeleteHoldOnNextProcessInput = false
+        }
+        syncCommittedPreeditReturnDownSwipeOnQwertyViews()
+        if (isInputViewActive && previousCommittedPreeditConfig != committedPreeditConfig) {
+            refreshActiveEnterKeyPresentation()
         }
         reconversionEnabledPreference = preferences.reconversionEnabled
         conversionKeySwipePreference = preferences.conversionKeySwipePreference
@@ -9979,6 +10014,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         resetCustomToggleState()
         finishActiveComposingAndClearPreedit()
         committedPreeditCoordinator.cancelAllPending()
+        committedPreeditDeleteHoldActive = false
+        preserveCommittedPreeditDeleteHoldOnNextProcessInput = false
         clearStaleCommitSelectionSuppression()
         deferredLiveComposingInput = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -10403,6 +10440,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         composingGuide = null
         releaseBunsetsuEditBarViews()
         committedPreeditCoordinator.resetForNewEditor()
+        committedPreeditDeleteHoldActive = false
+        preserveCommittedPreeditDeleteHoldOnNextProcessInput = false
         unregisterCrossWindowBlurListener()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             inlineAutofillController?.destroy()
@@ -10808,7 +10847,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (voiceSessionMutationDepth == 0) {
             notifyVoiceSessionOfUserEdit()
         }
-        if (!isHenkan.getAndSet(true)) fever.noteCue(FeverCue.CONVERSION)
+        if (!isHenkan.getAndSet(true)) {
+            fever.noteCue(FeverCue.CONVERSION)
+            if (isInputViewActive) refreshActiveEnterKeyPresentation()
+        }
     }
 
     private fun feverCursor(direction: CursorDirection) = fever.noteCue(when (direction) {
@@ -12921,6 +12963,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             morseViewOrNull?.clearCallbacks()
             adaptiveTenKeyViewOrNull?.releaseResources()
             adaptiveQwertyViewOrNull?.releaseResources()
+            qwertyViewOrNull?.setOnReturnDownFlickListener(null)
             ViewCompat.setOnApplyWindowInsetsListener(root, null)
             root.removeOnAttachStateChangeListener(RequestApplyInsetsOnAttachListener)
             root.fallbackTouchTargetProvider = null
@@ -12936,6 +12979,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             morseViewFloating.clearCallbacks()
             adaptiveTenkeyViewFloating.releaseResources()
             adaptiveQwertyViewFloating.releaseResources()
+            qwertyViewFloating.setOnReturnDownFlickListener(null)
             (root as? InkTouchDispatchFrameLayout)?.inputDispatchObserver = null
         }
         if (savedSingleFloatingBinding != null && savedSingleFloatingBinding !== floating) {
@@ -12944,6 +12988,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 morseViewFloating.clearCallbacks()
                 adaptiveTenkeyViewFloating.releaseResources()
                 adaptiveQwertyViewFloating.releaseResources()
+                qwertyViewFloating.setOnReturnDownFlickListener(null)
             }
         }
         lastSuggestionLayoutKey = null
@@ -16304,6 +16349,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         newSettings = prefs.settings(AdaptiveLayoutKind.TENKEY),
                     )
                     applySkinToAdaptiveView(adaptive)
+                    adaptive.useEditorEnterWhileComposing = usesEditorEnterPresentation()
                     adaptive.hasComposingText = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()
                     adaptive.inputMode = currentInputModeForSession
                     applyAdaptiveKeyPresentation(adaptive)
@@ -16321,6 +16367,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         newSettings = prefs.settings(AdaptiveLayoutKind.QWERTY),
                     )
                     applySkinToAdaptiveView(adaptive)
+                    adaptive.useEditorEnterWhileComposing = usesEditorEnterPresentation()
                     adaptive.hasComposingText = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()
                     adaptive.romajiMode = currentQwertyRomajiModeForSession
                     applyAdaptiveKeyPresentation(adaptive)
@@ -18210,6 +18257,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             newSettings = prefs.settings(kind),
         )
         applySkinToAdaptiveView(view)
+        view.useEditorEnterWhileComposing = usesEditorEnterPresentation()
         view.hasComposingText = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()
         view.inputMode = currentInputModeForSession
         applyAdaptiveKeyPresentation(view)
@@ -18284,6 +18332,55 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         })
     }
 
+    private fun isCommittedPreeditReturnDownSwipeEnabled(): Boolean =
+        committedPreeditConfig.enabled &&
+            committedPreeditConfig.enterBehavior == CommittedPreeditEnterBehavior.SWIPE
+
+    private fun syncCommittedPreeditReturnDownSwipeOnQwertyViews() {
+        val enabled = isCommittedPreeditReturnDownSwipeEnabled()
+        mainLayoutBinding?.qwertyViewOrNull?.setReturnDownFlickEnabled(enabled)
+        mainLayoutBinding?.adaptiveQwertyViewOrNull?.setReturnDownFlickEnabled(enabled)
+        floatingKeyboardBinding?.qwertyViewFloating?.setReturnDownFlickEnabled(enabled)
+        floatingKeyboardBinding?.adaptiveQwertyViewFloating?.setReturnDownFlickEnabled(enabled)
+        splitInputs.values.forEach {
+            it.binding.qwertyViewFloating.setReturnDownFlickEnabled(enabled)
+            it.binding.adaptiveQwertyViewFloating.setReturnDownFlickEnabled(enabled)
+        }
+    }
+
+    private fun handleQwertyReturnDownFlick(qwertyView: View, mainView: MainLayoutBinding) {
+        activateSplitView(qwertyView)
+        if (isKeyboardLayoutEditModeActive()) return
+        val floatingView = floatingKeyboardBinding?.takeIf {
+            qwertyView === it.qwertyViewFloating || qwertyView === it.adaptiveQwertyViewFloating
+        }
+        val insertString = inputString.value
+        val suggestions = suggestionAdapter?.suggestions ?: emptyList()
+        if (floatingView != null) {
+            if (insertString.isNotEmpty()) {
+                handleNonEmptyInputEnterKeyFloating(
+                    suggestions = suggestions,
+                    floatingKeyboardLayoutBinding = floatingView,
+                    insertString = insertString,
+                    isDownSwipe = true,
+                )
+            } else {
+                handleEmptyInputEnterKeyFloating(floatingView)
+            }
+        } else if (insertString.isNotEmpty()) {
+            handleNonEmptyInputEnterKey(
+                suggestions = suggestions,
+                mainView = mainView,
+                insertString = insertString,
+                fromPhysicalKeyboard = false,
+                isDownSwipe = true,
+                isForceNewLineAction = false,
+            )
+        } else {
+            handleEmptyInputEnterKey(mainView)
+        }
+    }
+
     private fun handleQwertyDeleteFlick(view: View, gesture: GestureType) {
         activateSplitView(view)
         if (isKeyboardLayoutEditModeActive()) return
@@ -18351,6 +18448,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             newSettings = adaptiveSettings,
         )
         applySkinToAdaptiveView(view)
+        view.useEditorEnterWhileComposing = usesEditorEnterPresentation()
         view.hasComposingText = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()
         view.romajiMode = currentQwertyRomajiModeForSession
         applyAdaptiveKeyPresentation(view)
@@ -18368,6 +18466,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         view.setOnDeleteLeftFlickListener { handleQwertyDeleteFlick(view, GestureType.FlickLeft) }
         view.setOnDeleteUpFlickListener { handleQwertyDeleteFlick(view, GestureType.FlickTop) }
         view.setOnDeleteDownFlickListener { handleQwertyDeleteFlick(view, GestureType.FlickBottom) }
+        view.setReturnDownFlickEnabled(isCommittedPreeditReturnDownSwipeEnabled())
+        view.setOnReturnDownFlickListener { handleQwertyReturnDownFlick(view, mainView) }
         view.setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
         view.setOnQwertyKeyTouchCancelListener(object : QwertyKeyTouchCancelListener {
             override fun onQwertyKeyTouchCanceled(key: QWERTYKey, reason: KeyTouchCancelReason) {
@@ -19065,7 +19165,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (mainVoice == null && floatingVoice == null) return
         val hasComposing = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty() || isHenkan.get()
         val spaceAsConversion = isVoiceSpaceConversionActive()
-        val enterDrawable = if (hasComposing) {
+        val enterDrawable = if (hasComposing && !usesEditorEnterPresentation()) {
             cachedReturnDrawable
         } else {
             editorEnterDrawable()
@@ -19100,7 +19200,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         view.setDeleteDownFlickEnabled(isDeleteDownFlickPreference ?: true)
         view.setFlickSensitivityValue(flickSensitivityPreferenceValue ?: 100)
         val hasComposing = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty() || isHenkan.get()
-        val enterDrawable = if (hasComposing) {
+        val enterDrawable = if (hasComposing && !usesEditorEnterPresentation()) {
             cachedReturnDrawable
         } else {
             editorEnterDrawable()
@@ -19349,7 +19449,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             Key.NotSelected -> {}
             Key.SideKeyEnter -> {
                 if (insertString.isNotEmpty()) {
-                    handleNonEmptyInputEnterKey(suggestions, mainView, insertString)
+                    handleNonEmptyInputEnterKey(
+                        suggestions = suggestions,
+                        mainView = mainView,
+                        insertString = insertString,
+                        fromPhysicalKeyboard = false,
+                        isDownSwipe = gestureType == GestureType.FlickBottom,
+                        isForceNewLineAction = false,
+                    )
                 } else {
                     handleEmptyInputEnterKey(mainView)
                 }
@@ -19552,7 +19659,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             Key.SideKeyEnter -> {
                 if (insertString.isNotEmpty()) {
                     handleNonEmptyInputEnterKeyFloating(
-                        suggestions, floatingKeyboardLayoutBinding, insertString
+                        suggestions = suggestions,
+                        floatingKeyboardLayoutBinding = floatingKeyboardLayoutBinding,
+                        insertString = insertString,
+                        isDownSwipe = gestureType == GestureType.FlickBottom,
                     )
                 } else {
                     handleEmptyInputEnterKeyFloating(floatingKeyboardLayoutBinding)
@@ -23351,7 +23461,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         val insertString = inputString.value
                         val suggestions = suggestionAdapter?.suggestions ?: emptyList()
                         if (insertString.isNotEmpty()) {
-                            handleNonEmptyInputEnterKey(suggestions, mainView, insertString)
+                            handleNonEmptyInputEnterKey(
+                                suggestions = suggestions,
+                                mainView = mainView,
+                                insertString = insertString,
+                                fromPhysicalKeyboard = false,
+                                isDownSwipe = false,
+                                isForceNewLineAction = false,
+                            )
                         } else {
                             handleEmptyInputEnterKey(mainView)
                         }
@@ -23469,7 +23586,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         if (insertString.isEmpty()) {
                             forceNewLine(mainView)
                         } else {
-                            handleNonEmptyInputEnterKey(suggestions, mainView, insertString)
+                            handleNonEmptyInputEnterKey(
+                                suggestions = suggestions,
+                                mainView = mainView,
+                                insertString = insertString,
+                                fromPhysicalKeyboard = false,
+                                isDownSwipe = false,
+                                isForceNewLineAction = true,
+                            )
                         }
                     }
 
@@ -24013,7 +24137,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         if (insertString.isEmpty()) {
                             forceNewLine(mainView)
                         } else {
-                            handleNonEmptyInputEnterKey(suggestions, mainView, insertString)
+                            handleNonEmptyInputEnterKey(
+                                suggestions = suggestions,
+                                mainView = mainView,
+                                insertString = insertString,
+                                fromPhysicalKeyboard = false,
+                                isDownSwipe = false,
+                                isForceNewLineAction = true,
+                            )
                         }
                     }
 
@@ -24322,7 +24453,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         if (insertString.isEmpty()) {
                             forceNewLine(mainView)
                         } else {
-                            handleNonEmptyInputEnterKey(suggestions, mainView, insertString)
+                            handleNonEmptyInputEnterKey(
+                                suggestions = suggestions,
+                                mainView = mainView,
+                                insertString = insertString,
+                                fromPhysicalKeyboard = false,
+                                isDownSwipe = false,
+                                isForceNewLineAction = true,
+                            )
                         }
                     }
 
@@ -24330,7 +24468,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         val insertString = inputString.value
                         val suggestions = suggestionAdapter?.suggestions ?: emptyList()
                         if (insertString.isNotEmpty()) {
-                            handleNonEmptyInputEnterKey(suggestions, mainView, insertString)
+                            handleNonEmptyInputEnterKey(
+                                suggestions = suggestions,
+                                mainView = mainView,
+                                insertString = insertString,
+                                fromPhysicalKeyboard = false,
+                                isDownSwipe = isFlick,
+                                isForceNewLineAction = false,
+                            )
                         } else {
                             handleEmptyInputEnterKey(mainView)
                         }
@@ -26391,6 +26536,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainLayoutBinding?.suggestionRecyclerView?.apply {
             scrollToPosition(0)
         }
+        if (isInputViewActive) refreshActiveEnterKeyPresentation()
     }
 
     private fun zenzLiveRequestBlockReason(
@@ -27686,19 +27832,28 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     } else {
                         updateUIinHenkan(mainView, insertString)
                     }
+                    val useEditorEnter = usesEditorEnterPresentation()
+                    allAdaptiveViews().forEach { adaptive ->
+                        adaptive.useEditorEnterWhileComposing = useEditorEnter
+                        if (adaptive is AdaptiveQwertyView) {
+                            adaptive.editorEnterLabel = editorEnterLabel(japanese = adaptive.romajiMode)
+                        }
+                    }
                     setSumireKeyboardSwitchNumberAndKatakanaKey(1)
                     if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji && currentInputModeForSession == InputMode.ModeJapanese) {
                         updateQwertyOnActiveSurface {
                             setSpaceKeyText("変換")
-                            setReturnKeyText("確定")
+                            setReturnKeyText(if (useEditorEnter) editorEnterLabel(japanese = true) else "確定")
                         }
                     } else if ((qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY && currentInputModeForSession == InputMode.ModeEnglish) || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji && currentInputModeForSession == InputMode.ModeEnglish) {
                         val confirmLabel = if (useJapaneseQwertyKeyLabels(japanese = false)) "確定" else "done"
-                        updateQwertyOnActiveSurface { setReturnKeyText(confirmLabel) }
+                        updateQwertyOnActiveSurface {
+                            setReturnKeyText(if (useEditorEnter) editorEnterLabel(japanese = false) else confirmLabel)
+                        }
                     }
                     if (getActiveKeyboardSurface()?.customLayout?.isVisible == true) {
                         updateSumireDakutenKeyForCurrentInput()
-                        setSumireKeyboardEnterKey(5)
+                        setSumireKeyboardEnterKey(if (useEditorEnter) editorEnterKeyStateIndex() else 5)
                         when (currentInputModeForSession) {
                             InputMode.ModeJapanese -> {
                                 setSumireKeyboardSpaceKey(1)
@@ -28356,7 +28511,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             inputString.collect { string ->
                 (listOfNotNull(mainLayoutBinding?.morseViewOrNull, floatingKeyboardBinding?.morseViewFloating) +
                     splitInputs.values.map { it.binding.morseViewFloating }).distinct().forEach { it.hasComposingText = string.isNotEmpty() || stringInTail.get().isNotEmpty() }
-                allAdaptiveViews().forEach { it.hasComposingText = string.isNotEmpty() || stringInTail.get().isNotEmpty() }
+                val useEditorEnter = usesEditorEnterPresentation()
+                allAdaptiveViews().forEach {
+                    it.useEditorEnterWhileComposing = useEditorEnter
+                    it.hasComposingText = string.isNotEmpty() || stringInTail.get().isNotEmpty()
+                }
                 updateVoiceKeyboardKeyDrawables()
 
                 refreshZenzFloatingCandidates()
@@ -31256,6 +31415,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else {
                 hasConvertedKatakana = false
             }
+            if (preserveCommittedPreeditDeleteHoldOnNextProcessInput) {
+                preserveCommittedPreeditDeleteHoldOnNextProcessInput = false
+            } else {
+                committedPreeditDeleteHoldActive = false
+            }
             if (isRestoringReconversionInput) {
                 isRestoringReconversionInput = false
             } else {
@@ -31594,6 +31758,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             input.lastOrNull()?.let { it.isLatinAlphabet() || it in 'ａ'..'ｚ' } == true
 
     private fun shouldStartLiveConversion(input: String): Boolean {
+        if (committedPreeditDeleteHoldActive) return false
         if (isCustomRomajiPendingLatinInput(input)) return false
         if (JapaneseReadingEstimator.containsKanji(input)) return false
         return isLiveConversionEnable == true && input.length >= liveConversionStartLength
@@ -36608,6 +36773,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setOnDeleteLeftFlickListener { handleQwertyDeleteFlick(qwertyView, GestureType.FlickLeft) }
             setOnDeleteUpFlickListener { handleQwertyDeleteFlick(qwertyView, GestureType.FlickTop) }
             setOnDeleteDownFlickListener { handleQwertyDeleteFlick(qwertyView, GestureType.FlickBottom) }
+            setReturnDownFlickEnabled(isCommittedPreeditReturnDownSwipeEnabled())
+            setOnReturnDownFlickListener { handleQwertyReturnDownFlick(qwertyView, mainView) }
         }
     }
 
@@ -38247,7 +38414,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 (listOfNotNull(mainLayoutBinding?.morseViewOrNull, floatingKeyboardBinding?.morseViewFloating) +
                     splitInputs.values.map { it.binding.morseViewFloating }).distinct()
                     .forEach { it.hasComposingText = tail.isNotEmpty() }
-                allAdaptiveViews().forEach { it.hasComposingText = tail.isNotEmpty() }
+                allAdaptiveViews().forEach {
+                    it.useEditorEnterWhileComposing = usesEditorEnterPresentation()
+                    it.hasComposingText = tail.isNotEmpty()
+                }
                 if (tail.isEmpty()) {
                     composingGuide?.update(null)
                     mainLayoutBinding?.let { processInputString("", it) }
@@ -39835,12 +40005,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun updateUIinHenkan(mainView: MainLayoutBinding, insertString: String) {
-        mainView.voiceViewOrNull?.setEnterDrawable(cachedReturnDrawable)
+        val enterDrawable = if (usesEditorEnterPresentation()) editorEnterDrawable() else cachedReturnDrawable
+        mainView.voiceViewOrNull?.setEnterDrawable(enterDrawable)
         mainView.voiceViewOrNull?.setSpaceConversionMode(isVoiceSpaceConversionActive())
         if (isGojuonSurface()) {
             mainView.gojuonViewOrNull?.apply {
                 setSideKeyEnterDrawable(
-                    cachedReturnDrawable
+                    enterDrawable
                 )
                 when (currentInputMode.get()) {
                     InputMode.ModeJapanese -> {
@@ -39865,7 +40036,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             mainView.keyboardViewOrNull?.apply {
                 setSideKeyEnterDrawable(
-                    cachedReturnDrawable
+                    enterDrawable
                 )
                 when (currentInputMode.value) {
                     InputMode.ModeJapanese -> {
@@ -39915,12 +40086,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun updateUIinHenkanFloating(
         floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding, insertString: String
     ) {
-        floatingKeyboardLayoutBinding.voiceViewFloating.setEnterDrawable(cachedReturnDrawable)
+        val enterDrawable = if (usesEditorEnterPresentation()) editorEnterDrawable() else cachedReturnDrawable
+        floatingKeyboardLayoutBinding.voiceViewFloating.setEnterDrawable(enterDrawable)
         floatingKeyboardLayoutBinding.voiceViewFloating.setSpaceConversionMode(isVoiceSpaceConversionActive())
         if (splitController != null) { scheduleSplitPresentation(); return }
         if (isGojuonSurface()) {
             floatingKeyboardLayoutBinding.gojuonViewFloating.apply {
-                setSideKeyEnterDrawable(cachedReturnDrawable)
+                setSideKeyEnterDrawable(enterDrawable)
                 setSideKeySpaceDrawable(
                     if (currentInputMode.get() == InputMode.ModeJapanese) {
                         cachedHenkanDrawable
@@ -39933,7 +40105,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         floatingKeyboardLayoutBinding.keyboardViewFloating.apply {
             setSideKeyEnterDrawable(
-                cachedReturnDrawable
+                enterDrawable
             )
             when (currentInputMode.value) {
                 InputMode.ModeJapanese -> {
@@ -42169,6 +42341,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 deferredLiveComposingInput == current &&
                                 !composingTextArbiter.hasCanonicalText() &&
                                 !composingTextArbiter.isPreviewVisible()
+                        if (newString.isNotEmpty() && shouldArmCommittedPreeditDeleteHold()) {
+                            committedPreeditDeleteHoldActive = true
+                            preserveCommittedPreeditDeleteHoldOnNextProcessInput = true
+                        } else {
+                            committedPreeditDeleteHoldActive = false
+                            preserveCommittedPreeditDeleteHoldOnNextProcessInput = false
+                        }
                         _inputString.update { newString }
                         if (newString.isEmpty() && tailIsEmpty) {
                             if (wasDeferredOnly) {
@@ -42298,8 +42477,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
+    private fun isCommittedPreeditSessionActiveForEnter(): Boolean =
+        committedPreeditConfig.enabled &&
+            !committedPreeditCoordinator.fallbackToNative &&
+            (committedPreeditCoordinator.isOpen || shouldUseCommittedPreeditForSession())
+
     private fun usesEditorEnterPresentation(): Boolean =
-        inputString.value.isEmpty() && stringInTail.get().isEmpty() && !isHenkan.get()
+        (inputString.value.isEmpty() && stringInTail.get().isEmpty() && !isHenkan.get()) ||
+            CommittedPreeditEnterPolicy.shouldUseEditorEnterPresentationWhileOpen(
+                committedPreeditSessionActive = isCommittedPreeditSessionActiveForEnter(),
+                behavior = committedPreeditConfig.enterBehavior,
+                hasTail = stringInTail.get().isNotEmpty(),
+                isHenkan = isHenkan.get(),
+            )
 
     private fun defaultTypeNullUsesEditorEnter(): Boolean =
         EditorEnterPolicy.usesEditorActionForDefaultTypeNull(
@@ -43181,8 +43371,28 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun handleNonEmptyInputEnterKey(
-        suggestions: List<Candidate>, mainView: MainLayoutBinding, insertString: String,
-        fromPhysicalKeyboard: Boolean = false
+        suggestions: List<Candidate>,
+        mainView: MainLayoutBinding,
+        insertString: String,
+        fromPhysicalKeyboard: Boolean = false,
+    ) {
+        handleNonEmptyInputEnterKey(
+            suggestions = suggestions,
+            mainView = mainView,
+            insertString = insertString,
+            fromPhysicalKeyboard = fromPhysicalKeyboard,
+            isDownSwipe = false,
+            isForceNewLineAction = false,
+        )
+    }
+
+    private fun handleNonEmptyInputEnterKey(
+        suggestions: List<Candidate>,
+        mainView: MainLayoutBinding,
+        insertString: String,
+        fromPhysicalKeyboard: Boolean,
+        isDownSwipe: Boolean,
+        isForceNewLineAction: Boolean,
     ) {
         if (!fromPhysicalKeyboard) flushCustomScreenComposition()
         if (dispatchDirectEnterIfNeeded()) return
@@ -43190,13 +43400,46 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         if (!isHenkan.get() && commitExplicitUtilityCandidateOnEnter(suggestions, insertString)) return
-        confirmNonEmptyInput(suggestions, insertString, currentTenkeyInputMode(mainView))
+        val inputMode = currentTenkeyInputMode(mainView)
+        val committedSessionActive = isCommittedPreeditSessionActiveForEnter()
+        val wasHenkanCandidateSelection =
+            (inputMode == InputMode.ModeJapanese && isHenkan.get()) || hasPreservedReadingSelection()
+        val mayDispatchEditorEnter = CommittedPreeditEnterPolicy.shouldDispatchEditorEnterAfterCommit(
+            committedPreeditSessionActive = committedSessionActive,
+            behavior = committedPreeditConfig.enterBehavior,
+            isDownSwipe = isDownSwipe,
+            isForceNewLineAction = isForceNewLineAction,
+            hadRemainingTailAfterCommit = false,
+            isHenkanCandidateSelection = wasHenkanCandidateSelection,
+        )
+        confirmNonEmptyInput(
+            suggestions = suggestions,
+            insertString = insertString,
+            inputMode = inputMode,
+            allowCursorLeftAfterCommitPair = !mayDispatchEditorEnter,
+        )
+        val hadRemainingTailAfterCommit =
+            stringInTail.get().isNotEmpty() || inputString.value.isNotEmpty() || tailPromotedDuringCommit
+        if (CommittedPreeditEnterPolicy.shouldDispatchEditorEnterAfterCommit(
+                committedPreeditSessionActive = committedSessionActive,
+                behavior = committedPreeditConfig.enterBehavior,
+                isDownSwipe = isDownSwipe,
+                isForceNewLineAction = isForceNewLineAction,
+                hadRemainingTailAfterCommit = hadRemainingTailAfterCommit,
+                isHenkanCandidateSelection = wasHenkanCandidateSelection,
+            )
+        ) {
+            if (isForceNewLineAction) commitText("\n", 1) else setEnterKeyPress()
+            resetPreeditConversionFlags()
+        }
     }
 
     private fun handleNonEmptyInputEnterKeyFloating(
         suggestions: List<Candidate>,
         floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding,
-        insertString: String
+        insertString: String,
+        isDownSwipe: Boolean = false,
+        isForceNewLineAction: Boolean = false,
     ) {
         flushCustomScreenComposition()
         if (dispatchDirectEnterIfNeeded()) return
@@ -43204,13 +43447,45 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         if (!isHenkan.get() && commitExplicitUtilityCandidateOnEnter(suggestions, insertString)) return
-        confirmNonEmptyInput(suggestions, insertString, currentFloatingKanaInputMode(floatingKeyboardLayoutBinding))
+        val inputMode = currentFloatingKanaInputMode(floatingKeyboardLayoutBinding)
+        val committedSessionActive = isCommittedPreeditSessionActiveForEnter()
+        val wasHenkanCandidateSelection =
+            (inputMode == InputMode.ModeJapanese && isHenkan.get()) || hasPreservedReadingSelection()
+        val mayDispatchEditorEnter = CommittedPreeditEnterPolicy.shouldDispatchEditorEnterAfterCommit(
+            committedPreeditSessionActive = committedSessionActive,
+            behavior = committedPreeditConfig.enterBehavior,
+            isDownSwipe = isDownSwipe,
+            isForceNewLineAction = isForceNewLineAction,
+            hadRemainingTailAfterCommit = false,
+            isHenkanCandidateSelection = wasHenkanCandidateSelection,
+        )
+        confirmNonEmptyInput(
+            suggestions = suggestions,
+            insertString = insertString,
+            inputMode = inputMode,
+            allowCursorLeftAfterCommitPair = !mayDispatchEditorEnter,
+        )
+        val hadRemainingTailAfterCommit =
+            stringInTail.get().isNotEmpty() || inputString.value.isNotEmpty() || tailPromotedDuringCommit
+        if (CommittedPreeditEnterPolicy.shouldDispatchEditorEnterAfterCommit(
+                committedPreeditSessionActive = committedSessionActive,
+                behavior = committedPreeditConfig.enterBehavior,
+                isDownSwipe = isDownSwipe,
+                isForceNewLineAction = isForceNewLineAction,
+                hadRemainingTailAfterCommit = hadRemainingTailAfterCommit,
+                isHenkanCandidateSelection = wasHenkanCandidateSelection,
+            )
+        ) {
+            if (isForceNewLineAction) commitText("\n", 1) else setEnterKeyPress()
+            resetPreeditConversionFlags()
+        }
     }
 
     private fun confirmNonEmptyInput(
         suggestions: List<Candidate>,
         insertString: String,
         inputMode: InputMode,
+        allowCursorLeftAfterCommitPair: Boolean = true,
     ) {
         // A layout mode switch can leave the Japanese candidate highlighted over its reading.
         if ((inputMode == InputMode.ModeJapanese && isHenkan.get()) || hasPreservedReadingSelection()) {
@@ -43219,7 +43494,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         val hadTail = stringInTail.get().isNotEmpty()
         finishInputEnterKey()
-        if (!hadTail) setCursorLeftAfterCommitPair(insertString)
+        if (allowCursorLeftAfterCommitPair && !hadTail) setCursorLeftAfterCommitPair(insertString)
     }
 
     private fun setCursorLeftAfterCommitPair(insertString: String) {
@@ -43465,6 +43740,51 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun refreshActiveEnterKeyPresentation() {
+        if (splitController != null) {
+            scheduleSplitPresentation()
+            return
+        }
+        val hasComposing = inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty() || isHenkan.get()
+        val useEditorEnter = usesEditorEnterPresentation()
+        val enterDrawable = if (!hasComposing || useEditorEnter) {
+            editorEnterDrawable()
+        } else {
+            cachedReturnDrawable
+        }
+        mainLayoutBinding?.let { mainView ->
+            mainView.voiceViewOrNull?.setEnterDrawable(enterDrawable)
+            if (isGojuonSurface()) {
+                mainView.gojuonViewOrNull?.setSideKeyEnterDrawable(enterDrawable)
+            } else {
+                mainView.keyboardViewOrNull?.setSideKeyEnterDrawable(enterDrawable)
+            }
+        }
+        floatingKeyboardBinding?.let { floatingView ->
+            floatingView.voiceViewFloating.setEnterDrawable(enterDrawable)
+            setFloatingKanaEnterDrawable(floatingView, enterDrawable)
+        }
+        val qwertyIsJapanese =
+            qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji &&
+                currentInputModeForSession == InputMode.ModeJapanese
+        val qwertyLabel = if (!hasComposing || useEditorEnter) {
+            editorEnterLabel(japanese = qwertyIsJapanese)
+        } else {
+            if (useJapaneseQwertyKeyLabels(japanese = qwertyIsJapanese)) "確定" else "done"
+        }
+        updateQwertyOnActiveSurface { setReturnKeyText(qwertyLabel) }
+        allAdaptiveViews().forEach { adaptive ->
+            adaptive.useEditorEnterWhileComposing = useEditorEnter
+            when (adaptive) {
+                is AdaptiveTenKeyView -> KeyboardKeyPresentation.adaptiveTenkey(adaptive, editorEnterDrawable())
+                is AdaptiveQwertyView -> adaptive.editorEnterLabel = editorEnterLabel(japanese = adaptive.romajiMode)
+            }
+        }
+        if (getActiveKeyboardSurface()?.customLayout?.isVisible == true) {
+            setSumireKeyboardEnterKey(if (!hasComposing || useEditorEnter) editorEnterKeyStateIndex() else 5)
+        }
+    }
+
     private fun setDrawableToEnterKeyCorrespondingToImeOptions(mainView: MainLayoutBinding) {
         val currentDrawable = editorEnterDrawable()
         mainView.voiceViewOrNull?.setEnterDrawable(currentDrawable)
@@ -43605,7 +43925,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             (listOfNotNull(mainLayoutBinding?.morseViewOrNull, floatingKeyboardBinding?.morseViewFloating) +
                 splitInputs.values.map { it.binding.morseViewFloating }).distinct()
                 .forEach { it.hasComposingText = false }
-            allAdaptiveViews().forEach { it.hasComposingText = false }
+            allAdaptiveViews().forEach {
+                it.useEditorEnterWhileComposing = usesEditorEnterPresentation()
+                it.hasComposingText = false
+            }
             composingGuide?.update(null)
             resetFlagsDeleteKey()
             clearSuggestionStateAfterCommit()
@@ -43959,6 +44282,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun shouldArmCommittedPreeditDeleteHold(): Boolean =
+        committedPreeditConfig.enabled &&
+            committedPreeditConfig.holdOnDelete &&
+            !committedPreeditCoordinator.fallbackToNative &&
+            isLiveConversionEnable == true &&
+            (committedPreeditCoordinator.isOpen || shouldUseCommittedPreeditForSession())
+
     private fun deleteStringCommon(insertString: String) {
         fever.noteCue(FeverCue.DELETE)
         invalidateZeroQueryForEditorMutation()
@@ -43973,6 +44303,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         deferredLiveComposingInput == insertString &&
                         !composingTextArbiter.hasCanonicalText() &&
                         !composingTextArbiter.isPreviewVisible()
+                if (remaining.isNotEmpty() && shouldArmCommittedPreeditDeleteHold()) {
+                    committedPreeditDeleteHoldActive = true
+                    preserveCommittedPreeditDeleteHoldOnNextProcessInput = true
+                } else {
+                    committedPreeditDeleteHoldActive = false
+                    preserveCommittedPreeditDeleteHoldOnNextProcessInput = false
+                }
                 _inputString.update { remaining }
                 if (remaining.isEmpty() && stringInTail.get().isEmpty()) {
                     if (wasDeferredOnly) {
@@ -43986,8 +44323,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         val remaining = dropLastCodePoint(insertString)
         if (remaining.isNotEmpty()) {
+            if (shouldArmCommittedPreeditDeleteHold()) {
+                committedPreeditDeleteHoldActive = true
+                preserveCommittedPreeditDeleteHoldOnNextProcessInput = true
+            } else {
+                committedPreeditDeleteHoldActive = false
+                preserveCommittedPreeditDeleteHoldOnNextProcessInput = false
+            }
             _inputString.update { remaining }
         } else {
+            committedPreeditDeleteHoldActive = false
+            preserveCommittedPreeditDeleteHoldOnNextProcessInput = false
             val wasDeferredOnly =
                 stringInTail.get().isEmpty() &&
                     deferredLiveComposingInput == insertString &&
