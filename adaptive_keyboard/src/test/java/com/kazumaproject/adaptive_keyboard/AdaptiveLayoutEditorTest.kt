@@ -171,6 +171,66 @@ class AdaptiveLayoutEditorTest {
 
     @Test
     @Config(qualifiers = "w640dp-h360dp-land-mdpi")
+    fun freeDropUsesTheDraggingFingerWhenAnotherFingerIsStillDown() {
+        val profile = original.copy(keys = AdaptivePresets.createQwertyBase())
+        val editor = AdaptiveLayoutEditorView(RuntimeEnvironment.getApplication())
+        editor.layout(0, 0, width, height)
+        editor.bind(profile, settings)
+        editor.swapOnDropEnabled = false
+        editor.draw(Canvas())
+        val saves = mutableListOf<AdaptiveProfile>()
+        editor.onProfileChanged = { saves += it }
+        val f = requireNotNull(profile.keyById("f"))
+        val g = requireNotNull(profile.keyById("g"))
+        val k = requireNotNull(profile.keyById("k"))
+        val downTime = SystemClock.uptimeMillis()
+        fun send(action: Int, vararg pointers: Pair<Int, AdaptiveKeySpec>, flags: Int = 0) {
+            val properties = pointers.map { (pointerId, _) ->
+                MotionEvent.PointerProperties().apply { id = pointerId }
+            }.toTypedArray()
+            val coords = pointers.map { (_, key) ->
+                MotionEvent.PointerCoords().apply {
+                    x = key.x * width
+                    y = key.y * height
+                }
+            }.toTypedArray()
+            val event = MotionEvent.obtain(
+                downTime, SystemClock.uptimeMillis(), action, pointers.size, properties, coords,
+                0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, flags,
+            )
+            try {
+                editor.dispatchTouchEvent(event)
+            } finally {
+                event.recycle()
+            }
+        }
+
+        send(MotionEvent.ACTION_DOWN, 0 to f)
+        send(MotionEvent.ACTION_MOVE, 0 to g)
+        send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 0 to g, 1 to k)
+        send(MotionEvent.ACTION_POINTER_UP, 0 to g, 1 to k)
+        assertEquals(1, saves.size)
+        send(MotionEvent.ACTION_UP, 1 to k)
+
+        val moved = requireNotNull(saves.single().keyById("f"))
+        assertEquals(g.x, moved.x, 0.0001f)
+        assertEquals(g.y, moved.y, 0.0001f)
+        editor.assertCentersHit(saves.single())
+
+        // A palm rejection on the dragging finger must revert the entire preview.
+        editor.bind(profile, settings)
+        editor.draw(Canvas())
+        send(MotionEvent.ACTION_DOWN, 0 to f)
+        send(MotionEvent.ACTION_MOVE, 0 to g)
+        send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 0 to g, 1 to k)
+        send(MotionEvent.ACTION_POINTER_UP, 0 to g, 1 to k, flags = MotionEvent.FLAG_CANCELED)
+        send(MotionEvent.ACTION_UP, 1 to k)
+        assertEquals(1, saves.size)
+        assertEquals(profile.keys, editor.currentProfile().keys)
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land-mdpi")
     fun droppingOnTheSameCenterWithoutSwappingKeepsBothKeysSelectable() {
         val profile = original.copy(keys = AdaptivePresets.createQwertyBase())
         val f = requireNotNull(profile.keyById("f"))

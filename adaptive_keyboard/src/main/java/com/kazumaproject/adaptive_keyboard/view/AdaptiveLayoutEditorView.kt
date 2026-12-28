@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.Build
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -174,16 +175,22 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                 return true
             }
 
-            MotionEvent.ACTION_UP -> {
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val index = event.actionIndex
+                val cancelAll = event.actionMasked == MotionEvent.ACTION_CANCEL
+                if (!cancelAll && event.getPointerId(index) != activePointerId) return true
+                val cancelled = cancelAll ||
+                    (Build.VERSION.SDK_INT >= 33 && event.flags and MotionEvent.FLAG_CANCELED != 0)
                 parent?.requestDisallowInterceptTouchEvent(false)
-                if (activePointerId == MotionEvent.INVALID_POINTER_ID) return false
                 activePointerId = MotionEvent.INVALID_POINTER_ID
                 val targetSwap = swapTargetId.takeIf { swapOnDropEnabled }
                 swapTargetId = null
                 val wasDragging = dragging
                 dragging = false
 
-                if (wasDragging) {
+                if (wasDragging && cancelled) {
+                    profile = dragStart
+                } else if (wasDragging) {
                     val target = targetSwap?.let(dragStart::keyById)
                     profile = if (target != null) {
                         val original = requireNotNull(dragStart.keyById(selectedKeyId))
@@ -196,26 +203,12 @@ class AdaptiveLayoutEditorView @JvmOverloads constructor(
                         })
                     } else {
                         // The release can land beyond the last MOVE event.
-                        val (nx, ny) = dragPosition(event.x, event.y)
+                        val (nx, ny) = dragPosition(event.getX(index), event.getY(index))
                         place(nx, ny)
                     }
                     profile = profile.copy(updatedAtEpochMs = System.currentTimeMillis())
                     onProfileChanged?.invoke(profile)
                     profile.keyById(selectedKeyId)?.let { onKeySelected?.invoke(it) }
-                }
-                renderer.invalidateCache()
-                invalidate()
-                return true
-            }
-
-            MotionEvent.ACTION_CANCEL -> {
-                parent?.requestDisallowInterceptTouchEvent(false)
-                if (activePointerId == MotionEvent.INVALID_POINTER_ID) return false
-                activePointerId = MotionEvent.INVALID_POINTER_ID
-                swapTargetId = null
-                if (dragging) {
-                    dragging = false
-                    profile = dragStart
                 }
                 renderer.invalidateCache()
                 invalidate()
