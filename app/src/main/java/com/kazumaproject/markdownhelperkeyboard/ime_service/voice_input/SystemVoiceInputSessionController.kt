@@ -212,6 +212,7 @@ class SystemVoiceInputSessionController(
                     rmsNormalized = 0f,
                     continuous = settings.continuousListening,
                     uiStyle = settings.uiStyle,
+                    activeLanguage = language,
                 ),
             )
             onListeningFlagChanged(true)
@@ -231,6 +232,7 @@ class SystemVoiceInputSessionController(
                     rmsNormalized = 0f,
                     continuous = settings.continuousListening,
                     uiStyle = settings.uiStyle,
+                    activeLanguage = language,
                 ),
             )
             onListeningFlagChanged(true)
@@ -320,6 +322,7 @@ class SystemVoiceInputSessionController(
                 rmsNormalized = 0f,
                 continuous = settings.continuousListening,
                 uiStyle = settings.uiStyle,
+                activeLanguage = language,
             ),
         )
         onListeningFlagChanged(true)
@@ -479,6 +482,7 @@ class SystemVoiceInputSessionController(
                     rmsNormalized = 0f,
                     continuous = readSettings().continuousListening,
                     uiStyle = readSettings().uiStyle,
+                    activeLanguage = readLanguage(),
                 ),
             )
         }
