@@ -31,6 +31,8 @@ import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayo
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarSessionController
+import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarUiState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRequestToken
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRequestTracker
@@ -780,6 +782,33 @@ class CustomKeyboardLiveConversionComposingTest {
             ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
             ClassParameter.from(Boolean::class.javaPrimitiveType, true),
         )
+    }
+
+    @Test
+    fun enterAfterChangingReadingCannotCommitPreviousBunsetsuEdit() = forEachNazunaSetting { nazuna ->
+        for (live in listOf(false, true)) {
+            val main = mock(MainLayoutBinding::class.java)
+            val edit = EditText(context)
+            val (service, _) = createHarness(edit, TenKeyQWERTYMode.Default, liveConversion = live)
+            configureNazuna(service, nazuna)
+            ReflectionHelpers.setField(service, "bunsetsuEditBarConfig", BunsetsuEditBarConfig(enabled = true))
+            processInput(service, main, "はし")
+            val controller = ReflectionHelpers.getField<BunsetsuEditBarSessionController>(
+                service, "bunsetsuEditBarController",
+            )
+            controller.updateFromConversion("はし", listOf(BunsetsuSegmentState("はし", "橋")), null)
+            controller.toggleFocus(0)
+            val chosen = Candidate("箸", 1, 2u, 100)
+            val state = requireNotNull(controller.selectCandidateForFocusedSegment(chosen, 1, "箸", true))
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                service, "applyBunsetsuEditBarComposingText",
+                ClassParameter.from(BunsetsuEditBarUiState::class.java, state),
+            )
+            assertEquals("箸", edit.text.toString())
+            processInput(service, main, "はしを")
+            confirm(service)
+            assertEquals("はしを", edit.text.toString())
+        }
     }
 
     @Test
