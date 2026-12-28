@@ -866,6 +866,11 @@
     <string name="failed_share">共有に失敗しました。</string>
     <string name="edit_word_title">テキストの編集</string>
     <string name="delete_all_clipboard_history">クリップボード履歴をすべて削除しますか？</string>
+    <string name="clipboard_editor_add_title">新しいクリップを追加</string>
+    <string name="clipboard_editor_edit_title">クリップを編集</string>
+    <string name="clipboard_editor_hint">テキストや定型文を入力…</string>
+    <string name="clipboard_editor_empty_error">テキストを入力してください。</string>
+    <string name="clipboard_editor_pin_checkbox">ピン留めして保存</string>
     <string name="candidate_tab">候補欄にタブを表示</string>
     <string name="candidate_tab_summary">変換候補ビューの上部に「予測」「変換」「英数・カナ」の切り替えタブを表示します。</string>
     <string name="shortcut_toolbar_title">ショートカットツールバーを表示</string>
@@ -2170,9 +2175,4 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="custom_free_flick_edit">マップを編集・入力を試す</string>
     <string name="custom_keyboard_romaji_map_follow_global">全体設定に従う</string>
     <string name="custom_keyboard_romaji_map_follow_global_with_name">全体設定に従う（%1$s）</string>
-    <string name="clipboard_editor_add_title">新しいクリップを追加</string>
-    <string name="clipboard_editor_edit_title">クリップを編集</string>
-    <string name="clipboard_editor_hint">テキストや定型文を入力…</string>
-    <string name="clipboard_editor_empty_error">テキストを入力してください。</string>
-    <string name="clipboard_editor_pin_checkbox">ピン留めして保存</string>
 </resources>

@@ -125,16 +125,21 @@ class ClipboardHistoryRepository @Inject constructor(
         val existing = dao.getById(id) ?: return@withContext false
         if (existing.itemType != ItemType.TEXT) return@withContext false
 
-        fileStore.deleteFile(existing.contentPath)
         val newPath = fileStore.saveText(newFullText)
-        dao.update(
-            existing.copy(
-                preview = createTextPreview(newFullText),
-                contentPath = newPath,
-                timestamp = System.currentTimeMillis(),
-                isPinned = isPinned ?: existing.isPinned,
+        try {
+            dao.update(
+                existing.copy(
+                    preview = createTextPreview(newFullText),
+                    contentPath = newPath,
+                    timestamp = System.currentTimeMillis(),
+                    isPinned = isPinned ?: existing.isPinned,
+                )
             )
-        )
+        } catch (error: Throwable) {
+            fileStore.deleteFile(newPath)
+            throw error
+        }
+        fileStore.deleteFile(existing.contentPath)
         true
     }
 
@@ -213,43 +218,34 @@ class ClipboardHistoryRepository @Inject constructor(
         withContext(Dispatchers.IO) {
             val validIds = ids.filter { it > 0L }.distinct()
             if (validIds.isEmpty()) return@withContext emptyList()
+            val entities = validIds.chunked(SQLITE_BIND_BATCH_SIZE).flatMap { dao.getByIds(it) }
             val records = mutableListOf<ClipboardUndoRecord>()
-            validIds.chunked(SQLITE_BIND_BATCH_SIZE).forEach { chunk ->
-                val entities = dao.getByIds(chunk)
-                entities.forEach { entity ->
-                    when (entity.itemType) {
-                        ItemType.TEXT -> {
-                            val fullText = fileStore.readText(entity.contentPath) ?: entity.preview
-                            fileStore.deleteFile(entity.contentPath)
-                            records.add(
-                                ClipboardUndoRecord(
-                                    itemType = ItemType.TEXT,
-                                    preview = entity.preview,
-                                    textContent = fullText,
-                                    stagedImagePath = null,
-                                    timestamp = entity.timestamp,
-                                    isPinned = entity.isPinned,
-                                )
-                            )
-                        }
-
-                        ItemType.IMAGE -> {
-                            val stagedPath = fileStore.stageFileForUndo(entity.contentPath)
-                            records.add(
-                                ClipboardUndoRecord(
-                                    itemType = ItemType.IMAGE,
-                                    preview = entity.preview,
-                                    textContent = null,
-                                    stagedImagePath = stagedPath,
-                                    timestamp = entity.timestamp,
-                                    isPinned = entity.isPinned,
-                                )
-                            )
-                        }
-                    }
+            var committed = false
+            try {
+                for (entity in entities) {
+                    val text = if (entity.itemType == ItemType.TEXT) {
+                        fileStore.readText(entity.contentPath) ?: entity.preview
+                    } else null
+                    val staged = if (entity.itemType == ItemType.IMAGE) {
+                        fileStore.stageFileForUndo(entity.contentPath) ?: return@withContext emptyList()
+                    } else null
+                    records.add(
+                        ClipboardUndoRecord(
+                            itemType = entity.itemType,
+                            preview = entity.preview,
+                            textContent = text,
+                            stagedImagePath = staged,
+                            timestamp = entity.timestamp,
+                            isPinned = entity.isPinned,
+                        )
+                    )
                 }
-                dao.deleteByIds(chunk)
+                dao.deleteForUndo(entities.map { it.id }.chunked(SQLITE_BIND_BATCH_SIZE))
+                committed = true
+            } finally {
+                if (!committed) records.forEach { fileStore.deleteStagedFile(it.stagedImagePath) }
             }
+            entities.forEach { fileStore.deleteFile(it.contentPath) }
             records
         }
 

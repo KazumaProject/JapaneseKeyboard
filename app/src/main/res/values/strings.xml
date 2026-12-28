@@ -910,6 +910,11 @@
     <string name="share_image">Share the image</string>
     <string name="failed_share">Failed to share.</string>
     <string name="delete_all_clipboard_history">Are you sure to delete all clipboard history?</string>
+    <string name="clipboard_editor_add_title">Add new clip</string>
+    <string name="clipboard_editor_edit_title">Edit clip</string>
+    <string name="clipboard_editor_hint">Enter text or snippet…</string>
+    <string name="clipboard_editor_empty_error">Enter text to save.</string>
+    <string name="clipboard_editor_pin_checkbox">Pin this clip</string>
     <string name="candidate_tab">Candidate Tabs</string>
     <string name="candidate_tab_summary">Display tabs at the top of the candidate view to switch between "Prediction", "Conversion", and "Alphanumeric/Kana".</string>
     <string name="shortcut_toolbar_title">Shortcut Toolbar</string>
@@ -2172,9 +2177,4 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="custom_free_flick_edit">Edit maps and try input</string>
     <string name="custom_keyboard_romaji_map_follow_global">Follow global setting</string>
     <string name="custom_keyboard_romaji_map_follow_global_with_name">Follow global setting (%1$s)</string>
-    <string name="clipboard_editor_add_title">Add new clip</string>
-    <string name="clipboard_editor_edit_title">Edit clip</string>
-    <string name="clipboard_editor_hint">Enter text or snippet…</string>
-    <string name="clipboard_editor_empty_error">Enter text to save.</string>
-    <string name="clipboard_editor_pin_checkbox">Pin this clip</string>
 </resources>

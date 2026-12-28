@@ -79,8 +79,8 @@ class ClipboardFileStore @Inject constructor(@ApplicationContext private val con
         val ext = source.extension.ifBlank { "bin" }
         val target = File(undoStagingDir, "undo_${UUID.randomUUID()}.$ext")
         return try {
+            // The repository removes the original only after the database commit.
             source.copyTo(target, overwrite = true)
-            deleteFile(sourcePath)
             target.absolutePath
         } catch (_: Exception) {
             if (target.exists()) target.delete()
