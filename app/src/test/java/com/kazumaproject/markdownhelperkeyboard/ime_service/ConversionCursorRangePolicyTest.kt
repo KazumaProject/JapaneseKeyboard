@@ -184,4 +184,40 @@ class ConversionCursorRangePolicyTest {
         )
         assertEquals(PreeditSnapshot(surrogate, "る"), safePartial)
     }
+
+    @Test
+    fun allImeServiceCursorHandlersWithHenkanBranchGuardConversionRangeResize() {
+        val candidates = listOf(
+            java.io.File("app/src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/IMEService.kt"),
+            java.io.File("src/main/java/com/kazumaproject/markdownhelperkeyboard/ime_service/IMEService.kt"),
+        )
+        val imeFile = candidates.first { it.exists() }
+        val lines = imeFile.readLines()
+        val triggers = listOf(
+            "MoveCursorLeft ->",
+            "MoveCursorRight ->",
+            "SideKeyCursorLeft ->",
+            "SideKeyCursorRight ->",
+            "QWERTYKeyCursorLeft ->",
+            "QWERTYKeyCursorRight ->",
+            "CURSOR_LEFT ->",
+            "CURSOR_RIGHT ->",
+            "onCursorLeftStep()",
+            "onCursorRightStep()",
+        )
+        val missing = mutableListOf<String>()
+        for (i in lines.indices) {
+            val line = lines[i]
+            if (triggers.none { line.contains(it) }) continue
+            val block = lines.subList(i, (i + 20).coerceAtMost(lines.size)).joinToString("\n")
+            if (block.contains("isHenkan.get()") && !block.contains("shouldResizeConversionRangeOnCursorKey")) {
+                missing += "Line ${i + 1}: ${line.trim()}"
+            }
+        }
+        assertTrue(
+            "Found cursor key handler(s) branching on isHenkan.get() without guarding shouldResizeConversionRangeOnCursorKey:\n" +
+                missing.joinToString("\n"),
+            missing.isEmpty(),
+        )
+    }
 }

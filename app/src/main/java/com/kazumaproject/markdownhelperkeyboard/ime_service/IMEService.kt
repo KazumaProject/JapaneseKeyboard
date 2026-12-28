@@ -23636,6 +23636,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             clearDeletedBufferWithoutResetLayout()
                         } else {
                             if (moveFocusedBunsetsuSegment(delta = -1)) {
+                            } else if (shouldResizeConversionRangeOnCursorKey()) {
+                                clearDeletedBuffer()
                             } else if (isHenkan.get()) {
                                 handleDeleteKeyInHenkan(suggestions, insertString)
                             } else {
@@ -23656,6 +23658,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             clearDeletedBufferWithoutResetLayout()
                         } else {
                             if (moveFocusedBunsetsuSegment(delta = 1)) {
+                            } else if (shouldResizeConversionRangeOnCursorKey()) {
+                                clearDeletedBuffer()
                             } else if (isHenkan.get()) {
                                 handleJapaneseModeSpaceKey(
                                     mainView, suggestions, insertString
