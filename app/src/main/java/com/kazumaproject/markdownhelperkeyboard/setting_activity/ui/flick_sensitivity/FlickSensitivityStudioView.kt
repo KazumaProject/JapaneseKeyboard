@@ -170,8 +170,8 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
                 }
             }
         }
-        val radarHeightDp = if (compactForOnboarding) 210 else 256
-        radarBox.addView(radarView, fullWidthParams(heightPx = dp(radarHeightDp), topMarginPx = dp(8)))
+        val radarHeightDp = if (compactForOnboarding) 196 else 212
+        radarBox.addView(radarView, fullWidthParams(heightPx = dp(radarHeightDp), topMarginPx = dp(6)))
 
         val readoutRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -196,8 +196,11 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
         val outputRow = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), dp(6), dp(6), dp(6))
-            setBackgroundColor(color(MaterialR.attr.colorSurfaceContainer))
+            setPadding(dp(12), dp(4), dp(6), dp(4))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(color(MaterialR.attr.colorSurfaceContainer))
+            }
         }
         outputRow.addView(
             TextView(context).apply {
@@ -241,6 +244,8 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
         val presetGroup = ChipGroup(context).apply {
             isSingleSelection = true
             isSingleLine = false
+            chipSpacingVertical = dp(2)
+            chipSpacingHorizontal = dp(6)
         }
         for (preset in FlickSensitivityPreset.entries) {
             val chip = createChoiceChip(context.getString(presetLabelRes(preset))).apply {
@@ -291,6 +296,7 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
             valueFrom = RuntimeGestureSettings.MIN_FLICK_SENSITIVITY.toFloat()
             valueTo = RuntimeGestureSettings.MAX_FLICK_SENSITIVITY.toFloat()
             stepSize = 1f
+            isTickVisible = false
             value = FlickGestureMath.displaySensitivityFromStored(state.sensitivity).toFloat()
             addOnChangeListener { _, value, fromUser ->
                 if (fromUser && !updatingUi) {
@@ -772,6 +778,7 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
             this.valueFrom = valueFrom
             this.valueTo = valueTo
             this.stepSize = stepSize
+            this.isTickVisible = false
             this.value = valueFrom
             addOnChangeListener { _, value, fromUser ->
                 if (fromUser && !updatingUi) onChanged(value)
@@ -799,6 +806,34 @@ class FlickSensitivityStudioView @JvmOverloads constructor(
         text = label
         isCheckable = true
         isCheckedIconVisible = false
+        val states = arrayOf(
+            intArrayOf(android.R.attr.state_checked),
+            intArrayOf(),
+        )
+        chipBackgroundColor = android.content.res.ColorStateList(
+            states,
+            intArrayOf(
+                color(androidx.appcompat.R.attr.colorPrimary),
+                color(MaterialR.attr.colorSurface),
+            ),
+        )
+        setTextColor(
+            android.content.res.ColorStateList(
+                states,
+                intArrayOf(
+                    color(MaterialR.attr.colorOnPrimary),
+                    color(MaterialR.attr.colorOnSurface),
+                ),
+            ),
+        )
+        chipStrokeColor = android.content.res.ColorStateList(
+            states,
+            intArrayOf(
+                color(androidx.appcompat.R.attr.colorPrimary),
+                color(MaterialR.attr.colorOutlineVariant),
+            ),
+        )
+        chipStrokeWidth = dp(1).toFloat()
     }
 
     private fun fullWidthParams(

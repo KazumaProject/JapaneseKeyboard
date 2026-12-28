@@ -91,6 +91,36 @@ class FlickSensitivityPreviewPreference @JvmOverloads constructor(
                 text = context.getString(FlickSensitivityStudioView.presetLabelRes(preset))
                 isCheckable = true
                 isCheckedIconVisible = false
+                val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+                val primary = com.google.android.material.color.MaterialColors.getColor(
+                    this,
+                    androidx.appcompat.R.attr.colorPrimary,
+                    0xFF3F51B5.toInt(),
+                )
+                val onPrimary = com.google.android.material.color.MaterialColors.getColor(
+                    this,
+                    com.google.android.material.R.attr.colorOnPrimary,
+                    0xFFFFFFFF.toInt(),
+                )
+                val surface = com.google.android.material.color.MaterialColors.getColor(
+                    this,
+                    com.google.android.material.R.attr.colorSurface,
+                    0xFFFFFFFF.toInt(),
+                )
+                val onSurface = com.google.android.material.color.MaterialColors.getColor(
+                    this,
+                    com.google.android.material.R.attr.colorOnSurface,
+                    0xFF1A1A1A.toInt(),
+                )
+                val outline = com.google.android.material.color.MaterialColors.getColor(
+                    this,
+                    com.google.android.material.R.attr.colorOutlineVariant,
+                    0xFFBDBDBD.toInt(),
+                )
+                chipBackgroundColor = android.content.res.ColorStateList(states, intArrayOf(primary, surface))
+                setTextColor(android.content.res.ColorStateList(states, intArrayOf(onPrimary, onSurface)))
+                chipStrokeColor = android.content.res.ColorStateList(states, intArrayOf(primary, outline))
+                chipStrokeWidth = density
                 setOnClickListener {
                     AppPreference.flick_sensitivity_preference = preset.sensitivity
                     AppPreference.flick_threshold_shape_preference = preset.shape.preferenceValue

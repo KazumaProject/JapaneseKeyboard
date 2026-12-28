@@ -277,7 +277,7 @@
     <string name="flick_threshold_shape_elliptical">方向別（楕円）</string>
     <string name="flick_threshold_shape_rectangular">横・縦方向の距離で判定（矩形）</string>
     <string name="flick_threshold_shape_diamond">斜め誤爆を抑制（ひし形）</string>
-    <string name="flick_sensitivity_studio_title">フリック感度スタジオ（視覚化・詳細調整）</string>
+    <string name="flick_sensitivity_studio_title">フリック感度スタジオ</string>
     <string name="flick_sensitivity_studio_summary">判定領域を見ながら感度調整・プリセット切替・方向別カスタマイズを行えます</string>
     <string name="flick_studio_open_button">感度スタジオ・詳細調整を開く</string>
     <string name="flick_studio_live_radar">ライブ感度レーダー</string>

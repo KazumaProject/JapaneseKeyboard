@@ -280,7 +280,7 @@
     <string name="flick_threshold_shape_elliptical">Per direction (elliptical)</string>
     <string name="flick_threshold_shape_rectangular">Horizontal and vertical threshold (rectangular)</string>
     <string name="flick_threshold_shape_diamond">Reduce diagonal mis-flicks (diamond)</string>
-    <string name="flick_sensitivity_studio_title">Flick Sensitivity Studio (Visual &amp; Advanced)</string>
+    <string name="flick_sensitivity_studio_title">Flick Sensitivity Studio</string>
     <string name="flick_sensitivity_studio_summary">Visualize trigger distance, switch presets, and fine-tune per-direction behavior</string>
     <string name="flick_studio_open_button">Open Sensitivity Studio &amp; Advanced</string>
     <string name="flick_studio_live_radar">Live Sensitivity Radar</string>

@@ -117,10 +117,16 @@ class FlickSensitivityRadarView @JvmOverloads constructor(
     private val colorOnSurfaceVariant = MaterialColors.getColor(this, MaterialR.attr.colorOnSurfaceVariant, 0xFF666666.toInt())
     private val colorPrimary = MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary, 0xFF3F51B5.toInt())
     private val colorOnPrimary = MaterialColors.getColor(this, MaterialR.attr.colorOnPrimary, 0xFFFFFFFF.toInt())
-    private val colorTertiary = MaterialColors.getColor(this, MaterialR.attr.colorTertiary, 0xFFEF6C00.toInt())
-    private val colorSuccess = 0xFF2E7D32.toInt()
+    private val isNightMode =
+        (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+    private val colorAmber = if (isNightMode) 0xFFFFB74D.toInt() else 0xFFE65100.toInt()
+    private val colorOnAmber = if (isNightMode) 0xFF1F1600.toInt() else 0xFFFFFFFF.toInt()
+    private val colorSuccess = if (isNightMode) 0xFF66BB6A.toInt() else 0xFF2E7D32.toInt()
 
     private val keyRect = RectF()
+    private val clipRect = RectF()
+    private val clipPath = Path()
     private val shapePath = Path()
     private val hysteresisPath = Path()
     private val trailPath = Path()
@@ -156,8 +162,8 @@ class FlickSensitivityRadarView @JvmOverloads constructor(
     }
     private val hysteresisPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 1.4f * density
-        color = withAlpha(colorTertiary, 0.8f)
+        strokeWidth = 1.6f * density
+        color = withAlpha(colorAmber, 0.9f)
         pathEffect = DashPathEffect(floatArrayOf(4f * density, 3f * density), 0f)
     }
     private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -225,8 +231,14 @@ class FlickSensitivityRadarView @JvmOverloads constructor(
         val eval = activeEvaluation
         val crossed = dragMode == DragMode.TEST && (eval?.direction ?: FlickDirection.Tap) != FlickDirection.Tap
 
-        // Background
-        canvas.drawRoundRect(0f, 0f, w, h, 14f * density, 14f * density, bgPaint)
+        // Background + rounded clip so finger trails never escape the radar frame
+        val cornerRadius = 14f * density
+        clipRect.set(0f, 0f, w, h)
+        clipPath.reset()
+        clipPath.addRoundRect(clipRect, cornerRadius, cornerRadius, Path.Direction.CW)
+        canvas.save()
+        canvas.clipPath(clipPath)
+        canvas.drawRoundRect(clipRect, cornerRadius, cornerRadius, bgPaint)
 
         // Concentric 10dp reference rings
         for (dp in REFERENCE_RINGS_DP) {
@@ -283,13 +295,13 @@ class FlickSensitivityRadarView @JvmOverloads constructor(
 
         // Center + directional guide characters
         val avgR = basePx * gestureProfile.averageScaleMultiplier() * scale
-        val guideDist = (avgR + 22f * density).coerceAtMost(minOf(cx, cy) - 18f * density)
+        val guideDist = (avgR + 28f * density).coerceIn(58f * density, minOf(cx, cy) - 18f * density)
         val currentDir = if (dragMode == DragMode.TEST) eval?.direction ?: FlickDirection.Tap else FlickDirection.Tap
         drawGuideChar(canvas, "あ", cx, cy, currentDir == FlickDirection.Tap && dragMode == DragMode.TEST, isCenter = true)
         drawGuideChar(canvas, "い", cx - guideDist, cy, currentDir == FlickDirection.Left, isCenter = false)
-        drawGuideChar(canvas, "う", cx, (cy - guideDist).coerceAtLeast(18f * density), currentDir == FlickDirection.Top, isCenter = false)
+        drawGuideChar(canvas, "う", cx, (cy - guideDist).coerceAtLeast(22f * density), currentDir == FlickDirection.Top, isCenter = false)
         drawGuideChar(canvas, "え", cx + guideDist, cy, currentDir == FlickDirection.Right, isCenter = false)
-        drawGuideChar(canvas, "お", cx, (cy + guideDist).coerceAtMost(h - 18f * density), currentDir == FlickDirection.Bottom, isCenter = false)
+        drawGuideChar(canvas, "お", cx, (cy + guideDist).coerceAtMost(h - 22f * density), currentDir == FlickDirection.Bottom, isCenter = false)
 
         // Direct edit handles for Plan C
         if (directEditEnabled) {
@@ -318,10 +330,11 @@ class FlickSensitivityRadarView @JvmOverloads constructor(
         }
         if (gestureProfile.returnHysteresisPercent < 100) {
             val prevColor = labelPaint.color
-            labelPaint.color = colorTertiary
+            labelPaint.color = colorAmber
             canvas.drawText(context.getString(R.string.flick_studio_legend_hysteresis), 10f * density, h - 8f * density, labelPaint)
             labelPaint.color = prevColor
         }
+        canvas.restore()
     }
 
     private fun drawGuideChar(
@@ -337,9 +350,13 @@ class FlickSensitivityRadarView @JvmOverloads constructor(
             canvas.drawCircle(x, y, 14f * density, dotPaint)
             charPaint.color = colorOnPrimary
         } else {
+            if (!isCenter) {
+                dotPaint.color = withAlpha(colorSurface, 0.9f)
+                canvas.drawCircle(x, y, 11f * density, dotPaint)
+            }
             charPaint.color = if (highlighted) colorPrimary else colorOnSurface
         }
-        charPaint.textSize = if (isCenter) 20f * density else 15f * density
+        charPaint.textSize = if (isCenter) 20f * density else 14f * density
         val baseline = y - (charPaint.descent() + charPaint.ascent()) / 2f
         canvas.drawText(text, x, baseline, charPaint)
     }
@@ -353,15 +370,15 @@ class FlickSensitivityRadarView @JvmOverloads constructor(
 
         // Tilt connector
         val prevColor = hysteresisPaint.color
-        hysteresisPaint.color = withAlpha(colorTertiary, 0.85f)
+        hysteresisPaint.color = withAlpha(colorAmber, 0.9f)
         canvas.drawLine(ux, uy, tx, ty, hysteresisPaint)
         hysteresisPaint.color = prevColor
 
-        drawSingleHandle(canvas, ux, uy, "う", colorPrimary, dragMode == DragMode.UP)
-        drawSingleHandle(canvas, dx, dy, "お", colorPrimary, dragMode == DragMode.DOWN)
-        drawSingleHandle(canvas, lx, ly, "い", colorPrimary, dragMode == DragMode.LEFT)
-        drawSingleHandle(canvas, rx, ry, "え", colorPrimary, dragMode == DragMode.RIGHT)
-        drawSingleHandle(canvas, tx, ty, "↻", colorTertiary, dragMode == DragMode.TILT)
+        drawSingleHandle(canvas, ux, uy, "う", colorPrimary, colorOnPrimary, dragMode == DragMode.UP)
+        drawSingleHandle(canvas, dx, dy, "お", colorPrimary, colorOnPrimary, dragMode == DragMode.DOWN)
+        drawSingleHandle(canvas, lx, ly, "い", colorPrimary, colorOnPrimary, dragMode == DragMode.LEFT)
+        drawSingleHandle(canvas, rx, ry, "え", colorPrimary, colorOnPrimary, dragMode == DragMode.RIGHT)
+        drawSingleHandle(canvas, tx, ty, "↻", colorAmber, colorOnAmber, dragMode == DragMode.TILT)
     }
 
     private fun drawSingleHandle(
@@ -370,13 +387,14 @@ class FlickSensitivityRadarView @JvmOverloads constructor(
         y: Float,
         label: String,
         fillColor: Int,
+        textColor: Int,
         active: Boolean,
     ) {
-        val r = (if (active) 11f else 9f) * density
+        val r = (if (active) 11f else 9.5f) * density
         dotPaint.color = fillColor
         canvas.drawCircle(x, y, r, dotPaint)
         canvas.drawCircle(x, y, r, handleStrokePaint)
-        charPaint.color = colorOnPrimary
+        charPaint.color = textColor
         charPaint.textSize = 11f * density
         val baseline = y - (charPaint.descent() + charPaint.ascent()) / 2f
         canvas.drawText(label, x, baseline, charPaint)
@@ -396,7 +414,7 @@ class FlickSensitivityRadarView @JvmOverloads constructor(
             DragMode.RIGHT -> (basePx * gestureProfile.rightScalePercent / 100f * scale) to 0f
             DragMode.TILT -> {
                 val upLen = basePx * gestureProfile.upScalePercent / 100f * scale
-                val target = (upLen + 30f * density).coerceAtMost(minOf(cx, cy) - 14f * density)
+                val target = (upLen + 28f * density).coerceAtMost(minOf(cx, cy) - 18f * density)
                 0f to -target
             }
             else -> 0f to 0f
