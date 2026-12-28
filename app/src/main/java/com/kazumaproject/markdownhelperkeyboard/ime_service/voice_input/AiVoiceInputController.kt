@@ -45,22 +45,31 @@ class AiVoiceInputController(
     private val onStateChanged: ((recording: Boolean, transcribing: Boolean) -> Unit)? = null,
     private val showOverlayPanel: () -> Boolean = { true },
 ) {
+    private val languageBadge = TextView(context).apply {
+        gravity = Gravity.CENTER
+        textSize = 12f
+        setTextColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.DKGRAY))
+        setPadding(0, 0, 0, 8)
+        isVisible = false
+    }
     private val status = TextView(context).apply {
         gravity = Gravity.CENTER
         textSize = 18f
         setTextColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface, Color.BLACK))
     }
     private val stop = Button(context).apply { setText(R.string.voice_input_stop); setOnClickListener { stopRecording() } }
+    private val cancelButton = Button(context).apply { setText(android.R.string.cancel); setOnClickListener { cancel() } }
     private val panel = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
         setBackgroundColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorSurface, Color.WHITE))
         isClickable = true
+        addView(languageBadge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(status, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER
             addView(stop)
-            addView(Button(context).apply { setText(android.R.string.cancel); setOnClickListener { cancel() } })
+            addView(cancelButton)
         })
         ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
             view.updatePadding(bottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom)
@@ -72,6 +81,8 @@ class AiVoiceInputController(
     @Volatile private var activeLanguage: String = ""
     @Volatile private var recorder: AudioRecord? = null
     private var job: Job? = null
+    private val drainingJobsLock = Any()
+    private val drainingJobs = mutableListOf<Job>()
     private var revision = 0L
     val isActive: Boolean get() = job?.isActive == true
 
@@ -91,13 +102,20 @@ class AiVoiceInputController(
             onMessage(context.getString(R.string.gemma_audio_permission_settings_hint))
             return
         }
+        val previousJobs = synchronized(drainingJobsLock) {
+            drainingJobs.removeAll { it.isCompleted }
+            buildList {
+                job?.takeIf { !it.isCompleted }?.let(::add)
+                drainingJobs.forEach { if (it !in this) add(it) }
+            }
+        }
         val token = ++revision
         val inputSession = sessionId()
         val directory = File(context.cacheDir, "voice-input").apply { mkdirs() }
         val raw = File(directory, "${UUID.randomUUID()}.pcm")
         val wav = File(directory, "${UUID.randomUUID()}.wav")
         recording = true
-        activeLanguage = language
+        updateLanguage(language)
         panel.isVisible = showOverlayPanel()
         if (panel.isVisible) {
             ViewCompat.requestApplyInsets(panel)
@@ -106,8 +124,11 @@ class AiVoiceInputController(
         stop.isEnabled = true
         onBusy(true)
         onStateChanged?.invoke(true, false)
-        job = scope.launch {
+        val newJob = scope.launch {
             try {
+                // Ensure all previous AudioRecord sessions fully stop and release before opening a new one.
+                previousJobs.forEach { it.join() }
+                if (token != revision) return@launch
                 withContext(Dispatchers.IO) {
                     val bufferSize = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                     check(bufferSize > 0) { context.getString(R.string.gemma_audio_unavailable) }
@@ -158,11 +179,24 @@ class AiVoiceInputController(
                 }
             }
         }
+        job = newJob
+        synchronized(drainingJobsLock) {
+            if (!newJob.isCompleted) {
+                drainingJobs.add(newJob)
+            }
+        }
+        newJob.invokeOnCompletion {
+            synchronized(drainingJobsLock) {
+                drainingJobs.remove(newJob)
+            }
+        }
     }
 
     fun updateLanguage(language: String) {
         if (recording) {
             activeLanguage = language
+            languageBadge.isVisible = language.isNotBlank()
+            languageBadge.text = VoiceInputLanguage.shortLabelFor(language)
         }
     }
 
@@ -175,12 +209,31 @@ class AiVoiceInputController(
         revision++
         stopRecording()
         manager.cancel()
-        job?.cancel()
+        val currentJob = job
+        if (currentJob != null) {
+            synchronized(drainingJobsLock) {
+                if (!currentJob.isCompleted && currentJob !in drainingJobs) {
+                    drainingJobs.add(currentJob)
+                }
+            }
+            currentJob.invokeOnCompletion {
+                synchronized(drainingJobsLock) {
+                    drainingJobs.remove(currentJob)
+                }
+            }
+            currentJob.cancel()
+        }
         job = null
         panel.isVisible = false
         onBusy(false)
         onStateChanged?.invoke(false, false)
     }
 
-    fun destroy() { cancel(); (panel.parent as? ViewGroup)?.removeView(panel) }
+    fun destroy() {
+        cancel()
+        ViewCompat.setOnApplyWindowInsetsListener(panel, null)
+        stop.setOnClickListener(null)
+        cancelButton.setOnClickListener(null)
+        (panel.parent as? ViewGroup)?.removeView(panel)
+    }
 }
