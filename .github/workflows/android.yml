@@ -92,12 +92,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
-      - name: Cache Nazuna model
-        uses: actions/cache@v4
-        with:
-          path: .nazuna-model-cache
-          key: ${{ runner.os }}-nazuna-model-v1-7d0402f19eb824539d49b915a85145c5940190323a38aeaacc0dbb13d440e74b-nazuna-xsmall-q4_k_m.gguf
-
       - name: Decode JKS from Base64
         run: |
           echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > my-release-key.jks
