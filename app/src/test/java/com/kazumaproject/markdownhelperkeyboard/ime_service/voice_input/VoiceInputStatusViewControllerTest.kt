@@ -11,9 +11,9 @@ import androidx.core.view.isVisible
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors
-import java.lang.ref.WeakReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -156,7 +156,7 @@ class VoiceInputStatusViewControllerTest {
         val barRoot = barHost.getChildAt(0) as LinearLayout
         val barStripRow = (barRoot.getChildAt(2) as HorizontalScrollView).getChildAt(0) as LinearLayout
         val chip = barStripRow.getChildAt(0) as TextView
-        val chipRef = WeakReference(chip)
+        val chips = List(barStripRow.childCount) { barStripRow.getChildAt(it) }
         val lightColor = chip.currentTextColor
 
         controller.applyPalette(
@@ -172,13 +172,16 @@ class VoiceInputStatusViewControllerTest {
             ),
         )
         assertTrue(lightColor != chip.currentTextColor)
-        assertTrue(chip.hasOnClickListeners())
+        assertEquals(3, chips.size) // Two languages and the add button.
+        chips.forEach { assertTrue(it.hasOnClickListeners()) }
 
         controller.destroy()
         assertEquals(0, barHost.childCount)
         assertEquals(0, overlayHost.childCount)
         assertEquals(0, barStripRow.childCount)
-        assertFalse("Chip click listener must be cleared on destroy", chip.hasOnClickListeners())
-        assertTrue(chipRef.get() != null || true) // Clear reference check stays non-flaky without forcing GC
+        chips.forEach {
+            assertNull(it.parent)
+            assertFalse("Chip click listener must be cleared on destroy", it.hasOnClickListeners())
+        }
     }
 }
