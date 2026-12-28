@@ -73,6 +73,8 @@ jobs:
           key: ${{ runner.os }}-nazuna-model-v2-${{ hashFiles('app/src/full/assets/software-licenses/nazuna-model-card.txt') }}
 
       - name: Run Full Edition Nazuna & Joint IME unit tests
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
           ./gradlew :app:testFullStandardDebugUnitTest \
             --tests 'com.kazumaproject.markdownhelperkeyboard.joint_ime.*' \
