@@ -379,6 +379,36 @@ class UsabilityOnboardingApplierTest {
     }
 
     @Test
+    fun conversionCursorResizeRangeDefaultsOffAcrossPresetsPersistsRoundTripsAndRollsBack() {
+        OnboardingPresetId.selectable.forEach { presetId ->
+            assertFalse(
+                "Preset $presetId must preserve default OFF for conversionCursorResizeRange",
+                UsabilityOnboardingDraft.preset(presetId).conversionCursorResizeRange,
+            )
+        }
+        assertFalse(AppPreference.conversion_cursor_resize_range_preference)
+
+        val snapshot = applier.captureSnapshot()
+        val draft = applier.readCurrentDraft(isTablet = false, isNightMode = false, isRerankerSupported = true)
+            .editing(OnboardingOption.CONVERSION_CURSOR_RESIZE_RANGE)
+            .copy(conversionCursorResizeRange = true)
+            .normalized(isTablet = false, isNightMode = false, isRerankerSupported = true)
+        assertEquals(OnboardingPresetId.CUSTOM, draft.selectedPreset)
+
+        val restored = UsabilityOnboardingDraft.fromBundle(draft.toBundle(), isTablet = false, isNightMode = false)
+        assertTrue(restored.conversionCursorResizeRange)
+
+        applier.applyDraft(restored, isTablet = false, isRerankerSupported = true, markCompleted = false)
+        assertTrue(AppPreference.conversion_cursor_resize_range_preference)
+
+        val reread = applier.readCurrentDraft(isTablet = false, isNightMode = false, isRerankerSupported = true)
+        assertTrue(reread.conversionCursorResizeRange)
+
+        applier.restoreSnapshot(snapshot)
+        assertFalse(AppPreference.conversion_cursor_resize_range_preference)
+    }
+
+    @Test
     fun presetMatchingIgnoresDormantSubSettings() {
         val simpleFlick = UsabilityOnboardingDraft.preset(
             id = OnboardingPresetId.SIMPLE_FLICK,
@@ -435,36 +465,6 @@ class UsabilityOnboardingApplierTest {
         assertEquals(450, base.copy(toggleTimeMs = 460).snappedToggleTimeMs())
         assertEquals(UsabilityOnboardingDraft.MIN_TOGGLE_MS, base.copy(toggleTimeMs = 100).snappedToggleTimeMs())
         assertEquals(UsabilityOnboardingDraft.MAX_TOGGLE_MS, base.copy(toggleTimeMs = 1500).snappedToggleTimeMs())
-    }
-
-    @Test
-    fun conversionCursorResizeRangeDefaultsOffAcrossPresetsPersistsRoundTripsAndRollsBack() {
-        OnboardingPresetId.selectable.forEach { presetId ->
-            assertFalse(
-                "Preset $presetId must preserve default OFF for conversionCursorResizeRange",
-                UsabilityOnboardingDraft.preset(presetId).conversionCursorResizeRange,
-            )
-        }
-        assertFalse(AppPreference.conversion_cursor_resize_range_preference)
-
-        val snapshot = applier.captureSnapshot()
-        val draft = applier.readCurrentDraft(isTablet = false, isNightMode = false, isRerankerSupported = true)
-            .editing(OnboardingOption.CONVERSION_CURSOR_RESIZE_RANGE)
-            .copy(conversionCursorResizeRange = true)
-            .normalized(isTablet = false, isNightMode = false, isRerankerSupported = true)
-        assertEquals(OnboardingPresetId.CUSTOM, draft.selectedPreset)
-
-        val restored = UsabilityOnboardingDraft.fromBundle(draft.toBundle(), isTablet = false, isNightMode = false)
-        assertTrue(restored.conversionCursorResizeRange)
-
-        applier.applyDraft(restored, isTablet = false, isRerankerSupported = true, markCompleted = false)
-        assertTrue(AppPreference.conversion_cursor_resize_range_preference)
-
-        val reread = applier.readCurrentDraft(isTablet = false, isNightMode = false, isRerankerSupported = true)
-        assertTrue(reread.conversionCursorResizeRange)
-
-        applier.restoreSnapshot(snapshot)
-        assertFalse(AppPreference.conversion_cursor_resize_range_preference)
     }
 
     private fun resolveProjectFile(vararg candidates: String): File =

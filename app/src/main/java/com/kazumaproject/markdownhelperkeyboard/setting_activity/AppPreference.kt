@@ -858,11 +858,11 @@ object AppPreference {
     private val BUNSETSU_CURSOR_MOVE_PREFERENCE =
         Pair("conversion_bunsetsu_cursor_move_preference", false)
 
-    private val CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE =
-        Pair(CONVERSION_KEEP_COMPOSING_TEXT_KEY, false)
-
     private val CONVERSION_CURSOR_RESIZE_RANGE_PREFERENCE =
         Pair(CONVERSION_CURSOR_RESIZE_RANGE_KEY, false)
+
+    private val CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE =
+        Pair(CONVERSION_KEEP_COMPOSING_TEXT_KEY, false)
 
     private val RECONVERSION_PREFERENCE =
         Pair("reconversion_preference", false)
@@ -4489,15 +4489,6 @@ object AppPreference {
             it.putBoolean(BUNSETSU_CURSOR_MOVE_PREFERENCE.first, value)
         }
 
-    var conversion_keep_composing_text_preference: Boolean
-        get() = preferences.getBoolean(
-            CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE.first,
-            CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE.second
-        )
-        set(value) = preferences.edit {
-            it.putBoolean(CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE.first, value)
-        }
-
     var conversion_cursor_resize_range_preference: Boolean
         get() = preferences.getBoolean(
             CONVERSION_CURSOR_RESIZE_RANGE_PREFERENCE.first,
@@ -4505,6 +4496,15 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(CONVERSION_CURSOR_RESIZE_RANGE_PREFERENCE.first, value)
+        }
+
+    var conversion_keep_composing_text_preference: Boolean
+        get() = preferences.getBoolean(
+            CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE.first,
+            CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE.first, value)
         }
 
     var reconversion_preference: Boolean

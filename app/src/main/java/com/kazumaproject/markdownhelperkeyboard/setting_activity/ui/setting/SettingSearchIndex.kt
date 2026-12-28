@@ -93,15 +93,15 @@ object SettingSearchIndex {
     )
 
     private val extraKeywordsByKey = mapOf(
-        AppPreference.CONVERSION_KEEP_COMPOSING_TEXT_KEY to listOf(
-            "iPhone", "iOS", "composingText", "未確定文字", "確定まで", "入力欄", "変換キー",
-            "次候補", "プレビュー", "書き換えない", "そのまま", "既存優先",
-            "keep composing", "composing text", "preview", "confirm", "iphone",
-        ),
         AppPreference.CONVERSION_CURSOR_RESIZE_RANGE_KEY to listOf(
             "Gboard", "gboard", "composingText", "カーソル", "カーソルキー", "左右キー", "変換範囲",
             "範囲変更", "文節", "狭める", "広げる", "未確定", "変換中",
             "cursor", "range", "resize", "shrink", "extend", "composing",
+        ),
+        AppPreference.CONVERSION_KEEP_COMPOSING_TEXT_KEY to listOf(
+            "iPhone", "iOS", "composingText", "未確定文字", "確定まで", "入力欄", "変換キー",
+            "次候補", "プレビュー", "書き換えない", "そのまま", "既存優先",
+            "keep composing", "composing text", "preview", "confirm", "iphone",
         ),
         "henkan_delete_tap_action" to listOf(
             "候補ハイライト時の削除キー動作", "変換解除", "変換モード", "変換を取り消す", "長押し", "前の候補",
@@ -555,9 +555,9 @@ object SettingSearchIndex {
                         if (
                             !key.isNullOrBlank() &&
                             isVisibleInCurrentVariant(key) &&
+                            key != ConversionCursorRangePreviewPreference.KEY &&
                             key != "candidate_display_preview" &&
                             key != "sumire_free_flick_preview" &&
-                            key != ConversionCursorRangePreviewPreference.KEY &&
                             !key.startsWith("setting_route_canonical_") &&
                             !key.startsWith("settings_theme_enable_") &&
                             !key.startsWith("settings_theme_unavailable_") &&
@@ -629,8 +629,8 @@ object SettingSearchIndex {
                         if (
                             !key.isNullOrBlank() &&
                             isVisibleInCurrentVariant(key) &&
-                            key != ConversionCursorRangePreviewPreference.KEY &&
                             (!key.startsWith("setting_route_") || key == "setting_route_utility_candidates") &&
+                            key != ConversionCursorRangePreviewPreference.KEY &&
                             !key.startsWith("setting_management_") &&
                             !key.startsWith("settings_theme_enable_") &&
                             !key.startsWith("settings_theme_unavailable_") &&

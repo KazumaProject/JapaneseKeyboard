@@ -201,8 +201,8 @@ data class ImePreferencesSnapshot(
     val keyboardCornerBottomRight: Boolean,
     val bunsetsuSeparation: Boolean,
     val bunsetsuCursorMove: Boolean,
-    val keepComposingTextOnConversion: Boolean = false,
     val conversionCursorResizeRange: Boolean = false,
+    val keepComposingTextOnConversion: Boolean = false,
     val reconversionEnabled: Boolean,
     val conversionKeySwipePreference: Boolean,
     val physicalKeyboardInputMode: String,
@@ -615,10 +615,10 @@ data class ImePreferencesSnapshot(
                 keyboardCornerBottomRight = appPreference.keyboard_corner_bottom_right_preference,
                 bunsetsuSeparation = appPreference.bunsetsu_separation_preference,
                 bunsetsuCursorMove = appPreference.bunsetsu_cursor_move_preference,
-                keepComposingTextOnConversion =
-                    appPreference.conversion_keep_composing_text_preference,
                 conversionCursorResizeRange =
                     appPreference.conversion_cursor_resize_range_preference,
+                keepComposingTextOnConversion =
+                    appPreference.conversion_keep_composing_text_preference,
                 reconversionEnabled = appPreference.reconversion_preference,
                 conversionKeySwipePreference =
                     appPreference.conversion_key_swipe_cursor_move_preference,

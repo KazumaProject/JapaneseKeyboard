@@ -1441,8 +1441,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.LONG_PRESS_TIMEOUT_KEY,
         AppPreference.INDEPENDENT_MULTI_TOUCH_KEY,
         AppPreference.DELETE_LONG_PRESS_CONVERSION_BEHAVIOR_KEY,
-        AppPreference.CONVERSION_KEEP_COMPOSING_TEXT_KEY,
         AppPreference.CONVERSION_CURSOR_RESIZE_RANGE_KEY,
+        AppPreference.CONVERSION_KEEP_COMPOSING_TEXT_KEY,
         AppPreference.VIBRATION_KEY,
         AppPreference.VIBRATION_TIMING_KEY,
         AppPreference.KEY_SOUND_KEY,
@@ -7708,8 +7708,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         keyboardCornerBottomRight = preferences.keyboardCornerBottomRight
         bunsetsuSeparation = preferences.bunsetsuSeparation
         bunsetsuCursorMove = preferences.bunsetsuCursorMove
-        keepComposingTextOnConversion = preferences.keepComposingTextOnConversion
         conversionCursorResizeRange = preferences.conversionCursorResizeRange
+        keepComposingTextOnConversion = preferences.keepComposingTextOnConversion
         reconversionEnabledPreference = preferences.reconversionEnabled
         conversionKeySwipePreference = preferences.conversionKeySwipePreference
         physicalKeyboardInputMode =

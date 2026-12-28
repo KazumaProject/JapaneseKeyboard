@@ -107,9 +107,9 @@ class UsabilityOnboardingFragment : Fragment() {
     private var applyJob: Job? = null
     private var toggleTestJob: Job? = null
     private var toggleBarAnimator: ValueAnimator? = null
+    private var conversionCursorRangePreviewView: ConversionCursorRangePreviewView? = null
     private var activePreviewView: KeyboardPreviewView? = null
     private var activePreviewContainer: FrameLayout? = null
-    private var conversionCursorRangePreviewView: ConversionCursorRangePreviewView? = null
     private var activeExitDialog: AlertDialog? = null
     private var pendingPillScrollRunnable: Runnable? = null
 
@@ -2241,11 +2241,11 @@ class UsabilityOnboardingFragment : Fragment() {
                     getString(R.string.onboarding_summary_live_off)
                 },
             )
-            if (draft.keepReading && !draft.liveConversion && !draft.bunsetsu) {
-                add(getString(R.string.conversion_keep_composing_text_title))
-            }
             if (draft.conversionCursorResizeRange) {
                 add(getString(R.string.onboarding_summary_cursor_resize_part))
+            }
+            if (draft.keepReading && !draft.liveConversion && !draft.bunsetsu) {
+                add(getString(R.string.conversion_keep_composing_text_title))
             }
             if (draft.zeroQuery) add(getString(R.string.onboarding_summary_zero_query_part))
         }.joinToString(" / ")
