@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingDestinations
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingSearchIndex
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingSearchScope
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -17,20 +20,25 @@ class TypeNullInputBehaviorPreferenceTest {
 
     @Test
     fun legacyAndNewSettingsUseSamePreferenceKey() {
-        assertEquals(
-            TYPE_NULL_INPUT_BEHAVIOR_KEY,
-            readTypeNullPreference(R.xml.pref_common_legacy).key
-        )
-        assertEquals(
-            TYPE_NULL_INPUT_BEHAVIOR_KEY,
-            readTypeNullPreference(R.xml.pref_input_method).key
-        )
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val key = readTypeNullPreference(R.xml.pref_common_legacy).key
+        assertEquals(TYPE_NULL_INPUT_BEHAVIOR_KEY, key)
+        for (scope in SettingSearchScope.entries) {
+            val result = SettingSearchIndex.searchable(context, scope).single { it.key == key }
+            val destination = result.legacyTarget?.destinationId
+                ?: SettingDestinations.destinationId(result.destination)
+            assertEquals(scope.name, R.id.legacyCommonSectionFragment, destination)
+        }
     }
 
     @Test
-    fun legacyAndNewSettingsUseDefaultValue() {
+    fun commonPreferenceAndRuntimeUseSameDefaultValue() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        PreferenceManager.getDefaultSharedPreferences(context).edit()
+            .remove(TYPE_NULL_INPUT_BEHAVIOR_KEY).commit()
+        AppPreference.init(context)
         assertEquals("default", readTypeNullPreference(R.xml.pref_common_legacy).defaultValue)
-        assertEquals("default", readTypeNullPreference(R.xml.pref_input_method).defaultValue)
+        assertEquals("default", AppPreference.type_null_input_behavior_preference)
     }
 
     @Test
