@@ -1985,6 +1985,174 @@ class VoiceInputRecognitionTest {
         assertFalse(controller.isActive)
     }
 
+    @Test
+    fun resolveVoiceInputLanguage_usesConfiguredEnglishOrFixedModeAndRemovesHardcodedEnCa() {
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        val appPref = com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+        appPref.init(themedCtx)
+        try {
+            val editText = android.widget.EditText(themedCtx)
+            val editTextIc = editText.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+            val service = createAttachedService(editTextIc)
+            val binding = com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding.inflate(
+                android.view.LayoutInflater.from(themedCtx),
+            )
+            val resolveMethod = IMEService::class.java
+                .getDeclaredMethod(
+                    "resolveVoiceInputLanguage",
+                    com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding::class.java,
+                )
+                .apply { isAccessible = true }
+
+            @Suppress("UNCHECKED_CAST")
+            val modeFlow = getField(service, "_tenKeyQWERTYMode") as kotlinx.coroutines.flow.MutableStateFlow<com.kazumaproject.core.domain.state.TenKeyQWERTYMode>
+
+            // Default FOLLOW_KEYBOARD_MODE on English QWERTY -> en-US (no longer hardcoded en-CA).
+            appPref.voice_input_language_mode = VoiceInputLanguageMode.FOLLOW_KEYBOARD_MODE.preferenceValue
+            appPref.voice_input_quick_languages = "ja-JP,en-US"
+            setField(service, "voiceKeyboardLanguage", "ja-JP")
+            modeFlow.value = com.kazumaproject.core.domain.state.TenKeyQWERTYMode.TenKeyQWERTY
+            assertEquals("en-US", resolveMethod.invoke(service, binding))
+
+            // If user configured en-GB in quick languages, follow keyboard mode picks en-GB.
+            appPref.voice_input_quick_languages = "ja-JP,en-GB"
+            assertEquals("en-GB", resolveMethod.invoke(service, binding))
+
+            // FIXED_VOICE_LANGUAGE overrides keyboard mode completely.
+            appPref.voice_input_language_mode = VoiceInputLanguageMode.FIXED_VOICE_LANGUAGE.preferenceValue
+            setField(service, "voiceKeyboardLanguage", "ko-KR")
+            modeFlow.value = com.kazumaproject.core.domain.state.TenKeyQWERTYMode.TenKeyQWERTY
+            assertEquals("ko-KR", resolveMethod.invoke(service, binding))
+
+            // Dedicated Voice keyboard selection persists to AppPreference.
+            modeFlow.value = com.kazumaproject.core.domain.state.TenKeyQWERTYMode.Voice
+            val voiceView = VoiceKeyboardView(themedCtx)
+            IMEService::class.java
+                .getDeclaredMethod("configureVoiceView", VoiceKeyboardView::class.java)
+                .apply { isAccessible = true }
+                .invoke(service, voiceView)
+            voiceView.listener!!.onLanguageSelected("fr-FR")
+            assertEquals("fr-FR", getField(service, "voiceKeyboardLanguage"))
+            assertEquals("fr-FR", appPref.voice_input_language)
+        } finally {
+            appPref.voice_input_language = VoiceInputLanguage.DEFAULT_TAG
+            appPref.voice_input_quick_languages = VoiceInputLanguage.DEFAULT_QUICK_TAGS_RAW
+            appPref.voice_input_language_mode = VoiceInputLanguageMode.FOLLOW_KEYBOARD_MODE.preferenceValue
+            appPref.voice_input_show_language_selector = true
+        }
+    }
+
+    @Test
+    fun statusBarLanguageSelection_persistsOnlyInVoiceOrFixedModeAndRestartsSafely() {
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        val appPref = com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+        appPref.init(themedCtx)
+        try {
+            val editText = android.widget.EditText(themedCtx)
+            val editTextIc = editText.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+            val service = createAttachedService(editTextIc)
+            val binding = com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding.inflate(
+                android.view.LayoutInflater.from(themedCtx),
+            )
+            setField(service, "mainLayoutBinding", binding)
+            setField(service, "isInputViewActive", true)
+            setField(service, "voiceKeyboardLanguage", "ja-JP")
+            setField(service, "activeVoiceInputLanguage", "ja-JP")
+            appPref.voice_input_language = "ja-JP"
+            appPref.voice_input_language_mode = VoiceInputLanguageMode.FOLLOW_KEYBOARD_MODE.preferenceValue
+
+            @Suppress("UNCHECKED_CAST")
+            val modeFlow = getField(service, "_tenKeyQWERTYMode") as kotlinx.coroutines.flow.MutableStateFlow<com.kazumaproject.core.domain.state.TenKeyQWERTYMode>
+            modeFlow.value = com.kazumaproject.core.domain.state.TenKeyQWERTYMode.Default
+
+            val statusController = IMEService::class.java
+                .getDeclaredMethod("ensureVoiceInputStatusViewController")
+                .apply { isAccessible = true }
+                .invoke(service) as VoiceInputStatusViewController
+            val onSelectedField = VoiceInputStatusViewController::class.java
+                .getDeclaredField("onLanguageSelected")
+                .apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val onSelected = onSelectedField.get(statusController) as (String) -> Unit
+
+            // FOLLOW_KEYBOARD_MODE on normal keyboard switches activeVoiceInputLanguage without overwriting persisted voiceKeyboardLanguage.
+            onSelected("es-ES")
+            assertEquals("es-ES", getField(service, "activeVoiceInputLanguage"))
+            assertEquals("ja-JP", appPref.voice_input_language)
+
+            // FIXED_VOICE_LANGUAGE persists the selection to AppPreference.
+            appPref.voice_input_language_mode = VoiceInputLanguageMode.FIXED_VOICE_LANGUAGE.preferenceValue
+            onSelected("ko-KR")
+            assertEquals("ko-KR", getField(service, "activeVoiceInputLanguage"))
+            assertEquals("ko-KR", getField(service, "voiceKeyboardLanguage"))
+            assertEquals("ko-KR", appPref.voice_input_language)
+        } finally {
+            appPref.voice_input_language = VoiceInputLanguage.DEFAULT_TAG
+            appPref.voice_input_quick_languages = VoiceInputLanguage.DEFAULT_QUICK_TAGS_RAW
+            appPref.voice_input_language_mode = VoiceInputLanguageMode.FOLLOW_KEYBOARD_MODE.preferenceValue
+            appPref.voice_input_show_language_selector = true
+        }
+    }
+
+    @Test
+    fun selectingAlreadyActiveLanguageWhileListening_doesNotRestartOrDestroyRecognizer() {
+        val themedCtx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        val appPref = com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+        appPref.init(themedCtx)
+        try {
+            val editText = android.widget.EditText(themedCtx)
+            val editTextIc = editText.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+            val service = createAttachedService(editTextIc)
+            val binding = com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding.inflate(
+                android.view.LayoutInflater.from(themedCtx),
+            )
+            setField(service, "mainLayoutBinding", binding)
+            setField(service, "isInputViewActive", true)
+            setField(service, "voiceKeyboardLanguage", "ja-JP")
+            setField(service, "activeVoiceInputLanguage", "ja-JP")
+            appPref.voice_input_language = "ja-JP"
+
+            var capturedListener: RecognitionListener? = null
+            val recognizer = org.mockito.Mockito.mock(SpeechRecognizer::class.java)
+            org.mockito.Mockito.doAnswer { inv ->
+                capturedListener = inv.arguments[0] as RecognitionListener
+                Unit
+            }.`when`(recognizer).setRecognitionListener(org.mockito.Mockito.any())
+            setField(service, "speechRecognizer", recognizer)
+
+            val controller = IMEService::class.java
+                .getDeclaredMethod("ensureSystemVoiceSessionController")
+                .apply { isAccessible = true }
+                .invoke(service) as SystemVoiceInputSessionController
+            assertTrue(controller.start("ja-JP", VoiceInputSettings(continuousListening = true)))
+            capturedListener!!.onReadyForSpeech(null)
+            assertEquals(SystemVoiceInputPhase.LISTENING, controller.uiState.phase)
+
+            val voiceView = VoiceKeyboardView(themedCtx)
+            IMEService::class.java
+                .getDeclaredMethod("configureVoiceView", VoiceKeyboardView::class.java)
+                .apply { isAccessible = true }
+                .invoke(service, voiceView)
+
+            voiceView.listener!!.onLanguageSelected("ja-JP")
+            assertEquals(SystemVoiceInputPhase.LISTENING, controller.uiState.phase)
+            org.mockito.Mockito.verify(recognizer, org.mockito.Mockito.times(1)).startListening(org.mockito.Mockito.any())
+            org.mockito.Mockito.verify(recognizer, org.mockito.Mockito.never()).cancel()
+            org.mockito.Mockito.verify(recognizer, org.mockito.Mockito.never()).destroy()
+        } finally {
+            appPref.voice_input_language = VoiceInputLanguage.DEFAULT_TAG
+        }
+    }
+
     private fun createAttachedService(fakeIc: android.view.inputmethod.InputConnection): IMEService {
         val themedCtx = android.view.ContextThemeWrapper(
             androidx.test.core.app.ApplicationProvider.getApplicationContext(),

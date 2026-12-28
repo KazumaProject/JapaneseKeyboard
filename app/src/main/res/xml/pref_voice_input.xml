@@ -22,6 +22,30 @@
         <Preference android:key="voice_input_load_model" android:title="@string/voice_input_load_model_title"
             android:summary="@string/voice_input_load_model_summary" />
     </PreferenceCategory>
+    <PreferenceCategory
+        android:key="voice_input_language_options"
+        android:title="@string/voice_input_language_category_title">
+        <SwitchPreferenceCompat
+            android:key="voice_input_show_language_selector"
+            android:title="@string/voice_input_show_language_selector_title"
+            android:summary="@string/voice_input_show_language_selector_summary"
+            android:defaultValue="true" />
+        <ListPreference
+            android:key="voice_input_language"
+            android:title="@string/voice_input_language_title"
+            android:defaultValue="ja-JP" />
+        <Preference
+            android:key="voice_input_quick_languages"
+            android:title="@string/voice_input_quick_languages_title"
+            android:summary="@string/voice_input_quick_languages_summary" />
+        <ListPreference
+            android:key="voice_input_language_mode"
+            android:title="@string/voice_input_language_mode_title"
+            android:entries="@array/voice_input_language_mode_entries"
+            android:entryValues="@array/voice_input_language_mode_values"
+            android:defaultValue="follow_keyboard"
+            app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
     <ListPreference
         android:key="voice_input_ui_style"
         android:title="@string/voice_input_ui_style_title"

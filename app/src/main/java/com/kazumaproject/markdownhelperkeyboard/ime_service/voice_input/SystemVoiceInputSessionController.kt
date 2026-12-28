@@ -20,6 +20,9 @@ data class SystemVoiceUiState(
     val rmsNormalized: Float = 0f,
     val continuous: Boolean = false,
     val uiStyle: VoiceInputUiStyle = VoiceInputUiStyle.BAR,
+    val activeLanguage: String = VoiceInputLanguage.DEFAULT_TAG,
+    val quickLanguages: List<String> = VoiceInputLanguage.DEFAULT_QUICK_TAGS,
+    val showLanguageSelector: Boolean = true,
 ) {
     val isActive: Boolean get() = phase != SystemVoiceInputPhase.IDLE
 }

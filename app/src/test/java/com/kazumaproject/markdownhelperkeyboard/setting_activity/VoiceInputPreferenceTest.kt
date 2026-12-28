@@ -13,6 +13,7 @@ import com.kazumaproject.markdownhelperkeyboard.gemma.GemmaTranslationManager
 import com.kazumaproject.markdownhelperkeyboard.gemma.runtime.GemmaRuntimeClient
 import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferencesSnapshot
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
+import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputLanguageMode
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSpaceReplacement
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputUiStyle
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.keyboardSettingsDestination
@@ -44,6 +45,10 @@ class VoiceInputPreferenceTest {
         AppPreference.VOICE_INPUT_CONTINUOUS_LISTENING_KEY,
         AppPreference.VOICE_INPUT_READING_CANDIDATES_ENABLED_KEY,
         AppPreference.VOICE_INPUT_KEYBOARD_AUTO_START_KEY,
+        AppPreference.VOICE_INPUT_SHOW_LANGUAGE_SELECTOR_KEY,
+        AppPreference.VOICE_INPUT_LANGUAGE_KEY,
+        AppPreference.VOICE_INPUT_QUICK_LANGUAGES_KEY,
+        AppPreference.VOICE_INPUT_LANGUAGE_MODE_KEY,
     )
 
     @Before
@@ -66,6 +71,10 @@ class VoiceInputPreferenceTest {
         assertTrue(AppPreference.voice_input_settings.continuousListening)
         assertTrue(AppPreference.voice_input_settings.readingCandidatesEnabled)
         assertTrue(AppPreference.voice_input_settings.voiceKeyboardAutoStart)
+        assertTrue(AppPreference.voice_input_settings.showLanguageSelector)
+        assertEquals("ja-JP", AppPreference.voice_input_settings.preferredLanguage)
+        assertEquals(listOf("ja-JP", "en-US"), AppPreference.voice_input_settings.quickLanguages)
+        assertEquals(VoiceInputLanguageMode.FOLLOW_KEYBOARD_MODE, AppPreference.voice_input_settings.languageMode)
         AppPreference.voice_input_space_replacement_enabled = true
         AppPreference.voice_input_space_replacement = "custom"
         AppPreference.voice_input_space_custom_text = " ・ "
@@ -73,6 +82,10 @@ class VoiceInputPreferenceTest {
         AppPreference.voice_input_continuous_listening = false
         AppPreference.voice_input_reading_candidates_enabled = false
         AppPreference.voice_input_keyboard_auto_start = false
+        AppPreference.voice_input_show_language_selector = false
+        AppPreference.voice_input_language = "ko-KR"
+        AppPreference.voice_input_quick_languages = "ko-KR,ja-JP,en-GB"
+        AppPreference.voice_input_language_mode = VoiceInputLanguageMode.FIXED_VOICE_LANGUAGE.preferenceValue
         val expected = AppPreference.voice_input_settings
         assertEquals(expected, ImePreferencesSnapshot.from(AppPreference).voiceInputSettings)
         val backup = AppPreference.exportAllToJson()
@@ -190,6 +203,38 @@ class VoiceInputPreferenceTest {
         assertTrue(replacement.callChangeListener("comma"))
         replacement.value = "comma"
         assertFalse(custom.isEnabled)
+
+        val showSelector = fragment.findPreference<SwitchPreferenceCompat>(AppPreference.VOICE_INPUT_SHOW_LANGUAGE_SELECTOR_KEY)!!
+        val languagePref = fragment.findPreference<ListPreference>(AppPreference.VOICE_INPUT_LANGUAGE_KEY)!!
+        val quickPref = fragment.findPreference<androidx.preference.Preference>(AppPreference.VOICE_INPUT_QUICK_LANGUAGES_KEY)!!
+        val modePref = fragment.findPreference<ListPreference>(AppPreference.VOICE_INPUT_LANGUAGE_MODE_KEY)!!
+        assertTrue(showSelector.isChecked)
+        assertEquals("ja-JP", languagePref.value)
+        assertTrue(quickPref.summary.toString().contains("EN"))
+        assertEquals(VoiceInputLanguageMode.FOLLOW_KEYBOARD_MODE.preferenceValue, modePref.value)
+        assertTrue(showSelector.callChangeListener(false))
+        assertFalse(AppPreference.voice_input_show_language_selector)
+        assertTrue(languagePref.callChangeListener("en-GB"))
+        assertEquals("en-GB", AppPreference.voice_input_language)
+        assertTrue(languagePref.summary.toString().contains("English (UK)") || languagePref.summary.toString().contains("イギリス"))
+        assertTrue(modePref.callChangeListener(VoiceInputLanguageMode.FIXED_VOICE_LANGUAGE.preferenceValue))
+        assertEquals(VoiceInputLanguageMode.FIXED_VOICE_LANGUAGE.preferenceValue, AppPreference.voice_input_language_mode)
+        // Verify quick-languages dialog cleanup on destroyView without leaking window.
+        quickPref.performClick()
+        val dialogField = VoiceInputPreferenceFragment::class.java.getDeclaredField("quickLanguagesDialog").apply { isAccessible = true }
+        val dialog = dialogField.get(fragment) as? androidx.appcompat.app.AlertDialog
+        assertNotNull(dialog)
+        assertTrue(dialog!!.isShowing)
+        fragment.releaseTransientLanguageUi()
+        assertFalse(dialog.isShowing)
+        assertNull(dialogField.get(fragment))
+        // Also verify controller.destroy() handles cleanup cleanly with no window leak.
+        quickPref.performClick()
+        val dialog2 = dialogField.get(fragment) as? androidx.appcompat.app.AlertDialog
+        assertNotNull(dialog2)
+        assertTrue(dialog2!!.isShowing)
         controller.destroy()
+        assertFalse(dialog2.isShowing)
+        assertNull(dialogField.get(fragment))
     }
 }

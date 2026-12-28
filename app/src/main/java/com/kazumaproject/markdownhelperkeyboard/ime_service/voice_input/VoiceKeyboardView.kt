@@ -20,6 +20,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
@@ -45,6 +46,9 @@ data class VoiceKeyboardRenderState(
     val engine: String = "system",
     val canSwitchEngine: Boolean = false,
     val continuousListeningEnabled: Boolean = true,
+    val showLanguageSelector: Boolean = true,
+    val quickLanguages: List<String> = VoiceInputLanguage.DEFAULT_QUICK_TAGS,
+    val isSwitchingLanguage: Boolean = false,
 ) {
     val isListeningOrRecording: Boolean
         get() = aiRecording || systemState.phase == SystemVoiceInputPhase.LISTENING
@@ -78,6 +82,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
     interface Listener {
         fun onMicToggleClick()
         fun onLanguageToggleClick()
+        fun onLanguageSelected(languageTag: String) {}
         fun onEngineToggleClick()
         fun onSettingsClick()
         fun onUndoClick()
@@ -153,7 +158,11 @@ class VoiceKeyboardView @JvmOverloads constructor(
 
     // Center studio deck
     private val voiceDeck: LinearLayout
+    internal val deckContentContainer: LinearLayout
+    internal val languagePillContainer: LinearLayout
     internal val languageChip: TextView
+    private val languagePillDivider: View
+    internal val languageDropdownButton: TextView
     internal val engineChip: TextView
     internal val continuousBadge: TextView
     internal val settingsButton: ImageView
@@ -163,6 +172,30 @@ class VoiceKeyboardView @JvmOverloads constructor(
     private val micIcon: ImageView
     internal val statusText: TextView
     internal val volumeMeter: VoiceVolumeMeterView
+
+    // Inline language picker inside voiceDeck (Option A - zero PopupWindow)
+    internal val inlineLanguagePickerContainer: LinearLayout
+    private val languagePickerTitleText: TextView
+    internal val languagePickerBackButton: TextView
+    private val languagePickerScrollView: ScrollView
+    internal val languagePickerGrid: LinearLayout
+    private val languagePickerHintText: TextView
+    internal val languagePickerSettingsButton: TextView
+    internal var languagePickerExpanded: Boolean = false
+        private set
+    private var lastPickerSignature: PickerSignature? = null
+    private val pickerTextViews = mutableListOf<TextView>()
+
+    private data class PickerSignature(
+        val activeTag: String,
+        val quickTags: List<String>,
+        val compact: Boolean,
+        val pausedAccent: Int,
+        val secondaryButtonBg: Int,
+        val primaryText: Int,
+        val badgeBg: Int,
+        val badgeText: Int,
+    )
 
     // Center row 4
     internal val spaceSlideKey: LinearLayout
@@ -292,30 +325,73 @@ class VoiceKeyboardView @JvmOverloads constructor(
             }
         }
 
+        deckContentContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            clipChildren = false
+            clipToPadding = false
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        }
+
         val deckTopBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }
 
+        languagePillContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(4)
+            }
+        }
+
         languageChip = TextView(context).apply {
-            text = context.getString(R.string.voice_keyboard_lang_ja)
+            text = VoiceInputLanguage.shortLabelFor(VoiceInputLanguage.DEFAULT_TAG)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             setTypeface(typeface, Typeface.BOLD)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
-            setPadding(dp(8), dp(3), dp(8), dp(3))
+            setPadding(dp(8), dp(3), dp(5), dp(3))
             isClickable = true
             isFocusable = true
-            layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(4)
-            }
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
             setOnClickListener {
                 performKeyHaptic()
                 listener?.onLanguageToggleClick()
             }
+            setOnLongClickListener {
+                performLongPressHaptic()
+                setLanguagePickerExpanded(true)
+                true
+            }
         }.also(allTextViews::add)
+
+        languagePillDivider = View(context).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), dp(14))
+        }
+
+        languageDropdownButton = TextView(context).apply {
+            text = "▾"
+            contentDescription = context.getString(R.string.voice_keyboard_open_language_picker_cd)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(5), dp(3), dp(7), dp(3))
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+            setOnClickListener {
+                performKeyHaptic()
+                setLanguagePickerExpanded(!languagePickerExpanded)
+            }
+        }.also(allTextViews::add)
+
+        languagePillContainer.addView(languageChip)
+        languagePillContainer.addView(languagePillDivider)
+        languagePillContainer.addView(languageDropdownButton)
 
         engineChip = TextView(context).apply {
             text = context.getString(R.string.voice_keyboard_engine_system)
@@ -366,7 +442,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
             }
         }
 
-        deckTopBar.addView(languageChip)
+        deckTopBar.addView(languagePillContainer)
         deckTopBar.addView(engineChip)
         deckTopBar.addView(topSpacer)
         deckTopBar.addView(continuousBadge)
@@ -431,10 +507,106 @@ class VoiceKeyboardView @JvmOverloads constructor(
             }
         }
 
-        voiceDeck.addView(deckTopBar)
-        voiceDeck.addView(micContainer)
-        voiceDeck.addView(statusText)
-        voiceDeck.addView(volumeMeter)
+        deckContentContainer.addView(deckTopBar)
+        deckContentContainer.addView(micContainer)
+        deckContentContainer.addView(statusText)
+        deckContentContainer.addView(volumeMeter)
+
+        inlineLanguagePickerContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            isVisible = false
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        }
+
+        val pickerHeader = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(4)
+            }
+        }
+        languagePickerTitleText = TextView(context).apply {
+            text = context.getString(R.string.voice_keyboard_language_picker_title)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+        }.also(allTextViews::add)
+
+        languagePickerBackButton = TextView(context).apply {
+            text = context.getString(R.string.voice_keyboard_language_picker_back)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+            setOnClickListener {
+                performKeyHaptic()
+                setLanguagePickerExpanded(false)
+            }
+        }.also(allTextViews::add)
+
+        pickerHeader.addView(languagePickerTitleText)
+        pickerHeader.addView(languagePickerBackButton)
+
+        languagePickerGrid = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, dp(6), 0)
+            layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }
+
+        languagePickerScrollView = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = true
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
+            addView(languagePickerGrid)
+        }
+
+        val pickerFooter = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(4)
+            }
+        }
+
+        languagePickerHintText = TextView(context).apply {
+            text = context.getString(R.string.voice_keyboard_language_picker_hint)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+        }.also(allTextViews::add)
+
+        languagePickerSettingsButton = TextView(context).apply {
+            text = context.getString(R.string.voice_keyboard_language_picker_edit)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+            setOnClickListener {
+                performKeyHaptic()
+                setLanguagePickerExpanded(false)
+                listener?.onSettingsClick()
+            }
+        }.also(allTextViews::add)
+
+        pickerFooter.addView(languagePickerHintText)
+        pickerFooter.addView(languagePickerSettingsButton)
+
+        inlineLanguagePickerContainer.addView(pickerHeader)
+        inlineLanguagePickerContainer.addView(languagePickerScrollView)
+        inlineLanguagePickerContainer.addView(pickerFooter)
+
+        voiceDeck.addView(deckContentContainer)
+        voiceDeck.addView(inlineLanguagePickerContainer)
 
         // Center Row 4: Wide Space/Glide bar + Cancel button
         val bottomRow = LinearLayout(context).apply {
@@ -701,6 +873,10 @@ class VoiceKeyboardView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         stopRepeatLoop()
+        if (languagePickerExpanded) {
+            setLanguagePickerExpanded(false)
+        }
+        clearLanguagePickerViews()
         super.onDetachedFromWindow()
     }
 
@@ -708,6 +884,22 @@ class VoiceKeyboardView @JvmOverloads constructor(
         fontSnapshot = snapshot
         allTextViews.forEach { tv ->
             KeyboardFontApplicator.apply(tv, snapshot)
+        }
+        pickerTextViews.forEach { tv ->
+            KeyboardFontApplicator.apply(tv, snapshot)
+        }
+    }
+
+    fun setLanguagePickerExpanded(expanded: Boolean) {
+        val allowed = expanded &&
+            currentState.showLanguageSelector &&
+            currentState.readiness is VoiceKeyboardReadiness.Ready
+        languagePickerExpanded = allowed
+        deckContentContainer.isVisible = !allowed
+        inlineLanguagePickerContainer.isVisible = allowed
+        languageDropdownButton.text = if (allowed) "▴" else "▾"
+        if (allowed) {
+            rebuildLanguagePickerIfNeeded()
         }
     }
 
@@ -823,13 +1015,23 @@ class VoiceKeyboardView @JvmOverloads constructor(
 
         val pillBg = ColorUtils.blendARGB(deckBg, keyBg, 0.72f)
         val pillFg = palette.primaryText
-        languageChip.background = pillDrawable(pillBg)
+        languagePillContainer.background = pillDrawable(pillBg)
         languageChip.setTextColor(pillFg)
+        languagePillDivider.setBackgroundColor(ColorUtils.setAlphaComponent(pillFg, 64))
+        languageDropdownButton.setTextColor(ColorUtils.setAlphaComponent(pillFg, 210))
         engineChip.background = pillDrawable(pillBg)
         engineChip.setTextColor(pillFg)
         continuousBadge.background = pillDrawable(palette.badgeBg)
         continuousBadge.setTextColor(palette.badgeText)
         settingsButton.setColorFilter(palette.secondaryText)
+        languagePickerTitleText.setTextColor(palette.primaryText)
+        languagePickerBackButton.background = pillDrawable(keyBg)
+        languagePickerBackButton.setTextColor(keyFg)
+        languagePickerHintText.setTextColor(palette.secondaryText)
+        languagePickerSettingsButton.setTextColor(palette.pausedAccent)
+        if (languagePickerExpanded) {
+            rebuildLanguagePickerIfNeeded()
+        }
 
         statusText.setTextColor(palette.primaryText)
         volumeMeter.setColors(
@@ -865,6 +1067,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
 
             is VoiceKeyboardReadiness.PermissionRequired -> {
                 stopRepeatLoop()
+                setLanguagePickerExpanded(false)
                 readyGridContainer.isVisible = false
                 unavailableContainer.isVisible = true
                 unavailableTitleText.text = context.getString(R.string.voice_keyboard_perm_title)
@@ -891,6 +1094,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
 
             is VoiceKeyboardReadiness.SystemRecognizerUnavailable -> {
                 stopRepeatLoop()
+                setLanguagePickerExpanded(false)
                 readyGridContainer.isVisible = false
                 unavailableContainer.isVisible = true
                 unavailableTitleText.text = context.getString(R.string.voice_keyboard_unavail_title)
@@ -905,6 +1109,7 @@ class VoiceKeyboardView @JvmOverloads constructor(
 
             is VoiceKeyboardReadiness.AiModelNotConfigured -> {
                 stopRepeatLoop()
+                setLanguagePickerExpanded(false)
                 readyGridContainer.isVisible = false
                 unavailableContainer.isVisible = true
                 unavailableTitleText.text = context.getString(R.string.voice_keyboard_ai_missing_title)
@@ -945,10 +1150,14 @@ class VoiceKeyboardView @JvmOverloads constructor(
     }
 
     private fun renderReadyState(state: VoiceKeyboardRenderState) {
-        val isJapanese = state.recognitionLanguage.substringBefore('-').equals("ja", ignoreCase = true)
-        languageChip.text = context.getString(
-            if (isJapanese) R.string.voice_keyboard_lang_ja else R.string.voice_keyboard_lang_en,
-        )
+        languagePillContainer.isVisible = state.showLanguageSelector
+        if (!state.showLanguageSelector && languagePickerExpanded) {
+            setLanguagePickerExpanded(false)
+        }
+        languageChip.text = VoiceInputLanguage.shortLabelFor(state.recognitionLanguage)
+        if (languagePickerExpanded) {
+            rebuildLanguagePickerIfNeeded()
+        }
         engineChip.text = context.getString(
             if (state.engine == "ai") R.string.voice_keyboard_engine_ai else R.string.voice_keyboard_engine_system,
         )
@@ -958,6 +1167,8 @@ class VoiceKeyboardView @JvmOverloads constructor(
         statusText.text = when {
             state.aiTranscribing -> context.getString(R.string.voice_input_transcribing)
             state.aiRecording -> context.getString(R.string.voice_input_status_listening)
+            state.systemState.phase == SystemVoiceInputPhase.PREPARING && state.isSwitchingLanguage ->
+                context.getString(R.string.voice_input_status_switching_language)
             state.systemState.phase == SystemVoiceInputPhase.PREPARING ->
                 context.getString(R.string.voice_input_status_preparing)
             state.systemState.phase == SystemVoiceInputPhase.LISTENING ->
@@ -1019,6 +1230,10 @@ class VoiceKeyboardView @JvmOverloads constructor(
         engineChip.isVisible = currentState.canSwitchEngine && !compactWidth
         continuousBadge.isVisible =
             currentState.continuousListeningEnabled && currentState.engine != "ai" && !compactWidth
+        languagePickerHintText.isVisible = !compactWidth
+        if (languagePickerExpanded) {
+            rebuildLanguagePickerIfNeeded()
+        }
         cancelLabel.isVisible = !compactWidth
         (cancelIcon.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
             lp.marginEnd = if (compactWidth) 0 else dp(2)
@@ -1327,6 +1542,104 @@ class VoiceKeyboardView @JvmOverloads constructor(
 
                 else -> false
             }
+        }
+    }
+
+    private fun clearLanguagePickerViews() {
+        pickerTextViews.forEach { it.setOnClickListener(null) }
+        pickerTextViews.clear()
+        languagePickerGrid.removeAllViews()
+        lastPickerSignature = null
+    }
+
+    private fun rebuildLanguagePickerIfNeeded() {
+        val activeTag = VoiceInputLanguage.normalizeTag(currentState.recognitionLanguage)
+        val quickTags = VoiceInputLanguage.parseQuickLanguages(
+            VoiceInputLanguage.serializeQuickLanguages(currentState.quickLanguages),
+        )
+        val signature = PickerSignature(
+            activeTag = activeTag,
+            quickTags = quickTags,
+            compact = compactWidth,
+            pausedAccent = currentPalette.pausedAccent,
+            secondaryButtonBg = currentPalette.secondaryButtonBg,
+            primaryText = currentPalette.primaryText,
+            badgeBg = currentPalette.badgeBg,
+            badgeText = currentPalette.badgeText,
+        )
+        if (signature == lastPickerSignature && languagePickerGrid.childCount > 0) return
+
+        clearLanguagePickerViews()
+        lastPickerSignature = signature
+
+        val quickSet = quickTags.map { it.lowercase() }.toSet()
+        val orderedFavorites = quickTags.mapNotNull { VoiceInputLanguage.fromExactTag(it) }
+        val favoriteEntriesSet = orderedFavorites.toSet()
+        val orderedLanguages = orderedFavorites + VoiceInputLanguage.entries.filter { it !in favoriteEntriesSet }
+
+        val columns = if (compactWidth) 1 else 2
+        val gap = dp(4)
+        var row: LinearLayout? = null
+        orderedLanguages.forEachIndexed { index, lang ->
+            if (index % columns == 0) {
+                row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LayoutParams.MATCH_PARENT,
+                        LayoutParams.WRAP_CONTENT,
+                    ).apply {
+                        if (index > 0) topMargin = gap
+                    }
+                }.also(languagePickerGrid::addView)
+            }
+            val isSelected = lang.bcp47Tag.equals(activeTag, ignoreCase = true)
+            val isFavorite = lang.bcp47Tag.lowercase() in quickSet
+            val labelText = buildString {
+                if (isFavorite) append("★ ")
+                append(lang.nativeName)
+                if (isSelected) append(" ✓")
+            }
+            val itemView = TextView(context).apply {
+                text = labelText
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setTypeface(typeface, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                background = roundedRect(
+                    color = if (isSelected) currentPalette.pausedAccent else currentPalette.secondaryButtonBg,
+                    radiusPx = dpF(8f),
+                )
+                setTextColor(
+                    if (isSelected) {
+                        VoiceInputPalette.iconColorOn(currentPalette.pausedAccent)
+                    } else {
+                        currentPalette.primaryText
+                    },
+                )
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (columns > 1 && index % columns == 0) marginEnd = gap
+                }
+                setOnClickListener {
+                    performKeyHaptic()
+                    setLanguagePickerExpanded(false)
+                    listener?.onLanguageSelected(lang.bcp47Tag)
+                }
+            }
+            KeyboardFontApplicator.apply(itemView, fontSnapshot)
+            pickerTextViews.add(itemView)
+            row?.addView(itemView)
+        }
+        // Keep the last 2-column row balanced if odd number of languages.
+        if (columns == 2 && orderedLanguages.size % 2 == 1) {
+            row?.addView(
+                View(context).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                },
+            )
         }
     }
 

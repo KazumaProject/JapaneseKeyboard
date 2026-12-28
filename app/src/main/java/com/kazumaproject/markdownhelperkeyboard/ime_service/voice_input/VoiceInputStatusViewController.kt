@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -10,6 +11,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -170,12 +172,24 @@ class VoiceInputStatusViewController(
     private val context: Context,
     private val onStopClick: () -> Unit,
     private val onCancelClick: () -> Unit,
+    private val onLanguageSelected: (String) -> Unit = {},
+    private val onAddLanguageClick: () -> Unit = {},
 ) {
     private val density = context.resources.displayMetrics.density
     private fun dp(value: Int): Int = (value * density).toInt()
+    private fun isLandscape(): Boolean =
+        context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    private data class ChipKey(
+        val activeLanguage: String,
+        val quickLanguages: List<String>,
+        val showSelector: Boolean,
+        val landscape: Boolean,
+    )
 
     private class BarViews(
         val root: LinearLayout,
+        val statusRow: LinearLayout,
         val micBadge: FrameLayout,
         val micIcon: ImageView,
         val titleText: TextView,
@@ -183,10 +197,17 @@ class VoiceInputStatusViewController(
         val meter: VoiceVolumeMeterView,
         val stopButton: TextView,
         val cancelButton: ImageView,
+        val languageStripDivider: View,
+        val languageStripScroll: HorizontalScrollView,
+        val languageStripRow: LinearLayout,
+        val chipViews: MutableList<Pair<String?, TextView>> = mutableListOf(),
+        var lastChipKey: ChipKey? = null,
     )
 
     private class OverlayViews(
         val root: LinearLayout,
+        val languageStripScroll: HorizontalScrollView,
+        val languageStripRow: LinearLayout,
         val titleText: TextView,
         val subText: TextView,
         val rippleView: View,
@@ -195,6 +216,8 @@ class VoiceInputStatusViewController(
         val meter: VoiceVolumeMeterView,
         val stopButton: TextView,
         val cancelButton: TextView,
+        val chipViews: MutableList<Pair<String?, TextView>> = mutableListOf(),
+        var lastChipKey: ChipKey? = null,
     )
 
     private var barViews: BarViews? = null
@@ -274,9 +297,44 @@ class VoiceInputStatusViewController(
         }
     }
 
+    fun resolveBarHeightPx(
+        host: ViewGroup,
+        availableWidthPx: Int,
+        showLanguageSelector: Boolean,
+    ): Int {
+        if (host.childCount > 0 && availableWidthPx > 0) {
+            host.measure(
+                View.MeasureSpec.makeMeasureSpec(availableWidthPx, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            if (host.measuredHeight > 0) {
+                return host.measuredHeight
+            }
+        }
+        return dp(
+            if (showLanguageSelector) {
+                if (isLandscape()) 72 else 76
+            } else {
+                42
+            },
+        )
+    }
+
     fun destroy() {
-        barViews?.root?.let { (it.parent as? ViewGroup)?.removeView(it) }
-        overlayViews?.root?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        barViews?.let { views ->
+            clearChipStrip(views.languageStripRow, views.chipViews)
+            views.stopButton.setOnClickListener(null)
+            views.cancelButton.setOnClickListener(null)
+            (views.root.parent as? ViewGroup)?.removeView(views.root)
+        }
+        overlayViews?.let { views ->
+            clearChipStrip(views.languageStripRow, views.chipViews)
+            views.micButton.setOnClickListener(null)
+            views.stopButton.setOnClickListener(null)
+            views.cancelButton.setOnClickListener(null)
+            ViewCompat.setOnApplyWindowInsetsListener(views.root, null)
+            (views.root.parent as? ViewGroup)?.removeView(views.root)
+        }
         currentBarHost?.isVisible = false
         barViews = null
         overlayViews = null
@@ -301,11 +359,15 @@ class VoiceInputStatusViewController(
         }
 
         val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+        }
+
+        val statusRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(5), dp(8), dp(5))
             minimumHeight = dp(42)
-            isClickable = true
         }
 
         val micIcon = ImageView(context).apply {
@@ -315,7 +377,7 @@ class VoiceInputStatusViewController(
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL }
             addView(micIcon, FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
         }
-        root.addView(micBadge, LinearLayout.LayoutParams(dp(28), dp(28)))
+        statusRow.addView(micBadge, LinearLayout.LayoutParams(dp(28), dp(28)))
 
         val labelColumn = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -351,7 +413,7 @@ class VoiceInputStatusViewController(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { marginStart = dp(6) },
         )
-        root.addView(
+        statusRow.addView(
             labelColumn,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
@@ -360,7 +422,7 @@ class VoiceInputStatusViewController(
             barCount = 7
             contentDescription = context.getString(R.string.voice_input_volume_meter_content_description)
         }
-        root.addView(
+        statusRow.addView(
             meter,
             LinearLayout.LayoutParams(dp(54), dp(22)).apply { marginEnd = dp(8) },
         )
@@ -377,7 +439,7 @@ class VoiceInputStatusViewController(
             }
             setOnClickListener { onStopClick() }
         }
-        root.addView(
+        statusRow.addView(
             stopButton,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -395,7 +457,48 @@ class VoiceInputStatusViewController(
             }
             setOnClickListener { onCancelClick() }
         }
-        root.addView(cancelButton, LinearLayout.LayoutParams(dp(30), dp(30)))
+        statusRow.addView(cancelButton, LinearLayout.LayoutParams(dp(30), dp(30)))
+
+        val languageStripDivider = View(context)
+        val languageStripRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val languageStripScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            setPadding(dp(8), dp(3), dp(8), dp(5))
+            clipToPadding = false
+            addView(
+                languageStripRow,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+
+        root.addView(
+            statusRow,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        root.addView(
+            languageStripDivider,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(1).coerceAtLeast(1),
+            ),
+        )
+        root.addView(
+            languageStripScroll,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
 
         host.addView(
             root,
@@ -407,6 +510,7 @@ class VoiceInputStatusViewController(
 
         return BarViews(
             root = root,
+            statusRow = statusRow,
             micBadge = micBadge,
             micIcon = micIcon,
             titleText = titleText,
@@ -414,6 +518,9 @@ class VoiceInputStatusViewController(
             meter = meter,
             stopButton = stopButton,
             cancelButton = cancelButton,
+            languageStripDivider = languageStripDivider,
+            languageStripScroll = languageStripScroll,
+            languageStripRow = languageStripRow,
         ).also {
             applyPaletteToBar(it, currentPalette)
             barViews = it
@@ -438,15 +545,42 @@ class VoiceInputStatusViewController(
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(20), dp(12), dp(20), dp(12))
+            setPadding(dp(16), dp(8), dp(16), dp(10))
             isClickable = true
             ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
                 view.updatePadding(
-                    bottom = dp(12) + insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom,
+                    bottom = dp(10) + insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom,
                 )
                 insets
             }
         }
+
+        val languageStripRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val languageStripScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            clipToPadding = false
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            addView(
+                languageStripRow,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        root.addView(
+            languageStripScroll,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                bottomMargin = dp(6)
+            },
+        )
 
         val titleText = TextView(context).apply {
             gravity = Gravity.CENTER
@@ -480,9 +614,9 @@ class VoiceInputStatusViewController(
         micHolder.addView(micButton, FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER))
         root.addView(
             micHolder,
-            LinearLayout.LayoutParams(dp(96), dp(96)).apply {
-                topMargin = dp(4)
-                bottomMargin = dp(4)
+            LinearLayout.LayoutParams(dp(92), dp(92)).apply {
+                topMargin = dp(2)
+                bottomMargin = dp(2)
             },
         )
 
@@ -490,7 +624,7 @@ class VoiceInputStatusViewController(
             barCount = 11
             contentDescription = context.getString(R.string.voice_input_volume_meter_content_description)
         }
-        root.addView(meter, LinearLayout.LayoutParams(dp(140), dp(28)))
+        root.addView(meter, LinearLayout.LayoutParams(dp(140), dp(26)))
 
         val subText = TextView(context).apply {
             gravity = Gravity.CENTER
@@ -502,8 +636,8 @@ class VoiceInputStatusViewController(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply {
-                topMargin = dp(6)
-                bottomMargin = dp(12)
+                topMargin = dp(4)
+                bottomMargin = dp(8)
             },
         )
 
@@ -562,6 +696,8 @@ class VoiceInputStatusViewController(
 
         return OverlayViews(
             root = root,
+            languageStripScroll = languageStripScroll,
+            languageStripRow = languageStripRow,
             titleText = titleText,
             subText = subText,
             rippleView = rippleView,
@@ -586,6 +722,8 @@ class VoiceInputStatusViewController(
         (views.stopButton.background as? GradientDrawable)?.setColor(p.primaryButtonBg)
         views.cancelButton.setColorFilter(p.secondaryButtonIcon)
         (views.cancelButton.background as? GradientDrawable)?.setColor(p.secondaryButtonBg)
+        views.languageStripDivider.setBackgroundColor(ColorUtils.setAlphaComponent(p.primaryText, 26))
+        recolorChips(views.chipViews, lastState.activeLanguage, p)
     }
 
     private fun applyPaletteToOverlay(views: OverlayViews, p: VoiceInputPalette) {
@@ -598,6 +736,7 @@ class VoiceInputStatusViewController(
         (views.stopButton.background as? GradientDrawable)?.setColor(p.primaryButtonBg)
         views.cancelButton.setTextColor(p.secondaryButtonIcon)
         (views.cancelButton.background as? GradientDrawable)?.setColor(p.secondaryButtonBg)
+        recolorChips(views.chipViews, lastState.activeLanguage, p)
     }
 
     private fun bindBar(views: BarViews, state: SystemVoiceUiState, p: VoiceInputPalette) {
@@ -612,6 +751,34 @@ class VoiceInputStatusViewController(
         views.continuousBadge.isVisible = state.continuous
         views.stopButton.isEnabled = state.phase != SystemVoiceInputPhase.STOPPING
         views.meter.update(state.phase, state.rmsNormalized)
+
+        val landscape = isLandscape()
+        views.languageStripDivider.isVisible = state.showLanguageSelector
+        views.languageStripScroll.isVisible = state.showLanguageSelector
+        if (state.showLanguageSelector) {
+            val vPadTop = dp(if (landscape) 2 else 3)
+            val vPadBottom = dp(if (landscape) 3 else 5)
+            views.languageStripScroll.setPadding(dp(8), vPadTop, dp(8), vPadBottom)
+            val key = ChipKey(
+                activeLanguage = VoiceInputLanguage.normalizeTag(state.activeLanguage),
+                quickLanguages = VoiceInputLanguage.parseQuickLanguages(
+                    VoiceInputLanguage.serializeQuickLanguages(state.quickLanguages),
+                ),
+                showSelector = state.showLanguageSelector,
+                landscape = landscape,
+            )
+            if (views.lastChipKey != key) {
+                views.lastChipKey = key
+                rebuildChipStrip(
+                    row = views.languageStripRow,
+                    chipViews = views.chipViews,
+                    key = key,
+                    palette = p,
+                )
+            } else {
+                recolorChips(views.chipViews, key.activeLanguage, p)
+            }
+        }
     }
 
     private fun bindOverlay(views: OverlayViews, state: SystemVoiceUiState, p: VoiceInputPalette) {
@@ -633,6 +800,145 @@ class VoiceInputStatusViewController(
         views.subText.setText(subtitleResFor(state.phase))
         views.stopButton.isEnabled = state.phase != SystemVoiceInputPhase.STOPPING
         views.meter.update(state.phase, state.rmsNormalized)
+
+        val landscape = isLandscape()
+        views.languageStripScroll.isVisible = state.showLanguageSelector
+        if (state.showLanguageSelector) {
+            val key = ChipKey(
+                activeLanguage = VoiceInputLanguage.normalizeTag(state.activeLanguage),
+                quickLanguages = VoiceInputLanguage.parseQuickLanguages(
+                    VoiceInputLanguage.serializeQuickLanguages(state.quickLanguages),
+                ),
+                showSelector = state.showLanguageSelector,
+                landscape = landscape,
+            )
+            if (views.lastChipKey != key) {
+                views.lastChipKey = key
+                rebuildChipStrip(
+                    row = views.languageStripRow,
+                    chipViews = views.chipViews,
+                    key = key,
+                    palette = p,
+                )
+            } else {
+                recolorChips(views.chipViews, key.activeLanguage, p)
+            }
+        }
+    }
+
+    private fun clearChipStrip(row: LinearLayout, chipViews: MutableList<Pair<String?, TextView>>) {
+        chipViews.forEach { (_, tv) -> tv.setOnClickListener(null) }
+        chipViews.clear()
+        row.removeAllViews()
+    }
+
+    private fun rebuildChipStrip(
+        row: LinearLayout,
+        chipViews: MutableList<Pair<String?, TextView>>,
+        key: ChipKey,
+        palette: VoiceInputPalette,
+    ) {
+        clearChipStrip(row, chipViews)
+        val displayed = buildDisplayedLanguages(key.activeLanguage, key.quickLanguages)
+        val hPad = dp(if (key.landscape) 8 else 10)
+        val vPad = dp(if (key.landscape) 3 else 4)
+        val textSizeSp = if (key.landscape) 10.5f else 11f
+        val gap = dp(6)
+
+        displayed.forEach { tag ->
+            val selected = tag.equals(key.activeLanguage, ignoreCase = true)
+            val chip = TextView(context).apply {
+                text = buildString {
+                    append(VoiceInputLanguage.shortLabelFor(tag))
+                    if (selected) append(" ✓")
+                }
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
+                setTypeface(Typeface.DEFAULT, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                maxLines = 1
+                gravity = Gravity.CENTER
+                setPadding(hPad, vPad, hPad, vPad)
+                isClickable = true
+                isFocusable = true
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(999).toFloat()
+                }
+                setOnClickListener { onLanguageSelected(tag) }
+            }
+            chipViews.add(tag to chip)
+            row.addView(
+                chip,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    marginEnd = gap
+                },
+            )
+        }
+
+        val addButton = TextView(context).apply {
+            text = "＋"
+            contentDescription = context.getString(R.string.voice_input_more_languages_cd)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp + 0.5f)
+            setTypeface(Typeface.DEFAULT_BOLD)
+            maxLines = 1
+            gravity = Gravity.CENTER
+            setPadding(dp(9), vPad, dp(9), vPad)
+            isClickable = true
+            isFocusable = true
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999).toFloat()
+            }
+            setOnClickListener { onAddLanguageClick() }
+        }
+        chipViews.add(null to addButton)
+        row.addView(
+            addButton,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+
+        recolorChips(chipViews, key.activeLanguage, palette)
+    }
+
+    private fun recolorChips(
+        chipViews: List<Pair<String?, TextView>>,
+        activeLanguage: String,
+        palette: VoiceInputPalette,
+    ) {
+        val normalizedActive = VoiceInputLanguage.normalizeTag(activeLanguage)
+        chipViews.forEach { (tag, chip) ->
+            val selected = tag != null && tag.equals(normalizedActive, ignoreCase = true)
+            val bgColor = if (selected) palette.pausedAccent else palette.secondaryButtonBg
+            val fgColor = if (selected) {
+                VoiceInputPalette.iconColorOn(palette.pausedAccent)
+            } else {
+                palette.secondaryButtonIcon
+            }
+            (chip.background as? GradientDrawable)?.setColor(bgColor)
+            chip.setTextColor(fgColor)
+        }
+    }
+
+    companion object {
+        internal fun buildDisplayedLanguages(
+            activeLanguage: String,
+            quickLanguages: List<String>,
+        ): List<String> {
+            val normalizedQuick = VoiceInputLanguage.parseQuickLanguages(
+                VoiceInputLanguage.serializeQuickLanguages(quickLanguages),
+            )
+            val normalizedActive = VoiceInputLanguage.normalizeTag(activeLanguage)
+            return if (normalizedQuick.any { it.equals(normalizedActive, ignoreCase = true) }) {
+                normalizedQuick
+            } else {
+                listOf(normalizedActive) + normalizedQuick
+            }
+        }
     }
 
     private fun titleResFor(phase: SystemVoiceInputPhase): Int = when (phase) {
