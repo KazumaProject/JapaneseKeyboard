@@ -31,10 +31,11 @@ internal fun continuingLiveCandidate(
     }
     if (shared >= previousText.lastIndex) return null
 
+    val appended = reading.length > previousReading.length && reading.startsWith(previousReading)
     return candidates.firstOrNull { candidate ->
         candidate.string.regionMatches(0, previousText, 0, shared + 1) &&
             candidate.correctionMask == top.correctionMask && candidate.isPlainConversion(reading) &&
-            candidate.keepsPrefix(top, previousText, previousReading.length, previousPath, shared)
+            candidate.keepsPrefix(top, previousText, previousReading.length, previousPath, shared, appended)
     }
 }
 
@@ -51,14 +52,18 @@ private fun Candidate.keepsPrefix(
     previousLength: Int,
     previousPath: List<CandidateConversionSegment>,
     shared: Int,
+    appended: Boolean,
 ): Boolean {
     var offset = 0
     for (node in conversionSegments) {
-        // The last node is open to new input. Do not pin it.
-        if (node.inputEnd >= previousLength || !previousText.startsWith(node.output, offset)) break
+        if (node.inputEnd > previousLength || !previousText.startsWith(node.output, offset)) break
         offset += node.output.length
         if (offset <= shared) continue
-        if (offset >= previousText.length) break
+        // The former last node can be kept only when both new paths close it at the
+        // old reading boundary and agree on a separate suffix. Never pin an open node.
+        if (node.inputEnd == previousLength || offset == previousText.length) {
+            if (!appended || node.inputEnd != previousLength || offset != previousText.length) break
+        }
         val suffixLength = string.length - offset
         val topOffset = top.string.length - suffixLength
         if (!top.conversionSegments.hasBoundary(node.inputEnd, topOffset)) continue

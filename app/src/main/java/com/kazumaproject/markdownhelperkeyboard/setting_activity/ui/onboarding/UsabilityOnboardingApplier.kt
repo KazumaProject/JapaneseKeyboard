@@ -17,6 +17,8 @@ private val trialKeys = AppPreference.onboardingTrialKeys + listOf(
     IndependentKeyboardSizeTarget.GOJUON,
     IndependentKeyboardSizeTarget.SUMIRE,
     IndependentKeyboardSizeTarget.ROMAJI,
+    IndependentKeyboardSizeTarget.ADAPTIVE_TENKEY,
+    IndependentKeyboardSizeTarget.ADAPTIVE_QWERTY,
 ).map { IndependentKeyboardSizePreferences.heightKey(it, landscape = false) }
 
 internal class UsabilityOnboardingApplier(
@@ -88,6 +90,8 @@ internal class UsabilityOnboardingApplier(
         }.toSet()
 
         val primaryHeightTarget = when (currentKeyboards.firstOrNull()) {
+            KeyboardType.ADAPTIVE_TENKEY -> KeyboardSurfaceSizeTarget.ADAPTIVE_TENKEY
+            KeyboardType.ADAPTIVE_QWERTY -> KeyboardSurfaceSizeTarget.ADAPTIVE_QWERTY
             KeyboardType.QWERTY -> KeyboardSurfaceSizeTarget.QWERTY
             KeyboardType.ROMAJI -> KeyboardSurfaceSizeTarget.ROMAJI
             KeyboardType.SUMIRE -> KeyboardSurfaceSizeTarget.SUMIRE
@@ -108,6 +112,12 @@ internal class UsabilityOnboardingApplier(
             ),
             keymapGuide = appPreference.tenkey_keymap_guide_layout == true,
             sumireInputMethod = appPreference.sumire_input_method,
+            sumireStyle = appPreference.sumire_keyboard_style,
+            sumireEnglishQwerty = appPreference.sumire_english_qwerty_preference,
+            halfWidthSpace = appPreference.space_hankaku_preference == true,
+            tenkeySpaceFlick = appPreference.tenkey_space_flick_preference,
+            keepReading = appPreference.conversion_keep_composing_text_preference,
+            bunsetsu = appPreference.bunsetsu_separation_preference,
             qwertyGlide = appPreference.qwerty_romaji_glide_input_preference ||
                 appPreference.qwerty_glide_input_preference,
             qwertyNumberRow = appPreference.qwerty_show_number_buttons == true,
@@ -156,7 +166,8 @@ internal class UsabilityOnboardingApplier(
                         appPreference.save_last_used_keyboard_position_preference,
                     )
                     appPreference.save_last_used_keyboard_position_preference =
-                        safeOrder.indexOf(previous).coerceAtLeast(0)
+                        if (draft.startWithFirstKeyboard) 0
+                        else safeOrder.indexOf(previous).coerceAtLeast(0)
                     appPreference.keyboard_order = safeOrder
                 }
                 OnboardingOption.TENKEY_ENGLISH_QWERTY -> {
@@ -183,6 +194,16 @@ internal class UsabilityOnboardingApplier(
                 OnboardingOption.SUMIRE_INPUT_METHOD -> if (KeyboardType.SUMIRE in safeOrder) {
                     appPreference.sumire_input_method = draft.sumireInputMethod
                 }
+                OnboardingOption.SUMIRE_STYLE -> if (KeyboardType.SUMIRE in safeOrder) {
+                    appPreference.sumire_keyboard_style = draft.sumireStyle
+                }
+                OnboardingOption.SUMIRE_ENGLISH_QWERTY -> if (KeyboardType.SUMIRE in safeOrder) {
+                    appPreference.sumire_english_qwerty_preference = draft.sumireEnglishQwerty
+                }
+                OnboardingOption.SPACE_HALF_WIDTH -> appPreference.space_hankaku_preference = draft.halfWidthSpace
+                OnboardingOption.TENKEY_SPACE_FLICK -> appPreference.tenkey_space_flick_preference = draft.tenkeySpaceFlick
+                OnboardingOption.KEEP_READING -> appPreference.conversion_keep_composing_text_preference = draft.keepReading
+                OnboardingOption.BUNSETSU -> appPreference.bunsetsu_separation_preference = draft.bunsetsu
                 OnboardingOption.QWERTY_GLIDE -> {
                     appPreference.qwerty_romaji_glide_input_preference = draft.qwertyGlide
                     appPreference.qwerty_glide_input_preference = draft.qwertyGlide
@@ -224,7 +245,7 @@ internal class UsabilityOnboardingApplier(
                 }
                 OnboardingOption.VIBRATION -> appPreference.vibration_preference = draft.vibration
                 OnboardingOption.KEY_SOUND -> appPreference.key_sound_preference = draft.keySound
-                OnboardingOption.HEIGHT -> applyHeight(draft.heightPreset.heightDp)
+                OnboardingOption.HEIGHT -> applyHeight(draft.heightPreset.heightDp, safeOrder)
                 OnboardingOption.SKIN -> appPreference.keyboardSkin = draft.skinId
             }
         }
@@ -241,14 +262,16 @@ internal class UsabilityOnboardingApplier(
         }
     }
 
-    private fun applyHeight(heightDp: Int) {
-        listOf(
-            KeyboardSurfaceSizeTarget.TENKEY,
-            KeyboardSurfaceSizeTarget.QWERTY,
-            KeyboardSurfaceSizeTarget.ROMAJI,
-            KeyboardSurfaceSizeTarget.SUMIRE,
-            KeyboardSurfaceSizeTarget.GOJUON,
-        ).forEach { target ->
+    private fun applyHeight(heightDp: Int, keyboards: List<KeyboardType>) {
+        buildList {
+            add(KeyboardSurfaceSizeTarget.TENKEY)
+            add(KeyboardSurfaceSizeTarget.QWERTY)
+            add(KeyboardSurfaceSizeTarget.ROMAJI)
+            add(KeyboardSurfaceSizeTarget.SUMIRE)
+            add(KeyboardSurfaceSizeTarget.GOJUON)
+            if (KeyboardType.ADAPTIVE_TENKEY in keyboards) add(KeyboardSurfaceSizeTarget.ADAPTIVE_TENKEY)
+            if (KeyboardType.ADAPTIVE_QWERTY in keyboards) add(KeyboardSurfaceSizeTarget.ADAPTIVE_QWERTY)
+        }.forEach { target ->
             val current = surfaceSizePreferences.read(target, landscape = false)
             surfaceSizePreferences.save(target, landscape = false, value = current.copy(heightDp = heightDp))
         }

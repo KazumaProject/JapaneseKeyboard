@@ -7,9 +7,10 @@ object CandidateStripContentResolver {
     fun resolve(
         state: CandidateStripInputState,
         awaitingCandidates: Boolean = false,
+        allowAwaitingWithTail: Boolean = false,
     ): CandidateStripContent {
         if (awaitingCandidates && state.candidatesShown && !state.inputStringEmpty &&
-            state.tailEmpty && !state.symbolKeyboardShown && !state.selectionActionsShown &&
+            (state.tailEmpty || allowAwaitingWithTail) && !state.symbolKeyboardShown && !state.selectionActionsShown &&
             !state.editorTextSelected
         ) {
             return CandidateStripContent.AwaitingCandidates(

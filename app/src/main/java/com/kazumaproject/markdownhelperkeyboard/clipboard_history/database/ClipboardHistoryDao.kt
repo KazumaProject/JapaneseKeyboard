@@ -22,6 +22,13 @@ interface ClipboardHistoryDao {
     @Query("SELECT * FROM clipboard_history ORDER BY timestamp DESC")
     suspend fun getAllHistorySuspended(): List<ClipboardHistoryItem>
 
+    @Transaction
+    suspend fun deleteAllAndGetPaths(): List<String> {
+        val paths = getAllHistorySuspended().map { it.contentPath }
+        deleteAll()
+        return paths
+    }
+
     @Query("SELECT * FROM clipboard_history ORDER BY timestamp DESC LIMIT 1")
     suspend fun getLatestItem(): ClipboardHistoryItem?
 

@@ -76,25 +76,28 @@ jobs:
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.state.PreeditCompositionStateTest" \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.ConversionRangeAndTailStateRegressionTest" \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.LongTextCursorJumpAndOrphanedComposingTest" \
-            --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.PhysicalKeyboardCandidateSessionTest" \
+            --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuInitialSplitPositionsTest.physical*" \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEServiceZenzInputTest" \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.FloatingDictionaryInputTargetTest" \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.FloatingTenkeySizingTest" \
-            --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.ComposingTextArbiterTest" \
+            --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiterTest" \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.EditorMutationRevisionTest" \
-            --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.DirectCommitPolicyTest" \
-            --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.QwertyEnglishDirectInputPolicyTest" \
+            --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.RuntimeInputBehaviorPolicyTest" \
+            --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.KeyInputBehaviorDispatcherTest" \
+            --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.QwertyEnglishDirectInputPolicyTest" \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.QwertyGlideCommitPolicyTest" \
-            --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.CandidateRefreshCoordinatorTest" \
-            --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.MushroomTargetTest" \
+            --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinatorTest" \
+            --tests "com.kazumaproject.markdownhelperkeyboard.mushroom.MushroomTargetTest" \
             :app:testLiteStandardDebugUnitTest \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.PreeditStateOrderingContractTest" \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.ImeServiceInvariantContractTest" \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.state.PreeditCompositionStateTest" \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.ConversionRangeAndTailStateRegressionTest" \
             --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.LongTextCursorJumpAndOrphanedComposingTest" \
-            --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.PhysicalKeyboardCandidateSessionTest" \
-            --no-daemon
+            --tests "com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuInitialSplitPositionsTest.physical*" \
+            :core:testDebugUnitTest \
+            --tests "com.kazumaproject.core.domain.physical_keyboard.PhysicalCandidateCompositionSessionTest" \
+            --no-daemon --max-workers=1
 
       - name: Upload unit test reports on failure
         if: failure()
