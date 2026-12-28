@@ -872,12 +872,16 @@ object AppPreference {
         Pair("keyboard_corner_bottom_right_preference", true)
 
     const val CONVERSION_KEEP_COMPOSING_TEXT_KEY = "conversion_keep_composing_text_preference"
+    const val CONVERSION_CURSOR_RESIZE_RANGE_KEY = "conversion_cursor_resize_range_preference"
 
     private val BUNSETSU_SEPARATION_PREFERENCE =
         Pair("conversion_bunsetsu_separation_preference", false)
 
     private val BUNSETSU_CURSOR_MOVE_PREFERENCE =
         Pair("conversion_bunsetsu_cursor_move_preference", false)
+
+    private val CONVERSION_CURSOR_RESIZE_RANGE_PREFERENCE =
+        Pair(CONVERSION_CURSOR_RESIZE_RANGE_KEY, false)
 
     private val CONVERSION_KEEP_COMPOSING_TEXT_PREFERENCE =
         Pair(CONVERSION_KEEP_COMPOSING_TEXT_KEY, false)
@@ -1203,7 +1207,8 @@ object AppPreference {
             QWERTY_GLIDE_INPUT_PREFERENCE.first, QWERTY_SHOW_NUMBER_BUTTONS.first,
             CONVERSION_KEY_SWIPE_CURSOR_MOVE_PREFERENCE.first, DELETE_KEY_LEFT_FLICK_PREFERENCE.first,
             LIVE_CONVERSION_ENABLE.first, LIVE_CONVERSION_START_LENGTH.first,
-            LIVE_CONVERSION_CANDIDATE_YOMI.first, ZERO_QUERY_SUGGESTION_PREFERENCE.first,
+            LIVE_CONVERSION_CANDIDATE_YOMI.first, CONVERSION_CURSOR_RESIZE_RANGE_KEY,
+            ZERO_QUERY_SUGGESTION_PREFERENCE.first,
             ENABLE_SMART_JAPANESE_CORRECTION.first, TYPO_CORRECTION_JA_FLICK.first, OMISSION_SEARCH.first,
             ENABLE_JOINT_IME_RERANKER.first, JOINT_IME_RERANKER_STYLE.first,
             CANDIDATE_COLUMN_PREFERENCE.first, CANDIDATE_TAB_PREFERENCE.first,
@@ -4744,6 +4749,15 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(BUNSETSU_CURSOR_MOVE_PREFERENCE.first, value)
+        }
+
+    var conversion_cursor_resize_range_preference: Boolean
+        get() = preferences.getBoolean(
+            CONVERSION_CURSOR_RESIZE_RANGE_PREFERENCE.first,
+            CONVERSION_CURSOR_RESIZE_RANGE_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(CONVERSION_CURSOR_RESIZE_RANGE_PREFERENCE.first, value)
         }
 
     var conversion_keep_composing_text_preference: Boolean
