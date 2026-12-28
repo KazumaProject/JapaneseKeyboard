@@ -12308,6 +12308,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainView: MainLayoutBinding,
         requestedType: VoiceInputType
     ) {
+        startVoiceInputInternal(mainView, requestedType, forceInitialTransientRetry = false)
+    }
+
+    private fun startVoiceInputInternal(
+        mainView: MainLayoutBinding,
+        requestedType: VoiceInputType,
+        forceInitialTransientRetry: Boolean,
+    ) {
         Timber.d("startVoiceInput: [$isListening] [$speechRecognizer] type=$requestedType")
         val settings = AppPreference.voice_input_settings
         val languageValue = resolveVoiceInputLanguage(mainView, requestedType)
@@ -12347,6 +12355,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 aiVoiceInputController?.cancel()
             }
             commitActiveComposingBeforeVoiceStart()
+            if (qwertyMode.value == TenKeyQWERTYMode.Voice && requestedType.recognitionLanguage != null) {
+                voiceKeyboardLanguage = languageValue
+                renderVoiceKeyboardViews()
+            }
             activeVoiceInputLanguage = languageValue
             activeVoiceInputSettings = settings
             val controller = aiVoiceInputController ?: com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.AiVoiceInputController(
@@ -12385,7 +12397,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         // Toggle stop when already listening in system voice mode, or restart in the requested language.
-        var switchedLanguage = false
+        var switchedLanguage = forceInitialTransientRetry
         val sessionController = ensureSystemVoiceSessionController()
         if (isListening || sessionController.isActive) {
             val currentLanguage = sessionController.activeLanguage.orEmpty().ifBlank { activeVoiceInputLanguage }
@@ -18552,7 +18564,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     if (SpeechRecognizer.isRecognitionAvailable(this@IMEService)) {
                         recreateSpeechRecognizer(reason = "switchVoiceLanguage")
                     }
-                    mainLayoutBinding?.let(::startVoiceInput)
+                    mainLayoutBinding?.let {
+                        startVoiceInputInternal(it, VoiceInputType.AUTO, forceInitialTransientRetry = true)
+                    }
                 }
             }
 

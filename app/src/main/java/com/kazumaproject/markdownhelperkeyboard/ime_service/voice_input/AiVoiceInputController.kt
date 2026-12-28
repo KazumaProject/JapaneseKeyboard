@@ -178,7 +178,9 @@ class AiVoiceInputController(
             }
         }
         job = newJob
-        drainingJob = newJob
+        if (newJob.isActive) {
+            drainingJob = newJob
+        }
     }
 
     private fun stopRecording() {

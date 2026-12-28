@@ -26,6 +26,7 @@ class KeyIconResolverVoiceInputContentDescriptionTest {
             label = "",
             row = 0,
             column = 0,
+            isFlickable = false,
             isSpecialKey = true,
             action = KeyAction.VoiceInput(VoiceInputType.AUTO),
             drawableResId = com.kazumaproject.core.R.drawable.settings_voice_24px
