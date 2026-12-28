@@ -44,6 +44,7 @@ class VoiceInputPreferenceTest {
         AppPreference.VOICE_INPUT_CONTINUOUS_LISTENING_KEY,
         AppPreference.VOICE_INPUT_READING_CANDIDATES_ENABLED_KEY,
         AppPreference.VOICE_INPUT_KEYBOARD_AUTO_START_KEY,
+        AppPreference.VOICE_INPUT_SWITCH_LANGUAGE_ON_KEY_PRESS_KEY,
     )
 
     @Before
@@ -66,6 +67,7 @@ class VoiceInputPreferenceTest {
         assertTrue(AppPreference.voice_input_settings.continuousListening)
         assertTrue(AppPreference.voice_input_settings.readingCandidatesEnabled)
         assertTrue(AppPreference.voice_input_settings.voiceKeyboardAutoStart)
+        assertTrue(AppPreference.voice_input_settings.switchLanguageOnDifferentKeyPress)
         AppPreference.voice_input_space_replacement_enabled = true
         AppPreference.voice_input_space_replacement = "custom"
         AppPreference.voice_input_space_custom_text = " ・ "
@@ -73,6 +75,7 @@ class VoiceInputPreferenceTest {
         AppPreference.voice_input_continuous_listening = false
         AppPreference.voice_input_reading_candidates_enabled = false
         AppPreference.voice_input_keyboard_auto_start = false
+        AppPreference.voice_input_switch_language_on_key_press = false
         val expected = AppPreference.voice_input_settings
         assertEquals(expected, ImePreferencesSnapshot.from(AppPreference).voiceInputSettings)
         val backup = AppPreference.exportAllToJson()

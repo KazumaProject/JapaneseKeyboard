@@ -72,6 +72,7 @@ class VoiceInputSettingsTest {
         assertEquals(VoiceInputUiStyle.BAR, defaultSettings.uiStyle)
         assertEquals(true, defaultSettings.continuousListening)
         assertEquals(true, defaultSettings.readingCandidatesEnabled)
+        assertEquals(true, defaultSettings.switchLanguageOnDifferentKeyPress)
         assertEquals("", defaultSettings.segmentSeparator("ja-JP"))
         assertEquals(" ", defaultSettings.segmentSeparator("en-CA"))
 

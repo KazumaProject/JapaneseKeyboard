@@ -20,6 +20,7 @@ data class SystemVoiceUiState(
     val rmsNormalized: Float = 0f,
     val continuous: Boolean = false,
     val uiStyle: VoiceInputUiStyle = VoiceInputUiStyle.BAR,
+    val language: String = "",
 ) {
     val isActive: Boolean get() = phase != SystemVoiceInputPhase.IDLE
 }
@@ -136,6 +137,7 @@ class SystemVoiceInputSessionController(
     private var consecutiveNetworkErrors: Int = 0
     private var consecutiveBusyErrors: Int = 0
     private var consecutiveServerDisconnects: Int = 0
+    private var allowInitialTransientRetry: Boolean = false
     private var lastActivityMs: Long = 0L
     private var cancelScheduledRestart: (() -> Unit)? = null
     private var cancelStopTimeout: (() -> Unit)? = null
@@ -148,7 +150,11 @@ class SystemVoiceInputSessionController(
     val isActive: Boolean
         get() = uiState.isActive
 
-    fun start(language: String, settings: VoiceInputSettings): Boolean {
+    fun start(
+        language: String,
+        settings: VoiceInputSettings,
+        allowInitialTransientRetry: Boolean = false,
+    ): Boolean {
         if (isActive) {
             stop()
             return false
@@ -156,6 +162,7 @@ class SystemVoiceInputSessionController(
         clearTimers()
         activeLanguage = language
         activeSettings = settings
+        this.allowInitialTransientRetry = allowInitialTransientRetry
         userRequestedStop = false
         hasReceivedAnySegmentInSession = false
         hasObservedSegmentedCallback = false
@@ -203,6 +210,7 @@ class SystemVoiceInputSessionController(
                     rmsNormalized = 0f,
                     continuous = settings.continuousListening,
                     uiStyle = settings.uiStyle,
+                    language = activeLanguage,
                 ),
             )
             onListeningFlagChanged(true)
@@ -327,6 +335,7 @@ class SystemVoiceInputSessionController(
         }
         sessionId += 1L
         userRequestedStop = true
+        allowInitialTransientRetry = false
         pendingFinalizedSegment = null
         lastDirectCommittedSegment = null
         inFlightPartialActive = false
@@ -373,6 +382,7 @@ class SystemVoiceInputSessionController(
                 ),
             )
             if (stale || uiState.phase == SystemVoiceInputPhase.STOPPING) return
+            allowInitialTransientRetry = false
             // Do not reset consecutiveServerDisconnects / consecutiveNetworkErrors /
             // consecutiveBusyErrors here: recognizers can invoke onReadyForSpeech on every retry
             // immediately before failing again without producing any recognition result.
@@ -387,6 +397,7 @@ class SystemVoiceInputSessionController(
                     rmsNormalized = 0f,
                     continuous = readSettings().continuousListening,
                     uiStyle = readSettings().uiStyle,
+                    language = readLanguage(),
                 ),
             )
         }
@@ -519,7 +530,9 @@ class SystemVoiceInputSessionController(
 
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
                     consecutiveBusyErrors += 1
-                    if (settings.continuousListening && canAutoRestart() && consecutiveBusyErrors == 1) {
+                    if ((settings.continuousListening || allowInitialTransientRetry) &&
+                        canAutoRestart() && consecutiveBusyErrors == 1
+                    ) {
                         // Invalidate current attempt before cancel() so any synchronous/asynchronous
                         // ERROR_CLIENT emitted by cancel() cannot wipe the scheduled backoff retry.
                         invalidateCurrentAttempt()
@@ -543,7 +556,9 @@ class SystemVoiceInputSessionController(
 
                 SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> {
                     consecutiveServerDisconnects += 1
-                    if (settings.continuousListening && canAutoRestart() && consecutiveServerDisconnects == 1) {
+                    if ((settings.continuousListening || allowInitialTransientRetry) &&
+                        canAutoRestart() && consecutiveServerDisconnects == 1
+                    ) {
                         invalidateCurrentAttempt()
                         runCatching { recreateRecognizer() }
                         if (canAutoRestart()) {
@@ -1055,6 +1070,7 @@ class SystemVoiceInputSessionController(
     private fun transitionToIdle() {
         clearTimers()
         invalidateCurrentAttempt()
+        allowInitialTransientRetry = false
         lastDirectCommittedSegment = null
         inFlightPartialActive = false
         suppressCurrentInFlightUtterance = false

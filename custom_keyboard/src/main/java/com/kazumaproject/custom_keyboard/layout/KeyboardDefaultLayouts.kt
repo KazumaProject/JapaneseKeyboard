@@ -496,7 +496,7 @@ object KeyboardDefaultLayouts {
             KeyAction.ChangeInputMode -> "change_input_mode_key"
             KeyAction.SelectAll -> "select_all_key"
             KeyAction.Copy -> "copy_key"
-            KeyAction.VoiceInput -> "voice_input_key"
+            is KeyAction.VoiceInput -> "voice_input_key"
             KeyAction.Space -> "space_key"
             KeyAction.Confirm -> "confirm_key"
             KeyAction.Enter -> "enter_key"

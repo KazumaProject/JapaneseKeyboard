@@ -50,6 +50,7 @@ import com.kazumaproject.custom_keyboard.data.QwertyKeyLayer
 import com.kazumaproject.custom_keyboard.data.QwertyKeyConfigCodec
 import com.kazumaproject.custom_keyboard.data.KeyType
 import com.kazumaproject.custom_keyboard.data.SpecialKeyColorStyle
+import com.kazumaproject.custom_keyboard.data.VoiceInputType
 import com.kazumaproject.custom_keyboard.data.automaticDoubleTapPolicy
 import com.kazumaproject.custom_keyboard.data.compatibleColumnSpan
 import com.kazumaproject.custom_keyboard.data.compatibleRowSpan
@@ -102,6 +103,8 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
         const val STATE_LONG_PRESS_ACTION = "longPressAction"
         const val STATE_KEY_TYPE = "editingKeyType"
         const val STATE_MIXED_FLICK = "mixedFlickDraft"
+        const val STATE_SINGLE_VOICE_INPUT_TYPE = "singleVoiceInputType"
+        const val STATE_DOUBLE_TAP_VOICE_INPUT_TYPE = "doubleTapVoiceInputType"
     }
 
     @Inject
@@ -148,14 +151,23 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
     private var _mixedFlickTargetAdapter: ArrayAdapter<String>? = null
     private var _doubleTapTargetAdapter: ArrayAdapter<String>? = null
     private var _longPressTargetAdapter: ArrayAdapter<String>? = null
+    private var _voiceInputTypeAdapter: ArrayAdapter<String>? = null
+    private var _mixedFlickVoiceInputTypeAdapter: ArrayAdapter<String>? = null
+    private var _doubleTapVoiceInputTypeAdapter: ArrayAdapter<String>? = null
+    private var _longPressVoiceInputTypeAdapter: ArrayAdapter<String>? = null
     private var _circularFlickAdapter: CircularFlickMappingAdapter? = null
     private var _circularMapAdapter: ArrayAdapter<String>? = null
     private val customKeyboardTargetAdapter get() = _customKeyboardTargetAdapter!!
     private val mixedFlickTargetAdapter get() = _mixedFlickTargetAdapter!!
     private val doubleTapTargetAdapter get() = _doubleTapTargetAdapter!!
     private val longPressTargetAdapter get() = _longPressTargetAdapter!!
+    private val voiceInputTypeAdapter get() = _voiceInputTypeAdapter!!
+    private val mixedFlickVoiceInputTypeAdapter get() = _mixedFlickVoiceInputTypeAdapter!!
+    private val doubleTapVoiceInputTypeAdapter get() = _doubleTapVoiceInputTypeAdapter!!
+    private val longPressVoiceInputTypeAdapter get() = _longPressVoiceInputTypeAdapter!!
     private val circularFlickAdapter get() = _circularFlickAdapter!!
     private val circularMapAdapter get() = _circularMapAdapter!!
+    private val voiceInputTypes = VoiceInputType.entries
 
     // NEW: UI-friendly display actions (avoids depending on unknown internal display type)
     private lateinit var displayActions: List<DisplayActionUi>
@@ -164,6 +176,8 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
     private var customKeyboardTargetOptions: List<CustomKeyboardTargetOption> = emptyList()
     private var selectedTargetCustomKeyboardStableId: String? = null
     private var selectedDoubleTapTargetStableId: String? = null
+    private var selectedSingleVoiceInputType: VoiceInputType = VoiceInputType.AUTO
+    private var selectedDoubleTapVoiceInputType: VoiceInputType = VoiceInputType.AUTO
     private var longPressAction: KeyAction? = null
     private val isEditingSpecialKey: Boolean
         get() = _binding?.keyTypeChipGroup?.checkedChipId == R.id.chip_special
@@ -254,11 +268,12 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
             val option = longPressActionOptions.getOrNull(position) ?: return@setOnItemClickListener
             val selectedAction = option.action?.action
             updateLongPressAction(
-                if (selectedAction is KeyAction.MoveToCustomKeyboard) {
-                    longPressAction as? KeyAction.MoveToCustomKeyboard
+                when (selectedAction) {
+                    is KeyAction.MoveToCustomKeyboard -> longPressAction as? KeyAction.MoveToCustomKeyboard
                         ?: KeyAction.MoveToCustomKeyboard(customKeyboardTargets.firstOrNull()?.stableId.orEmpty())
-                } else {
-                    selectedAction
+                    is KeyAction.VoiceInput -> longPressAction as? KeyAction.VoiceInput
+                        ?: KeyAction.VoiceInput()
+                    else -> selectedAction
                 }
             )
         }
@@ -295,6 +310,39 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
         binding.longPressTargetSpinner.setOnItemClickListener { _, _, position, _ ->
             customKeyboardTargets.getOrNull(position)?.let { target ->
                 updateLongPressAction(KeyAction.MoveToCustomKeyboard(target.stableId))
+            }
+        }
+        val voiceInputTypeLabels = voiceInputTypes.map(::voiceInputTypeLabel)
+        _voiceInputTypeAdapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            voiceInputTypeLabels
+        )
+        binding.voiceInputTypeSpinner.setAdapter(voiceInputTypeAdapter)
+        binding.voiceInputTypeSpinner.setText(voiceInputTypeLabel(VoiceInputType.AUTO), false)
+        _mixedFlickVoiceInputTypeAdapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            voiceInputTypeLabels
+        )
+        binding.mixedFlickVoiceInputTypeSpinner.setAdapter(mixedFlickVoiceInputTypeAdapter)
+        _doubleTapVoiceInputTypeAdapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            voiceInputTypeLabels
+        )
+        binding.doubleTapVoiceInputTypeSpinner.setAdapter(doubleTapVoiceInputTypeAdapter)
+        binding.doubleTapVoiceInputTypeSpinner.setText(voiceInputTypeLabel(VoiceInputType.AUTO), false)
+        _longPressVoiceInputTypeAdapter = ArrayAdapter(
+            requireContext(),
+            android.R.layout.simple_spinner_dropdown_item,
+            voiceInputTypeLabels
+        )
+        binding.longPressVoiceInputTypeSpinner.setAdapter(longPressVoiceInputTypeAdapter)
+        binding.longPressVoiceInputTypeSpinner.setText(voiceInputTypeLabel(VoiceInputType.AUTO), false)
+        binding.longPressVoiceInputTypeSpinner.setOnItemClickListener { _, _, position, _ ->
+            voiceInputTypes.getOrNull(position)?.let { type ->
+                updateLongPressAction(KeyAction.VoiceInput(type))
             }
         }
 
@@ -397,7 +445,7 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
                 val displayAction = selectedAction?.let { act -> displayActionForAction(act) }
                 binding.flickGridEditorView.updateCellIcon(
                     mode,
-                    displayAction?.iconResId,
+                    selectedAction?.let(KeyActionMapper::iconResIdForAction) ?: displayAction?.iconResId,
                     displayAction?.displayName ?: "",
                     selectedAction
                 )
@@ -405,6 +453,7 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
                     refreshIconPreview()
                 }
                 updateCustomKeyboardTargetVisibility()
+                updateVoiceInputTypeVisibility()
                 updateDoneButtonState()
             }
         }
@@ -448,6 +497,38 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
             val slot = selectedMixedActionSlot() ?: return@setOnItemClickListener
             setMixedFlickSlot(mode, slot.copy(action = KeyAction.MoveToCustomKeyboard(target.stableId)))
             showMixedFlickSlot(mode)
+        }
+        binding.mixedFlickVoiceInputTypeSpinner.setOnItemClickListener { _, _, position, _ ->
+            val type = voiceInputTypes.getOrNull(position) ?: return@setOnItemClickListener
+            val mode = currentCellMode as? CellMode.SpecialFlick ?: return@setOnItemClickListener
+            if (isEditingMixedFlick()) {
+                val slot = selectedMixedActionSlot() ?: return@setOnItemClickListener
+                setMixedFlickSlot(mode, slot.copy(action = KeyAction.VoiceInput(type)))
+                showMixedFlickSlot(mode)
+            } else if (
+                binding.keyTypeChipGroup.checkedChipId == R.id.chip_special &&
+                binding.specialCategoryChipGroup.checkedChipId == R.id.chip_special_flick
+            ) {
+                currentSpecialFlickItems = currentSpecialFlickItems
+                    .withVoiceInputTypeForDirection(mode.direction, type)
+                    .toMutableList()
+                val updatedAction = currentSpecialFlickItems
+                    .firstOrNull { it.direction == mode.direction }
+                    ?.action
+                if (updatedAction != null) {
+                    val displayAction = displayActionForAction(updatedAction)
+                    binding.flickGridEditorView.updateCellIcon(
+                        mode,
+                        KeyActionMapper.iconResIdForAction(updatedAction) ?: displayAction?.iconResId,
+                        displayAction?.displayName.orEmpty(),
+                        updatedAction
+                    )
+                }
+                if (mode.direction == FlickDirection.TAP) {
+                    refreshIconPreview()
+                }
+                updateDoneButtonState()
+            }
         }
 
         // NEW: category change for special key
@@ -542,6 +623,7 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
 
         binding.keyActionSpinner.doAfterTextChanged {
             updateCustomKeyboardTargetVisibility()
+            updateVoiceInputTypeVisibility()
             refreshIconPreview()
             updateDoneButtonState()
         }
@@ -592,6 +674,16 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
                 .getOrNull(position)
                 ?.takeIf { it.isValid }
                 ?.stableId
+            updateDoneButtonState()
+        }
+        binding.voiceInputTypeSpinner.setOnItemClickListener { _, _, position, _ ->
+            val type = voiceInputTypes.getOrNull(position) ?: return@setOnItemClickListener
+            selectedSingleVoiceInputType = type
+            refreshIconPreview()
+            updateDoneButtonState()
+        }
+        binding.doubleTapVoiceInputTypeSpinner.setOnItemClickListener { _, _, position, _ ->
+            selectedDoubleTapVoiceInputType = voiceInputTypes.getOrNull(position) ?: return@setOnItemClickListener
             updateDoneButtonState()
         }
 
@@ -667,11 +759,13 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
         binding.mixedKeyLabelLayout.isVisible = isMixed
         binding.mixedFlickSlotTypeGroup.isVisible = isMixed
         binding.mixedFlickTargetLayout.isVisible = false
+        binding.mixedFlickVoiceInputTypeLayout.isVisible = false
         binding.textCharEdittext.isSaveEnabled = !isMixed
         binding.specialFlickMappingsRecyclerView.isSaveEnabled = !isMixed
 
         binding.keyActionLayout.isVisible = false
         binding.customKeyboardTargetLayout.isVisible = false
+        binding.voiceInputTypeLayout.isVisible = false
         binding.specialFlickEditorGroup.isVisible = false
         binding.circularFlickEditorGroup.isVisible = false
         binding.editFreeFlickMap.isVisible = false
@@ -741,6 +835,12 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
                 ?: getString(R.string.deleted_custom_keyboard_target)
         }
         binding.mixedFlickTargetSpinner.setText(targetLabel.orEmpty(), false)
+        val voiceType = (action as? KeyAction.VoiceInput)?.type
+        binding.mixedFlickVoiceInputTypeLayout.isVisible = voiceType != null
+        binding.mixedFlickVoiceInputTypeSpinner.setText(
+            voiceType?.let(::voiceInputTypeLabel).orEmpty(),
+            false
+        )
         updateIconOverrideVisibility()
     }
 
@@ -761,7 +861,9 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
         val overrideResId = KeyIconBuiltInDrawable.resolve(actionSlot?.iconResourceName)
         val label = (slot as? MixedFlickSlot.Text)?.output ?: displayAction?.displayName.orEmpty()
         binding.flickGridEditorView.updateCellIcon(
-            mode, overrideResId ?: displayAction?.iconResId, label
+            mode,
+            overrideResId ?: actionSlot?.action?.let(KeyActionMapper::iconResIdForAction) ?: displayAction?.iconResId,
+            label
         )
     }
 
@@ -772,6 +874,8 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
         binding.keyLabelLayout.isVisible = false
         binding.keyActionLayout.isVisible = !isFlick
         binding.customKeyboardTargetLayout.isVisible = false
+        binding.voiceInputTypeLayout.isVisible = false
+        binding.mixedFlickVoiceInputTypeLayout.isVisible = false
         binding.flickGridEditorView.isVisible = isFlick
         binding.specialFlickEditorGroup.isVisible = false
         binding.textSelectedDirection.isVisible = false
@@ -793,6 +897,7 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
             binding.flickGridEditorView.selectInitialCell()
         } else {
             updateCustomKeyboardTargetVisibility()
+            updateVoiceInputTypeVisibility()
         }
     }
 
@@ -822,6 +927,8 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
             binding.textOutputModeTitle.isVisible = false
             binding.outputModeChipGroup.isVisible = false
             binding.customKeyboardTargetLayout.isVisible = false
+            binding.voiceInputTypeLayout.isVisible = false
+            binding.mixedFlickVoiceInputTypeLayout.isVisible = false
             currentCellMode = null
             updateIconOverrideVisibility()
             return
@@ -838,6 +945,8 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
             binding.textOutputModeTitle.isVisible = false
             binding.outputModeChipGroup.isVisible = false
             binding.customKeyboardTargetLayout.isVisible = false
+            binding.voiceInputTypeLayout.isVisible = false
+            binding.mixedFlickVoiceInputTypeLayout.isVisible = false
             currentCellMode = null
             if (!qwertyDraftInitialized) {
                 qwertyDraftInitialized = true
@@ -864,6 +973,8 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
         binding.outputModeChipGroup.isVisible = true
         binding.keyLabelLayout.isVisible = true
         binding.customKeyboardTargetLayout.isVisible = false
+        binding.voiceInputTypeLayout.isVisible = false
+        binding.mixedFlickVoiceInputTypeLayout.isVisible = false
         binding.flickGridEditorView.isVisible = true
         binding.circularFlickEditorGroup.isVisible = false
         binding.textSelectedDirection.isVisible = false
@@ -1064,6 +1175,7 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
                 binding.specialFlickEditorGroup.isVisible = true
                 binding.specialFlickMappingsRecyclerView.setText(currentName, false)
                 updateCustomKeyboardTargetVisibility()
+                updateVoiceInputTypeVisibility()
             }
         }
     }
@@ -1199,6 +1311,13 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
         return selectedSingleDisplayAction()?.action is KeyAction.MoveToCustomKeyboard
     }
 
+    private fun isVoiceInputSelected(): Boolean {
+        return selectedSingleDisplayAction()?.action is KeyAction.VoiceInput
+    }
+
+    private fun voiceInputTypeLabel(type: VoiceInputType): String =
+        KeyActionMapper.displayNameForVoiceInputType(requireContext(), type)
+
     private fun validTargetStableIds(): Set<String> =
         customKeyboardTargets.map { it.stableId }.toSet()
 
@@ -1269,6 +1388,11 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
                 ?: getString(R.string.deleted_custom_keyboard_target)
         }
         binding.longPressTargetSpinner.setText(targetLabel.orEmpty(), false)
+        val voiceType = (action as? KeyAction.VoiceInput)?.type
+        binding.longPressVoiceInputTypeSpinner.setText(
+            voiceType?.let(::voiceInputTypeLabel).orEmpty(),
+            false
+        )
         updateLongPressControlsVisibility()
         updateDoneButtonState()
     }
@@ -1276,6 +1400,7 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
     private fun updateLongPressControlsVisibility() {
         binding.longPressActionLayout.isVisible = isEditingSpecialKey
         binding.longPressTargetLayout.isVisible = selectedLongPressAction is KeyAction.MoveToCustomKeyboard
+        binding.longPressVoiceInputTypeLayout.isVisible = selectedLongPressAction is KeyAction.VoiceInput
     }
 
     private fun selectTargetCustomKeyboard(stableId: String?) {
@@ -1330,6 +1455,47 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
                 selectedDoubleTapTargetStableId = it.stableId
                 binding.doubleTapTargetSpinner.setText(it.label, false)
             }
+        }
+        val isVoiceInput = selected?.action is KeyAction.VoiceInput
+        binding.doubleTapVoiceInputTypeLayout.isVisible = supportsDoubleTap && isVoiceInput
+        if (isVoiceInput) {
+            binding.doubleTapVoiceInputTypeSpinner.setText(
+                voiceInputTypeLabel(selectedDoubleTapVoiceInputType),
+                false
+            )
+        }
+    }
+
+    private fun updateVoiceInputTypeVisibility() {
+        val isSpecialSingleVoice =
+            binding.keyTypeChipGroup.checkedChipId == R.id.chip_special &&
+                binding.specialCategoryChipGroup.checkedChipId == R.id.chip_special_single &&
+                isVoiceInputSelected()
+        val specialFlickMode = currentCellMode as? CellMode.SpecialFlick
+        val specialFlickVoiceAction = specialFlickMode
+            ?.let { mode ->
+                currentSpecialFlickItems.firstOrNull { it.direction == mode.direction }?.action
+            } as? KeyAction.VoiceInput
+        val isSpecialFlickVoice =
+            binding.keyTypeChipGroup.checkedChipId == R.id.chip_special &&
+                binding.specialCategoryChipGroup.checkedChipId == R.id.chip_special_flick &&
+                specialFlickVoiceAction != null
+        binding.voiceInputTypeLayout.isVisible = isSpecialSingleVoice
+        if (isSpecialSingleVoice) {
+            binding.voiceInputTypeSpinner.setText(
+                voiceInputTypeLabel(selectedSingleVoiceInputType),
+                false
+            )
+        }
+        if (isEditingMixedFlick()) {
+            return
+        }
+        binding.mixedFlickVoiceInputTypeLayout.isVisible = isSpecialFlickVoice
+        if (isSpecialFlickVoice && specialFlickVoiceAction != null) {
+            binding.mixedFlickVoiceInputTypeSpinner.setText(
+                voiceInputTypeLabel(specialFlickVoiceAction.type),
+                false
+            )
         }
     }
 
@@ -1540,6 +1706,14 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
             )
             selectedIconRef = key.icon?.takeIf { it.isOverride() }
             originalIconRef = selectedIconRef
+            selectedDoubleTapVoiceInputType = savedKeyState?.getString(STATE_DOUBLE_TAP_VOICE_INPUT_TYPE)
+                ?.let { runCatching { VoiceInputType.valueOf(it) }.getOrNull() }
+                ?: (key.doubleTapBinding?.takeIf { key.isSpecialKey }?.action as? KeyAction.VoiceInput)?.type
+                ?: VoiceInputType.AUTO
+            selectedSingleVoiceInputType = savedKeyState?.getString(STATE_SINGLE_VOICE_INPUT_TYPE)
+                ?.let { runCatching { VoiceInputType.valueOf(it) }.getOrNull() }
+                ?: (key.action?.takeIf { key.isSpecialKey } as? KeyAction.VoiceInput)?.type
+                ?: VoiceInputType.AUTO
             key.doubleTapBinding
                 ?.takeIf { key.isSpecialKey }
                 ?.let { doubleTap ->
@@ -1613,6 +1787,7 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
                             selectTargetCustomKeyboard(currentAction.stableId)
                         }
                         updateCustomKeyboardTargetVisibility()
+                        updateVoiceInputTypeVisibility()
                     }
                 }
 
@@ -1951,9 +2126,16 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
             R.id.chip_special_flick -> currentSpecialFlickItems
                 .firstOrNull { it.direction == FlickDirection.TAP }
                 ?.action
-                ?.let { displayActionForAction(it)?.iconResId }
+                ?.let { KeyActionMapper.iconResIdForAction(it) ?: displayActionForAction(it)?.iconResId }
 
-            else -> selectedSingleDisplayAction()?.iconResId
+            else -> {
+                val selected = selectedSingleDisplayAction()
+                if (selected?.action is KeyAction.VoiceInput) {
+                    KeyActionMapper.iconResIdForAction(KeyAction.VoiceInput(selectedSingleVoiceInputType))
+                } else {
+                    selected?.iconResId
+                }
+            }
         }
     }
 
@@ -2196,15 +2378,21 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
 
                     val selectedDisplayAction = selectedSingleDisplayAction()
 
-                    newAction = if (selectedDisplayAction?.action is KeyAction.MoveToCustomKeyboard) {
-                        val stableId = selectedTargetCustomKeyboardStableId
-                            ?.takeIf { id -> customKeyboardTargets.any { it.stableId == id } }
-                            ?: return
-                        KeyAction.MoveToCustomKeyboard(stableId)
-                    } else {
-                        selectedDisplayAction?.action
+                    newAction = when (selectedDisplayAction?.action) {
+                        is KeyAction.MoveToCustomKeyboard -> {
+                            val stableId = selectedTargetCustomKeyboardStableId
+                                ?.takeIf { id -> customKeyboardTargets.any { it.stableId == id } }
+                                ?: return
+                            KeyAction.MoveToCustomKeyboard(stableId)
+                        }
+                        is KeyAction.VoiceInput -> KeyAction.VoiceInput(selectedSingleVoiceInputType)
+                        else -> selectedDisplayAction?.action
                     }
-                    newDrawableResId = selectedDisplayAction?.iconResId
+                    newDrawableResId = if (newAction is KeyAction.VoiceInput) {
+                        KeyActionMapper.iconResIdForAction(newAction)
+                    } else {
+                        selectedDisplayAction?.iconResId
+                    }
                     newLabel =
                         if (newDrawableResId != null) "" else selectedDisplayAction?.displayName
                             ?: "ACTION"
@@ -2233,24 +2421,32 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
                     newAction = tapAction
 
                     val tapDisplay = displayActionForAction(newAction)
-                    newDrawableResId = tapDisplay?.iconResId
+                    newDrawableResId = if (newAction is KeyAction.VoiceInput) {
+                        KeyActionMapper.iconResIdForAction(newAction)
+                    } else {
+                        tapDisplay?.iconResId
+                    }
 
                     Timber.d("KeyEditorFragment onDone: [$newAction] [$newDrawableResId]")
-                    newLabel =
-                        newAction.toString()
+                    newLabel = KeyActionMapper.fromKeyAction(newAction) ?: newAction.toString()
 
                     // Build flick map from 5 items (save only non-null)
                     newFlickMap = currentSpecialFlickItems
                         .mapNotNull { item ->
                             val act = item.action ?: return@mapNotNull null
                             val display = displayActionForAction(act)
+                            val iconRes = if (act is KeyAction.VoiceInput) {
+                                KeyActionMapper.iconResIdForAction(act)
+                            } else {
+                                display?.iconResId
+                            }
 
-                            Timber.d("KeyEditorFragment onDone: act=$act, iconFromDisplayActions=${display?.iconResId} [${item.direction}]")
+                            Timber.d("KeyEditorFragment onDone: act=$act, iconFromDisplayActions=$iconRes [${item.direction}]")
 
                             item.direction to FlickAction.Action(
                                 action = act,
                                 label = null,
-                                drawableResId = display?.iconResId
+                                drawableResId = iconRes
                             )
                         }
                         .toMap()
@@ -2403,15 +2599,15 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
         val selectedDoubleTapAction = selectedDoubleTapDisplayAction()
             ?.action
             ?.takeIf { isSpecial }
-        val resolvedDoubleTapAction = if (
-            selectedDoubleTapAction is KeyAction.MoveToCustomKeyboard
-        ) {
-            val stableId = selectedDoubleTapTargetStableId
-                ?.takeIf { id -> customKeyboardTargets.any { it.stableId == id } }
-                ?: return
-            KeyAction.MoveToCustomKeyboard(stableId)
-        } else {
-            selectedDoubleTapAction
+        val resolvedDoubleTapAction = when (selectedDoubleTapAction) {
+            is KeyAction.MoveToCustomKeyboard -> {
+                val stableId = selectedDoubleTapTargetStableId
+                    ?.takeIf { id -> customKeyboardTargets.any { it.stableId == id } }
+                    ?: return
+                KeyAction.MoveToCustomKeyboard(stableId)
+            }
+            is KeyAction.VoiceInput -> KeyAction.VoiceInput(selectedDoubleTapVoiceInputType)
+            else -> selectedDoubleTapAction
         }
         val newDoubleTapBinding = resolvedDoubleTapAction
             ?.takeIf { isSpecial }
@@ -2424,10 +2620,10 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
                 )
             )
         }
-        if (newAction == KeyAction.VoiceInput || newDoubleTapBinding?.action == KeyAction.VoiceInput ||
-            newLongPressAction == KeyAction.VoiceInput ||
-            (newKeyType == KeyType.MIXED_FLICK && newFlickMap.values.any {
-                (it as? FlickAction.Action)?.action == KeyAction.VoiceInput
+        if (newAction is KeyAction.VoiceInput || newDoubleTapBinding?.action is KeyAction.VoiceInput ||
+            newLongPressAction is KeyAction.VoiceInput ||
+            (newKeyType in setOf(KeyType.MIXED_FLICK, KeyType.CROSS_FLICK) && newFlickMap.values.any {
+                (it as? FlickAction.Action)?.action is KeyAction.VoiceInput
             })
         ) {
             val hasPermission = ContextCompat.checkSelfPermission(
@@ -2517,6 +2713,8 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
                     KeyActionMapper.fromKeyAction(longPressAction)
                         ?: (longPressAction as? KeyAction.MoveToCustomKeyboard)?.stableId
                 )
+                outState.putString(STATE_SINGLE_VOICE_INPUT_TYPE, selectedSingleVoiceInputType.name)
+                outState.putString(STATE_DOUBLE_TAP_VOICE_INPUT_TYPE, selectedDoubleTapVoiceInputType.name)
             }
         }
         freeFlickDraft?.let { outState.putString("freeFlickDraft", PopupKeyConfigCodec.encode(it)) }
@@ -2542,11 +2740,23 @@ class KeyEditorFragment : Fragment(R.layout.fragment_key_editor) {
             mixedFlickTargetSpinner.setAdapter(null)
             doubleTapTargetSpinner.setAdapter(null)
             longPressTargetSpinner.setAdapter(null)
+            voiceInputTypeSpinner.setAdapter(null)
+            mixedFlickVoiceInputTypeSpinner.setAdapter(null)
+            doubleTapVoiceInputTypeSpinner.setAdapter(null)
+            longPressVoiceInputTypeSpinner.setAdapter(null)
+            voiceInputTypeSpinner.onItemClickListener = null
+            mixedFlickVoiceInputTypeSpinner.onItemClickListener = null
+            doubleTapVoiceInputTypeSpinner.onItemClickListener = null
+            longPressVoiceInputTypeSpinner.onItemClickListener = null
         }
         _customKeyboardTargetAdapter = null
         _mixedFlickTargetAdapter = null
         _doubleTapTargetAdapter = null
         _longPressTargetAdapter = null
+        _voiceInputTypeAdapter = null
+        _mixedFlickVoiceInputTypeAdapter = null
+        _doubleTapVoiceInputTypeAdapter = null
+        _longPressVoiceInputTypeAdapter = null
         _circularFlickAdapter = null
         _circularMapAdapter = null
         super.onDestroyView()

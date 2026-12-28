@@ -4,6 +4,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.custom_keyboard.data.FlickDirection
 import com.kazumaproject.custom_keyboard.data.KeyAction
 import com.kazumaproject.custom_keyboard.data.KeyActionMapper
+import com.kazumaproject.custom_keyboard.data.VoiceInputType
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.adapter.DisplayActionUi
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.ui.adapter.SpecialFlickMappingItem
 import org.junit.Assert.assertEquals
@@ -118,5 +119,47 @@ class SpecialFlickActionTargetStateTest {
                 SpecialFlickMappingItem(direction = FlickDirection.TAP, action = KeyAction.MoveToCustomKeyboard("deleted-target"))
             ).hasOnlyValidMoveToCustomKeyboardTargets(validTargets)
         )
+    }
+
+    @Test
+    fun voiceInputDisplayRestoreAndDirectionTypeUpdatesMatchTypeNotDefaultEquality() {
+        val displayActions = listOf(
+            DisplayActionUi("Delete", KeyAction.Delete, null),
+            DisplayActionUi("Voice", KeyAction.VoiceInput(), null)
+        )
+        assertEquals(
+            "Voice",
+            displayActions.displayActionFor(KeyAction.VoiceInput(VoiceInputType.ENGLISH))?.displayName
+        )
+
+        assertEquals(
+            KeyAction.VoiceInput(VoiceInputType.JAPANESE),
+            resolveSpecialFlickSelectedAction(
+                selectedAction = KeyAction.VoiceInput(),
+                currentAction = KeyAction.VoiceInput(VoiceInputType.JAPANESE),
+                selectedTargetStableId = null,
+                validTargetStableIds = emptySet()
+            )
+        )
+        assertEquals(
+            KeyAction.VoiceInput(VoiceInputType.AUTO),
+            resolveSpecialFlickSelectedAction(
+                selectedAction = KeyAction.VoiceInput(),
+                currentAction = KeyAction.Delete,
+                selectedTargetStableId = null,
+                validTargetStableIds = emptySet()
+            )
+        )
+
+        val items = listOf(
+            SpecialFlickMappingItem(direction = FlickDirection.TAP, action = KeyAction.VoiceInput(VoiceInputType.JAPANESE)),
+            SpecialFlickMappingItem(direction = FlickDirection.UP, action = KeyAction.VoiceInput(VoiceInputType.AUTO)),
+            SpecialFlickMappingItem(direction = FlickDirection.DOWN, action = KeyAction.Delete)
+        )
+        val updated = items.withVoiceInputTypeForDirection(FlickDirection.UP, VoiceInputType.ENGLISH)
+
+        assertEquals(VoiceInputType.JAPANESE, updated.voiceInputTypeForDirection(FlickDirection.TAP))
+        assertEquals(VoiceInputType.ENGLISH, updated.voiceInputTypeForDirection(FlickDirection.UP))
+        assertEquals(KeyAction.Delete, updated.first { it.direction == FlickDirection.DOWN }.action)
     }
 }

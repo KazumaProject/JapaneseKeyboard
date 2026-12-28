@@ -1768,6 +1768,296 @@ class VoiceInputRecognitionTest {
         assertTrue("Unknown startOffset=-1 must not be treated as offset 0", result)
     }
 
+    @Test
+    fun resolveVoiceInputLanguageHonorsExplicitKeyTypeOnCustomKeyboard() {
+        val fakeIc = android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        )
+        val service = createAttachedService(fakeIc)
+        val mainView = org.mockito.Mockito.mock(com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding::class.java)
+        @Suppress("UNCHECKED_CAST")
+        val qwertyMode = getField(service, "_tenKeyQWERTYMode") as kotlinx.coroutines.flow.MutableStateFlow<com.kazumaproject.core.domain.state.TenKeyQWERTYMode>
+        qwertyMode.value = com.kazumaproject.core.domain.state.TenKeyQWERTYMode.Custom
+        val resolveMethod = IMEService::class.java.getDeclaredMethod(
+            "resolveVoiceInputLanguage",
+            com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding::class.java,
+            com.kazumaproject.custom_keyboard.data.VoiceInputType::class.java,
+        ).apply { isAccessible = true }
+
+        assertEquals(
+            "ja-JP",
+            resolveMethod.invoke(service, mainView, com.kazumaproject.custom_keyboard.data.VoiceInputType.JAPANESE)
+        )
+        assertEquals(
+            "en-US",
+            resolveMethod.invoke(service, mainView, com.kazumaproject.custom_keyboard.data.VoiceInputType.ENGLISH)
+        )
+        assertEquals(
+            "ja-JP",
+            resolveMethod.invoke(service, mainView, com.kazumaproject.custom_keyboard.data.VoiceInputType.AUTO)
+        )
+    }
+
+    @Test
+    fun startVoiceInputSwitchesOrStopsBasedOnPreferenceWhenSystemListening() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        val fakeIc = android.view.inputmethod.BaseInputConnection(android.view.View(app), false)
+        val service = createAttachedService(fakeIc)
+        val mainView = org.mockito.Mockito.mock(com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding::class.java)
+        val startedLanguages = mutableListOf<String>()
+        var cancelCount = 0
+        var stopCount = 0
+
+        val controller = SystemVoiceInputSessionController(
+            scheduleDelayed = { _, _ -> {} },
+            startRecognizerListening = { intent, _ ->
+                startedLanguages += intent.getStringExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE).orEmpty()
+            },
+            stopRecognizerListening = { stopCount += 1 },
+            cancelRecognizer = { cancelCount += 1 },
+            isInputViewActive = { true },
+            canAutoRestart = { true },
+            onStateChanged = {},
+            onPartialText = {},
+            onCommitPendingSegment = { _, _ -> },
+            onSegmentFinalized = { _, _, _, _ -> false },
+            onErrorMessage = {},
+            onListeningFlagChanged = { listening -> setField(service, "isListening", listening) },
+        )
+        setField(service, "systemVoiceInputSessionController", controller)
+        setField(service, "speechRecognizer", org.mockito.Mockito.mock(SpeechRecognizer::class.java))
+        val startMethod = IMEService::class.java.getDeclaredMethod(
+            "startVoiceInput",
+            com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding::class.java,
+            com.kazumaproject.custom_keyboard.data.VoiceInputType::class.java,
+        ).apply { isAccessible = true }
+
+        try {
+            // Start listening in Japanese
+            com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.voice_input_switch_language_on_key_press = true
+            startMethod.invoke(service, mainView, com.kazumaproject.custom_keyboard.data.VoiceInputType.JAPANESE)
+            assertEquals(listOf("ja-JP"), startedLanguages)
+            assertEquals("ja-JP", controller.uiState.language)
+
+            // Pressing ENGLISH while listening in Japanese switches & restarts immediately when enabled
+            startMethod.invoke(service, mainView, com.kazumaproject.custom_keyboard.data.VoiceInputType.ENGLISH)
+            assertEquals(listOf("ja-JP", "en-US"), startedLanguages)
+            assertEquals("en-US", controller.activeLanguage)
+            assertEquals("en-US", controller.uiState.language)
+            assertTrue(cancelCount >= 1)
+
+            // Pressing ENGLISH again (same language) stops without restarting
+            val startsBeforeSameLang = startedLanguages.size
+            startMethod.invoke(service, mainView, com.kazumaproject.custom_keyboard.data.VoiceInputType.ENGLISH)
+            assertEquals(startsBeforeSameLang, startedLanguages.size)
+            assertFalse(controller.isActive)
+
+            // With setting OFF, pressing JAPANESE while listening in ENGLISH stops instead of switching
+            com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.voice_input_switch_language_on_key_press = false
+            startMethod.invoke(service, mainView, com.kazumaproject.custom_keyboard.data.VoiceInputType.ENGLISH)
+            assertTrue(controller.isActive)
+            val startsBeforeDisabledSwitch = startedLanguages.size
+            startMethod.invoke(service, mainView, com.kazumaproject.custom_keyboard.data.VoiceInputType.JAPANESE)
+            assertEquals(startsBeforeDisabledSwitch, startedLanguages.size)
+            assertFalse(controller.isActive)
+            assertTrue(stopCount >= 0)
+        } finally {
+            com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.voice_input_switch_language_on_key_press = true
+        }
+    }
+
+    @Test
+    fun startVoiceInputSwitchesOrStopsInAiModeWhenGemmaAvailable() {
+        if (!com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig.hasGemma) return
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val fakeIc = android.view.inputmethod.BaseInputConnection(android.view.View(app), false)
+        val service = createAttachedService(fakeIc)
+        val mainView = org.mockito.Mockito.mock(com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding::class.java)
+        val aiController = org.mockito.Mockito.mock(AiVoiceInputController::class.java)
+        val gemmaManager = org.mockito.Mockito.mock(com.kazumaproject.markdownhelperkeyboard.gemma.GemmaTranslationManager::class.java)
+        org.mockito.Mockito.`when`(aiController.isActive).thenReturn(true)
+        setField(service, "aiVoiceInputController", aiController)
+        setField(service, "gemmaTranslationManager", gemmaManager)
+        setField(service, "activeVoiceInputLanguage", "ja-JP")
+        com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.voice_input_engine = "ai"
+
+        val startMethod = IMEService::class.java.getDeclaredMethod(
+            "startVoiceInput",
+            com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding::class.java,
+            com.kazumaproject.custom_keyboard.data.VoiceInputType::class.java,
+        ).apply { isAccessible = true }
+
+        try {
+            // Default ON: pressing ENGLISH cancels current AI recording and restarts in en-US
+            com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.voice_input_switch_language_on_key_press = true
+            startMethod.invoke(service, mainView, com.kazumaproject.custom_keyboard.data.VoiceInputType.ENGLISH)
+            org.mockito.Mockito.verify(aiController).cancel()
+            assertEquals("en-US", getField(service, "activeVoiceInputLanguage"))
+
+            // OFF: pressing JAPANESE delegates to controller.start() to stop without calling cancel()
+            org.mockito.Mockito.clearInvocations(aiController)
+            com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.voice_input_switch_language_on_key_press = false
+            startMethod.invoke(service, mainView, com.kazumaproject.custom_keyboard.data.VoiceInputType.JAPANESE)
+            org.mockito.Mockito.verify(aiController, org.mockito.Mockito.never()).cancel()
+            org.mockito.Mockito.verify(aiController).start(
+                com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.voice_input_settings,
+                "ja-JP",
+            )
+        } finally {
+            com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.voice_input_engine = "system"
+            com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.voice_input_switch_language_on_key_press = true
+        }
+    }
+
+    @Test
+    fun isJapaneseModeForKanjiSurfaceConversionRespectsEnglishVoiceSessionLanguage() {
+        val fakeIc = android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        )
+        val service = createAttachedService(fakeIc)
+        setField(service, "currentInputModeForSession", com.kazumaproject.core.domain.state.InputMode.ModeJapanese)
+        val enSession = VoiceCandidateSession(
+            generationToken = 1L,
+            surfaceText = "hello",
+            nBestTexts = listOf("hello"),
+            language = "en-US",
+            estimatedReading = null,
+            readingConversionCompleted = true,
+        )
+        setField(service, "activeVoiceCandidateSession", enSession)
+
+        val method = IMEService::class.java.getDeclaredMethod("isJapaneseModeForKanjiSurfaceConversion")
+            .apply { isAccessible = true }
+        assertFalse(method.invoke(service) as Boolean)
+    }
+
+    @Test
+    fun languageSwitchRejectsStaleCallbacksAndPreservesTailAtomically() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        val committed = mutableListOf<String>()
+        val fakeIc = object : android.view.inputmethod.BaseInputConnection(android.view.View(app), false) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.add(text?.toString().orEmpty())
+                return true
+            }
+        }
+        val service = createAttachedService(fakeIc)
+        val mainView = org.mockito.Mockito.mock(com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding::class.java)
+        val listeners = mutableListOf<RecognitionListener>()
+        val controller = SystemVoiceInputSessionController(
+            scheduleDelayed = { _, _ -> {} },
+            startRecognizerListening = { _, listener -> listeners += listener },
+            stopRecognizerListening = {},
+            cancelRecognizer = {},
+            isInputViewActive = { true },
+            canAutoRestart = { true },
+            onStateChanged = {},
+            onPartialText = { text ->
+                IMEService::class.java.getDeclaredMethod("updateVoicePartialText", String::class.java)
+                    .apply { isAccessible = true }
+                    .invoke(service, text)
+            },
+            onCommitPendingSegment = { _, _ -> },
+            onSegmentFinalized = { _, _, _, _ -> false },
+            onErrorMessage = {},
+            onListeningFlagChanged = { listening -> setField(service, "isListening", listening) },
+        )
+        setField(service, "systemVoiceInputSessionController", controller)
+        setField(service, "speechRecognizer", org.mockito.Mockito.mock(SpeechRecognizer::class.java))
+        val startMethod = IMEService::class.java.getDeclaredMethod(
+            "startVoiceInput",
+            com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding::class.java,
+            com.kazumaproject.custom_keyboard.data.VoiceInputType::class.java,
+        ).apply { isAccessible = true }
+
+        try {
+            com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.voice_input_switch_language_on_key_press = true
+            startMethod.invoke(service, mainView, com.kazumaproject.custom_keyboard.data.VoiceInputType.JAPANESE)
+            val jaListener = listeners.last()
+            // Simulate active composing text with remaining tail before switching language
+            @Suppress("UNCHECKED_CAST")
+            val preeditState = getField(service, "preeditState") as com.kazumaproject.markdownhelperkeyboard.ime_service.state.PreeditCompositionState
+            preeditState.transition(nextInput = "かき", nextTail = "くけ")
+            startMethod.invoke(service, mainView, com.kazumaproject.custom_keyboard.data.VoiceInputType.ENGLISH)
+            val enListener = listeners.last()
+
+            // Full composing + tail must be committed atomically without losing tail characters
+            assertEquals(listOf("かきくけ"), committed)
+            assertEquals("", input(service))
+            assertEquals("", (getField(service, "stringInTail") as java.util.concurrent.atomic.AtomicReference<*>).get())
+
+            // Stale ERROR_CLIENT or partial text from cancelled JA listener must NOT affect EN session
+            jaListener.onError(SpeechRecognizer.ERROR_CLIENT)
+            jaListener.onPartialResults(results("古い結果"))
+            assertTrue(controller.isActive)
+            assertEquals("en-US", controller.activeLanguage)
+            assertEquals("", input(service))
+
+            enListener.onPartialResults(results("hello"))
+            assertEquals("hello", input(service))
+        } finally {
+            com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference.voice_input_switch_language_on_key_press = true
+        }
+    }
+
+    @Test
+    fun recreateSpeechRecognizerDestroysPreviousInstance() {
+        val fakeIc = android.view.inputmethod.BaseInputConnection(
+            android.view.View(androidx.test.core.app.ApplicationProvider.getApplicationContext()),
+            false,
+        )
+        val service = createAttachedService(fakeIc)
+        val previous = org.mockito.Mockito.mock(SpeechRecognizer::class.java)
+        setField(service, "speechRecognizer", previous)
+        val recreateMethod = IMEService::class.java
+            .getDeclaredMethod("recreateSpeechRecognizer", String::class.java)
+            .apply { isAccessible = true }
+        recreateMethod.invoke(service, "switchVoiceLanguage")
+        org.mockito.Mockito.verify(previous).destroy()
+    }
+
+    @Test
+    fun aiVoiceInputControllerCancelPreservesDrainingJobAndDestroyClearsListeners() {
+        val ctx = android.view.ContextThemeWrapper(
+            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+            com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard,
+        )
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        val manager = org.mockito.Mockito.mock(AiVoiceInputManager::class.java)
+        val controller = AiVoiceInputController(
+            context = ctx,
+            scope = scope,
+            manager = manager,
+            sessionId = { 1L },
+            onResult = { _, _, _ -> },
+            onBusy = {},
+            onMessage = {},
+        )
+        val host = android.widget.FrameLayout(ctx)
+        controller.attachTo(host)
+        val stop = org.robolectric.util.ReflectionHelpers.getField<android.widget.Button>(controller, "stop")
+        val cancelButton = org.robolectric.util.ReflectionHelpers.getField<android.widget.Button>(controller, "cancelButton")
+        val pending = kotlinx.coroutines.Job()
+        org.robolectric.util.ReflectionHelpers.setField(controller, "job", pending)
+
+        controller.cancel()
+        assertEquals(pending, org.robolectric.util.ReflectionHelpers.getField<kotlinx.coroutines.Job?>(controller, "drainingJob"))
+        assertTrue(pending.isCancelled)
+        assertEquals(null, org.robolectric.util.ReflectionHelpers.getField<kotlinx.coroutines.Job?>(controller, "job"))
+
+        assertTrue(stop.hasOnClickListeners())
+        assertTrue(cancelButton.hasOnClickListeners())
+        controller.destroy()
+        assertEquals(0, host.childCount)
+        assertFalse(stop.hasOnClickListeners())
+        assertFalse(cancelButton.hasOnClickListeners())
+        pending.complete()
+    }
+
     private fun createAttachedService(fakeIc: android.view.inputmethod.InputConnection): IMEService {
         val themedCtx = android.view.ContextThemeWrapper(
             androidx.test.core.app.ApplicationProvider.getApplicationContext(),

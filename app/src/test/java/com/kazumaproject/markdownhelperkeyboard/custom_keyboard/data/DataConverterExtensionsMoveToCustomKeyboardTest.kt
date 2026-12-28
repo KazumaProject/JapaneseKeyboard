@@ -4,6 +4,7 @@ import com.kazumaproject.custom_keyboard.data.FlickAction
 import com.kazumaproject.custom_keyboard.data.CircularFlickDirection
 import com.kazumaproject.custom_keyboard.data.FlickDirection
 import com.kazumaproject.custom_keyboard.data.KeyAction
+import com.kazumaproject.custom_keyboard.data.VoiceInputType
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -102,5 +103,39 @@ class DataConverterExtensionsMoveToCustomKeyboardTest {
             ),
             restored
         )
+    }
+
+    @Test
+    fun voiceInputTypesRoundTripWithoutLeakingActionValueAsLabel() {
+        val cases = listOf(
+            VoiceInputType.AUTO to null,
+            VoiceInputType.JAPANESE to "ja-JP",
+            VoiceInputType.ENGLISH to "en-US"
+        )
+        cases.forEach { (type, expectedValue) ->
+            val action = KeyAction.VoiceInput(type)
+            val dbStrings = FlickAction.Action(action).toDbStrings()
+
+            assertEquals("VoiceInput", dbStrings.first)
+            assertEquals(expectedValue, dbStrings.second)
+
+            val flickRestored = FlickMapping(
+                ownerKeyId = 1L,
+                stateIndex = 0,
+                flickDirection = FlickDirection.TAP,
+                actionType = dbStrings.first,
+                actionValue = dbStrings.second
+            ).toFlickAction()
+            assertEquals(FlickAction.Action(action, label = null), flickRestored)
+
+            val circularRestored = CircularFlickMapping(
+                ownerKeyId = 1L,
+                stateIndex = 0,
+                circularDirection = CircularFlickDirection.SLOT_0,
+                actionType = dbStrings.first,
+                actionValue = dbStrings.second
+            ).toFlickAction()
+            assertEquals(FlickAction.Action(action, label = null), circularRestored)
+        }
     }
 }

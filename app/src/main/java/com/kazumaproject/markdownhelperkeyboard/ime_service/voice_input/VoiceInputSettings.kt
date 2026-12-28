@@ -35,6 +35,7 @@ data class VoiceInputSettings(
     val continuousListening: Boolean = true,
     val readingCandidatesEnabled: Boolean = true,
     val voiceKeyboardAutoStart: Boolean = true,
+    val switchLanguageOnDifferentKeyPress: Boolean = true,
 ) {
     fun isJapanese(recognitionLanguage: String): Boolean =
         recognitionLanguage.substringBefore('-').equals("ja", ignoreCase = true)

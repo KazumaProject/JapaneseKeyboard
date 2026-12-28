@@ -209,6 +209,7 @@ import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.custom_keyboard.data.KeyboardLayout
 import com.kazumaproject.custom_keyboard.data.KeyboardLayoutUsageMode
 import com.kazumaproject.custom_keyboard.data.TfbiFlickRotation
+import com.kazumaproject.custom_keyboard.data.VoiceInputType
 import com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts
 import com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts.DeleteKeyFlickSettings
 import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
@@ -12032,23 +12033,54 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun startVoiceInput(
         mainView: MainLayoutBinding
     ) {
-        Timber.d("startVoiceInput: [$isListening] [$speechRecognizer]")
+        startVoiceInput(mainView, VoiceInputType.AUTO)
+    }
+
+    private fun startVoiceInput(
+        mainView: MainLayoutBinding,
+        requestedType: VoiceInputType
+    ) {
+        Timber.d("startVoiceInput: [$isListening] [$speechRecognizer] type=$requestedType")
         val settings = AppPreference.voice_input_settings
+        val languageValue = resolveVoiceInputLanguage(mainView, requestedType)
         if (settings.engine == "ai" && AppVariantConfig.hasGemma) {
             setSuggestionProgressVisible(
                 reason = SuggestionProgressReason.VoiceInput,
                 visible = false,
             )
             if (isListening) {
-                stopSystemVoiceInputGracefully()
-                return
+                val shouldSwitch = shouldSwitchVoiceLanguage(
+                    currentLanguage = systemVoiceInputSessionController?.activeLanguage
+                        .orEmpty()
+                        .ifBlank { activeVoiceInputLanguage },
+                    requestedLanguage = languageValue,
+                    settings = settings,
+                )
+                if (!shouldSwitch) {
+                    stopSystemVoiceInputGracefully()
+                    return
+                }
+                if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
+                    commitActiveVoiceComposing(expectedPendingText = null, separator = "")
+                }
+                clearVoiceCandidateSession()
+                cancelVoiceInput(discardActiveSegment = false, reason = "switchVoiceLanguage")
             }
-            val languageValue = resolveVoiceInputLanguage(mainView)
             if (aiVoiceInputController?.isActive == true) {
-                aiVoiceInputController?.start(settings, languageValue)
-                return
+                val shouldSwitch = shouldSwitchVoiceLanguage(
+                    currentLanguage = activeVoiceInputLanguage,
+                    requestedLanguage = languageValue,
+                    settings = settings,
+                )
+                if (!shouldSwitch) {
+                    aiVoiceInputController?.start(settings, languageValue)
+                    return
+                }
+                aiVoiceInputController?.cancel()
             }
             commitActiveComposingBeforeVoiceStart()
+            activeVoiceInputLanguage = languageValue
+            activeVoiceInputSettings = settings
             val controller = aiVoiceInputController ?: com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.AiVoiceInputController(
                 this, scope, aiVoiceInputManager,
                 sessionId = { gemmaInputSessionId },
@@ -12079,11 +12111,34 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
 
-        // Toggle stop when already listening in system voice mode.
+        // Ensure any in-flight AI voice recording is cancelled when entering system voice mode.
+        if (aiVoiceInputController?.isActive == true) {
+            aiVoiceInputController?.cancel()
+        }
+
+        // Toggle stop when already listening in system voice mode, or restart in the requested language.
+        var switchedLanguage = false
         val sessionController = ensureSystemVoiceSessionController()
         if (isListening || sessionController.isActive) {
-            stopSystemVoiceInputGracefully()
-            return
+            val currentLanguage = sessionController.activeLanguage.orEmpty().ifBlank { activeVoiceInputLanguage }
+            val shouldSwitch = shouldSwitchVoiceLanguage(
+                currentLanguage = currentLanguage,
+                requestedLanguage = languageValue,
+                settings = settings,
+            )
+            if (!shouldSwitch) {
+                stopSystemVoiceInputGracefully()
+                return
+            }
+            switchedLanguage = true
+            if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
+                commitActiveVoiceComposing(expectedPendingText = null, separator = "")
+            }
+            clearVoiceCandidateSession()
+            cancelVoiceInput(discardActiveSegment = false, reason = "switchVoiceLanguage")
+            if (SpeechRecognizer.isRecognitionAvailable(this)) {
+                recreateSpeechRecognizer(reason = "switchVoiceLanguage")
+            }
         }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
@@ -12114,14 +12169,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         commitActiveComposingBeforeVoiceStart()
+        if (qwertyMode.value == TenKeyQWERTYMode.Voice && requestedType.recognitionLanguage != null) {
+            voiceKeyboardLanguage = languageValue
+            renderVoiceKeyboardViews()
+        }
         voicePartialLeadingSeparator = null
-        val languageValue = resolveVoiceInputLanguage(mainView)
         voiceInputSettings = settings
         activeVoiceInputLanguage = languageValue
         activeVoiceInputSettings = settings
         val nextSessionId = ++voiceRecognitionSessionId
         sessionController.sessionId = nextSessionId - 1L
-        if (!sessionController.start(language = languageValue, settings = settings)) {
+        if (!sessionController.start(
+                language = languageValue,
+                settings = settings,
+                allowInitialTransientRetry = switchedLanguage,
+            )
+        ) {
             voiceRecognitionSessionId = sessionController.sessionId
             isListening = false
         } else {
@@ -12129,7 +12192,24 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun resolveVoiceInputLanguage(mainView: MainLayoutBinding): String = when {
+    private fun isSameVoiceLanguage(first: String, second: String): Boolean {
+        val firstPrimary = first.substringBefore('-').trim()
+        val secondPrimary = second.substringBefore('-').trim()
+        return firstPrimary.isNotEmpty() && firstPrimary.equals(secondPrimary, ignoreCase = true)
+    }
+
+    private fun shouldSwitchVoiceLanguage(
+        currentLanguage: String,
+        requestedLanguage: String,
+        settings: VoiceInputSettings,
+    ): Boolean = settings.switchLanguageOnDifferentKeyPress &&
+        currentLanguage.isNotBlank() &&
+        !isSameVoiceLanguage(currentLanguage, requestedLanguage)
+
+    private fun resolveVoiceInputLanguage(
+        mainView: MainLayoutBinding,
+        requestedType: VoiceInputType = VoiceInputType.AUTO,
+    ): String = requestedType.recognitionLanguage ?: when {
         qwertyMode.value == TenKeyQWERTYMode.Voice -> voiceKeyboardLanguage
         physicalKeyboardEnable.replayCache.firstOrNull() == true -> {
             if (currentInputModeForSession == InputMode.ModeEnglish) "en-CA" else "ja-JP"
@@ -17760,7 +17840,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 clearVoiceCandidateSession()
                 renderVoiceKeyboardViews()
                 if (wasSystemListening) {
-                    cancelVoiceInput(discardActiveSegment = false)
+                    cancelVoiceInput(discardActiveSegment = false, reason = "switchVoiceLanguage")
+                    if (SpeechRecognizer.isRecognitionAvailable(this@IMEService)) {
+                        recreateSpeechRecognizer(reason = "switchVoiceLanguage")
+                    }
                     mainLayoutBinding?.let(::startVoiceInput)
                 }
             }
@@ -18053,12 +18136,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
-    private fun isJapaneseModeForKanjiSurfaceConversion(): Boolean =
+    private fun isJapaneseModeForKanjiSurfaceConversion(): Boolean {
         if (qwertyMode.value == TenKeyQWERTYMode.Voice) {
-            isVoiceKeyboardJapaneseMode()
-        } else {
-            currentInputModeForSession == InputMode.ModeJapanese
+            return isVoiceKeyboardJapaneseMode()
         }
+        val activeSessionLanguage = activeVoiceCandidateSession?.language
+        if (!activeSessionLanguage.isNullOrBlank()) {
+            return activeSessionLanguage.substringBefore('-').equals("ja", ignoreCase = true)
+        }
+        return currentInputModeForSession == InputMode.ModeJapanese
+    }
 
     private fun shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString: String): Boolean =
         activeVoiceCandidateSession?.surfaceText == insertString ||
@@ -22351,7 +22438,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
 
                     KeyAction.Cancel -> {}
-                    KeyAction.VoiceInput -> {}
+                    is KeyAction.VoiceInput -> {}
                     is KeyAction.Text -> Unit
                     KeyAction.DeleteAfterCursorUntilSymbol -> {}
                     KeyAction.UndoLastDelete -> {}
@@ -22455,7 +22542,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         cancelRightLongPress()
                     }
 
-                    KeyAction.VoiceInput -> {}
+                    is KeyAction.VoiceInput -> {}
                     is KeyAction.Text -> Unit
                     KeyAction.DeleteAfterCursorUntilSymbol -> {}
                     KeyAction.UndoLastDelete -> {}
@@ -22650,7 +22737,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
                     KeyAction.MoveCursorUp -> {}
                     KeyAction.Cancel -> {}
-                    KeyAction.VoiceInput -> {}
+                    is KeyAction.VoiceInput -> {}
                     is KeyAction.Text -> Unit
                     KeyAction.DeleteAfterCursorUntilSymbol -> {}
                     KeyAction.UndoLastDelete -> {}
@@ -22882,7 +22969,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         cancelRightLongPress()
                     }
 
-                    KeyAction.VoiceInput -> {}
+                    is KeyAction.VoiceInput -> {}
                     is KeyAction.Text -> Unit
                     KeyAction.ForceNewLine -> {
                         val insertString = inputString.value
@@ -23453,8 +23540,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
 
                     KeyAction.Cancel -> {}
-                    KeyAction.VoiceInput -> {
-                        startVoiceInput(mainView)
+                    is KeyAction.VoiceInput -> {
+                        startVoiceInput(mainView, action.type)
                     }
 
                     KeyAction.ForceHalfWidthSpace -> {

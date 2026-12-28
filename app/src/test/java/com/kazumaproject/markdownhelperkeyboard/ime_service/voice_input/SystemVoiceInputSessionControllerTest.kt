@@ -489,6 +489,39 @@ class SystemVoiceInputSessionControllerTest {
     }
 
     @Test
+    fun singleShotLanguageSwitchAllowsOneInitialTransientRetry() {
+        val singleShot = VoiceInputSettings(continuousListening = false)
+
+        // Normal single-shot start fails immediately on ERROR_SERVER_DISCONNECTED / ERROR_RECOGNIZER_BUSY
+        for (code in listOf(
+            SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+        )) {
+            val normal = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+            assertTrue(normal.controller.start("en-US", singleShot))
+            normal.lastListener!!.onError(code)
+            assertEquals(SystemVoiceInputPhase.IDLE, normal.controller.uiState.phase)
+            assertTrue(normal.pendingTasks.isEmpty())
+            assertEquals(listOf(code), normal.errors)
+        }
+
+        // After a language switch recreate, single-shot allows one transient retry and reaches LISTENING
+        for (code in listOf(
+            SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+        )) {
+            val switched = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+            assertTrue(switched.controller.start("en-US", singleShot, allowInitialTransientRetry = true))
+            switched.lastListener!!.onError(code)
+            assertEquals(1, switched.pendingTasks.size)
+            switched.runNextScheduled()
+            switched.lastListener!!.onReadyForSpeech(Bundle())
+            assertEquals(SystemVoiceInputPhase.LISTENING, switched.controller.uiState.phase)
+            assertTrue(switched.errors.isEmpty())
+        }
+    }
+
+    @Test
     fun emptyOnSegmentResultsRestoresPausedPhaseAfterPreviousSegment() {
         val harness = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
         val settings = VoiceInputSettings(continuousListening = true)

@@ -76,6 +76,7 @@ object AppPreference {
     const val VOICE_INPUT_CONTINUOUS_LISTENING_KEY = "voice_input_continuous_listening"
     const val VOICE_INPUT_READING_CANDIDATES_ENABLED_KEY = "voice_input_reading_candidates_enabled"
     const val VOICE_INPUT_KEYBOARD_AUTO_START_KEY = "voice_input_keyboard_auto_start"
+    const val VOICE_INPUT_SWITCH_LANGUAGE_ON_KEY_PRESS_KEY = "voice_input_switch_language_on_key_press"
     const val VOICE_AUDIO_PERMISSION_REQUESTED_ONCE_KEY = "voice_audio_permission_requested_once"
     const val VOICE_AUDIO_PERMISSION_PERMANENTLY_DENIED_KEY = "voice_audio_permission_permanently_denied"
 
@@ -106,6 +107,11 @@ object AppPreference {
         get() = preferences.getBoolean(VOICE_INPUT_KEYBOARD_AUTO_START_KEY, true)
         set(value) = preferences.edit {
             it.putBoolean(VOICE_INPUT_KEYBOARD_AUTO_START_KEY, value)
+        }
+    var voice_input_switch_language_on_key_press: Boolean
+        get() = preferences.getBoolean(VOICE_INPUT_SWITCH_LANGUAGE_ON_KEY_PRESS_KEY, true)
+        set(value) = preferences.edit {
+            it.putBoolean(VOICE_INPUT_SWITCH_LANGUAGE_ON_KEY_PRESS_KEY, value)
         }
     var voice_audio_permission_requested_once: Boolean
         get() = preferences.getBoolean(VOICE_AUDIO_PERMISSION_REQUESTED_ONCE_KEY, false)
@@ -148,6 +154,7 @@ object AppPreference {
             continuousListening = voice_input_continuous_listening,
             readingCandidatesEnabled = voice_input_reading_candidates_enabled,
             voiceKeyboardAutoStart = voice_input_keyboard_auto_start,
+            switchLanguageOnDifferentKeyPress = voice_input_switch_language_on_key_press,
         )
 
     const val PRESERVE_DICTIONARY_WORD_WHITESPACE_KEY =
