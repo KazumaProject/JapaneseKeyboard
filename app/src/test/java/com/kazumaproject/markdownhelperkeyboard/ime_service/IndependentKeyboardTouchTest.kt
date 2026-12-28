@@ -13,6 +13,8 @@ import android.widget.TextView
 import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.data.popup.FlickPopupViewStyleSet
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberListener
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberStartInfo
 import com.kazumaproject.core.ui.skin.SkinGuidePopup
 import com.kazumaproject.core.ui.skin.PopupDirection
 import com.kazumaproject.core.ui.key_window.KeyWindowLayout
@@ -473,6 +475,106 @@ class IndependentKeyboardTouchTest {
         assertTrue(k.longPresses.isEmpty())
     }
 
+    @Test
+    fun gojuonScrubberDoesNotAutoScrollWhenHeldInTheMiddleOfTheRow() {
+        for (independent in listOf(false, true)) {
+            val k = keyboard(Kind.GOJUON, enabled = independent)
+            val host = k.view as GojuonKeyboardView
+            val delete = host.findViewById<View>(com.kazumaproject.gojuon_keyboard.R.id.key_delete)
+            var deleted = -1
+            host.setDeleteScrubberListener(object : DeleteScrubberListener {
+                override fun onDeleteScrubberStart() = DeleteScrubberStartInfo(20, unitStepPx = 50f)
+                override fun onDeleteScrubberUpdate(deleteCount: Int) = Unit
+                override fun onDeleteScrubberCommit(deleteCount: Int) { deleted = deleteCount }
+                override fun onDeleteScrubberCancel() = Unit
+            })
+            val down = pointer(0, delete)
+            val drag = down.copy(point = down.point.copy(x = down.point.x - 225f))
+            send(k, MotionEvent.ACTION_DOWN, 0, down, realDispatch = true)
+            assertTrue(host.enterDeleteScrubberMode())
+            send(k, MotionEvent.ACTION_MOVE, 0, drag, realDispatch = true)
+            shadowOf(Looper.getMainLooper()).idleFor(400, TimeUnit.MILLISECONDS)
+            send(k, MotionEvent.ACTION_UP, 0, drag, realDispatch = true)
+            assertEquals("independent=$independent", 4, deleted)
+        }
+    }
+
+    @Test
+    fun deleteScrubberCommitsOnlyWhenItsOwnPointerIsReleasedNormally() {
+        val layout = KeyboardDefaultLayouts.createFinalLayout(
+            KeyboardInputMode.HIRAGANA, emptyMap(), "toggle", "default"
+        )
+        for (kind in Kind.entries) for (independent in listOf(false, true)) {
+            val label = "$kind independent=$independent"
+            val k = keyboard(kind, enabled = independent, customLayout = layout.takeIf { kind == Kind.CUSTOM })
+            val results = mutableListOf<String>()
+            var preview = 0
+            val listener = object : DeleteScrubberListener {
+                override fun onDeleteScrubberStart() = DeleteScrubberStartInfo(20, unitStepPx = 50f)
+                override fun onDeleteScrubberUpdate(deleteCount: Int) { preview = deleteCount }
+                override fun onDeleteScrubberCommit(deleteCount: Int) { results += "delete $deleteCount" }
+                override fun onDeleteScrubberCancel() { results += "cancel" }
+            }
+            val enterScrubber: () -> Boolean
+            val delete: View = when (val host = k.view) {
+                is TenKey -> {
+                    host.setDeleteScrubberListener(listener)
+                    enterScrubber = host::enterDeleteScrubberMode
+                    host.findViewById(com.kazumaproject.tenkey.R.id.key_delete)
+                }
+                is GojuonKeyboardView -> {
+                    host.setDeleteScrubberListener(listener)
+                    enterScrubber = host::enterDeleteScrubberMode
+                    host.findViewById(com.kazumaproject.gojuon_keyboard.R.id.key_delete)
+                }
+                is QWERTYKeyboardView -> {
+                    host.setDeleteScrubberListener(listener)
+                    enterScrubber = host::enterDeleteScrubberMode
+                    host.findViewById(com.kazumaproject.qwerty_keyboard.R.id.key_delete)
+                }
+                is FlickKeyboardView -> {
+                    host.setDeleteScrubberListener(listener)
+                    enterScrubber = host::enterDeleteScrubberMode
+                    host.getChildAt(layout.items.indexOfFirst { it is KeyItem && it.keyData.action == KeyAction.Delete })
+                }
+                else -> error(label)
+            }
+            val down = pointer(3, delete)
+            val drag = down.copy(point = down.point.copy(x = down.point.x - 225f))
+            val other = pointer(9, k.keys[0])
+            fun startDrag() {
+                results.clear()
+                preview = 0
+                send(k, MotionEvent.ACTION_DOWN, 0, down, realDispatch = true)
+                assertTrue(label, enterScrubber())
+                send(k, MotionEvent.ACTION_MOVE, 0, drag, realDispatch = true)
+                assertEquals(label, 4, preview)
+                send(k, MotionEvent.ACTION_POINTER_DOWN, 1, drag, other, realDispatch = true)
+            }
+
+            startDrag()
+            send(k, MotionEvent.ACTION_POINTER_UP, 0, drag, other, realDispatch = true, flags = MotionEvent.FLAG_CANCELED)
+            send(k, MotionEvent.ACTION_UP, 0, other, realDispatch = true)
+            assertEquals(label, listOf("cancel"), results)
+
+            startDrag()
+            send(k, MotionEvent.ACTION_POINTER_UP, 1, drag, other, realDispatch = true, flags = MotionEvent.FLAG_CANCELED)
+            assertTrue(label, results.isEmpty())
+            send(k, MotionEvent.ACTION_UP, 0, drag, realDispatch = true)
+            assertEquals(label, listOf("delete 4"), results)
+
+            startDrag()
+            send(k, MotionEvent.ACTION_CANCEL, 0, drag, other, realDispatch = true)
+            assertEquals(label, listOf("cancel"), results)
+
+            startDrag()
+            send(k, MotionEvent.ACTION_POINTER_UP, 0, drag, other, realDispatch = true)
+            send(k, MotionEvent.ACTION_UP, 0, other, realDispatch = true)
+            assertEquals(label, listOf("delete 4"), results)
+            assertTrue(label, k.committed.isEmpty())
+        }
+    }
+
     private fun keyboard(kind: Kind, enabled: Boolean = true, applySetting: Boolean = true, customLayout: KeyboardLayout? = null, skin: KeyboardSkinId = KeyboardSkinId.DEFAULT, gojuonVowels: Boolean = false): Keyboard {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val context = ContextThemeWrapper(activity,
@@ -597,11 +699,11 @@ class IndependentKeyboardTouchTest {
         return Pointer(id, Point(location[0] + key.width / 2f, location[1] + key.height / 2f))
     }
 
-    private fun send(k: Keyboard, action: Int, index: Int, vararg pointers: Pointer, realDispatch: Boolean = false) {
+    private fun send(k: Keyboard, action: Int, index: Int, vararg pointers: Pointer, realDispatch: Boolean = false, flags: Int = 0) {
         val props = Array(pointers.size) { i -> MotionEvent.PointerProperties().apply { id = pointers[i].id; toolType = MotionEvent.TOOL_TYPE_FINGER } }
         val coords = Array(pointers.size) { i -> MotionEvent.PointerCoords().apply { x = pointers[i].point.x; y = pointers[i].point.y; pressure = 1f; size = 1f } }
         val event = MotionEvent.obtain(100L, 120L, action or (index shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
-            pointers.size, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            pointers.size, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, flags)
         val location = IntArray(2).also(k.view::getLocationOnScreen)
         event.offsetLocation(-location[0].toFloat(), -location[1].toFloat())
         try { if (realDispatch) k.view.dispatchTouchEvent(event) else k.dispatch(event) } finally { event.recycle() }

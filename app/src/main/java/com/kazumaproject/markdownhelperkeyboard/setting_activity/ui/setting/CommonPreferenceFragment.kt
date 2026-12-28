@@ -114,6 +114,13 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
 
     private var count = 0
 
+    private val deleteLongPressScrubberListener =
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == AppPreference.DELETE_KEY_LONG_PRESS_SCRUBBER_KEY) {
+                syncDeleteLongPressScrubberPreferences()
+            }
+        }
+
     private val exportLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
             if (uri == null) return@registerForActivityResult
@@ -992,6 +999,27 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
             }
         }
 
+        findPreference<SwitchPreferenceCompat>(AppPreference.DELETE_KEY_LONG_PRESS_SCRUBBER_KEY)?.apply {
+            setOnPreferenceChangeListener { _, newValue ->
+                val useScrubber = newValue == true
+                summary = getString(
+                    if (useScrubber) R.string.delete_key_long_press_scrubber_summary_on
+                    else R.string.delete_key_long_press_scrubber_summary_off
+                )
+                findPreference<DeleteLongPressPreviewPreference>("delete_key_long_press_scrubber_preview")
+                    ?.setSelectedMode(useScrubber)
+                true
+            }
+        }
+
+        findPreference<DeleteLongPressPreviewPreference>("delete_key_long_press_scrubber_preview")?.apply {
+            onModeSelected = { useScrubber ->
+                appPreference.delete_key_long_press_scrubber_preference = useScrubber
+                syncDeleteLongPressScrubberPreferences()
+            }
+        }
+        syncDeleteLongPressScrubberPreferences()
+
         findPreference<Preference>("cursor_move_after_commit_target_pairs_preference")?.apply {
             updateCursorMoveTargetPairsSummary()
             setOnPreferenceClickListener {
@@ -1110,6 +1138,39 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
         syncFlickPreferencesFromStorage()
         updateCursorMoveTargetPairsSummary()
         syncVibrationPreferenceSummary()
+        syncDeleteLongPressScrubberPreferences()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        context?.let { ctx ->
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(ctx)
+                .registerOnSharedPreferenceChangeListener(deleteLongPressScrubberListener)
+        }
+    }
+
+    override fun onStop() {
+        context?.let { ctx ->
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(ctx)
+                .unregisterOnSharedPreferenceChangeListener(deleteLongPressScrubberListener)
+        }
+        super.onStop()
+    }
+
+    private fun syncDeleteLongPressScrubberPreferences() {
+        if (!isAdded || preferenceScreen == null) return
+        val useScrubber = appPreference.delete_key_long_press_scrubber_preference
+        findPreference<SwitchPreferenceCompat>(AppPreference.DELETE_KEY_LONG_PRESS_SCRUBBER_KEY)?.apply {
+            if (isChecked != useScrubber) {
+                isChecked = useScrubber
+            }
+            summary = getString(
+                if (useScrubber) R.string.delete_key_long_press_scrubber_summary_on
+                else R.string.delete_key_long_press_scrubber_summary_off
+            )
+        }
+        findPreference<DeleteLongPressPreviewPreference>("delete_key_long_press_scrubber_preview")
+            ?.setSelectedMode(useScrubber)
     }
 
     // リーク対策: RecyclerViewの参照とリスナーを断ち切る
@@ -1130,6 +1191,8 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
         } catch (e: Exception) {
             // Viewが生成されていない場合などを考慮して例外は無視
         }
+        findPreference<DeleteLongPressPreviewPreference>("delete_key_long_press_scrubber_preview")
+            ?.clearPreviewReference()
         super.onDestroyView()
     }
 

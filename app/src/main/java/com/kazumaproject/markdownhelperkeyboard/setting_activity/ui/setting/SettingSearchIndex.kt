@@ -132,6 +132,11 @@ object SettingSearchIndex {
             "候補ハイライト時の削除キー動作", "変換解除", "変換モード", "変換を取り消す", "長押し", "前の候補",
             "cancel conversion", "previous candidate", "long press",
         ),
+        AppPreference.DELETE_KEY_LONG_PRESS_SCRUBBER_KEY to listOf(
+            "削除", "削除キー", "長押し", "スクラブ", "スクラバー", "スライダー", "取り消し線",
+            "範囲削除", "一括削除", "連続削除", "TenKey", "QWERTY", "スミレ",
+            "delete", "backspace", "long press", "scrubber", "slider", "scrub", "range delete",
+        ),
         "candidate_fullscreen_button_visibility_preference" to listOf(
             "fullscreen", "full screen", "expand", "button", "arrow", "candidate",
             "全画面", "展開", "ボタン", "矢印", "下矢印", "候補一覧", "変換候補", "切り替え",
@@ -583,6 +588,7 @@ object SettingSearchIndex {
                             key != ConversionCursorRangePreviewPreference.KEY &&
                             key != "candidate_display_preview" &&
                             key != "sumire_free_flick_preview" &&
+                            key != "delete_key_long_press_scrubber_preview" &&
                             !key.startsWith("setting_route_canonical_") &&
                             !key.startsWith("settings_theme_enable_") &&
                             !key.startsWith("settings_theme_unavailable_") &&
@@ -654,6 +660,7 @@ object SettingSearchIndex {
                         if (
                             !key.isNullOrBlank() &&
                             isVisibleInCurrentVariant(key) &&
+                            key != "delete_key_long_press_scrubber_preview" &&
                             (!key.startsWith("setting_route_") || key == "setting_route_utility_candidates") &&
                             key != ConversionCursorRangePreviewPreference.KEY &&
                             !key.startsWith("setting_management_") &&

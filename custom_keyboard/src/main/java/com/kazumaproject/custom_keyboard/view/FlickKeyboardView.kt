@@ -9,6 +9,7 @@ import com.kazumaproject.core.domain.spatial.SpatialTouchEstimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Rect
@@ -41,6 +42,9 @@ import androidx.core.os.HandlerCompat
 import com.google.android.material.R
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.KeyFaceDrawable
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberListener
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberOverlayController
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberThemeColors
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.core.ui.skin.SkinKeyRole
 import com.kazumaproject.core.ui.geometry.KeyboardGeometry
@@ -471,6 +475,10 @@ class FlickKeyboardView @JvmOverloads constructor(
     private var circularViewScale: Float = 1.0f
     private var circularFlickDirectionCount: Int = 4
     private var visibleKeyLabels: Set<String>? = null
+    private val deleteScrubberController = DeleteScrubberOverlayController(context)
+    private var deleteScrubberPointerId: Int? = null
+    private var suppressPointersAfterScrubberUp = false
+    private val lastLocalXByPointer = mutableMapOf<Int, Float>()
     private var borderWidth: Int = 1
     private var flickGuideEnabled: Boolean = false
     private var flickGuideAllowsMultiCharacterLabels: Boolean = false
@@ -733,6 +741,118 @@ class FlickKeyboardView @JvmOverloads constructor(
         rebuildCurrentKeyboard()
     }
 
+    fun setDeleteScrubberListener(listener: DeleteScrubberListener?) {
+        deleteScrubberController.listener = listener
+    }
+
+    fun isDeleteScrubberMode(): Boolean = deleteScrubberController.isActive
+
+    fun updateDeleteScrubberMaxCount(maxCount: Int) {
+        deleteScrubberController.updateMaxDeletableCount(maxCount)
+    }
+
+    fun enterDeleteScrubberMode(): Boolean {
+        if (isCursorMode || isDeleteScrubberMode()) return false
+        val ownerEntry = motionTargets.entries.firstOrNull { isDeleteKey(it.value.view) }
+            ?: return false
+        val ownerPointerId = ownerEntry.key
+        val deleteView = ownerEntry.value.view
+        val initialX = lastLocalXByPointer[ownerPointerId]
+            ?: (deleteView.left + deleteView.width * 0.5f)
+        motionTargets.values.forEach(::cancelAssignedLongPress)
+        crossFlickControllers.forEach { it.dismissAllPopups() }
+        cancelTextPreview()
+        if (independentMultiTouchForCurrentGesture) {
+            motionTargets.toList().filter { it.first != ownerPointerId }.forEach { (id, target) ->
+                motionTargets.remove(id)
+                val time = pointerDownTime.remove(id) ?: SystemClock.uptimeMillis()
+                cancelPointerTarget(target, time)
+                target.view.isPressed = false
+                independentLastCoordinates.remove(id)
+                lastLocalXByPointer.remove(id)
+            }
+            independentTextPreviews.clear()
+        }
+        val siblings = dynamicKeyMap.values.map { it.view }
+        val colors = DeleteScrubberThemeColors.resolveDefault(
+            context = context,
+            isDark = isNightMode,
+            trackBaseColor = if (themeMode == "custom") customSpecialKeyColor else null,
+        )
+        val started = deleteScrubberController.start(
+            host = this,
+            deleteKeyView = deleteView,
+            siblingCandidates = siblings,
+            initialPointerX = initialX,
+            colors = colors,
+        )
+        if (started) {
+            deleteScrubberPointerId = ownerPointerId
+            deleteView.isPressed = false
+            invalidate()
+        }
+        return started
+    }
+
+    fun cancelDeleteScrubberMode() {
+        deleteScrubberPointerId = null
+        suppressPointersAfterScrubberUp = false
+        deleteScrubberController.cancel(notifyListener = true)
+    }
+
+    private fun handleDeleteScrubberTouchEvent(event: MotionEvent): Boolean {
+        val trackedId = deleteScrubberPointerId
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                val idx = trackedId?.let(event::findPointerIndex)?.takeIf { it >= 0 } ?: 0
+                deleteScrubberController.onPointerMove(event.getX(idx))
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val liftedId = event.getPointerId(event.actionIndex)
+                if (event.actionMasked == MotionEvent.ACTION_POINTER_UP &&
+                    trackedId != null &&
+                    liftedId != trackedId
+                ) {
+                    return true
+                }
+                deleteScrubberPointerId = null
+                if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+                    suppressPointersAfterScrubberUp = true
+                }
+                // Cancel underlying child targets so releasing never triggers a stray delete tap.
+                dispatchEndEventToTrackedTargets(event, MotionEvent.ACTION_CANCEL)
+                deleteScrubberController.onPointerUp(event)
+                crossFlickControllers.forEach { it.dismissAllPopups() }
+                clearSpaceKeyPressedState()
+                clearMotionTargets()
+                independentLastCoordinates.clear()
+                independentTextPreviews.clear()
+                lastLocalXByPointer.clear()
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                dispatchEndEventToTrackedTargets(event, MotionEvent.ACTION_CANCEL)
+                cancelDeleteScrubberMode()
+                listener?.onLongPressActionCanceled(KeyAction.Cancel)
+                crossFlickControllers.forEach { it.dismissAllPopups() }
+                clearSpaceKeyPressedState()
+                clearMotionTargets()
+                independentLastCoordinates.clear()
+                independentTextPreviews.clear()
+                lastLocalXByPointer.clear()
+            }
+        }
+        return true
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        if (deleteScrubberController.isRendering) {
+            deleteScrubberController.draw(canvas)
+        }
+    }
+
     fun setCursorMode(enabled: Boolean) {
         isCursorMode = enabled
         if (enabled) {
@@ -985,6 +1105,7 @@ class FlickKeyboardView @JvmOverloads constructor(
         Log.d("FlickKeyboardView", "setKeyboard (Full Rebuild)")
 
         doubleTapActionDispatcher.cancel()
+        cancelDeleteScrubberMode()
         cancelTrackedTouchState()
         listener?.onLongPressActionCanceled(KeyAction.Cancel)
 
@@ -3928,6 +4049,31 @@ class FlickKeyboardView @JvmOverloads constructor(
                 lastSpatialDeltaY = 0f
             }
         }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                suppressPointersAfterScrubberUp = false
+                lastLocalXByPointer.clear()
+                lastLocalXByPointer[event.getPointerId(event.actionIndex)] = event.getX(event.actionIndex)
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                lastLocalXByPointer[event.getPointerId(event.actionIndex)] = event.getX(event.actionIndex)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until event.pointerCount) {
+                    lastLocalXByPointer[event.getPointerId(i)] = event.getX(i)
+                }
+            }
+        }
+        if (isDeleteScrubberMode()) {
+            return handleDeleteScrubberTouchEvent(event)
+        }
+        if (suppressPointersAfterScrubberUp) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                suppressPointersAfterScrubberUp = false
+                lastLocalXByPointer.clear()
+            }
+            return true
+        }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             independentMultiTouchForCurrentGesture = runtimeGestureSettings.snapshot().independentMultiTouchEnabled
         }
@@ -4307,6 +4453,8 @@ class FlickKeyboardView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         doubleTapActionDispatcher.cancel()
+        cancelDeleteScrubberMode()
+        lastLocalXByPointer.clear()
         cancelTextPreview()
         cancelTrackedTouchState()
         super.onDetachedFromWindow()
@@ -4318,6 +4466,8 @@ class FlickKeyboardView @JvmOverloads constructor(
         super.onVisibilityChanged(changedView, visibility)
         if (changedView == this && visibility != View.VISIBLE) {
             doubleTapActionDispatcher.cancel()
+            cancelDeleteScrubberMode()
+            lastLocalXByPointer.clear()
             cancelTextPreview()
             cancelTrackedTouchState()
             cancelInputControllers()
@@ -4330,6 +4480,14 @@ class FlickKeyboardView @JvmOverloads constructor(
         ) {
             // Hiding an ancestor can leave the keyboard attached without a final UP or CANCEL.
             cancelTrackedTouchState()
+        }
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != View.VISIBLE) {
+            cancelDeleteScrubberMode()
+            lastLocalXByPointer.clear()
         }
     }
 

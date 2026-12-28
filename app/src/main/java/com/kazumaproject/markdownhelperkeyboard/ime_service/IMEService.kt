@@ -177,6 +177,9 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.floating_clipboard.F
 import com.kazumaproject.core.data.clipboard.ClipboardItem
 import com.kazumaproject.core.data.floating_candidate.CandidateItem
 import com.kazumaproject.core.data.popup.FlickPopupViewStyleSet
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberListener
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberPreviewBarView
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberStartInfo
 import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.data.popup.QwertyPopupViewStyleSet
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.standardPopupStyle
@@ -4105,6 +4108,64 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var isDeleteLeftFlickPreference: Boolean? = true
     private var isDeleteUpFlickPreference: Boolean? = true
     private var isDeleteDownFlickPreference: Boolean? = true
+    private var isDeleteLongPressScrubberPreference: Boolean? = false
+    private var activeDeleteScrubberView: java.lang.ref.WeakReference<View>? = null
+    private val deleteScrubberCoordinator: DeleteScrubberCoordinator by lazy {
+        DeleteScrubberCoordinator(
+            scope = scope,
+            readMutex = editorConnectionReadMutex,
+            currentConnection = { currentInputConnection },
+            currentGeneration = { cursorInputGeneration.get() },
+            currentMutationRevision = { editorMutationRevision.current() },
+            currentSelectionRevision = { horizontalCursorSelectionRevision.get() },
+            currentInput = { inputString.value },
+            currentTail = { stringInTail.get() },
+            isHenkanActive = { isHenkan.get() || isBunsetsuCursorMoveSessionActive() },
+            isSelectModeActive = { selectMode.value },
+            isPassword = { currentInputType.isPassword() },
+            canBeginPreeditGate = {
+                if (deleteLongPressConversionGate.beginRepeat()) {
+                    candidateRequestTracker.invalidate()
+                    true
+                } else {
+                    false
+                }
+            },
+            onPreeditGateFinish = { finalInput ->
+                val refreshFlag = deleteLongPressConversionGate.finishRepeat(finalInput)
+                if (refreshFlag != null) {
+                    candidateRequestTracker.invalidate()
+                    requestCandidateRefresh(refreshFlag, finalInput)
+                }
+            },
+            onRenderPreeditPreview = ::renderDeleteScrubberPreeditPreview,
+            onRestorePreedit = ::restoreDeleteScrubberPreedit,
+            onCommitPreedit = ::commitDeleteScrubberPreedit,
+            onRecordCommittedDeleteHistory = { deletedText ->
+                if (!selectMode.value && isDeleteHistoryRecordingEnabled()) {
+                    pushEditHistoryEntry(EditHistoryEntry.DeleteCommittedText(deletedText))
+                }
+            },
+            onCommittedDeleteApplied = { deletedCharCount ->
+                invalidateZeroQueryForEditorMutation()
+                synchronized(lastLearnedCommitGuard) {
+                    lastLearnedCommitGuard.onDeletion(deletedCharCount.coerceAtLeast(1))
+                }
+                editorMutationRevision.advance()
+                resetEditorSelectionSnapshot()
+                fever.noteCue(FeverCue.DELETE)
+            },
+            onMaxCountResolved = { maxCount ->
+                when (val view = activeDeleteScrubberView?.get()) {
+                    is TenKey -> view.updateDeleteScrubberMaxCount(maxCount)
+                    is QWERTYKeyboardView -> view.updateDeleteScrubberMaxCount(maxCount)
+                    is FlickKeyboardView -> view.updateDeleteScrubberMaxCount(maxCount)
+                    is GojuonKeyboardView -> view.updateDeleteScrubberMaxCount(maxCount)
+                }
+            },
+            onPreviewChanged = ::updateDeleteScrubberPreviewBars,
+        )
+    }
 
     @Volatile
     private var deleteKeyFlickTargetChars: Set<Char> = DEFAULT_DELETE_KEY_FLICK_TARGETS
@@ -5573,6 +5634,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 fallbackTouchTargetProvider = null
             }
             it.binding.keyboardViewFloating.cancelTenKeyScope()
+            it.binding.keyboardViewFloating.setDeleteScrubberListener(null)
+            it.binding.qwertyViewFloating.setDeleteScrubberListener(null)
+            it.binding.customLayoutFloating.setDeleteScrubberListener(null)
+            it.binding.gojuonViewFloating.setDeleteScrubberListener(null)
             it.binding.floatingSymbolKeyboard.release()
             it.binding.voiceViewFloating.listener = null
             it.binding.morseViewFloating.clearCallbacks()
@@ -6934,6 +6999,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         zenzFloatingWindow?.clear()
         composingGuide?.stop()
         super.onStartInput(attribute, restarting)
+        cancelActiveDeleteScrubber()
         if (hadActiveComposingOnRestart) {
             if (restartPendingDeferred || restartPendingUnwrittenTail) {
                 commitText(restartCommittedText + restartTail, 1)
@@ -7382,6 +7448,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             DeleteLongPressConversionBehavior.fromPreferenceValue(
                 appPreference.delete_long_press_conversion_behavior
             )
+        isDeleteLongPressScrubberPreference = appPreference.delete_key_long_press_scrubber_preference
         isVibration = appPreference.vibration_preference ?: true
         vibrationTimingStr = appPreference.vibration_timing_preference ?: "both"
         syncVoiceKeyboardVibrationEnabled()
@@ -7917,6 +7984,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isDeleteLeftFlickPreference = preferences.isDeleteLeftFlickPreference
         isDeleteUpFlickPreference = preferences.isDeleteUpFlickPreference
         isDeleteDownFlickPreference = preferences.isDeleteDownFlickPreference
+        isDeleteLongPressScrubberPreference = preferences.isDeleteLongPressScrubberPreference
         if (deleteKeyFlickPreferencesChanged) {
             refreshDeleteKeyFlickPreferenceLayouts()
         }
@@ -10060,6 +10128,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInput() {
+        cancelActiveDeleteScrubber()
         clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = false)
         clearClipboardPreviewSnapshotPending()
@@ -10113,6 +10182,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        cancelActiveDeleteScrubber()
         val hadActiveComposing = hasAnyActiveEditorComposing()
         clearClipboardPreviewSnapshotPending()
         lastAppliedUpdatingLayoutKey = null
@@ -10216,6 +10286,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onWindowHidden() {
+        cancelActiveDeleteScrubber()
         clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = false)
         val hadActiveComposing = hasAnyActiveEditorComposing()
@@ -10485,6 +10556,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         idlePrewarmJob = null
         flickTypoPrewarmJob?.cancel()
         flickTypoPrewarmJob = null
+        cancelActiveDeleteScrubber()
         clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = false)
         zeroQueryProviderHolder.release()
@@ -10724,6 +10796,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isDeleteLeftFlickPreference = null
         isDeleteUpFlickPreference = null
         isDeleteDownFlickPreference = null
+        isDeleteLongPressScrubberPreference = null
+        activeDeleteScrubberView = null
         qwertyShowKutoutenButtonsPreference = null
         qwertyShowKeymapSymbolsPreference = null
         showCandidateInPasswordPreference = null
@@ -14068,6 +14142,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val selectionChanged = oldSelStart != newSelStart || oldSelEnd != newSelEnd
         if (selectionChanged) {
             horizontalCursorSelectionRevision.incrementAndGet()
+        }
+        if (deleteScrubberCoordinator.isExpectedSelectionEcho(newSelStart, newSelEnd)) {
+            cursorNativeSelectionStart = newSelStart
+            cursorNativeSelectionEnd = newSelEnd
+            return
+        }
+        if (deleteScrubberCoordinator.isActive && candidatesStart == -1 && candidatesEnd == -1) {
+            cancelActiveDeleteScrubber()
         }
         pendingEnglishCorrection?.let {
             if (newSelStart != it.editor.caret || newSelEnd != it.editor.caret) clearEnglishCorrection()
@@ -18146,6 +18228,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         ModeKeySizing.applyTenkey(floatingKeyboardLayoutBinding.keyboardViewFloating)
         floatingKeyboardLayoutBinding.keyboardViewFloating.apply {
+            setDeleteScrubberListener(createDeleteScrubberListener(this))
             spatialTouchCollectionEnabled = enableTypoCorrectionJapaneseFlickKeyboardPreference == true
             setOnSpatialTouchListener { spatialTouchBuffer.record(it) }
             setOnFlickListener(object : FlickListener {
@@ -18186,7 +18269,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 override fun onLongPress(key: Key) {
                     activateSplitView(floatingKeyboardLayoutBinding.keyboardViewFloating)
                     if (isKeyboardLayoutEditModeActive()) return
-                    handleLongPressFloating(key)
+                    handleLongPressFloating(key, floatingKeyboardLayoutBinding.keyboardViewFloating)
                     Timber.d("Long Press: $key")
                 }
             })
@@ -18343,6 +18426,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         tenKey: TenKey = ensureMainTenKey(mainView),
     ) {
         tenKey.apply {
+            setDeleteScrubberListener(createDeleteScrubberListener(this))
             setOnAttachedToWindowListener {
                 rebindMainKeyboardInputListeners(mainView)
             }
@@ -18408,7 +18492,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setOnLongPressListener(object : LongPressListener {
                 override fun onLongPress(key: Key) {
                     if (isKeyboardLayoutEditModeActive()) return
-                    handleLongPress(key)
+                    handleLongPress(key, tenKey)
                     Timber.d("Long Press: $key")
                 }
             })
@@ -19768,6 +19852,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floatingView: FloatingKeyboardLayoutBinding?,
     ) {
         gojuonView.apply {
+            setDeleteScrubberListener(createDeleteScrubberListener(this))
             ModeKeySizing.applyGojuon(this)
             com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle.read(this@IMEService, keyboardSkinId).apply(this)
             setFlickSensitivityValue(flickSensitivityPreferenceValue ?: 100)
@@ -19827,7 +19912,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 override fun onLongPress(key: Key) {
                     activateSplitView(gojuonView)
                     if (isKeyboardLayoutEditModeActive()) return
-                    if (floatingView != null) handleLongPressFloating(key) else handleLongPress(key)
+                    if (floatingView != null) handleLongPressFloating(key, gojuonView) else handleLongPress(key, gojuonView)
                 }
             })
             setOnKeyTouchCancelListener(object : KeyTouchCancelListener {
@@ -20411,9 +20496,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun handleLongPress(
-        key: Key
+        key: Key,
+        scrubberSurface: View? = null,
     ) {
-        if (deferCursorInput { handleLongPress(key) }) return
+        if (deferCursorInput { handleLongPress(key, scrubberSurface) }) return
         if (key !in setOf(Key.NotSelected, Key.SideKeyCursorLeft, Key.SideKeyCursorRight)) endCursorSelectionForInput()
         if (isKeyboardLayoutEditModeActive()) return
         when (key) {
@@ -20449,7 +20535,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             Key.SideKeyDelete -> {
-                handleDeleteLongPress()
+                handleDeleteLongPress(scrubberSurface)
             }
 
             Key.SideKeyInputMode -> {}
@@ -20464,9 +20550,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun handleLongPressFloating(
-        key: Key
+        key: Key,
+        scrubberSurface: View? = null,
     ) {
-        if (deferCursorInput { handleLongPressFloating(key) }) return
+        if (deferCursorInput { handleLongPressFloating(key, scrubberSurface) }) return
         if (key !in setOf(Key.NotSelected, Key.SideKeyCursorLeft, Key.SideKeyCursorRight)) endCursorSelectionForInput()
         if (isKeyboardLayoutEditModeActive()) return
         when (key) {
@@ -20502,7 +20589,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             Key.SideKeyDelete -> {
-                handleDeleteLongPress()
+                handleDeleteLongPress(scrubberSurface)
             }
 
             Key.SideKeyInputMode -> {}
@@ -22084,7 +22171,224 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
-    private fun handleDeleteLongPress() {
+    private fun createDeleteScrubberListener(sourceView: View): DeleteScrubberListener {
+        val viewRef = java.lang.ref.WeakReference(sourceView)
+        return object : DeleteScrubberListener {
+            override fun onDeleteScrubberStart(): DeleteScrubberStartInfo? {
+                activeDeleteScrubberView = viewRef
+                val maxCount = deleteScrubberCoordinator.startSession()
+                if (maxCount == null) {
+                    activeDeleteScrubberView = null
+                    return null
+                }
+                return DeleteScrubberStartInfo(maxDeletableCount = maxCount)
+            }
+
+            override fun onDeleteScrubberUpdate(deleteCount: Int) {
+                deleteScrubberCoordinator.update(deleteCount)
+            }
+
+            override fun onDeleteScrubberCommit(deleteCount: Int) {
+                deleteScrubberCoordinator.commit(deleteCount)
+                activeDeleteScrubberView = null
+                deleteKeyLongKeyPressed.set(false)
+                onDeleteLongPressUp.set(true)
+            }
+
+            override fun onDeleteScrubberCancel() {
+                deleteScrubberCoordinator.cancel()
+                activeDeleteScrubberView = null
+                deleteKeyLongKeyPressed.set(false)
+                onDeleteLongPressUp.set(true)
+            }
+
+            override fun onDeleteScrubberTick() {
+                vibrate()
+            }
+        }
+    }
+
+    private fun cancelActiveDeleteScrubber() {
+        val view = activeDeleteScrubberView?.get()
+        activeDeleteScrubberView = null
+        when (view) {
+            is TenKey -> view.cancelDeleteScrubberMode()
+            is QWERTYKeyboardView -> view.cancelDeleteScrubberMode()
+            is FlickKeyboardView -> view.cancelDeleteScrubberMode()
+            is GojuonKeyboardView -> view.cancelDeleteScrubberMode()
+        }
+        deleteScrubberCoordinator.cancel()
+        deleteScrubberCoordinator.clearPendingEcho()
+        updateDeleteScrubberPreviewBars(DeleteScrubberCoordinator.PreviewState.Hidden)
+    }
+
+    private fun renderDeleteScrubberPreeditPreview(
+        initialInput: String,
+        initialTail: String,
+        keptCharCount: Int,
+    ) {
+        val combined = initialInput + initialTail
+        val spannable = SpannableString(combined)
+        val inputEnd = initialInput.length.coerceAtMost(spannable.length)
+        val keptEnd = keptCharCount.coerceIn(0, inputEnd)
+        val bgColor = if (customComposingTextPreference == true) {
+            inputCompositionAfterBackgroundColor ?: getColor(com.kazumaproject.core.R.color.blue)
+        } else {
+            getColor(com.kazumaproject.core.R.color.blue)
+        }
+        val textColor = if (customComposingTextPreference == true) inputCompositionTextColor else null
+        if (keptEnd > 0) {
+            spannable.setSpan(
+                BackgroundColorSpan(bgColor),
+                0,
+                keptEnd,
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE or Spannable.SPAN_COMPOSING,
+            )
+            textColor?.let { color ->
+                spannable.setSpan(
+                    ForegroundColorSpan(color),
+                    0,
+                    keptEnd,
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE or Spannable.SPAN_COMPOSING,
+                )
+            }
+        }
+        if (keptEnd < inputEnd) {
+            spannable.setSpan(
+                ForegroundColorSpan(0xFF8B929E.toInt()),
+                keptEnd,
+                inputEnd,
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE or Spannable.SPAN_COMPOSING,
+            )
+            spannable.setSpan(
+                android.text.style.StrikethroughSpan(),
+                keptEnd,
+                inputEnd,
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE or Spannable.SPAN_COMPOSING,
+            )
+        }
+        if (spannable.isNotEmpty()) {
+            spannable.setSpan(
+                UnderlineSpan(),
+                0,
+                spannable.length,
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE or Spannable.SPAN_COMPOSING,
+            )
+        }
+        setComposingText(spannable, 1)
+    }
+
+    private fun restoreDeleteScrubberPreedit(
+        initialInput: String,
+        initialTail: String,
+    ) {
+        if (initialInput.isEmpty() && initialTail.isEmpty()) return
+        val spannable = SpannableString(initialInput + initialTail)
+        setComposingTextAfterEdit(
+            inputString = initialInput,
+            spannableString = spannable,
+            backgroundColor = if (customComposingTextPreference == true) {
+                inputCompositionAfterBackgroundColor ?: getColor(com.kazumaproject.core.R.color.blue)
+            } else {
+                getColor(com.kazumaproject.core.R.color.blue)
+            },
+            textColor = if (customComposingTextPreference == true) inputCompositionTextColor else null,
+        )
+    }
+
+    private fun commitDeleteScrubberPreedit(
+        initialInput: String,
+        initialTail: String,
+        newInput: String,
+    ) {
+        val recordUndo = !currentInputType.isPassword() && isConfiguredDeleteUndoAvailable()
+        val beforeLiterals = if (recordUndo) customRomajiLiterals.snapshot() else null
+        val wasDeferredOnly =
+            newInput.isEmpty() &&
+                initialTail.isEmpty() &&
+                deferredLiveComposingInput == initialInput &&
+                !composingTextArbiter.hasCanonicalText() &&
+                !composingTextArbiter.isPreviewVisible()
+        preeditState.transition(nextInput = newInput, nextTail = initialTail)
+        if (newInput.isEmpty() && initialTail.isEmpty()) {
+            if (wasDeferredOnly) {
+                deferredLiveComposingInput = null
+            } else {
+                clearStyledComposingTextAfterFinalDelete(initialInput)
+            }
+        } else {
+            restoreDeleteScrubberPreedit(newInput, initialTail)
+        }
+        if (recordUndo) {
+            createCompositionHistoryEntry(
+                initialInput,
+                initialTail,
+                newInput,
+                initialTail,
+                beforeLiterals,
+            )?.let(::pushEditHistoryEntry)
+        }
+        enableContinuousTapInput()
+        fever.noteCue(FeverCue.DELETE)
+    }
+
+    private fun updateDeleteScrubberPreviewBars(state: DeleteScrubberCoordinator.PreviewState) {
+        val activeView = activeDeleteScrubberView?.get()
+        val allBars = buildList<DeleteScrubberPreviewBarView> {
+            mainLayoutBinding?.deleteScrubberPreviewBar?.let(::add)
+            floatingKeyboardBinding?.deleteScrubberPreviewBar?.let(::add)
+            splitInputs.values.forEach { add(it.binding.deleteScrubberPreviewBar) }
+        }
+        if (!state.visible) {
+            allBars.forEach { it.isVisible = false }
+            return
+        }
+        val targetBar = when {
+            activeView != null -> {
+                splitInputForView(activeView)?.binding?.deleteScrubberPreviewBar
+                    ?: if (floatingKeyboardBinding != null && (
+                            activeView === floatingKeyboardBinding?.keyboardViewFloating ||
+                                activeView === floatingKeyboardBinding?.qwertyViewFloating ||
+                                activeView === floatingKeyboardBinding?.customLayoutFloating ||
+                                activeView === floatingKeyboardBinding?.gojuonViewFloating
+                            )
+                    ) {
+                        floatingKeyboardBinding?.deleteScrubberPreviewBar
+                    } else {
+                        mainLayoutBinding?.deleteScrubberPreviewBar
+                    }
+            }
+            else -> mainLayoutBinding?.deleteScrubberPreviewBar
+        }
+        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val bgColor = if (isDark) 0xFF1F232A.toInt() else 0xFFF2F4F7.toInt()
+        val primaryText = if (isDark) 0xFFF3F4F6.toInt() else 0xFF111827.toInt()
+        val secondaryText = if (isDark) 0xFF9CA3AF.toInt() else 0xFF6B7280.toInt()
+        val deleteAccent = if (isDark) 0xFFEF5350.toInt() else 0xFFDC2626.toInt()
+        val cancelChipBg = if (isDark) 0xFF343A46.toInt() else 0xFFE2E6EC.toInt()
+        val cancelLabel = getString(R.string.delete_scrubber_cancel_badge)
+        val cancelHint = getString(R.string.delete_scrubber_cancel_hint)
+
+        allBars.forEach { bar ->
+            if (bar === targetBar) {
+                bar.applyColors(bgColor, primaryText, secondaryText, deleteAccent, cancelChipBg)
+                bar.bindState(
+                    deleteCount = state.deleteCount,
+                    remainingPrefix = state.remainingPrefix,
+                    pendingDeletedText = state.pendingDeletedText,
+                    cancelLabel = cancelLabel,
+                    cancelHint = cancelHint,
+                    countFormatter = { count -> getString(R.string.delete_scrubber_count_badge, count) },
+                )
+                bar.isVisible = true
+            } else {
+                bar.isVisible = false
+            }
+        }
+    }
+
+    private fun handleDeleteLongPress(scrubberSurface: View? = null) {
         if (isKeyboardLayoutEditModeActive()) return
         notifyVoiceSessionOfUserEdit()
         if (isHenkan.get()) {
@@ -22092,6 +22396,26 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             hasConvertedKatakana = isLiveConversionEnable == true
             bunsetusMultipleDetect = false
         } else {
+            if (isDeleteLongPressScrubberPreference == true &&
+                scrubberSurface != null &&
+                !selectMode.value &&
+                (inputString.value.isNotEmpty() || stringInTail.get().isEmpty())
+            ) {
+                val entered = when (scrubberSurface) {
+                    is TenKey -> scrubberSurface.enterDeleteScrubberMode()
+                    is QWERTYKeyboardView -> scrubberSurface.enterDeleteScrubberMode()
+                    is FlickKeyboardView -> scrubberSurface.enterDeleteScrubberMode()
+                    is GojuonKeyboardView -> scrubberSurface.enterDeleteScrubberMode()
+                    else -> false
+                }
+                if (entered) {
+                    onDeleteLongPressUp.set(true)
+                    _dakutenPressed.value = false
+                    englishSpaceKeyPressed.set(false)
+                    deleteKeyLongKeyPressed.set(true)
+                    return
+                }
+            }
             onDeleteLongPressUp.set(true)
             deleteLongPress()
             _dakutenPressed.value = false
@@ -23748,6 +24072,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainView: MainLayoutBinding,
         isFloatingView: Boolean
     ) {
+        flickView.setDeleteScrubberListener(createDeleteScrubberListener(flickView))
         flickView.setOnFlickTextPreviewListener(sumireFlickTextPreviewListener)
         flickView.bindRuntimeGestureSettings(runtimeGestureSettingsSource)
         val tfbiPopupPresentationMode = appPreference.flick_tfbi_popup_presentation
@@ -23911,7 +24236,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     KeyAction.Cut -> {}
 
                     KeyAction.Delete -> {
-                        handleDeleteLongPress()
+                        handleDeleteLongPress(flickView)
                     }
 
                     KeyAction.NewLine, KeyAction.Enter, KeyAction.Confirm -> {
@@ -24256,7 +24581,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
 
                     KeyAction.Delete -> {
-                        handleDeleteLongPress()
+                        handleDeleteLongPress(flickView)
                     }
 
                     KeyAction.Enter -> {}
@@ -25907,6 +26232,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun stopAllOngoingKeyLongPresses() {
+        cancelActiveDeleteScrubber()
         stopDeleteLongPress()
         cancelLeftLongPress()
         cancelRightLongPress()
@@ -37545,6 +37871,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setFlickThresholdShape(qwertyFlickSettingsPreferenceValue.thresholdShape)
             setFlickGestureProfile(qwertyFlickSettingsPreferenceValue.profile)
             setIndependentMultiTouchEnabled(appPreference.independent_multi_touch_preference)
+            setDeleteScrubberListener(createDeleteScrubberListener(this))
             setLongPressTimeout((longPressTimeoutPreferenceValue ?: 300).toLong())
             applyPopupViewStyleSet(currentQwertyPopupViewStyleSet())
 
@@ -38188,7 +38515,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     if (isKeyboardLayoutEditModeActive()) return
                     when (qwertyKey) {
                         QWERTYKey.QWERTYKeyDelete -> {
-                            handleDeleteLongPress()
+                            handleDeleteLongPress(qwertyView)
                         }
 
                         QWERTYKey.QWERTYKeySwitchDefaultLayout -> {

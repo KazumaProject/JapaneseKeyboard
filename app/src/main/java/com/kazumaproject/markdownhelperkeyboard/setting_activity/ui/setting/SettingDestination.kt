@@ -592,6 +592,7 @@ object SettingDestinations {
         "long_press_timeout_preference",
         "independent_multi_touch_preference",
         "delete_key_flick_left_preference",
+        "delete_key_long_press_scrubber_preference",
         "undo_enable_preference",
         "vibration_preference",
         "key_sound_preference",

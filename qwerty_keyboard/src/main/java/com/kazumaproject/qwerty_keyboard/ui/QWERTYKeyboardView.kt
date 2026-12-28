@@ -50,6 +50,9 @@ import com.google.android.material.color.DynamicColors
 import com.google.android.material.textview.MaterialTextView
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.KeyFaceDrawable
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberListener
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberOverlayController
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberThemeColors
 import com.kazumaproject.core.ui.geometry.KeyboardGeometry
 import com.kazumaproject.core.ui.geometry.KeyboardGeometryGroup
 import com.kazumaproject.core.ui.geometry.KeyboardGeometryItem
@@ -601,6 +604,10 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             QWERTYKey.QWERTYKeySwitchNumberKey
         )
 
+    private val deleteScrubberController = DeleteScrubberOverlayController(context)
+    private var deleteScrubberPointerId: Int? = null
+    private val lastPointerLocalX = SparseArray<Float>()
+
     /** Each pointer's local coordinates when its key gesture began. */
     private val pointerStartCoords = SparseArray<Pair<Float, Float>>()
     private val pointerGestureTrackers = SparseArray<FlickGestureTracker>()
@@ -699,6 +706,8 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        cancelDeleteScrubberMode()
+        lastPointerLocalX.clear()
         notifyQwertyTouchCanceledForActivePointers(KeyTouchCancelReason.DetachedFromWindow)
         clearAllPressed()
         invalidateKeyPreviewPool()
@@ -713,6 +722,8 @@ class QWERTYKeyboardView @JvmOverloads constructor(
             dismissKeyPreview(defer = false)
             dismissVariationPopup(defer = false)
             if (changedView == this) {
+                cancelDeleteScrubberMode()
+                lastPointerLocalX.clear()
                 notifyQwertyTouchCanceledForActivePointers(KeyTouchCancelReason.ViewHidden)
                 setCursorMode(false)
                 clearAllPressed()
@@ -724,6 +735,8 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
         if (visibility != View.VISIBLE) {
+            cancelDeleteScrubberMode()
+            lastPointerLocalX.clear()
             dismissKeyPreview(defer = false)
             dismissVariationPopup(defer = false)
         }
@@ -1932,12 +1945,28 @@ class QWERTYKeyboardView @JvmOverloads constructor(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) lastPointerLocalX.clear()
+                lastPointerLocalX.put(event.getPointerId(event.actionIndex), event.getX(event.actionIndex))
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until event.pointerCount) {
+                    lastPointerLocalX.put(event.getPointerId(i), event.getX(i))
+                }
+            }
+        }
+
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             enableUnbufferedDispatchForDown(event)
             independentMultiTouchForCurrentGesture = independentMultiTouchEnabled
             independentFlickThreshold = flickThreshold
             independentFlickThresholdShape = flickThresholdShape
             independentFlickGestureProfile = flickGestureProfile
+        }
+
+        if (isDeleteScrubberMode()) {
+            return handleDeleteScrubberTouchEvent(event)
         }
 
         if (isCursorMode) {
@@ -3600,6 +3629,9 @@ class QWERTYKeyboardView @JvmOverloads constructor(
     override fun dispatchDraw(canvas: Canvas) {
         splitSpaceView?.takeIf { it.isVisible }?.let(::syncSplitSpace)
         super.dispatchDraw(canvas)
+        if (deleteScrubberController.isRendering) {
+            deleteScrubberController.draw(canvas)
+        }
         if (!glideStarted && !glideTrailFadingOut) return
         if (glideTrailPoints.size < 2) {
             if (glideTrailFadingOut) {
@@ -3882,6 +3914,102 @@ class QWERTYKeyboardView @JvmOverloads constructor(
         Log.d("QWERTY Keyboard Debug", "romaji: [$state]")
         if (state) cancelQwertyGlideCandidate(notify = glideStarted)
         _romajiModeState.update { state }
+    }
+
+    fun setDeleteScrubberListener(listener: DeleteScrubberListener?) {
+        deleteScrubberController.listener = listener
+    }
+
+    fun isDeleteScrubberMode(): Boolean = deleteScrubberController.isActive
+
+    fun updateDeleteScrubberMaxCount(maxCount: Int) {
+        deleteScrubberController.updateMaxDeletableCount(maxCount)
+    }
+
+    fun enterDeleteScrubberMode(): Boolean {
+        if (isCursorMode || isDeleteScrubberMode()) return false
+        val pointerId = (0 until pointerButtonMap.size()).map { pointerButtonMap.keyAt(it) }
+            .firstOrNull { pointerButtonMap[it] === binding.keyDelete }
+            ?: return false
+        val initialX = lastPointerLocalX.get(pointerId)
+            ?: pointerStartCoords[pointerId]?.first
+            ?: (binding.keyDelete.left + binding.keyDelete.width * 0.5f)
+        dismissKeyPreview(defer = false)
+        dismissVariationPopup(defer = false)
+        if (independentMultiTouchForCurrentGesture) {
+            (0 until pointerButtonMap.size()).map { pointerButtonMap.keyAt(it) }
+                .filter { it != pointerId }.forEach { pid ->
+                    notifyQwertyTouchCanceledForPointer(pid, KeyTouchCancelReason.PointerInterrupted)
+                    pointerButtonMap[pid]?.isPressed = false
+                    cancelLongPressForPointer(pid)
+                    pointerButtonMap.remove(pid)
+                    pointerStartCoords.remove(pid)
+                    suppressedPointerIds.add(pid)
+                }
+        }
+        cancelLongPressForPointer(pointerId)
+        val siblings = qwertyButtonMap.keys.toList()
+        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val colors = DeleteScrubberThemeColors.resolveDefault(
+            context = context,
+            isDark = isDark,
+            trackBaseColor = if (themeMode == "custom") customSpecialKeyColor else null,
+        )
+        val started = deleteScrubberController.start(
+            host = this,
+            deleteKeyView = binding.keyDelete,
+            siblingCandidates = siblings,
+            initialPointerX = initialX,
+            colors = colors,
+        )
+        if (started) {
+            deleteScrubberPointerId = pointerId
+            binding.keyDelete.isPressed = false
+            invalidate()
+        }
+        return started
+    }
+
+    fun cancelDeleteScrubberMode() {
+        deleteScrubberPointerId = null
+        deleteScrubberController.cancel(notifyListener = true)
+    }
+
+    private fun handleDeleteScrubberTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                val index = deleteScrubberPointerId?.let(event::findPointerIndex)?.takeIf { it >= 0 } ?: 0
+                deleteScrubberController.onPointerMove(event.getX(index))
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val liftedId = event.getPointerId(event.actionIndex)
+                if (event.actionMasked == MotionEvent.ACTION_POINTER_UP &&
+                    deleteScrubberPointerId != null &&
+                    liftedId != deleteScrubberPointerId
+                ) {
+                    return true
+                }
+                deleteScrubberPointerId = null
+                deleteScrubberController.onPointerUp(event)
+                clearAllPressed(clearSuppressedPointers = false)
+                lastPointerLocalX.clear()
+                if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+                    for (index in 0 until event.pointerCount) {
+                        if (index != event.actionIndex) suppressedPointerIds.add(event.getPointerId(index))
+                    }
+                }
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                notifyQwertyTouchCanceledForActivePointers(KeyTouchCancelReason.ActionCancel)
+                cancelDeleteScrubberMode()
+                clearAllPressed()
+                lastPointerLocalX.clear()
+            }
+        }
+        return true
     }
 
     fun setCursorMode(enabled: Boolean) {

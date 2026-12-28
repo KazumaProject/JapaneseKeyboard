@@ -9,6 +9,7 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.widget.ImageView
 import android.graphics.Color
 import android.graphics.drawable.Drawable
@@ -39,6 +40,9 @@ import com.google.android.material.textview.MaterialTextView
 import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.KeyFaceDrawable
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberListener
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberOverlayController
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberThemeColors
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.core.ui.skin.spaceConvertKeyStyle
 import com.kazumaproject.core.ui.font.KeyboardFontAware
@@ -131,6 +135,13 @@ class GojuonKeyboardView @JvmOverloads constructor(
     private lateinit var pressedKey: PressedKey
     private var independentMultiTouchEnabled = false
     private var independentMultiTouchForCurrentGesture = false
+    private val deleteScrubberController = DeleteScrubberOverlayController(context)
+    private var deleteScrubberPointerId: Int? = null
+    private var activeLongPressPointerId: Int? = null
+    private var legacyDownPointerId: Int? = null
+    private var suppressPointersAfterScrubberUp = false
+    private val lastPointerLocalX = mutableMapOf<Int, Float>()
+    private val scrubberKeyBounds = Rect()
     private val pointerPopups = mutableMapOf<Int, PointerPopups>()
     private var popupPointerId: Int? = null
     private var longPressPresentationShown = false
@@ -144,7 +155,7 @@ class GojuonKeyboardView @JvmOverloads constructor(
             gestureProfile = { flickGestureProfile },
             longPressTimeout = { longPressTimeout },
             isExclusiveKey = ::isIndependentExclusiveKey,
-            isExclusiveMode = { false },
+            isExclusiveMode = { isDeleteScrubberMode() },
             dispatch = { session, event ->
                 withIndependentSession(session) {
                     onTouchLegacy(this, event)
@@ -153,8 +164,13 @@ class GojuonKeyboardView @JvmOverloads constructor(
             },
             onLongPress = { session ->
                 withIndependentSession(session) {
-                    longPressListener?.onLongPress(pressedKey.key)
-                    if (independentTouches.contains(session)) onLongPressed()
+                    activeLongPressPointerId = session.pointerId
+                    try {
+                        longPressListener?.onLongPress(pressedKey.key)
+                    } finally {
+                        activeLongPressPointerId = null
+                    }
+                    if (!isDeleteScrubberMode() && independentTouches.contains(session)) onLongPressed()
                 }
             },
             onCancel = { session, reason ->
@@ -512,6 +528,9 @@ class GojuonKeyboardView @JvmOverloads constructor(
             }
         }
         super.dispatchDraw(canvas)
+        if (deleteScrubberController.isRendering) {
+            deleteScrubberController.draw(canvas)
+        }
     }
 
     private fun scalableKeyViews(): List<View> = allButtonKeys +
@@ -1122,20 +1141,150 @@ class GojuonKeyboardView @JvmOverloads constructor(
         independentMultiTouchEnabled = enabled
     }
 
+    fun setDeleteScrubberListener(listener: DeleteScrubberListener?) {
+        deleteScrubberController.listener = listener
+    }
+
+    fun isDeleteScrubberMode(): Boolean = deleteScrubberController.isActive
+
+    fun updateDeleteScrubberMaxCount(maxCount: Int) {
+        deleteScrubberController.updateMaxDeletableCount(maxCount)
+    }
+
+    fun enterDeleteScrubberMode(): Boolean {
+        if (isDeleteScrubberMode()) return false
+        val pointerId = activeLongPressPointerId
+            ?: legacyDownPointerId
+            ?: if (::pressedKey.isInitialized && pressedKey.key == Key.SideKeyDelete) pressedKey.pointer else return false
+        val initialX = lastPointerLocalX[pointerId]
+            ?: (binding.keyDelete.left + binding.keyDelete.width * 0.5f)
+        skinGuidePopup?.dismiss()
+        if (::popupWindowActive.isInitialized) popupWindowActive.hide()
+        longPressJob?.cancel()
+        longPressJob = null
+        val siblings = listKeys.values.filterIsInstance<View>()
+        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val colors = DeleteScrubberThemeColors.resolveDefault(
+            context = context,
+            isDark = isDark,
+            trackBaseColor = if (themeMode == "custom") customSpecialKeyColor else null,
+        )
+        val started = deleteScrubberController.start(
+            host = this,
+            deleteKeyView = binding.keyDelete,
+            siblingCandidates = siblings,
+            initialPointerX = initialX,
+            colors = colors,
+        )
+        if (started) {
+            deleteScrubberPointerId = pointerId
+            binding.keyDelete.isPressed = false
+            invalidate()
+        }
+        return started
+    }
+
+    fun cancelDeleteScrubberMode() {
+        deleteScrubberPointerId = null
+        suppressPointersAfterScrubberUp = false
+        deleteScrubberController.cancel(notifyListener = true)
+    }
+
+    private fun handleDeleteScrubberTouchEvent(event: MotionEvent): Boolean {
+        val trackedId = deleteScrubberPointerId
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                val idx = trackedId?.let(event::findPointerIndex)?.takeIf { it >= 0 } ?: 0
+                deleteScrubberController.onPointerMove(lastPointerLocalX.getValue(event.getPointerId(idx)))
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val liftedId = event.getPointerId(event.actionIndex)
+                if (event.actionMasked == MotionEvent.ACTION_POINTER_UP &&
+                    trackedId != null &&
+                    liftedId != trackedId
+                ) {
+                    return true
+                }
+                deleteScrubberPointerId = null
+                if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+                    suppressPointersAfterScrubberUp = true
+                }
+                deleteScrubberController.onPointerUp(event)
+                if (independentMultiTouchForCurrentGesture) {
+                    independentTouches.cancelAll(KeyTouchCancelReason.PointerInterrupted)
+                }
+                longPressJob?.cancel()
+                longPressJob = null
+                resetAllKeys()
+                lastPointerLocalX.clear()
+                if (::pressedKey.isInitialized) {
+                    pressedKey = pressedKey.copy(key = Key.NotSelected)
+                }
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                cancelActiveTouch(KeyTouchCancelReason.ActionCancel)
+            }
+        }
+        return true
+    }
+
+    // Legacy touches are delivered to the child key. The scrubber track is drawn
+    // in keyboard coordinates, as are independent touches intercepted by this view.
+    private fun scrubberX(source: View, event: MotionEvent, index: Int): Float {
+        if (source === this) return event.getX(index)
+        source.getDrawingRect(scrubberKeyBounds)
+        offsetDescendantRectToMyCoords(source, scrubberKeyBounds)
+        return scrubberKeyBounds.left + event.getX(index)
+    }
+
     override fun onTouch(view: View?, event: MotionEvent?): Boolean {
         if (view == null || event == null || visibility != View.VISIBLE) return false
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            independentMultiTouchForCurrentGesture = independentMultiTouchEnabled
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                legacyDownPointerId = event.getPointerId(event.actionIndex)
+                suppressPointersAfterScrubberUp = false
+                lastPointerLocalX.clear()
+                lastPointerLocalX[event.getPointerId(event.actionIndex)] = scrubberX(view, event, event.actionIndex)
+                independentMultiTouchForCurrentGesture = independentMultiTouchEnabled
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                lastPointerLocalX[event.getPointerId(event.actionIndex)] = scrubberX(view, event, event.actionIndex)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until event.pointerCount) {
+                    lastPointerLocalX[event.getPointerId(i)] = scrubberX(view, event, i)
+                }
+            }
+        }
+        if (isDeleteScrubberMode()) {
+            return handleDeleteScrubberTouchEvent(event)
+        }
+        if (suppressPointersAfterScrubberUp) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                suppressPointersAfterScrubberUp = false
+                lastPointerLocalX.clear()
+            }
+            return true
         }
         if (independentMultiTouchForCurrentGesture && event.actionMasked == MotionEvent.ACTION_CANCEL) {
             cancelActiveTouch(KeyTouchCancelReason.ActionCancel)
             return true
         }
-        return if (independentMultiTouchForCurrentGesture) {
+        val handled = if (independentMultiTouchForCurrentGesture) {
             independentTouches.onTouch(event)
         } else {
             onTouchLegacy(view, event)
         }
+        if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+            lastPointerLocalX.remove(event.getPointerId(event.actionIndex))
+        } else if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            legacyDownPointerId = null
+            lastPointerLocalX.clear()
+        }
+        return handled
     }
 
     private fun onTouchLegacy(v: View?, event: MotionEvent?): Boolean {
@@ -1212,8 +1361,10 @@ class GojuonKeyboardView @JvmOverloads constructor(
                         delay(longPressTimeout)
                         if (pressedKey.key != Key.NotSelected) {
                             longPressListener?.onLongPress(pressedKey.key)
-                            isLongPressed = true
-                            onLongPressed()
+                            if (!isDeleteScrubberMode()) {
+                                isLongPressed = true
+                                onLongPressed()
+                            }
                         }
                     }
                     return false
@@ -1457,8 +1608,10 @@ class GojuonKeyboardView @JvmOverloads constructor(
                             delay(longPressTimeout)
                             if (pressedKey.key != Key.NotSelected) {
                                 longPressListener?.onLongPress(pressedKey.key)
-                                isLongPressed = true
-                                onLongPressed()
+                                if (!isDeleteScrubberMode()) {
+                                    isLongPressed = true
+                                    onLongPressed()
+                                }
                             }
                         }
                     }
@@ -1574,8 +1727,19 @@ class GojuonKeyboardView @JvmOverloads constructor(
         }
     }
 
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != View.VISIBLE) {
+            cancelDeleteScrubberMode()
+            lastPointerLocalX.clear()
+        }
+    }
+
     private fun release() {
+        cancelDeleteScrubberMode()
+        lastPointerLocalX.clear()
         cancelActiveTouch(KeyTouchCancelReason.DetachedFromWindow)
+        deleteScrubberController.clearListener()
         flickListener = null
         longPressListener = null
         keyTouchCancelListener = null
@@ -1746,6 +1910,13 @@ class GojuonKeyboardView @JvmOverloads constructor(
     }
 
     private fun cancelActiveTouch(reason: KeyTouchCancelReason) {
+        if (deleteScrubberController.isActive || deleteScrubberPointerId != null) {
+            deleteScrubberPointerId = null
+            suppressPointersAfterScrubberUp = false
+            deleteScrubberController.cancel(notifyListener = true)
+        }
+        legacyDownPointerId = null
+        lastPointerLocalX.clear()
         if (independentMultiTouchForCurrentGesture) {
             independentTouches.cancelAll(reason)
             if (::pressedKey.isInitialized) pressedKey = pressedKey.copy(key = Key.NotSelected)

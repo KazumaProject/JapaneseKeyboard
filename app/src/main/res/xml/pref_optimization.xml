@@ -93,6 +93,17 @@
             app:iconSpaceReserved="false" />
 
         <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="delete_key_long_press_scrubber_preference"
+            android:summary="@string/delete_key_long_press_scrubber_summary_off"
+            android:title="@string/delete_key_long_press_scrubber_title"
+            app:iconSpaceReserved="false" />
+
+        <com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.DeleteLongPressPreviewPreference
+            android:key="delete_key_long_press_scrubber_preview"
+            android:selectable="false" />
+
+        <SwitchPreferenceCompat
             android:defaultValue="true"
             android:key="undo_enable_preference"
             android:summary="@string/undo_enable_summary"
