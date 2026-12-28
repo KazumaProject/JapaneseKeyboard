@@ -228,7 +228,12 @@ class VoiceInputPreferenceTest {
         fragment.releaseTransientLanguageUi()
         assertFalse(dialog.isShowing)
         assertNull(dialogField.get(fragment))
-        // Also verify controller.destroy() handles cleanup cleanly with no window leak.
+        // Also verify supportCheckRecognizer and controller.destroy() clean up without leaking.
+        val recognizerField = VoiceInputPreferenceFragment::class.java
+            .getDeclaredField("supportCheckRecognizer")
+            .apply { isAccessible = true }
+        val mockRecognizer = org.mockito.Mockito.mock(android.speech.SpeechRecognizer::class.java)
+        recognizerField.set(fragment, mockRecognizer)
         quickPref.performClick()
         val dialog2 = dialogField.get(fragment) as? androidx.appcompat.app.AlertDialog
         assertNotNull(dialog2)
@@ -236,5 +241,7 @@ class VoiceInputPreferenceTest {
         controller.destroy()
         assertFalse(dialog2.isShowing)
         assertNull(dialogField.get(fragment))
+        assertNull(recognizerField.get(fragment))
+        org.mockito.Mockito.verify(mockRecognizer, org.mockito.Mockito.times(1)).destroy()
     }
 }

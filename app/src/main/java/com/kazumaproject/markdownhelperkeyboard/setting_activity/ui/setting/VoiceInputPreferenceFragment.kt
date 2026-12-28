@@ -33,6 +33,7 @@ import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputLanguage
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSpaceReplacement
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import java.lang.ref.WeakReference
 import java.util.Locale
 
 class VoiceInputPreferenceFragment : AsyncPreferenceFragment() {
@@ -307,7 +308,7 @@ class VoiceInputPreferenceFragment : AsyncPreferenceFragment() {
                 } else if (selected.size <= 1) {
                     checked[which] = true
                     (dlg as? AlertDialog)?.listView?.setItemChecked(which, true)
-                    Toast.makeText(ctx, R.string.voice_input_quick_languages_min_one, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx.applicationContext, R.string.voice_input_quick_languages_min_one, Toast.LENGTH_SHORT).show()
                 } else {
                     selected.removeAll { it.equals(tag, ignoreCase = true) }
                 }
@@ -339,6 +340,7 @@ class VoiceInputPreferenceFragment : AsyncPreferenceFragment() {
         val onDeviceLabel = getString(R.string.voice_input_support_on_device)
         val onlineLabel = getString(R.string.voice_input_support_online)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        val fragmentRef = WeakReference(this)
         val started = runCatching {
             recognizer.checkRecognitionSupport(
                 intent,
@@ -352,18 +354,28 @@ class VoiceInputPreferenceFragment : AsyncPreferenceFragment() {
                         recognitionSupport.installedOnDeviceLanguages.forEach { tag ->
                             labels[VoiceInputLanguage.normalizeTag(tag).lowercase(Locale.ROOT)] = onDeviceLabel
                         }
-                        if (supportCheckRecognizer === recognizer) {
-                            destroySupportCheckRecognizer()
-                        }
-                        if (isAdded && view != null && labels.isNotEmpty()) {
-                            languageSupportLabels = labels
-                            renderLanguagePreferences()
+                        val fragment = fragmentRef.get()
+                        if (fragment != null) {
+                            if (fragment.supportCheckRecognizer === recognizer) {
+                                fragment.destroySupportCheckRecognizer()
+                            }
+                            if (fragment.isAdded && fragment.view != null && labels.isNotEmpty()) {
+                                fragment.languageSupportLabels = labels
+                                fragment.renderLanguagePreferences()
+                            }
+                        } else {
+                            runCatching { recognizer.destroy() }
                         }
                     }
 
                     override fun onError(error: Int) {
-                        if (supportCheckRecognizer === recognizer) {
-                            destroySupportCheckRecognizer()
+                        val fragment = fragmentRef.get()
+                        if (fragment != null) {
+                            if (fragment.supportCheckRecognizer === recognizer) {
+                                fragment.destroySupportCheckRecognizer()
+                            }
+                        } else {
+                            runCatching { recognizer.destroy() }
                         }
                     }
                 },
