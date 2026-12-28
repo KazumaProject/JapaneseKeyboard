@@ -13,10 +13,14 @@ class IMEServiceCommitAndSpaceContractTest {
             end = "private fun setSpaceKeyActionEnglishAndNumberEmpty"
         )
 
-        assertTrue(function.contains("dispatchDirectSpaceIfNeeded()"))
-        assertTrue(function.contains("commitRawTextAndInsertSpace(inputString.value, stringInTail.get())"))
-        assertTrue(function.contains("clearSuggestionStateAfterCommit()"))
-        assertTrue(function.contains("resetFlagsEnterKeyNotHenkan()"))
+        val directSpace = function.indexOf("dispatchDirectSpaceIfNeeded()")
+        val reading = function.indexOf("val committedReading = inputString.value")
+        val commit = function.indexOf("if (!commitRawTextAndInsertSpace(committedReading, stringInTail.get())) return")
+        assertTrue(directSpace >= 0)
+        assertTrue(reading > directSpace)
+        assertTrue(commit > reading)
+        assertTrue(function.indexOf("clearSuggestionStateAfterCommit()") > commit)
+        assertTrue(function.indexOf("resetFlagsEnterKeyNotHenkan()") > commit)
     }
 
     @Test
