@@ -872,6 +872,7 @@ class SystemVoiceInputSessionController(
             if (userRequestedStop || uiState.phase == SystemVoiceInputPhase.STOPPING ||
                 !settings.continuousListening || !canAutoRestart()
             ) {
+                releaseRecognizerOnce()
                 pendingFinalizedSegment = null
                 transitionToIdle()
                 return
@@ -965,6 +966,7 @@ class SystemVoiceInputSessionController(
             if (userRequestedStop || uiState.phase == SystemVoiceInputPhase.STOPPING ||
                 !settings.continuousListening || !canAutoRestart()
             ) {
+                releaseRecognizerOnce()
                 pendingFinalizedSegment = null
                 transitionToIdle()
                 return
@@ -1163,8 +1165,6 @@ class SystemVoiceInputSessionController(
         if (!recognizerReleased) {
             runCatching { cancelRecognizer() }
             releaseRecognizerOnce()
-        } else {
-            lastRecognizerTeardownMs = clockMsProvider()
         }
     }
 

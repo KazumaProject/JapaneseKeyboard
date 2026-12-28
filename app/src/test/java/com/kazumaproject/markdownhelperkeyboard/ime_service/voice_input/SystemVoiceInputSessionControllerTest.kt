@@ -991,6 +991,39 @@ class SystemVoiceInputSessionControllerTest {
         assertEquals(1, timeoutHarness.releaseCount)
     }
 
+    @Test
+    fun gracefulStopEndReleasesRecognizerAndProtectsImmediateRestart() {
+        // 1. Graceful stop completing via onEndOfSegmentedSession releases recognizer and applies cooldown.
+        val seg = TestHarness(sdkInt = Build.VERSION_CODES.VANILLA_ICE_CREAM)
+        val settings = VoiceInputSettings(continuousListening = true)
+        assertTrue(seg.controller.start("ja-JP", settings))
+        seg.lastListener!!.onReadyForSpeech(null)
+        seg.controller.stop()
+        seg.lastListener!!.onEndOfSegmentedSession()
+        assertEquals(SystemVoiceInputPhase.IDLE, seg.controller.uiState.phase)
+        assertEquals(1, seg.releaseCount)
+
+        seg.nowMs += 50L
+        assertTrue(seg.controller.start("en-US", settings))
+        assertEquals(1, seg.startCount)
+        assertEquals(1, seg.pendingTasks.size)
+        assertEquals(
+            SystemVoiceInputSessionController.POST_CANCEL_COOLDOWN_MS - 50L,
+            seg.pendingTasks.first().first,
+        )
+        seg.runNextScheduled()
+        assertEquals(2, seg.startCount)
+
+        // 2. Graceful stop completing via onResults releases recognizer too.
+        val res = TestHarness(sdkInt = Build.VERSION_CODES.S_V2)
+        assertTrue(res.controller.start("ja-JP", settings))
+        res.lastListener!!.onReadyForSpeech(null)
+        res.controller.stop()
+        res.lastListener!!.onResults(bundleOf("完了"))
+        assertEquals(SystemVoiceInputPhase.IDLE, res.controller.uiState.phase)
+        assertEquals(1, res.releaseCount)
+    }
+
     private fun bundleOf(vararg matches: String): Bundle = Bundle().apply {
         putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, ArrayList(matches.toList()))
     }
