@@ -173,8 +173,8 @@ class ClipboardHistoryRepository @Inject constructor(
         if (validIds.isEmpty()) return@withContext
         validIds.chunked(SQLITE_BIND_BATCH_SIZE).forEach { chunk ->
             val paths = dao.getContentPathsByIds(chunk)
-            paths.forEach { path -> fileStore.deleteFile(path) }
             dao.deleteByIds(chunk)
+            paths.forEach { path -> fileStore.deleteFile(path) }
         }
     }
 
