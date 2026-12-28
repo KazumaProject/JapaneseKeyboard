@@ -100,6 +100,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
     private val clipboardHeaderIcon: ImageView
     private val clipboardHeaderTitle: MaterialTextView
     private val clipboardHeaderCount: MaterialTextView
+    private val clipboardAddButton: ImageView
     private val clipboardEditButton: ImageView
     private val clipboardHistorySwitch: SwitchMaterial
     private val clipboardEditCloseButton: ImageView
@@ -115,6 +116,9 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
     private val clipboardPausedBanner: View
     private val clipboardPausedBannerText: MaterialTextView
     private val clipboardPausedBannerCta: MaterialTextView
+    private val clipboardUndoBar: View
+    private val clipboardUndoMessage: MaterialTextView
+    private val clipboardUndoActionButton: MaterialTextView
 
     // View References for functional keys
     private val returnButton: ShapeableImageView
@@ -153,6 +157,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         KeyboardFontApplicator.applyToTextViews(clipboardHeaderContainer, snapshot) { true }
         KeyboardFontApplicator.applyToTextViews(clipboardPausedBanner, snapshot) { true }
         KeyboardFontApplicator.applyToTextViews(clipboardEmptyStateContainer, snapshot) { true }
+        KeyboardFontApplicator.applyToTextViews(clipboardUndoBar, snapshot) { true }
         symbolAdapter.setKeyboardFont(snapshot, currentMode != SymbolMode.EMOJI)
         clipboardAdapter.setKeyboardFont(snapshot)
         KeyboardFontGlyphDrawable.setImageResource(
@@ -177,6 +182,9 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
     private var clipboardItemClickListener: ((ClipboardItem) -> Unit)? = null
     private var clipboardItemLongClickListener: ClipboardItemLongClickListener? = null
     private var clipboardBatchActionListener: ((List<ClipboardItem>, ClipboardItemAction) -> Unit)? = null
+    private var clipboardAddClickListener: (() -> Unit)? = null
+    private var clipboardUndoDeleteListener: (() -> Unit)? = null
+    private var clipboardUndoDismissedListener: (() -> Unit)? = null
     private var clipboardHistoryToggleListener: ClipboardHistoryToggleListener? = null
     private var defaultEmojiSkinToneChangeListener: ((String) -> Unit)? = null
     private var modeSelectedListener: ((SymbolMode) -> Unit)? = null
@@ -189,6 +197,8 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
     private var onDeleteFingerUpListener: (() -> Unit)? = null
     private val deleteLongPressHandler = Handler(Looper.getMainLooper())
     private var deleteLongPressRunnable: Runnable? = null
+    private val clipboardUndoHandler = Handler(Looper.getMainLooper())
+    private var clipboardUndoHideRunnable: Runnable? = null
     private var isViewInitialized = false
     private val clipboardPopupScrollListener = object : RecyclerView.OnScrollListener() {
         override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
@@ -213,6 +223,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         clipboardHeaderIcon = findViewById(R.id.clipboard_header_icon)
         clipboardHeaderTitle = findViewById(R.id.clipboard_header_title)
         clipboardHeaderCount = findViewById(R.id.clipboard_header_count)
+        clipboardAddButton = findViewById(R.id.clipboard_add_button)
         clipboardEditButton = findViewById(R.id.clipboard_edit_button)
         clipboardHistorySwitch = findViewById(R.id.clipboard_tab_switch)
         clipboardEditCloseButton = findViewById(R.id.clipboard_edit_close_button)
@@ -228,6 +239,9 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         clipboardPausedBanner = findViewById(R.id.clipboard_paused_banner)
         clipboardPausedBannerText = findViewById(R.id.clipboard_paused_banner_text)
         clipboardPausedBannerCta = findViewById(R.id.clipboard_paused_banner_cta)
+        clipboardUndoBar = findViewById(R.id.clipboard_undo_bar)
+        clipboardUndoMessage = findViewById(R.id.clipboard_undo_message)
+        clipboardUndoActionButton = findViewById(R.id.clipboard_undo_action_button)
         KeyboardFontGlyphDrawable.setImageResource(
             returnButton,
             com.kazumaproject.core.R.drawable.language_japanese_kana_24px,
@@ -278,6 +292,16 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
             if (currentMode == SymbolMode.CLIPBOARD) {
                 renderClipboardState(resetScroll = false)
             }
+        }
+
+        clipboardAddButton.setOnClickListener {
+            clipboardAdapter.dismissActivePopupMenu()
+            clipboardAddClickListener?.invoke()
+        }
+
+        clipboardUndoActionButton.setOnClickListener {
+            hideClipboardUndoBar(notifyDismissed = false)
+            clipboardUndoDeleteListener?.invoke()
         }
 
         clipboardEditButton.setOnClickListener {
@@ -818,6 +842,48 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         clipboardBatchActionListener = listener
     }
 
+    fun setOnClipboardAddClickListener(listener: (() -> Unit)?) {
+        clipboardAddClickListener = listener
+    }
+
+    fun setOnClipboardEditItemListener(listener: ((ClipboardItem.Text) -> Unit)?) {
+        clipboardAdapter.setOnEditItemListener(listener)
+    }
+
+    fun setOnClipboardUndoDeleteListener(listener: (() -> Unit)?) {
+        clipboardUndoDeleteListener = listener
+    }
+
+    fun setOnClipboardUndoDismissedListener(listener: (() -> Unit)?) {
+        clipboardUndoDismissedListener = listener
+    }
+
+    fun showClipboardUndoBar(deletedCount: Int, durationMs: Long = UNDO_BAR_TIMEOUT_MS) {
+        if (deletedCount <= 0 || currentMode != SymbolMode.CLIPBOARD) return
+        clipboardUndoHideRunnable?.let(clipboardUndoHandler::removeCallbacks)
+        clipboardUndoMessage.text = if (deletedCount == 1) {
+            resources.getString(R.string.symbol_clipboard_deleted_single)
+        } else {
+            resources.getString(R.string.symbol_clipboard_deleted_multiple, deletedCount)
+        }
+        clipboardUndoBar.visibility = View.VISIBLE
+        val runnable = Runnable {
+            hideClipboardUndoBar(notifyDismissed = true)
+        }
+        clipboardUndoHideRunnable = runnable
+        clipboardUndoHandler.postDelayed(runnable, durationMs)
+    }
+
+    fun hideClipboardUndoBar(notifyDismissed: Boolean = false) {
+        clipboardUndoHideRunnable?.let(clipboardUndoHandler::removeCallbacks)
+        clipboardUndoHideRunnable = null
+        val wasVisible = clipboardUndoBar.visibility == View.VISIBLE
+        clipboardUndoBar.visibility = View.GONE
+        if (notifyDismissed && wasVisible) {
+            clipboardUndoDismissedListener?.invoke()
+        }
+    }
+
     fun setClipboardUnpinnedRetentionHours(hours: Int?) {
         val normalized = hours?.coerceIn(1, 72)
         if (clipboardUnpinnedRetentionHours == normalized) return
@@ -1287,6 +1353,9 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
                 null,
             )
         }
+        clipboardAddButton.background = iconButtonBg(colors.keySurface)
+        ImageViewCompat.setImageTintList(clipboardAddButton, ColorStateList.valueOf(colors.iconPrimary))
+
         clipboardEditButton.background = iconButtonBg(colors.keySurface)
         ImageViewCompat.setImageTintList(clipboardEditButton, ColorStateList.valueOf(colors.iconPrimary))
 
@@ -1333,6 +1402,20 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
             null,
         )
 
+        clipboardUndoBar.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpToPx(14).toFloat()
+            setColor(colors.popoverBackground)
+            setStroke(dpToPx(1), colors.popoverBorder)
+        }
+        clipboardUndoMessage.setTextColor(colors.textPrimary)
+        clipboardUndoActionButton.setTextColor(colors.accentSoftInk)
+        clipboardUndoActionButton.background = android.graphics.drawable.RippleDrawable(
+            ColorStateList.valueOf(colors.rippleColor),
+            roundedRectDrawable(colors.accentSoft, dpToPx(999).toFloat()),
+            null,
+        )
+
         clipboardAdapter.setThemeColors(colors)
         if (currentMode == SymbolMode.CLIPBOARD && isClipboardEditMode) {
             renderClipboardState(resetScroll = false)
@@ -1361,6 +1444,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         KeyboardFontApplicator.applyToTextViews(clipboardHeaderContainer, keyboardFontSnapshot) { true }
         KeyboardFontApplicator.applyToTextViews(clipboardPausedBanner, keyboardFontSnapshot) { true }
         KeyboardFontApplicator.applyToTextViews(clipboardEmptyStateContainer, keyboardFontSnapshot) { true }
+        KeyboardFontApplicator.applyToTextViews(clipboardUndoBar, keyboardFontSnapshot) { true }
         symbolAdapter.setKeyboardFont(keyboardFontSnapshot, currentMode != SymbolMode.EMOJI)
         clipboardAdapter.setKeyboardFont(keyboardFontSnapshot)
         skinTonePopup?.dismiss()
@@ -1384,6 +1468,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         }
 
         exitClipboardEditMode(render = false)
+        hideClipboardUndoBar(notifyDismissed = true)
         clipboardAdapter.dismissActivePopupMenu()
         clipboardHeaderContainer.visibility = View.GONE
         clipboardPausedBanner.visibility = View.GONE
@@ -1607,6 +1692,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
             skinTonePopup?.dismiss()
             skinTonePopup = null
             clipboardAdapter.dismissActivePopupMenu()
+            hideClipboardUndoBar(notifyDismissed = true)
         }
     }
 
@@ -1632,6 +1718,7 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
             skinTonePopup?.dismiss()
             skinTonePopup = null
             clipboardAdapter.dismissActivePopupMenu()
+            hideClipboardUndoBar(notifyDismissed = true)
         }
     }
 
@@ -1639,6 +1726,8 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         super.onDetachedFromWindow()
         deleteLongPressRunnable?.let(deleteLongPressHandler::removeCallbacks)
         deleteLongPressHandler.removeCallbacksAndMessages(null)
+        hideClipboardUndoBar(notifyDismissed = true)
+        clipboardUndoHandler.removeCallbacksAndMessages(null)
         skinTonePopup?.dismiss()
         skinTonePopup = null
         clipboardAdapter.dismissActivePopupMenu()
@@ -1647,6 +1736,8 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
     fun release() {
         deleteLongPressRunnable?.let(deleteLongPressHandler::removeCallbacks)
         deleteLongPressHandler.removeCallbacksAndMessages(null)
+        hideClipboardUndoBar(notifyDismissed = true)
+        clipboardUndoHandler.removeCallbacksAndMessages(null)
         skinTonePopup?.dismiss()
         skinTonePopup = null
         clipboardAdapter.release()
@@ -1668,6 +1759,9 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
         clipboardItemClickListener = null
         clipboardItemLongClickListener = null
         clipboardBatchActionListener = null
+        clipboardAddClickListener = null
+        clipboardUndoDeleteListener = null
+        clipboardUndoDismissedListener = null
         clipboardHistoryToggleListener = null
         defaultEmojiSkinToneChangeListener = null
         modeSelectedListener = null
@@ -1729,6 +1823,10 @@ class CustomSymbolKeyboardView @JvmOverloads constructor(
             categoryTab.getTabAt(selectCategoryIndex.coerceIn(0, categoryTab.tabCount - 1))?.select()
         }
         updateSymbolsForCategory(categoryTab.selectedTabPosition.coerceAtLeast(0))
+    }
+
+    companion object {
+        const val UNDO_BAR_TIMEOUT_MS = 5000L
     }
 
 }
