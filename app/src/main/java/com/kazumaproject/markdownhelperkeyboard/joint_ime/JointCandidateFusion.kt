@@ -614,6 +614,21 @@ object JointCandidateFusion {
             val incIdx = unProtected.indexOfFirst { it.input === incumbent }
             if (incIdx > 0) {
                 val incumbentCandidate = unProtected[incIdx]
+                // Arabic and kanji spellings of a counter share one meaning. At a sentence
+                // boundary, compare homophones (e.g. 一意) against
+                // the stronger spelling of that meaning (1位 / 一位). The user's numeral
+                // preference still decides which spelling is displayed after reranking.
+                val numeralTwin = if (incumbentIsClean && !hasAnyContext &&
+                    NumeralCounterOrthography.mayContainNumeralChar(incumbent.surface)
+                ) {
+                    unProtected.firstOrNull { other ->
+                        other.channel == EditChannel.CLEAN &&
+                            other.input.reading == incumbent.reading &&
+                            NumeralCounterOrthography.isNumeralOrthographyPair(
+                                incumbent.surface, other.input.surface, incumbent.reading,
+                            )
+                    }
+                } else null
                 var winnerIdx: Int? = null
                 var blockedStandardKanjiVariant = false
                 for (candidateIdx in 0 until incIdx) {
@@ -631,15 +646,25 @@ object JointCandidateFusion {
                     ) {
                         continue
                     }
+                    // A homophone or literal kana is not a numeral spelling change.
+                    // Require the normal clean margin even under an explicit script style.
+                    val competesWithNumeral = numeralTwin != null &&
+                        challenger.channel == EditChannel.CLEAN &&
+                        challenger.input.reading == incumbent.reading &&
+                        challenger.input.surface != numeralTwin.input.surface &&
+                        challenger.input.surface != incumbent.surface
+                    val reference = if (competesWithNumeral &&
+                        numeralTwin != null && numeralTwin.finalScore > incumbentCandidate.finalScore
+                    ) numeralTwin else incumbentCandidate
                     if (canPromoteChallengerOverIncumbent(
                             challenger = challenger,
-                            incumbent = incumbentCandidate,
+                            incumbent = reference,
                             incumbentIsClean = incumbentIsClean,
                             hasExternalContext = hasExternalContext,
                             hasRightContext = hasRightContext,
                             rawInputLength = rawInputLength,
                             config = config,
-                            notationStyle = notationStyle,
+                            notationStyle = if (competesWithNumeral) NotationStyle.STANDARD else notationStyle,
                         )
                     ) {
                         winnerIdx = candidateIdx

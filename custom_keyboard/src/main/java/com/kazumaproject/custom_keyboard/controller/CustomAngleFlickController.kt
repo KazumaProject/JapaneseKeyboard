@@ -415,7 +415,8 @@ class CustomAngleFlickController(
                 deltaX = dx,
                 deltaY = dy,
                 thresholdPx = config.flickThresholdPx,
-                thresholdShape = config.flickThresholdShape
+                thresholdShape = config.flickThresholdShape,
+                profile = config.flickGestureProfile
             )
         ) {
             return CircularFlickDirection.TAP

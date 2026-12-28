@@ -642,4 +642,130 @@ class RomajiKanaConverterCustomLayoutTest {
             }
         }
     }
+
+    @Test
+    fun uppercaseAutoNCarryPrefixAndTrailingPunctuation_workConsistentlyAcrossBothConverters() {
+        val customRules = defaultHalfWidthRules + mapOf(
+            "A" to ("や" to 1),
+            "x" to ("っ" to 1),
+            "ca" to ("か" to 2),
+            "cA" to ("きゃ" to 2),
+        )
+        val screenConverter = CustomRomajiScreenConverter(customRules, autoSokuon = true, autoN = true)
+
+        // 1) autoN with mapped uppercase multi-char chords (standalone and after pending 'n')
+        assertTrue(screenConverter.shouldConvertCustomMultiChar("nA", false, ""))
+        assertEquals("んや", screenConverter.convertAppend("", "nA"))
+        assertTrue(screenConverter.shouldConvertCustomMultiChar("nAx", false, ""))
+        assertEquals("んやっ", screenConverter.convertAppend("", "nAx"))
+        assertTrue(screenConverter.shouldConvertCustomMultiChar("Ax", false, "n"))
+        assertEquals("んやっ", screenConverter.convertAppend("n", "Ax"))
+
+        // Minimal map without any "n*" prefix rules still carries pending 'n' when autoN = true
+        val minimalAutoN = CustomRomajiScreenConverter(
+            rules = mapOf("A" to ("や" to 1), "x" to ("っ" to 1), "-" to ("ー" to 1)),
+            autoSokuon = true,
+            autoN = true,
+        )
+        assertTrue(minimalAutoN.shouldConvertCustomMultiChar("Ax", false, "n"))
+        assertEquals("んやっ", minimalAutoN.convertAppend("n", "Ax"))
+        assertTrue(minimalAutoN.shouldConvertCustomMultiChar("Ax-", false, "n"))
+        assertEquals("んやっー", minimalAutoN.convertAppend("n", "Ax-"))
+        assertFalse(minimalAutoN.shouldConvertCustomMultiChar("Bx", false, "n"))
+
+        // Explicit "nA" rule takes priority over autoN
+        val nARuleConverter = CustomRomajiScreenConverter(
+            rules = customRules + ("nA" to ("にゃ" to 2)),
+            autoSokuon = true,
+            autoN = true,
+        )
+        assertTrue(nARuleConverter.shouldConvertCustomMultiChar("nAx", false, ""))
+        assertEquals("にゃっ", nARuleConverter.convertAppend("", "nAx"))
+        assertTrue(nARuleConverter.shouldConvertCustomMultiChar("Ax", false, "n"))
+        assertEquals("にゃっ", nARuleConverter.convertAppend("n", "Ax"))
+
+        // autoN = false keeps multi-char "nAx" literal and leaves pending 'n' untouched before "Ax"
+        val autoNOff = CustomRomajiScreenConverter(customRules, autoSokuon = true, autoN = false)
+        assertFalse(autoNOff.shouldConvertCustomMultiChar("nAx", false, ""))
+        assertTrue(autoNOff.shouldConvertCustomMultiChar("Ax", false, "n"))
+        assertEquals("nやっ", autoNOff.convertAppend("n", "Ax"))
+
+        // Unmapped uppercase / digit / symbol after 'n' stays literal
+        for (literal in listOf("nB", "nBx", "nAPI", "n1", "n!")) {
+            assertFalse("Expected literal [$literal]", screenConverter.shouldConvertCustomMultiChar(literal, false, ""))
+        }
+
+        // 2) Trailing mapped punctuation after complete multi-char chords (standalone and after pending prefix)
+        for ((prefix, chord, expected) in listOf(
+            Triple("", "Ax-", "やっー"),
+            Triple("c", "Ax-", "きゃっー"),
+            Triple("", "Ax.", "やっ。"),
+            Triple("", "Ax,", "やっ、"),
+            Triple("c", "Ax.", "きゃっ。"),
+            Triple("", "ax-", "あっー"),
+            Triple("c", "ax-", "かっー"),
+            Triple("", "あAx-", "あやっー"),
+            Triple("", "aっ-", "あっー"),
+            Triple("", "Aっ-", "やっー"),
+        )) {
+            assertTrue(
+                "Expected trailing-punct chord [$prefix]+[$chord] to convert",
+                screenConverter.shouldConvertCustomMultiChar(chord, false, prefix),
+            )
+            assertFalse(
+                "Expected shift to bypass [$prefix]+[$chord]",
+                screenConverter.shouldConvertCustomMultiChar(chord, true, prefix),
+            )
+            assertEquals("$prefix+$chord", expected, screenConverter.convertAppend(prefix, chord))
+        }
+
+        // Prefix-only "cA" + "x" + "-" converts only when completing pending "c" directly
+        val prefixOnlyPunct = CustomRomajiScreenConverter(
+            rules = mapOf("cA" to ("きゃ" to 2), "x" to ("っ" to 1), "-" to ("ー" to 1)),
+            autoSokuon = true,
+            autoN = true,
+        )
+        assertTrue(prefixOnlyPunct.shouldConvertCustomMultiChar("Ax-", false, "c"))
+        assertEquals("きゃっー", prefixOnlyPunct.convertAppend("c", "Ax-"))
+        assertFalse(prefixOnlyPunct.shouldConvertCustomMultiChar("Ax-", false, ""))
+        assertFalse(prefixOnlyPunct.shouldConvertCustomMultiChar("あAx-", false, "c"))
+
+        // Incomplete stems, English abbreviations, HTML/code hyphen prefixes, brackets, and repeated punctuation stay literal
+        for (literal in listOf(
+            "API-", "Bx-", "ok.", "an.", "in.", "on.", "k.", "etc.", "Mr.",
+            "data-", "meta-", "aria-", "todo-", "sudo-", "api-", "uri-", "node-",
+            "[a]", "a-.", "Ax--", "です-", "ます.",
+        )) {
+            assertFalse("Expected literal [$literal]", screenConverter.shouldConvertCustomMultiChar(literal, false, ""))
+            assertFalse("Expected default literal [$literal]", defaultHalfWidthKeyedConverter.shouldConvertCustomMultiChar(literal, false, ""))
+        }
+
+        // 3) RomajiKanaConverter.shouldConvertCustomMultiChar stays aligned with convertCustomLayout Rule 1 (autoN)
+        val layoutConverter = RomajiKanaConverter(
+            customRules + mapOf("yA" to ("や" to 2), ";" to ("っ" to 1)),
+        )
+        for ((chord, expected) in listOf(
+            "nAx" to "んやっ",
+            "nyyA" to "んっや",
+            "n;" to "んっ",
+            "Ax-" to "やっー",
+        )) {
+            assertTrue("RomajiKanaConverter shouldConvert($chord)", layoutConverter.shouldConvertCustomMultiChar(chord, false, ""))
+            assertEquals("RomajiKanaConverter convert($chord)", expected, layoutConverter.convertCustomLayout(chord))
+        }
+        assertTrue(layoutConverter.shouldConvertCustomMultiChar("Ax-", false, "c"))
+        assertEquals("きゃっー", layoutConverter.convertCustomLayoutAppend("c", "Ax-"))
+        for (literal in listOf("nB", "n!", "n1", "nAPI", "ok.", "an.", "API-")) {
+            assertFalse("RomajiKanaConverter literal [$literal]", layoutConverter.shouldConvertCustomMultiChar(literal, false, ""))
+        }
+
+        // Minimal RomajiKanaConverter carry-prefix parity for sokuon + autoN
+        val minimalLayoutConverter = RomajiKanaConverter(
+            mapOf("A" to ("や" to 1), "kA" to ("きゃ" to 2), "x" to ("っ" to 1)),
+        )
+        assertTrue(minimalLayoutConverter.shouldConvertCustomMultiChar("Ax", false, "n"))
+        assertEquals("んやっ", minimalLayoutConverter.convertCustomLayoutAppend("n", "Ax"))
+        assertTrue(minimalLayoutConverter.shouldConvertCustomMultiChar("kAx", false, "k"))
+        assertEquals("っきゃっ", minimalLayoutConverter.convertCustomLayoutAppend("k", "kAx"))
+    }
 }

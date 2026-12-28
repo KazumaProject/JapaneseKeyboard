@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect
 
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
@@ -11,6 +12,7 @@ import android.view.ViewGroup
 import androidx.core.graphics.withSave
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.skin.GestureKeyFace
+import com.kazumaproject.core.ui.skin.GestureKeySurface
 import com.kazumaproject.core.ui.skin.SkinKeyRole
 import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -39,6 +41,8 @@ internal class KeyGestureEffects(
         ?: host
     private val board = RectF()
     private val rect = Rect()
+    private val inverseMatrix = Matrix()
+    private val mappedPoint = FloatArray(2)
     private val fingers = ArrayList<KeyGesture>()
     private val hits = ArrayList<KeyGesture>()
     private val wave = ArrayList<Pair<GestureKeyFace, Long>>()
@@ -75,9 +79,44 @@ internal class KeyGestureEffects(
         }
     }
 
-    // Back to front, in the same coordinate space as dispatchDraw. A split pane's
-    // scale is already accounted for by Android's local MotionEvent coordinates.
-    private fun findKey(group: ViewGroup, x: Float, y: Float): View? {
+    private class ResolvedKey(
+        val bounds: RectF,
+        val kind: KeyGestureKind,
+        val flavor: Int,
+    )
+
+    private fun mapToChildLocal(group: ViewGroup, child: View, x: Float, y: Float): Boolean {
+        val localX = x + group.scrollX - child.left
+        val localY = y + group.scrollY - child.top
+        val matrix = child.matrix
+        if (matrix.isIdentity) {
+            mappedPoint[0] = localX
+            mappedPoint[1] = localY
+            return true
+        }
+        if (!matrix.invert(inverseMatrix)) return false
+        mappedPoint[0] = localX
+        mappedPoint[1] = localY
+        inverseMatrix.mapPoints(mappedPoint)
+        return true
+    }
+
+    private fun mapDescendantRectToHost(descendant: View, bounds: RectF) {
+        var current: View = descendant
+        while (current !== host) {
+            val matrix = current.matrix
+            if (!matrix.isIdentity) matrix.mapRect(bounds)
+            val parent = current.parent as? View ?: break
+            bounds.offset(
+                (current.left - parent.scrollX).toFloat(),
+                (current.top - parent.scrollY).toFloat(),
+            )
+            current = parent
+        }
+    }
+
+    // Back to front, in the same coordinate space as dispatchDraw.
+    private fun findKey(group: ViewGroup, x: Float, y: Float): ResolvedKey? {
         for (i in group.childCount - 1 downTo 0) {
             val child = group.getChildAt(i)
             if (child.visibility != View.VISIBLE || child.alpha == 0f) continue
@@ -86,27 +125,43 @@ internal class KeyGestureEffects(
             val face = GestureKeyFace.find(child.background)
             if (face != null) {
                 if (!child.isEnabled) return null
-                if (group !== host) host.offsetDescendantRectToMyCoords(group, rect)
-                return child
+                val bounds = RectF(0f, 0f, child.width.toFloat(), child.height.toFloat())
+                mapDescendantRectToHost(child, bounds)
+                return ResolvedKey(bounds, keyKind(child, face), face.flavor)
+            }
+            if (child is GestureKeySurface) {
+                if (!child.isEnabled) return null
+                if (!mapToChildLocal(group, child, x, y)) continue
+                val surfaceHit = child.findGestureKey(mappedPoint[0], mappedPoint[1]) ?: return null
+                val bounds = RectF(surfaceHit.bounds)
+                mapDescendantRectToHost(child, bounds)
+                val kind = when {
+                    surfaceHit.isDelete -> KeyGestureKind.DELETE
+                    surfaceHit.role == SkinKeyRole.ACTION -> KeyGestureKind.COMMIT
+                    surfaceHit.role == SkinKeyRole.CHARACTER -> KeyGestureKind.INPUT
+                    else -> KeyGestureKind.CONTROL
+                }
+                return ResolvedKey(bounds, kind, surfaceHit.flavor)
             }
             if (child is ViewGroup) {
-                findKey(child, x + group.scrollX - rect.left, y + group.scrollY - rect.top)
-                    ?.let { return it }
+                if (!mapToChildLocal(group, child, x, y)) continue
+                findKey(child, mappedPoint[0], mappedPoint[1])?.let { return it }
             }
         }
         return null
     }
 
     private fun queueWave(group: ViewGroup, time: Long) {
+        val keyBounds = RectF()
         for (i in 0 until group.childCount) {
             val child = group.getChildAt(i)
             if (child.visibility != View.VISIBLE || child.alpha == 0f) continue
             val face = GestureKeyFace.find(child.background)
             if (face != null && keyKind(child, face) == KeyGestureKind.INPUT) {
-                child.getHitRect(rect)
-                if (group !== host) host.offsetDescendantRectToMyCoords(group, rect)
-                val delay = 480 * (1f - (rect.exactCenterX() - surface.x) / board.width()) +
-                    110 * (1f - (rect.exactCenterY() - surface.y) / board.height())
+                keyBounds.set(0f, 0f, child.width.toFloat(), child.height.toFloat())
+                mapDescendantRectToHost(child, keyBounds)
+                val delay = 480 * (1f - (keyBounds.centerX() - surface.x) / board.width()) +
+                    110 * (1f - (keyBounds.centerY() - surface.y) / board.height())
                 wave.add(face to time + delay.toLong())
             } else if (child is ViewGroup) queueWave(child, time)
         }
@@ -127,10 +182,9 @@ internal class KeyGestureEffects(
             val x = event.getX(index) + originX
             val y = event.getY(index) + originY
             if (!board.contains(x - surface.x, y - surface.y)) return
-            val view = findKey(host, x, y) ?: return
-            val face = GestureKeyFace.find(view.background) ?: return
-            val bounds = RectF(rect).also { it.offset(-surface.x, -surface.y) }
-            val key = KeyGesture(bounds, keyKind(view, face), face.flavor,
+            val resolved = findKey(host, x, y) ?: return
+            val bounds = RectF(resolved.bounds).also { it.offset(-surface.x, -surface.y) }
+            val key = KeyGesture(bounds, resolved.kind, resolved.flavor,
                 x - surface.x, y - surface.y, event.eventTime)
             key.pointerId = event.getPointerId(index)
             fingers.add(key)

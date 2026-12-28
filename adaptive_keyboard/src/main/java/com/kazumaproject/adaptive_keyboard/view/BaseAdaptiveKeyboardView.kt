@@ -3,6 +3,7 @@ package com.kazumaproject.adaptive_keyboard.view
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +17,7 @@ import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.geometry.CapsuleVoronoiField
 import com.kazumaproject.adaptive_keyboard.geometry.PreparedKeyGeometry
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeyRole
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
@@ -32,6 +34,11 @@ import com.kazumaproject.core.domain.spatial.SpatialKeyTouch
 import com.kazumaproject.core.ui.font.KeyboardFontApplicator
 import com.kazumaproject.core.ui.font.KeyboardFontAware
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
+import com.kazumaproject.core.ui.skin.GestureKeyHit
+import com.kazumaproject.core.ui.skin.GestureKeySurface
+import com.kazumaproject.core.ui.skin.SkinKeyRole
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * Shared base Canvas View for adaptive 12-key and QWERTY keyboards.
@@ -45,7 +52,7 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     val layoutKind: AdaptiveLayoutKind,
-) : View(context, attrs), KeyboardFontAware {
+) : View(context, attrs), KeyboardFontAware, GestureKeySurface {
 
     protected val renderer = AdaptiveKeyboardRenderer(context)
     protected val gestureSettings = DelegatingRuntimeGestureSettingsSource(MutableRuntimeGestureSettingsSource())
@@ -187,6 +194,40 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
         }
         return AdaptiveHitTest.resolvePrepared(
             x, y, hitGeometry, width, layoutKind, settings.functionKeyGuardEnabled, boost,
+        )
+    }
+
+    override fun findGestureKey(x: Float, y: Float): GestureKeyHit? {
+        if (!isEnabled || width <= 0 || height <= 0 || displayedKeys.isEmpty()) return null
+        val hit = resolveHit(x, y, emptyMap()) ?: return null
+        val index = displayedKeys.indexOfFirst { it.id == hit.key.id }.takeIf { it >= 0 } ?: return null
+        val bounds = renderer.keyBoundsInView(hit.key.id, index, width, height)
+            ?: hitGeometry.getOrNull(index)?.let { g ->
+                val halfW = (g.effectiveRadiusPx + hypot(g.abx, g.aby) * 0.5f).coerceAtLeast(1f)
+                val halfH = g.effectiveRadiusPx.coerceAtLeast(1f)
+                RectF(
+                    (g.cx - halfW).coerceIn(0f, width.toFloat()),
+                    (g.cy - halfH).coerceIn(0f, height.toFloat()),
+                    (g.cx + halfW).coerceIn(0f, width.toFloat()),
+                    (g.cy + halfH).coerceIn(0f, height.toFloat()),
+                )
+            }
+            ?: return null
+        val role = when {
+            hit.key.id == AdaptivePresets.KEY_ID_SPACE -> SkinKeyRole.SPACE
+            hit.key.role == AdaptiveKeyRole.ACTION -> SkinKeyRole.ACTION
+            hit.key.role == AdaptiveKeyRole.CHAR -> SkinKeyRole.CHARACTER
+            else -> SkinKeyRole.MODIFIER
+        }
+        val keyW = bounds.width().coerceAtLeast(1f)
+        val keyH = bounds.height().coerceAtLeast(1f)
+        val column = (bounds.left / keyW).roundToInt()
+        val row = (bounds.top / keyH).roundToInt()
+        return GestureKeyHit(
+            bounds = bounds,
+            role = role,
+            isDelete = hit.key.id == AdaptivePresets.KEY_ID_DELETE,
+            flavor = (column + row * 3) and 3,
         )
     }
 

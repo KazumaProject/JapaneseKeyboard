@@ -1,8 +1,10 @@
 Nazuna (なずな) — On-Device Japanese IME Bidirectional Context Reranker
 Model: nazuna-xsmall-q4_k_m.gguf (33.4M params, 6-layer LlamaForCausalLM, 16k Japanese Unigram vocab)
-Repository: https://huggingface.co/KazumaNaka/nazuna
-Web Demo: https://huggingface.co/spaces/KazumaNaka/nazuna-demo
+Version: Semantic K16 v4_3 (staging)
+Repository: https://huggingface.co/KazumaNaka/nazuna-semantic-k16-models/tree/e56b9a6e3dc7d6b4d7f8268d9f2b94c37bc3b418/staging/v4_3/xsmall/gguf
+SHA-256: dca66f01e3d1ea430ce4ff4e5c9c277baca79232f74a7f81b101c29ef4dc17a1
+Base model: https://huggingface.co/KazumaNaka/nazuna
 Runtime: llama.cpp (MIT License) via shared :ai-runtime (libkeyboard_ai.so)
-License: Apache License 2.0
+Base model license: Apache License 2.0
 Copyright (c) 2026 Kazuma Naka (KazumaProject)
 Upstream Attributions (Apache-2.0): llm-jp/llm-jp-3-150m (base), llm-jp/llm-jp-3-1.8b & Qwen/Qwen2.5-7B (distillation teachers)

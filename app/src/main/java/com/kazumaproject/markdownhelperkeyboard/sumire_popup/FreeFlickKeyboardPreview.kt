@@ -78,6 +78,7 @@ internal class FreeFlickKeyboardPreview(context: Context) : FrameLayout(context)
         keyboard.setPopupMapOptions(FreeFlickPreferences.read(context))
         keyboard.setFlickSensitivityValue(p.flick_sensitivity_preference ?: 100)
         keyboard.setFlickThresholdShape(com.kazumaproject.core.domain.flick.FlickThresholdShape.fromPreferenceValue(p.flick_threshold_shape_preference))
+        keyboard.setFlickGestureProfile(p.flickGestureProfile)
         keyboard.setLongPressTimeout((p.long_press_timeout_preference ?: 300).toLong())
         keyboard.setKeyPopupVisibility(
             p.sumire_show_flick_popup_preference,
