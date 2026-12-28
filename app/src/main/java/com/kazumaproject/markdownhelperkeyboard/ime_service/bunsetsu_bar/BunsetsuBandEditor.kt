@@ -92,6 +92,7 @@ object BunsetsuBandEditor {
         targetBoundaryCp: Int,
     ): BoundaryEditOutcome {
         if (items.isEmpty()) return noOpOutcome(0)
+        if (items.any { it.reading.isEmpty() }) return noOpOutcome(totalReadingCodePoints(items))
         val readingCps = concatReadingCodePoints(items)
         val total = readingCps.size
         if (total == 0 || targetBoundaryCp !in 0..total) return noOpOutcome(total)
@@ -251,6 +252,7 @@ object BunsetsuBandEditor {
         rightSegmentIndex: Int,
     ): BoundaryEditOutcome {
         val total = totalReadingCodePoints(items)
+        if (items.any { it.reading.isEmpty() }) return noOpOutcome(total)
         if (rightSegmentIndex !in 1 until items.size) return noOpOutcome(total)
 
         val starts = segmentStartCodePoints(items)
@@ -307,6 +309,7 @@ object BunsetsuBandEditor {
         undo: JoinUndoRecord?,
     ): Int {
         undo ?: return -1
+        if (items.any { it.reading.isEmpty() }) return -1
         var cursor = 0
         for (i in items.indices) {
             val item = items[i]
@@ -326,6 +329,9 @@ object BunsetsuBandEditor {
         items: List<BunsetsuBandItem>,
         undo: JoinUndoRecord,
     ): List<BunsetsuBandItem>? {
+        if (items.any { it.reading.isEmpty() } || undo.previousItems.any { it.reading.isEmpty() }) {
+            return null
+        }
         val expectedReading = undo.previousItems.joinToString("") { it.reading }
         if (expectedReading.isEmpty()) return null
 

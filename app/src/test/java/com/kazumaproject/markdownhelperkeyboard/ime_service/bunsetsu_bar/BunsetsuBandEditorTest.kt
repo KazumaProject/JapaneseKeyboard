@@ -220,4 +220,30 @@ class BunsetsuBandEditorTest {
         assertTrue(BunsetsuBandEditor.evaluateBoundaryTapJoin(segs, 0).isNoOp)
         assertTrue(BunsetsuBandEditor.evaluateBoundaryTapJoin(segs, 2).isNoOp)
     }
+
+    @Test
+    fun emptyReadingSegmentReturnsNoOpAndRejectsRestore() {
+        val withEmpty = items("今日は" to "きょうは", "" to "", "晴れ" to "はれ")
+        assertTrue(
+            BunsetsuBandEditor.evaluateDragOutcome(withEmpty, BoundaryEditKind.MOVE, 4, 2).isNoOp,
+        )
+        assertTrue(
+            BunsetsuBandEditor.evaluateDragOutcome(withEmpty, BoundaryEditKind.SPLIT, 4, 2).isNoOp,
+        )
+        assertTrue(BunsetsuBandEditor.evaluateBoundaryTapJoin(withEmpty, 1).isNoOp)
+
+        val validUndo = JoinUndoRecord(
+            joinedStartCp = 0,
+            joinedReading = "きょうははれ",
+            replacedFromCp = 0,
+            previousItems = items("今日は" to "きょうは", "晴れ" to "はれ"),
+        )
+        assertEquals(-1, BunsetsuBandEditor.findUndoSegmentIndex(withEmpty, validUndo))
+        assertNull(BunsetsuBandEditor.restoreJoinedSlice(withEmpty, validUndo))
+
+        val badUndo = validUndo.copy(
+            previousItems = items("今日は" to "きょうは", "" to "", "晴れ" to "はれ"),
+        )
+        assertNull(BunsetsuBandEditor.restoreJoinedSlice(items("今日は晴れ" to "きょうははれ"), badUndo))
+    }
 }

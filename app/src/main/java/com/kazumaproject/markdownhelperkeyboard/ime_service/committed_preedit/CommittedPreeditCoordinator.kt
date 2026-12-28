@@ -54,9 +54,11 @@ fun resolveAbsoluteCursorFromExtracted(
 ): EditorCursorRange? {
     if (textLength < 0 || startOffset < 0 || partialStartOffset >= 0) return null
     if (selectionStart !in 0..textLength || selectionEnd !in 0..textLength) return null
+    val selStart = minOf(selectionStart, selectionEnd)
+    val selEnd = maxOf(selectionStart, selectionEnd)
     return EditorCursorRange(
-        start = startOffset + selectionStart,
-        end = startOffset + selectionEnd,
+        start = startOffset + selStart,
+        end = startOffset + selEnd,
     )
 }
 
@@ -194,7 +196,7 @@ class CommittedPreeditCoordinator(
         val targetCursor = start + safeCursorOffset
         val curCursor = cursorNow()
         val needsRewrite = finalText != writtenText
-        val needsCursorMove = curCursor != targetCursor && safeCursorOffset < finalText.length
+        val needsCursorMove = curCursor != targetCursor
 
         if (needsRewrite || needsCursorMove) {
             val op = CommittedPreeditDiff.compute(writtenText, finalText)
@@ -215,8 +217,8 @@ class CommittedPreeditCoordinator(
             }
         }
 
-        transferPendingToUnreported(start, writtenText.length)
-        if (needsRewrite || needsCursorMove) {
+        transferPendingToUnreported(start, maxOf(writtenText.length, finalText.length))
+        if ((needsRewrite || needsCursorMove) && unreported.lastOrNull() != targetCursor) {
             recordUnreported(targetCursor)
         }
         clearOpenStateAndCancelTasks()
@@ -296,11 +298,11 @@ class CommittedPreeditCoordinator(
             }
 
             var coalescedHit = hit
-            if (coalescedHit != null && !coalescedHit.isIntermediate && coalescedHit.isOwnSnap) {
+            if (coalescedHit != null && !coalescedHit.isIntermediate) {
                 var currentHit: ExpectedSelection = coalescedHit
                 for (entry in expected) {
                     if (entry.editSeq <= currentHit.editSeq) continue
-                    if (entry.expectedCursor == newSelStart && !entry.isIntermediate && entry.isOwnSnap && entry.isRecovery) {
+                    if (entry.expectedCursor == newSelStart && !entry.isIntermediate && entry.isOwnSnap) {
                         currentHit = entry
                     } else {
                         break
@@ -530,7 +532,7 @@ class CommittedPreeditCoordinator(
                     isIntermediate = false,
                     isEndIntermediate = false,
                     finalCursor = targetCursor,
-                    isOwnSnap = true,
+                    isOwnSnap = false,
                     isRecovery = false,
                 ),
             )
@@ -575,17 +577,24 @@ class CommittedPreeditCoordinator(
         expectedSeq: Int,
     ) {
         if (between == target) return
-        lateinit var handle: PendingTaskHandle
-        handle = scheduler.postDelayed(KEEP_CURSOR_DELAY_MS) {
-            activeTasks.remove(handle)
+        val bridgeRef = java.lang.ref.WeakReference(bridge)
+        var handleRef: PendingTaskHandle? = null
+        var finished = false
+        val created = scheduler.postDelayed(KEEP_CURSOR_DELAY_MS) {
+            finished = true
+            handleRef?.let { activeTasks.remove(it) }
             if (fallbackToNative || !isOpen) return@postDelayed
             if (lastSelStart != between || lastSelEnd != between) return@postDelayed
             if (expectedSeq != editSeq || target !in openStart..(openStart + writtenText.length)) {
                 return@postDelayed
             }
-            ownSelection(bridge, target)
+            val liveBridge = bridgeRef.get() ?: return@postDelayed
+            ownSelection(liveBridge, target)
         }
-        activeTasks.add(handle)
+        handleRef = created
+        if (!finished) {
+            activeTasks.add(created)
+        }
     }
 
     private fun stillInEditor(bridge: CommittedPreeditEditorBridge, absCursor: Int): Boolean {

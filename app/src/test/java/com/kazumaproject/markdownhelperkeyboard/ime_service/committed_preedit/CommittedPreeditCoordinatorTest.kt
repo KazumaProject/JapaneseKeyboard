@@ -433,4 +433,111 @@ class CommittedPreeditCoordinatorTest {
         assertEquals(0, coordinator.expectedQueueSize)
         assertEquals(0, scheduler.activeCount())
     }
+
+    @Test
+    fun pendingRewriteSuppressesIntermediateFastBurstTapWhileOwnSnapAllowsUserTap() {
+        val scheduler = FakeScheduler()
+        val coordinator = CommittedPreeditCoordinator(clockMs = { scheduler.nowMs }, scheduler = scheduler)
+        val bridge = FakeEditorBridge()
+        coordinator.onSelectionUpdated(bridge, 0, 0, -1, -1)
+
+        // Two rewrites in flight without draining echoes yet.
+        coordinator.updateOpenPreedit(bridge, "あ")
+        coordinator.updateOpenPreedit(bridge, "あい")
+        coordinator.updateOpenPreedit(bridge, "あいう")
+        // Position 0 does not match any expected echo, yet must be suppressed while rewrite is pending.
+        bridge.selStart = 0
+        bridge.selEnd = 0
+        assertEquals(
+            SelectionEventResult.IgnoredOwnEcho,
+            coordinator.onSelectionUpdated(bridge, 0, 0, -1, -1),
+        )
+
+        // Flush final rewrite echo.
+        bridge.selStart = 3
+        bridge.selEnd = 3
+        assertEquals(
+            SelectionEventResult.IgnoredOwnEcho,
+            coordinator.onSelectionUpdated(bridge, 3, 3, -1, -1),
+        )
+
+        // Trigger cursor-only snap (same text, different cursor).
+        coordinator.updateOpenPreedit(bridge, "あいう", desiredCursorInText = 1)
+        // A real user tap at 0 (not matching any intermediate echo) must NOT be suppressed by ownSnap alone.
+        bridge.selStart = 0
+        bridge.selEnd = 0
+        assertEquals(
+            SelectionEventResult.TapInsideOpenRange(0),
+            coordinator.onSelectionUpdated(bridge, 0, 0, -1, -1),
+        )
+    }
+
+    @Test
+    fun closeAndCommitMovesMidSentenceCursorToEnd() {
+        val scheduler = FakeScheduler()
+        val coordinator = CommittedPreeditCoordinator(clockMs = { scheduler.nowMs }, scheduler = scheduler)
+        val bridge = FakeEditorBridge()
+        coordinator.onSelectionUpdated(bridge, 0, 0, -1, -1)
+
+        coordinator.updateOpenPreedit(bridge, "今日は晴れ")
+        bridge.drainAllReports(coordinator)
+
+        bridge.selStart = 2
+        bridge.selEnd = 2
+        assertEquals(
+            SelectionEventResult.TapInsideOpenRange(2),
+            coordinator.onSelectionUpdated(bridge, 2, 2, -1, -1),
+        )
+
+        coordinator.closeAndCommit(bridge, "今日は晴れ")
+        assertFalse(coordinator.isOpen)
+        assertEquals(5, bridge.selStart)
+        assertEquals(5, bridge.selEnd)
+    }
+
+    @Test
+    fun resolveAbsoluteCursorFromExtractedNormalizesReversedSelection() {
+        assertEquals(
+            EditorCursorRange(13, 17),
+            resolveAbsoluteCursorFromExtracted(
+                textLength = 20,
+                startOffset = 10,
+                partialStartOffset = -1,
+                selectionStart = 7,
+                selectionEnd = 3,
+            ),
+        )
+    }
+
+    @Test
+    fun scheduleKeepCursorHandlesSynchronousSchedulerWithoutCrashAndCancelsOnClose() {
+        val syncScheduler = object : CommittedPreeditScheduler {
+            override fun postDelayed(delayMs: Long, action: () -> Unit): PendingTaskHandle {
+                action()
+                return object : PendingTaskHandle {
+                    override fun cancel() = Unit
+                }
+            }
+        }
+        val coordinator = CommittedPreeditCoordinator(clockMs = { 1_000L }, scheduler = syncScheduler)
+        val bridge = FakeEditorBridge()
+        coordinator.onSelectionUpdated(bridge, 0, 0, -1, -1)
+
+        coordinator.updateOpenPreedit(bridge, "記者の運行予定")
+        bridge.drainAllReports(coordinator)
+        coordinator.updateOpenPreedit(bridge, "記者の運行予定", desiredCursorInText = 5)
+        bridge.drainAllReports(coordinator)
+        coordinator.updateOpenPreedit(bridge, "汽車の運行予定", desiredCursorInText = 5)
+
+        // Intermediate echo runs keepCursor synchronously — must not throw UninitializedPropertyAccessException.
+        bridge.selStart = 2
+        bridge.selEnd = 2
+        assertEquals(
+            SelectionEventResult.IgnoredOwnEcho,
+            coordinator.onSelectionUpdated(bridge, 2, 2, -1, -1),
+        )
+        assertEquals(5, bridge.selStart)
+        coordinator.closeAndCommit(bridge, "汽車の運行予定")
+        assertFalse(coordinator.isOpen)
+    }
 }
