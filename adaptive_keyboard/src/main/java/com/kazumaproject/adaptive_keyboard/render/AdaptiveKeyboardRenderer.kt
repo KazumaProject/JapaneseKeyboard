@@ -120,7 +120,13 @@ class AdaptiveKeyboardRenderer(context: Context) {
     ) {
         if (widthPx <= 0 || heightPx <= 0 || keys.isEmpty()) return
         val visualMorph = if (forceFullVisual) 1f else settings.effectiveVisualMorphStrength()
-        val scale = if (isInteractingFast || inflateProgress < 0.999f) 0.42f else 0.72f
+        val scale = when {
+            // Only the editor rebuilds the field on every drag. Limit its bitmap
+            // while moving, keeping text at display resolution and refining on release.
+            isInteractingFast && selectedKeyId != null -> minOf(0.42f, 200f / widthPx)
+            isInteractingFast || inflateProgress < 0.999f -> 0.42f
+            else -> 0.72f
+        }
         val targetW = (widthPx * scale).toInt().coerceIn(64, MAX_BAKED_WIDTH)
         val targetH = (heightPx * scale).toInt().coerceIn(48, MAX_BAKED_HEIGHT)
         val effectiveScale = targetW.toFloat() / widthPx.toFloat()
