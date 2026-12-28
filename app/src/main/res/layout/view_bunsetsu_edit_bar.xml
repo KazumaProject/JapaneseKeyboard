@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <LinearLayout
+        android:id="@+id/bunsetsu_bar_root"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:minHeight="46dp"
+        android:orientation="horizontal"
+        android:paddingStart="6dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="6dp"
+        android:paddingBottom="4dp">
+
+        <HorizontalScrollView
+            android:id="@+id/bunsetsu_bar_scroll"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:fillViewport="false"
+            android:overScrollMode="ifContentScrolls"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/bunsetsu_bar_band_single"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <ScrollView
+            android:id="@+id/bunsetsu_bar_wrap_scroll"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:overScrollMode="ifContentScrolls"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <com.kazumaproject.android.flexbox.FlexboxLayout
+                android:id="@+id/bunsetsu_bar_band_wrap"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:alignItems="center"
+                app:flexDirection="row"
+                app:flexWrap="wrap" />
+        </ScrollView>
+
+        <ImageButton
+            android:id="@+id/bunsetsu_bar_split_button"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/bunsetsu_edit_bar_split_cd"
+            android:padding="6dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_bunsetsu_split_add_24"
+            android:visibility="gone" />
+
+        <ImageButton
+            android:id="@+id/bunsetsu_bar_confirm_button"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/bunsetsu_edit_bar_confirm_cd"
+            android:padding="6dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/baseline_check_24" />
+    </LinearLayout>
+</merge>

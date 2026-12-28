@@ -20,6 +20,14 @@ import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceInputSettings
 import com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig
 
+/** Grouped configuration for the interactive bunsetsu editing bar. */
+data class BunsetsuEditBarConfig(
+    val enabled: Boolean = false,
+    val hideCandidatesUntilFocus: Boolean = true,
+    val maxLines: Int = 1,
+    val highlightUncertain: Boolean = true,
+)
+
 /** Appearance settings are grouped to keep snapshot copy/default calls within DEX's 255-word limit. */
 data class ImeKeyboardAppearance(
     val keyboardThemeMode: String,
@@ -202,6 +210,7 @@ data class ImePreferencesSnapshot(
     val bunsetsuSeparation: Boolean,
     val bunsetsuCursorMove: Boolean,
     val keepComposingTextOnConversion: Boolean = false,
+    val bunsetsuEditBarConfig: BunsetsuEditBarConfig = BunsetsuEditBarConfig(),
     val reconversionEnabled: Boolean,
     val conversionKeySwipePreference: Boolean,
     val physicalKeyboardInputMode: String,
@@ -616,6 +625,13 @@ data class ImePreferencesSnapshot(
                 bunsetsuCursorMove = appPreference.bunsetsu_cursor_move_preference,
                 keepComposingTextOnConversion =
                     appPreference.conversion_keep_composing_text_preference,
+                bunsetsuEditBarConfig = BunsetsuEditBarConfig(
+                    enabled = appPreference.bunsetsu_edit_bar_preference,
+                    hideCandidatesUntilFocus = appPreference.bunsetsu_edit_bar_hide_candidates_preference,
+                    maxLines = appPreference.bunsetsu_edit_bar_max_lines_preference
+                        .toIntOrNull()?.coerceIn(1, 2) ?: 1,
+                    highlightUncertain = appPreference.bunsetsu_edit_bar_highlight_uncertain_preference,
+                ),
                 reconversionEnabled = appPreference.reconversion_preference,
                 conversionKeySwipePreference =
                     appPreference.conversion_key_swipe_cursor_move_preference,

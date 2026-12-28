@@ -730,8 +730,9 @@ class UsabilityOnboardingFragment : Fragment() {
         cancelToggleTester()
         releaseActivePreview()
         val container = binding.onboardingStepContainer
-        // Changing an option rebuilds the step. Keep the guide's selection and one-shot demo.
+        // Changing an option rebuilds the step. Keep the guides' selection and one-shot demos.
         val guideCard = container.findViewById<View>(R.id.bunsetsu_cursor_guide)?.parent as? MaterialCardView
+        val editBarGuideCard = container.findViewById<View>(R.id.bunsetsu_edit_bar_guide)?.parent as? MaterialCardView
         container.removeAllViews()
 
         // Choosing a preset is explicit. Other edits need the user's actual settings as a base.
@@ -743,7 +744,7 @@ class UsabilityOnboardingFragment : Fragment() {
             OnboardingStep.PRESET -> buildPresetStep(container)
             OnboardingStep.KEYBOARDS -> buildKeyboardsStep(container)
             OnboardingStep.INPUT_FEEL -> buildInputFeelStep(container)
-            OnboardingStep.CONVERSION -> buildConversionStep(container, guideCard)
+            OnboardingStep.CONVERSION -> buildConversionStep(container, guideCard, editBarGuideCard)
             OnboardingStep.CANDIDATE_BAR -> buildCandidateBarStep(container)
             OnboardingStep.DICTIONARIES -> buildDictionariesStep(container)
             OnboardingStep.FINISH_AND_TRY -> buildFinishAndTryStep(container)
@@ -1437,7 +1438,11 @@ class UsabilityOnboardingFragment : Fragment() {
     // -------------------------------------------------------------------------
     // Step 3: Conversion Style
     // -------------------------------------------------------------------------
-    private fun buildConversionStep(container: LinearLayout, guideCard: MaterialCardView?) {
+    private fun buildConversionStep(
+        container: LinearLayout,
+        guideCard: MaterialCardView?,
+        editBarGuideCard: MaterialCardView?,
+    ) {
         val ctx = requireContext()
 
         // Highlighted Live Conversion Card
@@ -1608,6 +1613,20 @@ class UsabilityOnboardingFragment : Fragment() {
             layoutInflater.inflate(R.layout.view_bunsetsu_cursor_guide, this, true)
         }
         container.addView(bunsetsuCard, verticalCardParams(topDp = 10))
+
+        container.addView(
+            createSwitchCard(
+                title = getString(R.string.onboarding_bunsetsu_edit_bar_title),
+                summary = getString(R.string.onboarding_bunsetsu_edit_bar_desc),
+                checked = draft.bunsetsuEditBar,
+            ) { checked -> updateDraft(OnboardingOption.BUNSETSU_EDIT_BAR) { it.copy(bunsetsuEditBar = checked) } },
+            verticalCardParams(topDp = 10),
+        )
+
+        val bunsetsuEditBarDemoCard = editBarGuideCard ?: createOutlinedCard(highlighted = false).apply {
+            layoutInflater.inflate(R.layout.view_bunsetsu_edit_bar_guide, this, true)
+        }
+        container.addView(bunsetsuEditBarDemoCard, verticalCardParams(topDp = 10))
 
         container.addView(
             createSwitchCard(
@@ -2164,6 +2183,9 @@ class UsabilityOnboardingFragment : Fragment() {
             )
             if (draft.keepReading && !draft.liveConversion && !draft.bunsetsu) {
                 add(getString(R.string.conversion_keep_composing_text_title))
+            }
+            if (draft.bunsetsuEditBar) {
+                add(getString(R.string.bunsetsu_edit_bar_title))
             }
             if (draft.zeroQuery) add(getString(R.string.onboarding_summary_zero_query_part))
         }.joinToString(" / ")

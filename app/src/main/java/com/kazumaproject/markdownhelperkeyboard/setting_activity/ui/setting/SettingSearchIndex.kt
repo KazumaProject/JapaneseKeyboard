@@ -98,6 +98,19 @@ object SettingSearchIndex {
             "次候補", "プレビュー", "書き換えない", "そのまま", "既存優先",
             "keep composing", "composing text", "preview", "confirm", "iphone",
         ),
+        AppPreference.BUNSETSU_EDIT_BAR_KEY to listOf(
+            "文節編集バー", "文節", "スライド", "境界", "結合", "分割", "ルビ", "ふりがな",
+            "やり直し", "確定", "segment", "bunsetsu", "bar", "slide", "boundary", "split", "join", "ruby",
+        ),
+        AppPreference.BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY to listOf(
+            "文節編集バー", "候補を隠す", "候補欄", "タップ", "コンパクト", "bunsetsu", "hide candidates", "focus",
+        ),
+        AppPreference.BUNSETSU_EDIT_BAR_MAX_LINES_KEY to listOf(
+            "文節編集バー", "表示行数", "1行", "2行", "折り返し", "bunsetsu", "lines", "wrap",
+        ),
+        AppPreference.BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_KEY to listOf(
+            "文節編集バー", "あいまい", "強調", "ハイライト", "変換", "bunsetsu", "uncertain", "highlight",
+        ),
         "henkan_delete_tap_action" to listOf(
             "候補ハイライト時の削除キー動作", "変換解除", "変換モード", "変換を取り消す", "長押し", "前の候補",
             "cancel conversion", "previous candidate", "long press",

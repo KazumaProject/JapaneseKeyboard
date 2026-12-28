@@ -317,4 +317,9 @@
         <item>2</item>
         <item>3</item>
     </string-array>
+
+    <string-array name="bunsetsu_edit_bar_max_lines_entries">
+        <item>@string/bunsetsu_edit_bar_max_lines_one</item>
+        <item>@string/bunsetsu_edit_bar_max_lines_two</item>
+    </string-array>
 </resources>

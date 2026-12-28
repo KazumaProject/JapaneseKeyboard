@@ -65,6 +65,47 @@
             android:title="@string/delete_long_press_conversion_behavior_title"
             app:useSimpleSummaryProvider="true" />
 
+        <Preference
+            android:layout="@layout/view_bunsetsu_edit_bar_guide"
+            android:persistent="false"
+            android:selectable="false" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="bunsetsu_edit_bar_preference"
+            android:summaryOff="@string/bunsetsu_edit_bar_summary_off"
+            android:summaryOn="@string/bunsetsu_edit_bar_summary_on"
+            android:title="@string/bunsetsu_edit_bar_title"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:dependency="bunsetsu_edit_bar_preference"
+            android:key="bunsetsu_edit_bar_hide_candidates_preference"
+            android:summaryOff="@string/bunsetsu_edit_bar_hide_candidates_summary_off"
+            android:summaryOn="@string/bunsetsu_edit_bar_hide_candidates_summary_on"
+            android:title="@string/bunsetsu_edit_bar_hide_candidates_title"
+            app:iconSpaceReserved="false" />
+
+        <ListPreference
+            android:defaultValue="1"
+            android:dependency="bunsetsu_edit_bar_preference"
+            android:dialogTitle="@string/bunsetsu_edit_bar_max_lines_title"
+            android:entries="@array/bunsetsu_edit_bar_max_lines_entries"
+            android:entryValues="@array/bunsetsu_edit_bar_max_lines_values"
+            android:key="bunsetsu_edit_bar_max_lines_preference"
+            android:title="@string/bunsetsu_edit_bar_max_lines_title"
+            app:iconSpaceReserved="false"
+            app:useSimpleSummaryProvider="true" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:dependency="bunsetsu_edit_bar_preference"
+            android:key="bunsetsu_edit_bar_highlight_uncertain_preference"
+            android:summary="@string/bunsetsu_edit_bar_highlight_uncertain_summary"
+            android:title="@string/bunsetsu_edit_bar_highlight_uncertain_title"
+            app:iconSpaceReserved="false" />
+
     </com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CollapsiblePreferenceCategory>
 
     <com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CollapsiblePreferenceCategory
