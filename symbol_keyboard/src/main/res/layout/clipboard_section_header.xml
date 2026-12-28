@@ -1,11 +1,59 @@
 <?xml version="1.0" encoding="utf-8"?>
-<com.google.android.material.textview.MaterialTextView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/clipboard_header_text"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:paddingHorizontal="12dp"
-    android:paddingTop="8dp"
-    android:paddingBottom="2dp"
-    android:textColor="?attr/colorOnSurfaceVariant"
-    android:textSize="12sp"
-    android:textStyle="bold" />
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingHorizontal="6dp"
+    android:paddingTop="4dp"
+    android:paddingBottom="2dp">
+
+    <ImageView
+        android:id="@+id/clipboard_section_icon"
+        android:layout_width="15dp"
+        android:layout_height="15dp"
+        android:layout_marginEnd="6dp"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_clipboard_pin_24" />
+
+    <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/clipboard_header_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:includeFontPadding="false"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        tools:text="ピン留め" />
+
+    <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/clipboard_section_count"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:includeFontPadding="false"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="1dp"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        tools:text="2" />
+
+    <View
+        android:layout_width="0dp"
+        android:layout_height="1dp"
+        android:layout_weight="1" />
+
+    <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/clipboard_section_subtitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:textSize="12sp"
+        android:visibility="gone"
+        tools:text="1時間後に自動削除"
+        tools:visibility="visible" />
+
+</LinearLayout>

@@ -3139,6 +3139,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun requestAsyncClipboardItemsRefresh() {
+        syncClipboardRetentionToSymbolViews()
         val entities = latestVisibleClipboardEntities
         if (entities.isEmpty()) {
             loadedClipboardEntitiesSnapshot = emptyList()
@@ -6585,6 +6586,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cursorNativeSelectionStart = attribute?.initialSelStart ?: -1
         cursorNativeSelectionEnd = attribute?.initialSelEnd ?: -1
         dismissKeyboardSelectionPopups()
+        dismissClipboardPopups()
         if (!dictionaryConfigurationChanging) clipboardFloat?.hide()
         zenzFloatingWindow?.clear()
         composingGuide?.stop()
@@ -9620,6 +9622,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         resetCursorInputSession()
         invalidateRerankerAnchorContext()
         dismissKeyboardSelectionPopups()
+        dismissClipboardPopups()
         if (!dictionaryConfigurationChanging) clipboardFloat?.hide()
         physicalKeyboardPopupPositions.reset()
         modeSwitchAwaitingCursorPosition = false
@@ -9665,6 +9668,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         resetCursorInputSession()
         invalidateRerankerAnchorContext()
         dismissKeyboardSelectionPopups()
+        dismissClipboardPopups()
         if (!dictionaryConfigurationChanging) clipboardFloat?.hide()
         physicalKeyboardPopupPositions.reset()
         modeSwitchAwaitingCursorPosition = false
@@ -9733,6 +9737,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         floatingPhysicalToolbarWindow?.dismiss()
         floatingModeSwitchWindow?.dismiss()
         floatingKeyboardView?.dismiss()
+        dismissClipboardPopups()
         floatingCandidateWindow = null
         floatingDockWindow = null
         floatingPhysicalToolbarWindow = null
@@ -9760,6 +9765,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         resetCursorInputSession()
         invalidateRerankerAnchorContext()
         dismissKeyboardSelectionPopups()
+        dismissClipboardPopups()
         if (!dictionaryConfigurationChanging) clipboardFloat?.hide()
         floatingPhysicalToolbarWindow?.dismiss()
         imeSwitchPopupWindow?.dismiss()
@@ -24477,6 +24483,62 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun handleClipboardHistoryBatchAction(
+        items: List<ClipboardItem>,
+        action: ClipboardItemAction,
+    ) {
+        val ids = items.map { it.clipboardId() }.filter { it > 0L }.distinct()
+        if (ids.isEmpty()) return
+        when (action) {
+            ClipboardItemAction.PIN -> {
+                vibrate()
+                ioScope.launch {
+                    clipboardHistoryRepository.setPinnedByIds(ids, isPinned = true)
+                }
+            }
+
+            ClipboardItemAction.UNPIN -> {
+                vibrate()
+                ioScope.launch {
+                    clipboardHistoryRepository.setPinnedByIds(ids, isPinned = false)
+                    cleanupExpiredClipboardItemsIfNeededNow()
+                }
+            }
+
+            ClipboardItemAction.DELETE -> {
+                vibrate()
+                ioScope.launch {
+                    clipboardHistoryRepository.deleteByIds(ids)
+                }
+            }
+
+            ClipboardItemAction.PASTE -> Unit
+        }
+    }
+
+    private fun currentClipboardUnpinnedRetentionHoursOrNull(): Int? {
+        return if (isClipboardUnpinnedAutoDeleteEnabled()) {
+            clipboardUnpinnedRetentionHours()
+        } else {
+            null
+        }
+    }
+
+    private fun syncClipboardRetentionToSymbolViews() {
+        val retentionHours = currentClipboardUnpinnedRetentionHoursOrNull()
+        mainLayoutBinding?.keyboardSymbolViewOrNull?.setClipboardUnpinnedRetentionHours(retentionHours)
+        (splitInputs.values.map { it.binding.floatingSymbolKeyboard } +
+            listOfNotNull(floatingKeyboardBinding?.floatingSymbolKeyboard)).distinct()
+            .forEach { it.setClipboardUnpinnedRetentionHours(retentionHours) }
+    }
+
+    private fun dismissClipboardPopups() {
+        mainLayoutBinding?.keyboardSymbolViewOrNull?.dismissClipboardPopupMenu()
+        (splitInputs.values.map { it.binding.floatingSymbolKeyboard } +
+            listOfNotNull(floatingKeyboardBinding?.floatingSymbolKeyboard)).distinct()
+            .forEach { it.dismissClipboardPopupMenu() }
+    }
+
     private fun updateClipboardHistoryPin(item: ClipboardItem, isPinned: Boolean) {
         val id = item.clipboardId()
         if (id <= 0) return
@@ -34342,6 +34404,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setOnClipboardItemLongClickListener { item, action ->
                 handleClipboardHistoryItemAction(item, action)
             }
+            setOnClipboardBatchActionListener { items, action ->
+                handleClipboardHistoryBatchAction(items, action)
+            }
+            setClipboardUnpinnedRetentionHours(currentClipboardUnpinnedRetentionHoursOrNull())
             setClipboardHistoryEnabled(isClipboardHistoryFeatureEnabled)
             setOnClipboardHistoryToggleListener(this@IMEService)
             setDefaultEmojiSkinTone(defaultEmojiSkinTonePreference)
@@ -34448,6 +34514,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setOnClipboardItemLongClickListener { item, action ->
                 handleClipboardHistoryItemAction(item, action)
             }
+            setOnClipboardBatchActionListener { items, action ->
+                handleClipboardHistoryBatchAction(items, action)
+            }
+            setClipboardUnpinnedRetentionHours(currentClipboardUnpinnedRetentionHoursOrNull())
             setClipboardHistoryEnabled(isClipboardHistoryFeatureEnabled)
             setOnClipboardHistoryToggleListener(this@IMEService)
             setDefaultEmojiSkinTone(defaultEmojiSkinTonePreference)
@@ -35440,6 +35510,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         Timber.d("setSymbols: ${cachedEmoji?.size}")
         val initialMode = symbolKeyboardFirstItem ?: SymbolMode.EMOJI
+        syncClipboardRetentionToSymbolViews()
         ensureMainSymbolKeyboard(mainView).setSymbolLists(
             emojiList = cachedEmoji ?: emptyList(),
             emoticons = cachedEmoticons ?: emptyList(),
@@ -35473,6 +35544,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 historyDeferred.await().sortedByDescending { it.timestamp }.distinctBy { it.symbol }
         }
         Timber.d("setSymbols: ${cachedEmoji?.size}")
+        syncClipboardRetentionToSymbolViews()
         ensureMainSymbolKeyboard(mainView).setSymbolLists(
             emojiList = cachedEmoji ?: emptyList(),
             emoticons = cachedEmoticons ?: emptyList(),
@@ -35506,6 +35578,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             cachedClickedSymbolHistory =
                 historyDeferred.await().sortedByDescending { it.timestamp }.distinctBy { it.symbol }
         }
+        syncClipboardRetentionToSymbolViews()
         floatingKeyboardLayoutBinding.floatingSymbolKeyboard.setSymbolLists(
             emojiList = cachedEmoji ?: emptyList(),
             emoticons = cachedEmoticons ?: emptyList(),

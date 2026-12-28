@@ -30,15 +30,24 @@ interface ClipboardHistoryDao {
     @Query("UPDATE clipboard_history SET isPinned = :isPinned WHERE id = :id")
     suspend fun setPinned(id: Long, isPinned: Boolean)
 
+    @Query("UPDATE clipboard_history SET isPinned = :isPinned WHERE id IN (:ids)")
+    suspend fun setPinnedByIds(ids: List<Long>, isPinned: Boolean)
+
     @Query("SELECT * FROM clipboard_history WHERE isPinned = 0 AND timestamp < :threshold")
     suspend fun getExpiredUnpinnedItems(threshold: Long): List<ClipboardHistoryItem>
 
     @Query("DELETE FROM clipboard_history WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM clipboard_history WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
     @Query("DELETE FROM clipboard_history")
     suspend fun deleteAll()
 
     @Query("SELECT contentPath FROM clipboard_history WHERE id = :id")
     suspend fun getContentPathById(id: Long): String?
+
+    @Query("SELECT contentPath FROM clipboard_history WHERE id IN (:ids)")
+    suspend fun getContentPathsByIds(ids: List<Long>): List<String>
 }

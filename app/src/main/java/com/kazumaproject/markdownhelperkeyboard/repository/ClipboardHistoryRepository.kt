@@ -73,6 +73,14 @@ class ClipboardHistoryRepository @Inject constructor(
         dao.setPinned(id, isPinned)
     }
 
+    suspend fun setPinnedByIds(ids: List<Long>, isPinned: Boolean) = withContext(Dispatchers.IO) {
+        val validIds = ids.filter { it > 0L }.distinct()
+        if (validIds.isEmpty()) return@withContext
+        validIds.chunked(SQLITE_BIND_BATCH_SIZE).forEach { chunk ->
+            dao.setPinnedByIds(chunk, isPinned)
+        }
+    }
+
     /**
      * 本文テキストの取得
      */
@@ -160,6 +168,16 @@ class ClipboardHistoryRepository @Inject constructor(
         dao.deleteById(id)
     }
 
+    suspend fun deleteByIds(ids: List<Long>) = withContext(Dispatchers.IO) {
+        val validIds = ids.filter { it > 0L }.distinct()
+        if (validIds.isEmpty()) return@withContext
+        validIds.chunked(SQLITE_BIND_BATCH_SIZE).forEach { chunk ->
+            val paths = dao.getContentPathsByIds(chunk)
+            paths.forEach { path -> fileStore.deleteFile(path) }
+            dao.deleteByIds(chunk)
+        }
+    }
+
     suspend fun deleteExpiredUnpinnedItems(retentionHours: Int): Int = withContext(Dispatchers.IO) {
         val retentionMillis = retentionHours.coerceIn(1, 72) * 60L * 60L * 1000L
         val threshold = System.currentTimeMillis() - retentionMillis
@@ -201,5 +219,9 @@ class ClipboardHistoryRepository @Inject constructor(
             .replace(Regex("[\\n\\r\\s]+"), " ")
             .trim()
             .let { if (text.length > 150) "$it..." else it }
+    }
+
+    companion object {
+        private const val SQLITE_BIND_BATCH_SIZE = 500
     }
 }
