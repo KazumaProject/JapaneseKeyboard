@@ -8,13 +8,11 @@ import com.google.gson.JsonParser
 import com.kazumaproject.core.domain.extensions.toZenkaku
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
-import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
 import com.kazumaproject.markdownhelperkeyboard.custom_romaji.database.RomajiMapEntity
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
-import com.kazumaproject.markdownhelperkeyboard.ime_service.models.SymbolKeyboardState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.CustomRomajiScreenConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.SplitKeyboardSelection
@@ -326,47 +324,30 @@ class CustomKeyboardPerLayoutRomajiServiceTest {
         val splitStateClass = Class.forName(
             "com.kazumaproject.markdownhelperkeyboard.ime_service.IMEService\$SplitInputState"
         )
-        val primaryCtor = splitStateClass.declaredConstructors
-            .first { c ->
-                val types = c.parameterTypes
-                types.isNotEmpty() && types[0] == SplitSlot::class.java && !c.isSynthetic
-            }
-            .apply { isAccessible = true }
+        val constructor = splitStateClass.declaredConstructors.single {
+            it.parameterTypes.last().name.endsWith("DefaultConstructorMarker")
+        }.apply { isAccessible = true }
 
         fun newSplitState(slot: SplitSlot, stableId: String): Any {
             val binding = FloatingKeyboardLayoutBinding.inflate(LayoutInflater.from(themed))
             val selection = SplitKeyboardSelection(KeyboardType.CUSTOM, stableId)
-            val params = arrayOfNulls<Any>(primaryCtor.parameterCount)
-            params[0] = slot
-            params[1] = selection
-            params[2] = binding
-            params[3] = SuggestionAdapter()
-            params[4] = TenKeyQWERTYMode.Custom
-            params[5] = InputMode.ModeJapanese
-            params[6] = false
-            params[7] = KeyboardInputMode.HIRAGANA
-            params[8] = CustomKeyboardShiftState.OFF
-            params[9] = CustomKeyboardShiftState.OFF
-            params[10] = CustomKeyboardShiftState.OFF
-            params[11] = true
-            params[12] = false
-            params[13] = null
-            params[14] = RestartInputModeQwertyReturnSource.None
-            params[15] = false
-            params[16] = false
-            params[17] = false
-            params[18] = false
-            params[19] = SymbolKeyboardState()
-            params[20] = null
-            params[21] = null
-            params[22] = TenKeyQWERTYMode.Custom
-            params[23] = false
-            params[24] = null
-            params[25] = null
-            params[26] = null
-            params[27] = null
-            params[28] = null
-            return primaryCtor.newInstance(*params)
+            val required = arrayOf(
+                slot, selection, binding, SuggestionAdapter(),
+                TenKeyQWERTYMode.Custom, InputMode.ModeJapanese, false,
+            )
+            val args = constructor.parameterTypes.map<Class<*>, Any?> {
+                when (it) {
+                    Boolean::class.javaPrimitiveType -> false
+                    Int::class.javaPrimitiveType -> 0
+                    else -> null
+                }
+            }.toTypedArray()
+            required.copyInto(args)
+            // Use Kotlin defaults for optional pane state, then enable this layout's romaji mode.
+            args[args.lastIndex - 1] = -1 shl required.size
+            return constructor.newInstance(*args).also {
+                ReflectionHelpers.setField(it, "customRomaji", true)
+            }
         }
 
         val splitInputs = ReflectionHelpers.getField<LinkedHashMap<SplitSlot, Any>>(service, "splitInputs")

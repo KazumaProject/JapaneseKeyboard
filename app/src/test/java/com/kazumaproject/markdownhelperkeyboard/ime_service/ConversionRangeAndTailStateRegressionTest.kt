@@ -592,8 +592,12 @@ class ConversionRangeAndTailStateRegressionTest {
         assertEquals("abc", inputFlow.value)
         assertEquals("de", tailRef.get())
 
-        Reflect.callInstanceMethod<Unit>(service, "handleCommitAndInsertSpace")
+        // A rendered preview may differ from the raw text on the left of the cursor.
+        editorState.composing = "previewde"
+        listener.onAction(KeyAction.CommitAndInsertSpace, false)
 
+        assertEquals("abc ", editorState.beforeCursor)
+        assertEquals("de", editorState.afterCursor)
         assertEquals("", inputFlow.value)
         assertEquals("", tailRef.get())
         assertEquals("", editorState.composing.toString())

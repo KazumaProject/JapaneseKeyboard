@@ -374,7 +374,11 @@ class VoiceKeyboardSpaceConversionTest {
         modeFlow.value = TenKeyQWERTYMode.Voice
         setField(service, "voiceKeyboardLanguage", "ja-JP")
 
-        val engine = Mockito.mock(com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine::class.java)
+        val engine = mockKanjiEngine(
+            surface = "科学",
+            reading = "かがく",
+            converted = listOf(Candidate(string = "化学", type = 1, length = 3u, score = 100, yomi = "かがく")),
+        )
         val userDictRepo = Mockito.mock(com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository::class.java)
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         val started = kotlinx.coroutines.CompletableDeferred<Unit>()
@@ -419,9 +423,11 @@ class VoiceKeyboardSpaceConversionTest {
 
         // 2. Switch language directly to EN-US BEFORE async fetch completes (exercises completion guard
         //    even if the job wasn't cancelled yet), AND verify onLanguageToggleClick also exits Henkan.
+        val request = getField(service, "voiceCandidateJob") as kotlinx.coroutines.Job
         setField(service, "voiceKeyboardLanguage", "en-US")
         gate.complete(Unit)
         awaitVoiceCandidateJobOnMainLooper(service)
+        assertFalse("The stale conversion must finish without failing or being cancelled", request.isCancelled)
 
         // Must remain in English mode with isHenkan=false, and Left cursor must move into tail!
         assertFalse((getField(service, "isHenkan") as AtomicBoolean).get())

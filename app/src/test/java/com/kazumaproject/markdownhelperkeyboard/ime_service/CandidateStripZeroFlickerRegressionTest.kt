@@ -50,6 +50,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.Ke
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.KeyboardGeometryPreferences
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateReranker
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import com.kazumaproject.markdownhelperkeyboard.text_macro.ExpandedMacro
@@ -273,6 +274,8 @@ class CandidateStripZeroFlickerRegressionTest {
                 ),
             )
             it.appPreference = AppPreference
+            // These tests supply their own candidates. Avoid starting the native model on the host JVM.
+            ReflectionHelpers.setField(it, "candidateRerankerInstance", CandidateReranker.NO_OP)
             it.zenzRuntimeClient = mock()
             it.userDictionaryRepository = mock()
             it.userTemplateRepository = mock()

@@ -28,9 +28,29 @@ class OpenSourceLicensesTest {
             assertEquals(items.size, items.map { it.id }.toSet().size)
             assertTrue(items.all { it.title.isNotBlank() && it.summary.isNotBlank() })
         }
-        assertEquals(138, full.count { it.id.startsWith("library/") })
-        assertEquals(136, lite.count { it.id.startsWith("library/") })
-        assertEquals(lite.map { it.id }.toSet(), fdroid.map { it.id }.toSet())
+        val modules = context.assets.open("software-licenses/catalog.json").bufferedReader().use {
+            JSONObject(it.readText()).getJSONArray("modules")
+        }
+        for ((variant, items) in listOf(
+            "fullStandardRelease" to full,
+            "liteStandardRelease" to lite,
+            "liteFdroidRelease" to fdroid,
+        )) {
+            val expected = buildSet {
+                for (i in 0 until modules.length()) {
+                    val module = modules.getJSONObject(i)
+                    val variants = module.getJSONArray("variants")
+                    if ((0 until variants.length()).any { variants.getString(it) == variant }) {
+                        add("library/${module.getString("group")}:${module.getString("name")}/${module.getString("version")}")
+                    }
+                }
+            }
+            assertEquals(variant, expected, items.map { it.id }.filter { it.startsWith("library/") }.toSet())
+        }
+        val zstd = "library/com.github.luben:zstd-jni/1.5.7-29"
+        assertTrue(full.any { it.id == zstd })
+        assertTrue(lite.any { it.id == zstd })
+        assertEquals(lite.map { it.id }.toSet() - zstd, fdroid.map { it.id }.toSet())
         assertTrue(full.any { it.id == "zenz-model" })
         assertFalse(lite.any { it.id in listOf("zenz-model", "llama.cpp", "external-models") })
         assertTrue(full.any { it.id.contains("litertlm-android") })
@@ -42,14 +62,17 @@ class OpenSourceLicensesTest {
     }
 
     @Test fun universalAiRuntimeKeepsPinnedNoticesInFullEditionOnly() {
-        val native = catalog.sections("full", false).flatMap { it.items }.first { it.id == "ai-runtime" }.document()
+        assertFalse(catalog.sections("lite", false).flatMap { it.items }.any { it.id == "ai-runtime" })
+        val packaged = "ai-runtime-notices.txt" in context.assets.list("software-licenses").orEmpty()
+        assertEquals(BuildConfig.HAS_ZENZ, packaged)
+        if (!packaged) return
+        val native = catalog.sections("full", false).flatMap { it.items }.single { it.id == "ai-runtime" }.document()
         assertTrue(native.contains("cd959bae99ff4bed22bef2604f45241c09bbb8c8"))
         assertTrue(native.contains("0d3f509e57041fbd073a1ee84cd9ccd36d148446"))
         assertTrue(native.contains("04f10f650d514df88b76d25e83db360142c7b174"))
         assertTrue(native.contains("The ggml authors"))
         assertTrue(native.contains("Sean Barrett"))
         assertTrue(native.contains("David Reid"))
-        assertFalse(catalog.sections("lite", false).flatMap { it.items }.any { it.id == "ai-runtime" })
     }
 
     @Test fun dictionaryNoticesCoverEverySelectableCategoryAndCurrentRelease() {
