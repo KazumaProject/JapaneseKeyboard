@@ -272,7 +272,6 @@ import com.kazumaproject.markdownhelperkeyboard.kana_typo.ShortWordDakutenRescue
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialTouchBuffer
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.ViterbiCorrectionVerifier
-import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PREDICTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_ENGLISH
@@ -28612,27 +28611,47 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             zenzEnableStatePreference == true || composingTextArbiter.isPreviewVisible()
         ) return
         val top = candidateForAutomaticApplication(current, candidates) ?: return
-        if (!canApplyLiveConversionCandidate(top) || top.effectiveLength != current.length) return
+        // The next key is already here. Keep the last matching row and composing text
+        // together instead of flashing an unranked completion or a different fallback.
+        if (!canApplyLiveConversionCandidate(top) || top.effectiveLength != current.length ||
+            (top.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
+        ) return
         // Only an interrupted request needs a provisional order. Never feed this
         // order back into Nazuna or use it to replace a completed result.
         val previous = liveConversionDisplay?.takeIf {
             it.text == cursorWrittenComposing?.text &&
                 appPreference.candidate_order_override_enable_preference != true
         }
-        val retained = previous?.takeIf { top === candidates.firstOrNull() }?.let {
+        val retained = previous?.let {
             continuingLiveCandidate(current, candidates, it.reading, it.text, it.segments)
                 ?.takeIf { candidate -> candidate in fullCandidates }
         }
-        val provisional = retained ?: top
-        val preview = previous?.continueInterruptedKana(current, provisional) ?: provisional
-        publishSuggestionCandidates(
-            current,
-            candidates.withLiveCandidateFirst(retained),
-            fullCandidates.withLiveCandidateFirst(retained),
-        )
+        val displayed = candidates.withLiveCandidateFirst(retained)
+        val preview = displayed.first()
+        if (previous?.wouldRevertLiveText(current, preview) == true) return
+        publishSuggestionCandidates(current, displayed, fullCandidates.withLiveCandidateFirst(retained))
         if (shouldApplyCandidateResult(current, token) && candidateRefreshCoordinator.isCurrent(request)) {
             applyFirstSuggestion(preview)
         }
+    }
+
+    private fun LiveConversionDisplay.wouldRevertLiveText(input: String, top: Candidate): Boolean {
+        if (input.length <= reading.length || !input.startsWith(reading) ||
+            top.commitText != top.string || top.standaloneUnigramMatched ||
+            KanaTypoUserProtection.isProtectedCandidate(top)
+        ) return false
+        // Typing through a displayed completion must not briefly shorten it.
+        if (top.string.length < text.length && text.startsWith(top.string)) return true
+
+        // Avoid undoing a converted prefix just to change the open kana to katakana.
+        // A real word spanning the boundary can still replace it.
+        val literal = text.commonSuffixWith(reading)
+        if (literal.isEmpty() || literal.length == text.length ||
+            top.string.startsWith(text.dropLast(literal.length))
+        ) return false
+        val tail = literal + input.substring(reading.length)
+        return tail.all { it in 'ぁ'..'ゖ' } &&
+            top.string.takeLast(tail.length).hiraganaToKatakana() == tail.hiraganaToKatakana()
     }
 
     private suspend fun updateDisplayedCandidates(
@@ -29026,83 +29045,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         fullLength = effectiveLength,
     )
 
-    private fun Candidate.predictsBeyond(input: String): Boolean =
-        (correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0 ||
-            (type == CANDIDATE_TYPE_PREDICTION && effectiveLength > input.length)
-
     private fun candidateForAutomaticApplication(
         input: String,
         candidates: List<Candidate>,
         skipLoading: Boolean = false,
     ): Candidate? {
         if (utilityCandidateProvider.provide(input, utilityCandidateConfig).hasCandidates) return null
-        val top = candidates.firstOrNull { !skipLoading || !it.isZenzLiveLoadingPlaceholder() } ?: return null
-        if (!top.predictsBeyond(input) || currentInputModeForSession != InputMode.ModeJapanese ||
-            !isNazunaRerankerActive()
-        ) return top
-
-        // A lattice prediction consumes the entire reading even when it supplies an untyped
-        // suffix. Keep the ranked list intact for manual selection.
-        val exact = candidates.firstOrNull {
-            it.effectiveLength == input.length && !it.predictsBeyond(input) && canApplyLiveConversionCandidate(it)
-        }
-        return continueBeforePredictedSuffix(input, top, exact) ?: exact
-    }
-
-    private fun continueBeforePredictedSuffix(
-        input: String,
-        prediction: Candidate,
-        exact: Candidate?,
-    ): Candidate? {
-        // A non-predicted alternative can turn a converted word back into kana for one frame.
-        // Keep what the editor already shows only when the new prediction agrees with both
-        // that prefix and the literal extension. Never trim a surface by its reading length.
-        val previous = liveConversionDisplay ?: return null
-        if (previous.text != cursorWrittenComposing?.text || !input.startsWith(previous.reading) ||
-            stringInTail.get().isNotEmpty() || isHenkan.get() ||
-            !canApplyLiveConversionCandidate(prediction) || !prediction.commitText.startsWith(previous.text)
-        ) return null
-        val appended = input.substring(previous.reading.length)
-        val text = previous.text + appended
-        if (!prediction.commitText.startsWith(text) || exact?.commitText == text) return null
-        return previous.withLiteralExtension(input, appended, prediction.score)
-    }
-
-    private fun LiveConversionDisplay.continueInterruptedKana(input: String, top: Candidate): Candidate? {
-        // An interrupted ranking can convert the open kana at the end, but should
-        // not undo an earlier conversion while doing so. Check the actual preview
-        // after filtering predictions and resolving alternatives, never the strip order.
-        if (input.length <= reading.length || !input.startsWith(reading) ||
-            top.commitText != top.string || top.standaloneUnigramMatched ||
-            KanaTypoUserProtection.isProtectedCandidate(top)
-        ) return null
-        val literal = text.commonSuffixWith(reading)
-        if (literal.isEmpty() || literal.length == text.length ||
-            top.string.startsWith(text.dropLast(literal.length))
-        ) return null
-        // Only a kana script change is provisional here. A new conversion spanning
-        // this boundary must be free to replace the open word on the next key.
-        val appended = input.substring(reading.length)
-        val tail = literal + appended
-        if (!tail.all { it in 'ぁ'..'ゖ' } ||
-            top.string.takeLast(tail.length).hiraganaToKatakana() != tail.hiraganaToKatakana()
-        ) return null
-        return withLiteralExtension(input, appended, top.score)
-    }
-
-    private fun LiveConversionDisplay.withLiteralExtension(
-        input: String,
-        appended: String,
-        score: Int,
-    ): Candidate {
-        val path = if (appended.isEmpty() || segments.isEmpty()) segments else {
-            segments + CandidateConversionSegment(reading.length, input.length, appended)
-        }
-        // For the editor only. No generated candidate is added to the strip or the ranker.
-        return Candidate(
-            text + appended, CANDIDATE_TYPE_CONVERSION, input.length.toUByte(), score,
-            conversionSegments = path, fullLength = input.length,
-        )
+        return candidates.firstOrNull { !skipLoading || !it.isZenzLiveLoadingPlaceholder() }
     }
 
     private fun commitExplicitUtilityCandidateOnEnter(
