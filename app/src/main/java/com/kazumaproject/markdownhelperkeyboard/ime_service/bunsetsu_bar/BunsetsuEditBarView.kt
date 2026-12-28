@@ -99,6 +99,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         fun onBoundaryEditCommitted(outcome: BoundaryEditOutcome)
         fun onUndoJoinClicked()
         fun onConfirmClicked()
+        fun onRegisterWordClicked(segmentIndex: Int) {}
     }
 
     var listener: Listener? = null
@@ -108,6 +109,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     private val singleBand: LinearLayout
     private val wrapScroll: ScrollView
     private val wrapBand: FlexboxLayout
+    private val registerWordButton: ImageButton
     private val splitButton: ImageButton
     private val confirmButton: ImageButton
 
@@ -132,9 +134,16 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         singleBand = findViewById(R.id.bunsetsu_bar_band_single)
         wrapScroll = findViewById(R.id.bunsetsu_bar_wrap_scroll)
         wrapBand = findViewById(R.id.bunsetsu_bar_band_wrap)
+        registerWordButton = findViewById(R.id.bunsetsu_bar_register_word_button)
         splitButton = findViewById(R.id.bunsetsu_bar_split_button)
         confirmButton = findViewById(R.id.bunsetsu_bar_confirm_button)
 
+        registerWordButton.setOnClickListener {
+            val idx = currentFocusedIndex
+            if (idx in currentItems.indices) {
+                listener?.onRegisterWordClicked(idx)
+            }
+        }
         confirmButton.setOnClickListener { listener?.onConfirmClicked() }
         attachSplitButtonTouch()
         applyThemeColors(colors)
@@ -147,6 +156,11 @@ class BunsetsuEditBarView @JvmOverloads constructor(
             ColorUtils.setAlphaComponent(themeColors.accent, 36),
         )
         confirmButton.setColorFilter(themeColors.accent)
+        registerWordButton.background = buildCircleRippleBg(
+            ColorUtils.setAlphaComponent(themeColors.bandSurface, 235),
+            strokeColor = themeColors.bandStroke,
+        )
+        registerWordButton.setColorFilter(themeColors.textPrimary)
         splitButton.background = buildCircleRippleBg(
             ColorUtils.setAlphaComponent(themeColors.bandSurface, 235),
             strokeColor = themeColors.bandStroke,
@@ -164,12 +178,18 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         maxLines: Int = 1,
         highlightUncertain: Boolean = true,
         undoRemainingMs: Long = 0L,
+        allowWordRegister: Boolean = true,
     ) {
         currentItems = items
         currentFocusedIndex = focusedIndex
         currentUndoIndex = undoSegmentIndex
         currentMaxLines = maxLines.coerceIn(1, 2)
         currentHighlightUncertain = highlightUncertain
+
+        val focusedCanRegister = allowWordRegister &&
+            focusedIndex in items.indices &&
+            items[focusedIndex].reading.isNotBlank()
+        registerWordButton.visibility = if (focusedCanRegister) View.VISIBLE else View.GONE
 
         val focusedCanSplit = focusedIndex in items.indices &&
             items[focusedIndex].reading.codePointCount(0, items[focusedIndex].reading.length) >= 2
@@ -237,6 +257,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         clearUndoTimer()
         clearWrapResizeRunnable()
         listener = null
+        registerWordButton.setOnClickListener(null)
         confirmButton.setOnClickListener(null)
         splitButton.setOnTouchListener(null)
         clearBandContainer(singleBand)

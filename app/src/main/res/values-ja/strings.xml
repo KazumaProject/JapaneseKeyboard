@@ -1024,6 +1024,8 @@
     <string name="bunsetsu_edit_bar_guide_a11y">文節境界スライドの例: %1$s</string>
     <string name="bunsetsu_edit_bar_confirm_cd">入力中の文節を確定</string>
     <string name="bunsetsu_edit_bar_split_cd">ドラッグして選択中の文節を分割</string>
+    <string name="bunsetsu_edit_bar_register_word_cd">選択中の文節をユーザー辞書に登録</string>
+    <string name="bunsetsu_edit_bar_word_registered_toast">「%1$s」をユーザー辞書に登録しました</string>
     <string name="bunsetsu_edit_bar_undo_cd">文節の結合を取り消す</string>
     <string name="bunsetsu_edit_bar_boundary_cd">%1$sと%2$sの境界を結合またはドラッグ</string>
     <string name="bunsetsu_edit_bar_segment_cd">文節 %1$s、読み %2$s</string>

@@ -110,6 +110,30 @@ internal class FloatingDictionaryController(
         onStateChanged()
     }
 
+    fun openAddForm(
+        kind: DictionaryKind,
+        initialReading: String,
+        initialWord: String,
+        closeOnDone: Boolean = false,
+        onSaved: ((DictionaryEntry) -> Unit)? = null,
+    ): Boolean {
+        val panel = panels.getOrPut(kind) { Panel(kind) }
+        panel.visible = true
+        panel.show()
+        if (!panel.visible) {
+            onStateChanged()
+            return false
+        }
+        panel.showAddForm(
+            initialReading = initialReading,
+            initialWord = initialWord,
+            closeOnDone = closeOnDone,
+            onSaved = onSaved,
+        )
+        onStateChanged()
+        return true
+    }
+
     /** Temporarily release window tokens during configuration changes without losing drafts. */
     fun detach() {
         focus(null)
@@ -185,6 +209,8 @@ internal class FloatingDictionaryController(
         private val empty = label(context.getString(R.string.floating_dictionary_empty))
         private val adapter = EntryAdapter()
         private var busy = false
+        private var inlineFormActive = false
+        private var pendingOnSaved: ((DictionaryEntry) -> Unit)? = null
 
         init {
             root.setColors(palette)
@@ -246,15 +272,54 @@ internal class FloatingDictionaryController(
         }
 
         private fun showForm(original: DictionaryEntry?) {
+            showFormInternal(original = original)
+        }
+
+        fun showAddForm(
+            initialReading: String,
+            initialWord: String,
+            closeOnDone: Boolean,
+            onSaved: ((DictionaryEntry) -> Unit)?,
+        ) {
+            showFormInternal(
+                original = null,
+                initialReading = initialReading,
+                initialWord = initialWord,
+                closeOnDone = closeOnDone,
+                onSaved = onSaved,
+            )
+        }
+
+        private fun showFormInternal(
+            original: DictionaryEntry?,
+            initialReading: String = "",
+            initialWord: String = "",
+            closeOnDone: Boolean = false,
+            onSaved: ((DictionaryEntry) -> Unit)? = null,
+        ) {
             focus(null)
+            inlineFormActive = closeOnDone
+            pendingOnSaved = onSaved
             val page = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             val scroll = ScrollView(context).apply { isFillViewport = true; addView(page) }
             val form = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             }
-            val reading = editor(R.string.floating_dictionary_reading).apply { setSingleLine(true); hint = null; setText(original?.reading.orEmpty()) }
-            val word = editor(R.string.floating_dictionary_word).apply { minLines = 2; hint = null; setText(original?.word.orEmpty()) }
+            val readingText = original?.reading ?: initialReading
+            val wordText = original?.word ?: initialWord
+            val reading = editor(R.string.floating_dictionary_reading).apply {
+                setSingleLine(true)
+                hint = null
+                setText(readingText)
+                setSelection(text?.length ?: 0)
+            }
+            val word = editor(R.string.floating_dictionary_word).apply {
+                minLines = 2
+                hint = null
+                setText(wordText)
+                setSelection(text?.length ?: 0)
+            }
             val score = editor(R.string.floating_dictionary_score).apply {
                 inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
                 setText((original?.score ?: if (kind == DictionaryKind.LEARN) 3000 else 4000).toString())
@@ -308,10 +373,22 @@ internal class FloatingDictionaryController(
                     error.text = context.getString(R.string.floating_dictionary_invalid)
                 } else {
                     val entry = DictionaryEntry(original?.id ?: 0, normalizedReading, normalizedWord, value, pos.selectedItemPosition)
-                    mutate(error, { store.save(kind, entry, original == null) }) { showList() }
+                    mutate(error, { store.save(kind, entry, original == null) }) {
+                        val callback = pendingOnSaved
+                        pendingOnSaved = null
+                        inlineFormActive = false
+                        showList()
+                        if (closeOnDone) hide()
+                        callback?.invoke(entry)
+                    }
                 }
             }
-            action(R.string.cancel_string) { showList() }
+            action(R.string.cancel_string) {
+                pendingOnSaved = null
+                inlineFormActive = false
+                showList()
+                if (closeOnDone) hide()
+            }
             if (original != null) action(R.string.delete_string) {
                 focus(null)
                 val confirm = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -325,7 +402,7 @@ internal class FloatingDictionaryController(
             }
             body.removeAllViews(); body.addView(form, FrameLayout.LayoutParams(-1, -1))
             root.setKeyboardFont(keyboardFontSnapshot)
-            focus(reading)
+            focus(if (original == null && initialReading.isNotBlank()) word else reading)
         }
 
         private fun mutate(error: TextView, action: suspend () -> Unit, success: () -> Unit) {
@@ -339,14 +416,26 @@ internal class FloatingDictionaryController(
             }
         }
         private fun showList() {
+            pendingOnSaved = null
+            inlineFormActive = false
             if (ownsEditor()) focus(null)
             body.removeAllViews(); body.addView(listPage, FrameLayout.LayoutParams(-1, -1))
         }
 
-        fun destroy() { visible = false; unmount(); panelScope.cancel() }
+        fun destroy() {
+            pendingOnSaved = null
+            inlineFormActive = false
+            visible = false
+            unmount()
+            panelScope.cancel()
+        }
 
         fun hide() {
-            if (ownsEditor()) focus(null)
+            if (inlineFormActive) {
+                showList()
+            } else if (ownsEditor()) {
+                focus(null)
+            }
             visible = false; editingLayout = false; root.setEditing(false); unmount(); onStateChanged()
         }
         private fun ownsEditor(): Boolean {

@@ -1075,6 +1075,8 @@
     <string name="bunsetsu_edit_bar_guide_a11y">Segment boundary demo: %1$s</string>
     <string name="bunsetsu_edit_bar_confirm_cd">Confirm composing text</string>
     <string name="bunsetsu_edit_bar_split_cd">Drag to split the selected segment</string>
+    <string name="bunsetsu_edit_bar_register_word_cd">Register selected segment in user dictionary</string>
+    <string name="bunsetsu_edit_bar_word_registered_toast">Registered "%1$s" in user dictionary</string>
     <string name="bunsetsu_edit_bar_undo_cd">Undo segment join</string>
     <string name="bunsetsu_edit_bar_boundary_cd">Join or drag boundary between %1$s and %2$s</string>
     <string name="bunsetsu_edit_bar_segment_cd">Segment %1$s, reading %2$s</string>
