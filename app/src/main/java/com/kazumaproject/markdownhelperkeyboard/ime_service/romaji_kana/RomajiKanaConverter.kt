@@ -406,6 +406,14 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
             .toSet()
     }
 
+    private val customLayoutRuleStartChars: Set<Char> by lazy {
+        halfWidthRomajiToKana.keys
+            .asSequence()
+            .filter { it.isNotEmpty() }
+            .map { it[0] }
+            .toSet()
+    }
+
     internal fun shouldConvertCustomMultiChar(
         text: String,
         isShiftOrCapsActive: Boolean,
@@ -416,11 +424,13 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
         existingInput = existingInput,
         rules = halfWidthRomajiToKana,
         multiCharRulePrefixes = customLayoutMultiCharPrefixes,
+        ruleStartChars = customLayoutRuleStartChars,
         maxCarryLength = maxOf(maxKeyLength - 1, 1),
         maxKeyLength = maxKeyLength,
         allowAutoSokuon = true,
         sokuonConsonants = CUSTOM_LAYOUT_SOKUON_CONSONANTS,
-        allowAutoN = false,
+        allowAutoN = true,
+        autoNMode = CustomMultiCharAutoNMode.CUSTOM_LAYOUT,
         normalizeFullWidthLowercase = true,
     )
 
@@ -743,6 +753,11 @@ class RomajiKanaConverter(private val romajiToKana: Map<String, Pair<String, Int
 private const val DEFAULT_CUSTOM_ROMAJI_PUNCTUATION = "-~.,[]"
 private const val CUSTOM_MULTI_CHAR_SOKUON_CONSONANTS = "kstcpbdfghljmqrvwxyz"
 
+internal enum class CustomMultiCharAutoNMode {
+    CUSTOM_SCREEN,
+    CUSTOM_LAYOUT,
+}
+
 private fun Char.normalizeFullWidthLowercaseAscii(): Char =
     if (this in 'ａ'..'ｚ') (code - 0xFEE0).toChar() else this
 
@@ -750,6 +765,68 @@ private fun Char.isAsciiSymbol(): Boolean = this in '!'..'~' && !isLetterOrDigit
 
 private fun Char.isKanaOrPunctuation(): Boolean =
     this in 'ぁ'..'ゖ' || this in 'ァ'..'ヺ' || this in "ー、。！？…・"
+
+internal fun hasPendingOrMatchingCustomRomajiRuleAt(
+    text: String,
+    index: Int,
+    rules: Map<String, Pair<String, Int>>,
+    multiCharRulePrefixes: Set<String>,
+    maxKeyLength: Int,
+): Boolean {
+    val remaining = text.length - index
+    val maxLen = minOf(maxKeyLength, remaining)
+    for (len in maxLen downTo 2) {
+        if (text.substring(index, index + len) in rules) {
+            return true
+        }
+    }
+    if (remaining < maxKeyLength && text.substring(index) in multiCharRulePrefixes) {
+        // Hold back auto-n only while the pending suffix can survive verbatim until the next
+        // keystroke; if any trailing part after 'n' matches a rule on its own, suppressing
+        // auto-n would strand a literal 'n'.
+        for (pos in (index + 1) until text.length) {
+            val posMaxLen = minOf(maxKeyLength, text.length - pos)
+            for (len in posMaxLen downTo 1) {
+                if (text.substring(pos, pos + len) in rules) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+    return false
+}
+
+private fun resolveCustomMultiCharCarryPrefix(
+    existingInput: String,
+    maxCarryLength: Int,
+    multiCharRulePrefixes: Set<String>,
+    allowAutoSokuon: Boolean,
+    sokuonConsonants: String,
+    allowAutoN: Boolean,
+    normalizeFullWidthLowercase: Boolean,
+): String {
+    if (existingInput.isEmpty() || maxCarryLength <= 0) return ""
+    for (length in minOf(existingInput.length, maxCarryLength) downTo 1) {
+        val rawSuffix = existingInput.takeLast(length)
+        val suffix = if (normalizeFullWidthLowercase) {
+            buildString(length) { for (ch in rawSuffix) append(ch.normalizeFullWidthLowercaseAscii()) }
+        } else {
+            rawSuffix
+        }
+        val singleAscii = if (length == 1) suffix[0].normalizeFullWidthLowercaseAscii() else null
+        if (
+            suffix in multiCharRulePrefixes ||
+            (singleAscii != null && (
+                (allowAutoSokuon && singleAscii in sokuonConsonants) ||
+                (allowAutoN && singleAscii == 'n')
+            ))
+        ) {
+            return suffix
+        }
+    }
+    return ""
+}
 
 /**
  * Follow the converter's automatic rules, longest match and consumption order. A shorter
@@ -761,19 +838,49 @@ private fun canSegmentAsCustomRomajiChord(
     prefixLength: Int,
     rules: Map<String, Pair<String, Int>>,
     multiCharRulePrefixes: Set<String>,
+    ruleStartChars: Set<Char>,
     maxKeyLength: Int,
     allowAutoSokuon: Boolean,
     sokuonConsonants: String,
     allowAutoN: Boolean,
+    autoNMode: CustomMultiCharAutoNMode,
+    allowTrailingPrefix: Boolean = true,
 ): Boolean {
     var pos = 0
     var matchedRule = false
     while (pos < segment.length) {
         val current = segment[pos].normalizeFullWidthLowercaseAscii()
-        val next = segment.getOrNull(pos + 1)?.normalizeFullWidthLowercaseAscii()
+        val rawNext = segment.getOrNull(pos + 1)
+        val next = rawNext?.normalizeFullWidthLowercaseAscii()
         val sokuon = allowAutoSokuon && current == next && current in sokuonConsonants
-        val autoN = allowAutoN && current == 'n' && next != null &&
-            next in 'a'..'z' && next !in "aiueoyn"
+        val autoN = if (!allowAutoN || current != 'n' || rawNext == null || next == null) {
+            false
+        } else {
+            when (autoNMode) {
+                CustomMultiCharAutoNMode.CUSTOM_SCREEN -> {
+                    (next in 'a'..'z' && next !in "aiueoyn") ||
+                        ((rawNext in 'A'..'Z' || rawNext in 'Ａ'..'Ｚ') &&
+                            rawNext in ruleStartChars &&
+                            !hasPendingOrMatchingCustomRomajiRuleAt(
+                                text = segment,
+                                index = pos,
+                                rules = rules,
+                                multiCharRulePrefixes = multiCharRulePrefixes,
+                                maxKeyLength = maxKeyLength,
+                            ))
+                }
+                CustomMultiCharAutoNMode.CUSTOM_LAYOUT -> {
+                    val followedByGeminatedY = next == 'y' &&
+                        segment.getOrNull(pos + 2)?.normalizeFullWidthLowercaseAscii() == 'y'
+                    if (next !in "aiueoyn" || followedByGeminatedY) {
+                        val twoChar = segment.substring(pos, pos + 2)
+                        followedByGeminatedY || (twoChar !in rules && twoChar !in multiCharRulePrefixes)
+                    } else {
+                        false
+                    }
+                }
+            }
+        }
         if (sokuon || autoN) {
             if (pos >= prefixLength) matchedRule = true
             pos++
@@ -792,9 +899,11 @@ private fun canSegmentAsCustomRomajiChord(
             pos += consumed
             continue
         }
-        if (remaining < maxKeyLength && segment.substring(pos) in multiCharRulePrefixes) return true
+        if (allowTrailingPrefix && remaining < maxKeyLength && segment.substring(pos) in multiCharRulePrefixes) {
+            return true
+        }
         if (pos >= prefixLength && !segment[pos].isKanaOrPunctuation()) {
-            return allowAutoN && matchedRule && remaining == 1 && current == 'n'
+            return allowTrailingPrefix && allowAutoN && matchedRule && remaining == 1 && current == 'n'
         }
         pos++
     }
@@ -820,6 +929,8 @@ internal fun shouldConvertCustomMultiCharInRomajiMode(
     allowAutoSokuon: Boolean = true,
     sokuonConsonants: String = CUSTOM_MULTI_CHAR_SOKUON_CONSONANTS,
     allowAutoN: Boolean = false,
+    autoNMode: CustomMultiCharAutoNMode = CustomMultiCharAutoNMode.CUSTOM_SCREEN,
+    ruleStartChars: Set<Char>? = null,
     normalizeFullWidthLowercase: Boolean = true,
 ): Boolean {
     if (isShiftOrCapsActive || text.isEmpty()) return false
@@ -832,6 +943,9 @@ internal fun shouldConvertCustomMultiCharInRomajiMode(
         return true
     }
 
+    val effectiveRuleStartChars by lazy(LazyThreadSafetyMode.NONE) {
+        ruleStartChars ?: ruleKeys.asSequence().filter { it.isNotEmpty() }.map { it[0] }.toSet()
+    }
     val candidateText = if (normalizeFullWidthLowercase) lookup else text
     val chord = candidateText.trim { it.isKanaOrPunctuation() }
     if (chord.isNotEmpty()) {
@@ -839,8 +953,8 @@ internal fun shouldConvertCustomMultiCharInRomajiMode(
             return true // e.g. t'iー, Aっ
         }
 
-        // Allow a mapped syllable (optionally completing a pending prefix) followed by one mapped
-        // punctuation key, e.g. a-, a;, A-, or c + A-.
+        // Allow a mapped syllable or complete chord (optionally completing a pending prefix)
+        // followed by one mapped punctuation key, e.g. a-, a;, A-, Ax-, c + A-, or c + Ax-.
         val last = chord.last()
         val stem = chord.dropLast(1)
         if (
@@ -850,16 +964,43 @@ internal fun shouldConvertCustomMultiCharInRomajiMode(
             stem.any { !it.isAsciiSymbol() }
         ) {
             if (stem in ruleKeys) return true
-            if (candidateText.first() == stem.first()) {
-                for (length in minOf(existingInput.length, maxCarryLength) downTo 1) {
-                    val rawSuffix = existingInput.takeLast(length)
-                    val suffix = if (normalizeFullWidthLowercase) {
-                        buildString(length) { for (ch in rawSuffix) append(ch.normalizeFullWidthLowercaseAscii()) }
-                    } else {
-                        rawSuffix
-                    }
-                    if (suffix in multiCharRulePrefixes && (suffix + stem) in ruleKeys) return true
-                }
+            val carryPrefix = if (candidateText.first() == stem.first()) {
+                resolveCustomMultiCharCarryPrefix(
+                    existingInput = existingInput,
+                    maxCarryLength = maxCarryLength,
+                    multiCharRulePrefixes = multiCharRulePrefixes,
+                    allowAutoSokuon = allowAutoSokuon,
+                    sokuonConsonants = sokuonConsonants,
+                    allowAutoN = allowAutoN,
+                    normalizeFullWidthLowercase = normalizeFullWidthLowercase,
+                )
+            } else {
+                ""
+            }
+            if (carryPrefix.isNotEmpty() && (carryPrefix + stem) in ruleKeys) return true
+            // Allow complete multi-token chords before one mapped punctuation key (e.g. Ax-,
+            // c + Ax-, aっ-, ax-), while keeping longer pure-lowercase English prefixes such as
+            // "data-", "meta-", "aria-", and "api-" literal unless the stem itself is a rule.
+            val allowsMultiTokenPunctuationStem =
+                stem.length <= 2 || stem.any { it.normalizeFullWidthLowercaseAscii() !in 'a'..'z' }
+            if (
+                allowsMultiTokenPunctuationStem &&
+                stem.none { it.isWhitespace() || it.isISOControl() || it in DEFAULT_CUSTOM_ROMAJI_PUNCTUATION } &&
+                canSegmentAsCustomRomajiChord(
+                    segment = carryPrefix + stem,
+                    prefixLength = carryPrefix.length,
+                    rules = rules,
+                    multiCharRulePrefixes = multiCharRulePrefixes,
+                    ruleStartChars = effectiveRuleStartChars,
+                    maxKeyLength = maxKeyLength,
+                    allowAutoSokuon = allowAutoSokuon,
+                    sokuonConsonants = sokuonConsonants,
+                    allowAutoN = allowAutoN,
+                    autoNMode = autoNMode,
+                    allowTrailingPrefix = false,
+                )
+            ) {
+                return true
             }
         }
 
@@ -903,28 +1044,26 @@ internal fun shouldConvertCustomMultiCharInRomajiMode(
     if (candidateText.none { it.isWhitespace() || it.isISOControl() || it in DEFAULT_CUSTOM_ROMAJI_PUNCTUATION }) {
         // convertAppend only reprocesses the longest pending suffix. Trying a shorter suffix
         // or the standalone chord after a partial conversion would accept the wrong match.
-        var prefix = ""
-        for (length in minOf(existingInput.length, maxCarryLength) downTo 1) {
-            val rawSuffix = existingInput.takeLast(length)
-            val suffix = if (normalizeFullWidthLowercase) {
-                buildString(length) { for (ch in rawSuffix) append(ch.normalizeFullWidthLowercaseAscii()) }
-            } else {
-                rawSuffix
-            }
-            if (suffix in multiCharRulePrefixes) {
-                prefix = suffix
-                break
-            }
-        }
+        val prefix = resolveCustomMultiCharCarryPrefix(
+            existingInput = existingInput,
+            maxCarryLength = maxCarryLength,
+            multiCharRulePrefixes = multiCharRulePrefixes,
+            allowAutoSokuon = allowAutoSokuon,
+            sokuonConsonants = sokuonConsonants,
+            allowAutoN = allowAutoN,
+            normalizeFullWidthLowercase = normalizeFullWidthLowercase,
+        )
         return canSegmentAsCustomRomajiChord(
             segment = prefix + candidateText,
             prefixLength = prefix.length,
             rules = rules,
             multiCharRulePrefixes = multiCharRulePrefixes,
+            ruleStartChars = effectiveRuleStartChars,
             maxKeyLength = maxKeyLength,
             allowAutoSokuon = allowAutoSokuon,
             sokuonConsonants = sokuonConsonants,
             allowAutoN = allowAutoN,
+            autoNMode = autoNMode,
         )
     }
 

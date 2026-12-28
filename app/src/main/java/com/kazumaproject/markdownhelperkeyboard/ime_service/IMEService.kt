@@ -31430,7 +31430,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     internal fun isCustomRomajiPendingLatinInput(input: String): Boolean =
         qwertyMode.value == TenKeyQWERTYMode.Custom &&
             isCustomLayoutRomajiMode &&
-            input.lastOrNull()?.let { it.isLatinAlphabet() || it in 'ａ'..'ｚ' } == true
+            input.lastOrNull()?.let { it.isLatinAlphabet() || it in 'ａ'..'ｚ' || it in 'Ａ'..'Ｚ' } == true
 
     private fun shouldStartLiveConversion(input: String): Boolean {
         if (isCustomRomajiPendingLatinInput(input)) return false

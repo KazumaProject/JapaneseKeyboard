@@ -120,6 +120,9 @@ class FlickLongPressInputController(
         resetState()
         attachedView?.setOnTouchListener(null)
         attachedView = null
+        listener = null
+        popupWindowAnchorProvider = null
+        inputTextTransform = { it }
         normalMap = emptyMap()
         longPressMap = emptyMap()
     }

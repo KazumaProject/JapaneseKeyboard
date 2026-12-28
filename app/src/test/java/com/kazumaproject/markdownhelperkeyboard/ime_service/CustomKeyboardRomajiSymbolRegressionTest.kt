@@ -16,9 +16,14 @@ import com.google.gson.JsonParser
 import com.kazumaproject.core.domain.extensions.toZenkaku
 import com.kazumaproject.core.domain.flick.GestureSessionConfig
 import com.kazumaproject.core.domain.flick.GestureSessionConfigSource
+import com.kazumaproject.core.domain.flick.RuntimeGestureSettings
+import com.kazumaproject.core.domain.flick.RuntimeGestureSettingsSource
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.custom_keyboard.controller.FlickLongPressInputController
 import com.kazumaproject.custom_keyboard.data.KeyAction
+import com.kazumaproject.custom_keyboard.data.KeyData
+import com.kazumaproject.custom_keyboard.data.KeyType
+import com.kazumaproject.custom_keyboard.data.KeyboardLayout
 import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
 import com.kazumaproject.custom_keyboard.view.TfbiFlickDirection
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -27,12 +32,15 @@ import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.CustomRomajiScreenConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.PreeditCompositionState
+import com.kazumaproject.markdownhelperkeyboard.repository.KeyboardRepository
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -193,8 +201,11 @@ class CustomKeyboardRomajiSymbolRegressionTest {
     fun pendingLatinInputDetection_coversFullWidthLowercaseAndExcludesSymbols() {
         val service = createService(isDefaultMap = true)
         assertTrue(service.isCustomRomajiPendingLatinInput("k"))
+        assertTrue(service.isCustomRomajiPendingLatinInput("C"))
         assertTrue(service.isCustomRomajiPendingLatinInput("かｋ"))
         assertTrue(service.isCustomRomajiPendingLatinInput("かｎ"))
+        assertTrue(service.isCustomRomajiPendingLatinInput("Ｃ"))
+        assertTrue(service.isCustomRomajiPendingLatinInput("かＡ"))
         assertFalse(service.isCustomRomajiPendingLatinInput("…"))
         assertFalse(service.isCustomRomajiPendingLatinInput("："))
         assertFalse(service.isCustomRomajiPendingLatinInput("- "))
@@ -769,6 +780,233 @@ class CustomKeyboardRomajiSymbolRegressionTest {
             assertEquals("きゃ", input.value)
         } finally {
             controller.cancel()
+            activity.finish()
+        }
+    }
+
+    @Test
+    fun customFlickKeyboardView_flickLongPressUppercaseRomajiEndToEndAndLifecycleCleanup() {
+        val service = createService(isDefaultMap = false)
+        val customRules = defaultHalfWidthRules + mapOf(
+            "A" to ("や" to 1),
+            "x" to ("っ" to 1),
+            "ca" to ("か" to 2),
+            "cA" to ("きゃ" to 2),
+        )
+        ReflectionHelpers.setField(
+            service,
+            "customRomajiScreenConverter",
+            CustomRomajiScreenConverter(customRules, autoSokuon = true, autoN = true),
+        )
+        ReflectionHelpers.setField(service, "isCustomKeyboardTwoWordsOutputEnable", false)
+
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val themed = ContextThemeWrapper(activity, R.style.Theme_MarkdownKeyboard)
+        val root = FrameLayout(themed)
+        activity.setContentView(root)
+        activity.window.decorView.layout(0, 0, 1080, 2400)
+
+        val flickKeyboardView = FlickKeyboardView(themed)
+        val mainBinding = MainLayoutBinding.inflate(LayoutInflater.from(themed))
+        AppPreference.init(themed)
+        service.appPreference = AppPreference
+        ReflectionHelpers.setField(service, "mainLayoutBinding", mainBinding)
+        val inputConnection = EditText(themed).onCreateInputConnection(EditorInfo())
+        ReflectionHelpers.setField(service, "mStartedInputConnection", inputConnection)
+
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service,
+            "configureFlickKeyboardView",
+            ClassParameter.from(FlickKeyboardView::class.java, flickKeyboardView),
+            ClassParameter.from(MainLayoutBinding::class.java, mainBinding),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+        )
+        flickKeyboardView.bindRuntimeGestureSettings(
+            RuntimeGestureSettingsSource {
+                RuntimeGestureSettings(
+                    flickSensitivity = 30,
+                    longPressTimeoutMillis = 300L,
+                    revision = 1L,
+                )
+            }
+        )
+
+        val dbLayout = KeyboardLayout(
+            keys = listOf(
+                KeyData(
+                    label = "c",
+                    row = 0,
+                    column = 0,
+                    isFlickable = false,
+                    action = KeyAction.Text("c"),
+                    keyType = KeyType.NORMAL,
+                    keyId = "key-c",
+                ),
+                KeyData(
+                    label = "n",
+                    row = 0,
+                    column = 1,
+                    isFlickable = false,
+                    action = KeyAction.Text("n"),
+                    keyType = KeyType.NORMAL,
+                    keyId = "key-n",
+                ),
+                KeyData(
+                    label = "a",
+                    row = 0,
+                    column = 2,
+                    isFlickable = true,
+                    action = KeyAction.Text("a"),
+                    keyType = KeyType.FLICK_LONG_PRESS,
+                    keyId = "key-a",
+                ),
+                KeyData(
+                    label = "x",
+                    row = 0,
+                    column = 3,
+                    isFlickable = false,
+                    action = KeyAction.Text("x"),
+                    keyType = KeyType.NORMAL,
+                    keyId = "key-x",
+                ),
+            ),
+            flickKeyMaps = emptyMap(),
+            columnCount = 4,
+            rowCount = 1,
+            isRomaji = true,
+            twoStepFlickKeyMaps = mapOf(
+                "key-a" to mapOf(
+                    TfbiFlickDirection.TAP to mapOf(TfbiFlickDirection.TAP to "a"),
+                    TfbiFlickDirection.LEFT to mapOf(TfbiFlickDirection.LEFT to "ax"),
+                )
+            ),
+            twoStepLongPressKeyMaps = mapOf(
+                "key-a" to mapOf(
+                    TfbiFlickDirection.TAP to mapOf(TfbiFlickDirection.TAP to "A"),
+                    TfbiFlickDirection.LEFT to mapOf(TfbiFlickDirection.LEFT to "Ax"),
+                    TfbiFlickDirection.RIGHT to mapOf(TfbiFlickDirection.RIGHT to "Ax-"),
+                )
+            ),
+        )
+        val repository = KeyboardRepository(mock())
+        val convertedLayout = repository.convertLayout(dbLayout)
+
+        root.addView(flickKeyboardView, FrameLayout.LayoutParams(800, 200))
+        flickKeyboardView.setKeyboard(convertedLayout)
+        val widthSpec = android.view.View.MeasureSpec.makeMeasureSpec(800, android.view.View.MeasureSpec.EXACTLY)
+        val heightSpec = android.view.View.MeasureSpec.makeMeasureSpec(200, android.view.View.MeasureSpec.EXACTLY)
+        root.measure(widthSpec, heightSpec)
+        root.layout(0, 0, 800, 200)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        fun findKeyView(label: String): android.view.View {
+            for (i in 0 until flickKeyboardView.childCount) {
+                val child = flickKeyboardView.getChildAt(i)
+                if (child is Button && child.text?.toString() == label) return child
+            }
+            error("Key view [$label] not found in FlickKeyboardView")
+        }
+
+        val cKey = findKeyView("c")
+        val nKey = findKeyView("n")
+        val aKey = findKeyView("a")
+
+        fun dispatchOn(target: android.view.View, downTime: Long, action: Int, x: Float, y: Float) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
+            try {
+                target.dispatchTouchEvent(event)
+            } finally {
+                event.recycle()
+            }
+        }
+
+        fun tap(target: android.view.View) {
+            val cx = target.width / 2f
+            val cy = target.height / 2f
+            val down = SystemClock.uptimeMillis()
+            dispatchOn(target, down, MotionEvent.ACTION_DOWN, cx, cy)
+            dispatchOn(target, down, MotionEvent.ACTION_UP, cx, cy)
+        }
+
+        fun flickHold(target: android.view.View, dx: Float, holdMillis: Long) {
+            val cx = target.width / 2f
+            val cy = target.height / 2f
+            val down = SystemClock.uptimeMillis()
+            dispatchOn(target, down, MotionEvent.ACTION_DOWN, cx, cy)
+            if (dx != 0f) {
+                dispatchOn(target, down, MotionEvent.ACTION_MOVE, cx + dx, cy)
+            }
+            if (holdMillis > 0L) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(holdMillis))
+            }
+            dispatchOn(target, down, MotionEvent.ACTION_UP, cx + dx, cy)
+        }
+
+        val input = inputFlow(service)
+        val tail = ReflectionHelpers.getField<AtomicReference<String>>(service, "stringInTail")
+        val controllers = ReflectionHelpers.getField<MutableList<FlickLongPressInputController>>(
+            flickKeyboardView,
+            "flickLongPressControllers",
+        )
+        assertEquals(1, controllers.size)
+        val controllerRef = controllers.first()
+
+        try {
+            // Standalone left flick + long press ("Ax") -> "やっ"
+            input.value = ""
+            flickHold(aKey, dx = -80f, holdMillis = 350L)
+            assertEquals("やっ", input.value)
+
+            // "c" -> left flick + long press ("Ax") -> "きゃっ" with tail preserved
+            input.value = ""
+            tail.set("です")
+            tap(cKey)
+            assertEquals("c", input.value)
+            flickHold(aKey, dx = -80f, holdMillis = 350L)
+            assertEquals("きゃっ", input.value)
+            assertEquals("です", tail.get())
+            tail.set("")
+
+            // "n" -> tap + long press ("A") -> "んや"
+            input.value = ""
+            tap(nKey)
+            flickHold(aKey, dx = 0f, holdMillis = 350L)
+            assertEquals("んや", input.value)
+
+            // "n" -> left flick + long press ("Ax") -> "んやっ"
+            input.value = ""
+            tap(nKey)
+            flickHold(aKey, dx = -80f, holdMillis = 350L)
+            assertEquals("んやっ", input.value)
+
+            // "c" -> right flick + long press ("Ax-") -> "きゃっー"
+            input.value = ""
+            tap(cKey)
+            flickHold(aKey, dx = 80f, holdMillis = 350L)
+            assertEquals("きゃっー", input.value)
+
+            // Quick left flick ("ax") standalone and after "c"
+            input.value = ""
+            flickHold(aKey, dx = -80f, holdMillis = 0L)
+            assertEquals("あっ", input.value)
+            input.value = ""
+            tap(cKey)
+            flickHold(aKey, dx = -80f, holdMillis = 0L)
+            assertEquals("かっ", input.value)
+
+            // Detaching FlickKeyboardView cancels controller and clears all retained view/service references
+            root.removeView(flickKeyboardView)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(controllers.isEmpty())
+            assertNull(ReflectionHelpers.getField<Any?>(controllerRef, "attachedView"))
+            assertNull(controllerRef.listener)
+            assertNull(ReflectionHelpers.getField<Any?>(controllerRef, "popupWindowAnchorProvider"))
+            assertNull(ReflectionHelpers.getField<Any?>(controllerRef, "popupWindow"))
+            assertNull(ReflectionHelpers.getField<Any?>(controllerRef, "popupView"))
+        } finally {
+            if (flickKeyboardView.parent != null) {
+                root.removeView(flickKeyboardView)
+            }
             activity.finish()
         }
     }

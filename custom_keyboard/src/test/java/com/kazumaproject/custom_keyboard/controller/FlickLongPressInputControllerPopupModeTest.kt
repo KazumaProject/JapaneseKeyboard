@@ -12,6 +12,7 @@ import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.custom_keyboard.view.TfbiFlickDirection
 import com.kazumaproject.custom_keyboard.view.TfbiFlickPopupView
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -71,6 +72,68 @@ class FlickLongPressInputControllerPopupModeTest {
         controller.cancel()
         activity.finish()
     }
+
+    @Test
+    fun cancelClearsAttachedViewListenerAnchorProviderAndPopup() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val context = ContextThemeWrapper(
+            activity,
+            com.google.android.material.R.style.Theme_Material3_DayNight_NoActionBar
+        )
+        val root = FrameLayout(context)
+        activity.setContentView(root)
+        activity.window.decorView.layout(0, 0, 1080, 2400)
+        root.measure(exactly(1080), exactly(2400))
+        root.layout(0, 0, 1080, 2400)
+        val button = Button(context)
+        root.addView(button, FrameLayout.LayoutParams(180, 150))
+        button.layout(300, 1500, 480, 1650)
+
+        val commits = mutableListOf<String>()
+        val controller = FlickLongPressInputController(
+            context,
+            GestureSessionConfigSource {
+                GestureSessionConfig(
+                    settingsRevision = 1L,
+                    flickSensitivity = 100,
+                    flickThresholdPx = 20f,
+                    longPressTimeoutMillis = 300L
+                )
+            }
+        ).apply {
+            setPopupWindowAnchorProvider { root }
+            listener = object : FlickLongPressInputController.Listener {
+                override fun onPress(character: String) = Unit
+                override fun onCommit(character: String, isFlick: Boolean) {
+                    commits += character
+                }
+            }
+            attach(
+                button,
+                normalMap = mapOf(TfbiFlickDirection.TAP to "a", TfbiFlickDirection.LEFT to "ax"),
+                longPressMap = mapOf(TfbiFlickDirection.TAP to "A", TfbiFlickDirection.LEFT to "Ax"),
+            )
+        }
+
+        // Start a touch + long-press popup, then cancel mid-gesture.
+        button.dispatch(MotionEvent.ACTION_DOWN, 40f, 40f)
+        controller.cancel()
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
+        button.dispatch(MotionEvent.ACTION_UP, 40f, 40f)
+
+        assertEquals(emptyList<String>(), commits)
+        assertNull(controller.listener)
+        assertNull(fieldValue(controller, "attachedView"))
+        assertNull(fieldValue(controller, "popupWindowAnchorProvider"))
+        assertNull(fieldValue(controller, "popupWindow"))
+        assertNull(fieldValue(controller, "popupView"))
+        activity.finish()
+    }
+
+    private fun fieldValue(controller: FlickLongPressInputController, name: String): Any? =
+        FlickLongPressInputController::class.java.getDeclaredField(name)
+            .apply { isAccessible = true }
+            .get(controller)
 
     private fun presentationMode(controller: FlickLongPressInputController): TfbiFlickPopupView.PresentationMode {
         val popup = FlickLongPressInputController::class.java.getDeclaredField("popupView")
