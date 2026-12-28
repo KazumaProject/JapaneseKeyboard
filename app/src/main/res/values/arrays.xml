@@ -425,6 +425,18 @@
         <item>2</item>
     </string-array>
 
+    <string-array name="committed_preedit_enter_behavior_entries">
+        <item>@string/committed_preedit_enter_behavior_newline</item>
+        <item>@string/committed_preedit_enter_behavior_commit</item>
+        <item>@string/committed_preedit_enter_behavior_swipe</item>
+    </string-array>
+
+    <string-array name="committed_preedit_enter_behavior_values" translatable="false">
+        <item>newline</item>
+        <item>commit</item>
+        <item>swipe</item>
+    </string-array>
+
     <string-array name="flick_threshold_shape_entries">
         <item>@string/flick_threshold_shape_radial</item>
         <item>@string/flick_threshold_shape_rectangular</item>

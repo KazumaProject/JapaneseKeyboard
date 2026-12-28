@@ -90,6 +90,14 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
             }
         }
 
+    var useEditorEnterWhileComposing: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     protected var lastTypedCharForBoost: Char? = null
         set(value) {
             field = value.takeIf { settings.nextCharBoostEnabled }
