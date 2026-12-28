@@ -9,6 +9,7 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.widget.ImageView
 import android.graphics.Color
 import android.graphics.drawable.Drawable
@@ -138,6 +139,7 @@ class GojuonKeyboardView @JvmOverloads constructor(
     private var legacyDownPointerId: Int? = null
     private var suppressPointersAfterScrubberUp = false
     private val lastPointerLocalX = mutableMapOf<Int, Float>()
+    private val scrubberKeyBounds = Rect()
     private val pointerPopups = mutableMapOf<Int, PointerPopups>()
     private var popupPointerId: Int? = null
     private var longPressPresentationShown = false
@@ -1188,7 +1190,7 @@ class GojuonKeyboardView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
                 val idx = trackedId?.let(event::findPointerIndex)?.takeIf { it >= 0 } ?: 0
-                deleteScrubberController.onPointerMove(event.getX(idx))
+                deleteScrubberController.onPointerMove(lastPointerLocalX.getValue(event.getPointerId(idx)))
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
@@ -1223,6 +1225,15 @@ class GojuonKeyboardView @JvmOverloads constructor(
         return true
     }
 
+    // Legacy touches are delivered to the child key. The scrubber track is drawn
+    // in keyboard coordinates, as are independent touches intercepted by this view.
+    private fun scrubberX(source: View, event: MotionEvent, index: Int): Float {
+        if (source === this) return event.getX(index)
+        source.getDrawingRect(scrubberKeyBounds)
+        offsetDescendantRectToMyCoords(source, scrubberKeyBounds)
+        return scrubberKeyBounds.left + event.getX(index)
+    }
+
     override fun onTouch(view: View?, event: MotionEvent?): Boolean {
         if (view == null || event == null || visibility != View.VISIBLE) return false
         when (event.actionMasked) {
@@ -1230,15 +1241,15 @@ class GojuonKeyboardView @JvmOverloads constructor(
                 legacyDownPointerId = event.getPointerId(event.actionIndex)
                 suppressPointersAfterScrubberUp = false
                 lastPointerLocalX.clear()
-                lastPointerLocalX[event.getPointerId(event.actionIndex)] = event.getX(event.actionIndex)
+                lastPointerLocalX[event.getPointerId(event.actionIndex)] = scrubberX(view, event, event.actionIndex)
                 independentMultiTouchForCurrentGesture = independentMultiTouchEnabled
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                lastPointerLocalX[event.getPointerId(event.actionIndex)] = event.getX(event.actionIndex)
+                lastPointerLocalX[event.getPointerId(event.actionIndex)] = scrubberX(view, event, event.actionIndex)
             }
             MotionEvent.ACTION_MOVE -> {
                 for (i in 0 until event.pointerCount) {
-                    lastPointerLocalX[event.getPointerId(i)] = event.getX(i)
+                    lastPointerLocalX[event.getPointerId(i)] = scrubberX(view, event, i)
                 }
             }
         }

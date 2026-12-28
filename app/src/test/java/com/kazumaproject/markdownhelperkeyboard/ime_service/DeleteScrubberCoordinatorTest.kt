@@ -9,6 +9,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -42,6 +43,7 @@ class DeleteScrubberCoordinatorTest {
         var tail: String = "",
         var henkan: Boolean = false,
         var selectMode: Boolean = false,
+        var password: Boolean = false,
     ) {
         val previewEvents = mutableListOf<DeleteScrubberCoordinator.PreviewState>()
         val deletedHistory = mutableListOf<String>()
@@ -65,6 +67,7 @@ class DeleteScrubberCoordinatorTest {
             currentTail = { tail },
             isHenkanActive = { henkan },
             isSelectModeActive = { selectMode },
+            isPassword = { password },
             canBeginPreeditGate = {
                 if (gateOpen) false else { gateOpen = true; true }
             },
@@ -183,7 +186,7 @@ class DeleteScrubberCoordinatorTest {
             `when`(ic.getExtractedText(any(), anyInt()))
                 .thenReturn(extractedOf("partial", selStart = 7, partialStartOffset = 0))
             `when`(ic.getSelectedText(0)).thenReturn(null)
-            `when`(ic.getTextBeforeCursor(DeleteScrubberCoordinator.MAX_PREVIEW_CHARS, 0))
+            `when`(ic.getTextBeforeCursor(anyInt(), anyInt()))
                 .thenReturn("あいう😀")
             `when`(ic.deleteSurroundingText(anyInt(), anyInt())).thenReturn(true)
 
@@ -205,6 +208,77 @@ class DeleteScrubberCoordinatorTest {
             assertEquals(2, h.lastDeletedCharCount)
         } finally {
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun passwordScrubbingNeverPublishesTextOrRecordsDeletedContent() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val ic = mock(InputConnection::class.java)
+        `when`(ic.getExtractedText(any(), anyInt())).thenReturn(extractedOf("abcdefghij", 10))
+        `when`(ic.deleteSurroundingText(anyInt(), anyInt())).thenReturn(true)
+        for (input in listOf("", "abcdefghij")) {
+            val h = Harness(this, dispatcher, ic, input = input, password = true)
+            h.coordinator.startSession()
+            advanceUntilIdle()
+            h.coordinator.update(4)
+            h.coordinator.commit(4)
+            assertTrue(h.previewEvents.all { it == DeleteScrubberCoordinator.PreviewState.Hidden })
+            assertTrue(h.deletedHistory.isEmpty())
+            if (input.isEmpty()) {
+                verify(ic).deleteSurroundingText(4, 0)
+            } else {
+                assertEquals("abcdef", h.input)
+            }
+        }
+    }
+
+    @Test
+    fun cappedPreviewNeverSplitsAnEmojiOrVoicedKana() = runTest {
+        for (cluster in listOf("😀", "か\u3099", "あ")) {
+            assertCappedDeletion(cluster)
+        }
+    }
+
+    private fun TestScope.assertCappedDeletion(cluster: String) {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val suffix = "あ".repeat(DeleteScrubberCoordinator.MAX_PREVIEW_CHARS - 1)
+        val text = cluster + suffix
+        val expected = if (cluster.length == 1) text else suffix
+        for (hasExtracted in listOf(true, false)) {
+            val ic = mock(InputConnection::class.java)
+            if (hasExtracted) {
+                `when`(ic.getExtractedText(any(), anyInt())).thenReturn(extractedOf(text, text.length))
+            } else {
+                `when`(ic.getTextBeforeCursor(anyInt(), anyInt())).thenAnswer {
+                    text.takeLast(it.getArgument<Int>(0))
+                }
+            }
+            `when`(ic.deleteSurroundingText(anyInt(), anyInt())).thenReturn(true)
+            val h = Harness(this, dispatcher, ic)
+            h.coordinator.startSession()
+            advanceUntilIdle()
+            h.coordinator.update(Int.MAX_VALUE)
+            assertEquals(expected, h.previewEvents.last().pendingDeletedText)
+            h.coordinator.commit(Int.MAX_VALUE)
+            verify(ic).deleteSurroundingText(expected.length, 0)
+            assertEquals(listOf(expected), h.deletedHistory)
+        }
+    }
+
+    @Test
+    fun preeditChangedByAnotherKeyIsNeverOverwrittenByScrubber() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        for (cancel in listOf(false, true)) {
+            val h = Harness(this, dispatcher, mock(InputConnection::class.java), input = "きょう")
+            h.coordinator.startSession()
+            h.coordinator.update(1)
+            h.input = "きょうは"
+            if (cancel) h.coordinator.cancel() else h.coordinator.commit(1)
+            assertNull(h.lastPreeditRestore)
+            assertNull(h.lastPreeditCommit)
+            assertEquals("きょうは", h.lastGateFinishInput)
+            assertFalse(h.gateOpen)
         }
     }
 

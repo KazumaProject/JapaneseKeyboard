@@ -13,6 +13,8 @@ import android.widget.TextView
 import com.kazumaproject.core.data.popup.PopupViewStyle
 import com.kazumaproject.core.data.popup.FlickPopupViewStyleSet
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberListener
+import com.kazumaproject.core.ui.delete_scrubber.DeleteScrubberStartInfo
 import com.kazumaproject.core.ui.skin.SkinGuidePopup
 import com.kazumaproject.core.ui.skin.PopupDirection
 import com.kazumaproject.core.ui.key_window.KeyWindowLayout
@@ -443,6 +445,30 @@ class IndependentKeyboardTouchTest {
         send(k, MotionEvent.ACTION_UP, 0, a, realDispatch = true)
         assertTrue(k.committed.isEmpty())
         assertTrue(k.longPresses.isEmpty())
+    }
+
+    @Test
+    fun gojuonScrubberDoesNotAutoScrollWhenHeldInTheMiddleOfTheRow() {
+        for (independent in listOf(false, true)) {
+            val k = keyboard(Kind.GOJUON, enabled = independent)
+            val host = k.view as GojuonKeyboardView
+            val delete = host.findViewById<View>(com.kazumaproject.gojuon_keyboard.R.id.key_delete)
+            var deleted = -1
+            host.setDeleteScrubberListener(object : DeleteScrubberListener {
+                override fun onDeleteScrubberStart() = DeleteScrubberStartInfo(20, unitStepPx = 50f)
+                override fun onDeleteScrubberUpdate(deleteCount: Int) = Unit
+                override fun onDeleteScrubberCommit(deleteCount: Int) { deleted = deleteCount }
+                override fun onDeleteScrubberCancel() = Unit
+            })
+            val down = pointer(0, delete)
+            val drag = down.copy(point = down.point.copy(x = down.point.x - 225f))
+            send(k, MotionEvent.ACTION_DOWN, 0, down, realDispatch = true)
+            assertTrue(host.enterDeleteScrubberMode())
+            send(k, MotionEvent.ACTION_MOVE, 0, drag, realDispatch = true)
+            shadowOf(Looper.getMainLooper()).idleFor(400, TimeUnit.MILLISECONDS)
+            send(k, MotionEvent.ACTION_UP, 0, drag, realDispatch = true)
+            assertEquals("independent=$independent", 4, deleted)
+        }
     }
 
     private fun keyboard(kind: Kind, enabled: Boolean = true, applySetting: Boolean = true, customLayout: KeyboardLayout? = null, skin: KeyboardSkinId = KeyboardSkinId.DEFAULT, gojuonVowels: Boolean = false): Keyboard {

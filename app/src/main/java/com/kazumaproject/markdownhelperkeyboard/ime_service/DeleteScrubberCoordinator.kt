@@ -16,7 +16,7 @@ import java.util.Locale
 /**
  * Coordinates the Android-recommended Hybrid Delete Key Scrubber preview and atomic commit:
  *
- * - Committed text: reads up to [MAX_PREVIEW_CHARS] before the cursor off-main with full windowed
+ * - Committed text: previews up to [MAX_PREVIEW_CHARS] before the cursor off-main with full windowed
  *   `ExtractedText` (`startOffset >= 0`, `partialStartOffset < 0`, bounds) validation, highlights
  *   the pending range in the host editor via `setSelection` when absolute coordinates are reliable,
  *   and publishes the rich red-strikethrough preview for the IME bar above the keyboard.
@@ -35,6 +35,7 @@ internal class DeleteScrubberCoordinator(
     private val currentTail: () -> String,
     private val isHenkanActive: () -> Boolean,
     private val isSelectModeActive: () -> Boolean,
+    private val isPassword: () -> Boolean,
     private val canBeginPreeditGate: () -> Boolean,
     private val onPreeditGateFinish: (String) -> Unit,
     private val onRenderPreeditPreview: (initialInput: String, initialTail: String, keptCharCount: Int) -> Unit,
@@ -102,6 +103,11 @@ internal class DeleteScrubberCoordinator(
         val anchorAbsoluteEnd: Int?,
     )
 
+    private fun publishPreview(state: PreviewState) {
+        // Keep the ruler and cancel gesture available without exposing editor text.
+        onPreviewChanged(if (isPassword()) PreviewState.Hidden else state)
+    }
+
     private var activeSession: Session? = null
     private var snapshotJob: Job? = null
     private var pendingCollapseEcho: Pair<Int, Int>? = null
@@ -138,7 +144,7 @@ internal class DeleteScrubberCoordinator(
                 graphemeBoundaries = boundaries,
             )
             activeSession = session
-            onPreviewChanged(
+            publishPreview(
                 PreviewState(
                     visible = true,
                     deleteCount = 0,
@@ -161,7 +167,7 @@ internal class DeleteScrubberCoordinator(
             selectionRevision = selectionRevision,
         )
         activeSession = session
-        onPreviewChanged(
+        publishPreview(
             PreviewState(
                 visible = true,
                 deleteCount = 0,
@@ -196,7 +202,7 @@ internal class DeleteScrubberCoordinator(
                     return@withContext
                 }
                 session.beforeText = result.beforeText
-                session.graphemeBoundaries = computeGraphemeBoundaries(result.beforeText)
+                session.graphemeBoundaries = computeGraphemeBoundaries(session.beforeText)
                 session.anchorAbsoluteEnd = result.anchorAbsoluteEnd
                 session.snapshotLoaded = true
                 onMaxCountResolved(session.maxDeletableCount)
@@ -208,18 +214,30 @@ internal class DeleteScrubberCoordinator(
         return 0
     }
 
+    private fun Session.Preedit.isCurrent(): Boolean =
+        currentConnection() === connection &&
+            currentGeneration() == generation &&
+            currentMutationRevision() == mutationRevision &&
+            currentInput() == initialInput &&
+            currentTail() == initialTail &&
+            !isHenkanActive() && !isSelectModeActive()
+
     fun update(deleteCount: Int) {
         val session = activeSession ?: return
         val count = deleteCount.coerceAtLeast(0)
         when (session) {
             is Session.Preedit -> {
+                if (!session.isCurrent()) {
+                    cancel()
+                    return
+                }
                 val clamped = count.coerceIn(0, session.maxDeletableCount)
                 session.currentDeleteCount = clamped
                 val keepIdx = session.graphemeBoundaries[session.maxDeletableCount - clamped]
                 val remaining = session.initialInput.substring(0, keepIdx)
                 val deleted = session.initialInput.substring(keepIdx)
                 onRenderPreeditPreview(session.initialInput, session.initialTail, keepIdx)
-                onPreviewChanged(
+                publishPreview(
                     PreviewState(
                         visible = true,
                         deleteCount = clamped,
@@ -248,9 +266,7 @@ internal class DeleteScrubberCoordinator(
         when (session) {
             is Session.Preedit -> {
                 val clamped = deleteCount.coerceIn(0, session.maxDeletableCount)
-                if (currentConnection() !== session.connection ||
-                    currentGeneration() != session.generation
-                ) {
+                if (!session.isCurrent()) {
                     onPreeditGateFinish(currentInput())
                     return
                 }
@@ -310,7 +326,7 @@ internal class DeleteScrubberCoordinator(
                     }
                     if (deleted) {
                         onCommittedDeleteApplied(deletedText.length)
-                        if (deletedText.isNotEmpty()) {
+                        if (!isPassword() && deletedText.isNotEmpty()) {
                             onRecordCommittedDeleteHistory(deletedText)
                         }
                     }
@@ -330,9 +346,7 @@ internal class DeleteScrubberCoordinator(
 
         when (session) {
             is Session.Preedit -> {
-                if (currentConnection() === session.connection &&
-                    currentGeneration() == session.generation
-                ) {
+                if (session.isCurrent()) {
                     onRestorePreedit(session.initialInput, session.initialTail)
                 }
                 onPreeditGateFinish(currentInput())
@@ -408,7 +422,7 @@ internal class DeleteScrubberCoordinator(
             }
         }
 
-        onPreviewChanged(
+        publishPreview(
             PreviewState(
                 visible = true,
                 deleteCount = clamped,
@@ -451,12 +465,12 @@ internal class DeleteScrubberCoordinator(
                 // Windowed ExtractedText (e.g., Google Keep long notes) starts mid-document.
                 // Fall back to getTextBeforeCursor without absolute setSelection coordinates.
                 val before = runCatching {
-                    connection.getTextBeforeCursor(MAX_PREVIEW_CHARS, 0)?.toString().orEmpty()
+                    readBeforeCursor(connection)
                 }.getOrDefault("")
                 return SnapshotReadResult(aborted = false, beforeText = before, anchorAbsoluteEnd = null)
             }
-            val startIdx = (selStart - MAX_PREVIEW_CHARS).coerceAtLeast(0)
-            val before = text.subSequence(startIdx, selStart).toString()
+            val startIdx = (selStart - SNAPSHOT_CHARS).coerceAtLeast(0)
+            val before = cappedPreview(text.subSequence(startIdx, selStart).toString())
             return SnapshotReadResult(
                 aborted = false,
                 beforeText = before,
@@ -470,13 +484,27 @@ internal class DeleteScrubberCoordinator(
         }
 
         val before = runCatching {
-            connection.getTextBeforeCursor(MAX_PREVIEW_CHARS, 0)?.toString().orEmpty()
+            readBeforeCursor(connection)
         }.getOrDefault("")
         return SnapshotReadResult(aborted = false, beforeText = before, anchorAbsoluteEnd = null)
     }
 
+    private fun readBeforeCursor(connection: InputConnection): String =
+        cappedPreview(connection.getTextBeforeCursor(SNAPSHOT_CHARS, 0)?.toString().orEmpty())
+
+    private fun cappedPreview(text: String): String {
+        // Keep context to the left of the cap so a split emoji or combining mark
+        // stays with its base character, outside both the preview and the deletion.
+        val start = text.length - MAX_PREVIEW_CHARS
+        if (start <= 0) return text.dropWhile { it.isLowSurrogate() }
+        val iterator = BreakIterator.getCharacterInstance(Locale.getDefault())
+        iterator.setText(text)
+        return text.substring(iterator.following(start - 1))
+    }
+
     internal companion object {
         const val MAX_PREVIEW_CHARS = 240
+        private const val SNAPSHOT_CHARS = MAX_PREVIEW_CHARS * 2
         private const val MAX_PENDING_SELECTION_ECHOES = 16
 
         fun computeGraphemeBoundaries(text: String): IntArray {

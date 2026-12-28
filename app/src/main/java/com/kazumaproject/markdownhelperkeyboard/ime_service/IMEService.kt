@@ -3842,6 +3842,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             currentTail = { stringInTail.get() },
             isHenkanActive = { isHenkan.get() || isBunsetsuCursorMoveSessionActive() },
             isSelectModeActive = { selectMode.value },
+            isPassword = { currentInputType.isPassword() },
             canBeginPreeditGate = {
                 if (deleteLongPressConversionGate.beginRepeat()) {
                     candidateRequestTracker.invalidate()
@@ -20873,7 +20874,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         initialTail: String,
         newInput: String,
     ) {
-        val recordUndo = isConfiguredDeleteUndoAvailable()
+        val recordUndo = !currentInputType.isPassword() && isConfiguredDeleteUndoAvailable()
         val beforeLiterals = if (recordUndo) customRomajiLiterals.snapshot() else null
         val wasDeferredOnly =
             newInput.isEmpty() &&
