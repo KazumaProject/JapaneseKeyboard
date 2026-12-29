@@ -2974,9 +2974,25 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val unconsumedSuppressCount = zeroQuerySelectionUpdateSuppressCount
         val previousEnd = zeroQueryObservedEnd
         val committedText = candidate.commitText
+        val preCommitSelectionStart = cursorNativeSelectionStart
+        val preCommitSelectionEnd = cursorNativeSelectionEnd
+        val prependAutoSpace = isPendingEnglishAutoSpaceValid() &&
+            isEnglishQwertyAutoSpaceContextEligible() &&
+            committedText.isNotEmpty() &&
+            QwertyEnglishAutoSpacePolicy.shouldInsertSpaceBeforeNextChar(committedText.first()) &&
+            currentInputConnection?.let { conn ->
+                runCatching { conn.getTextBeforeCursor(1, 0)?.toString() }.getOrNull()
+                    ?.lastOrNull()
+                    ?.isWhitespace() != true
+            } == true
+        val effectivePreCommitStart = previousEnd
+            ?: pendingEnglishAutoSpace?.expectedCursor
+            ?: preCommitSelectionStart.takeIf { it >= 0 && it == preCommitSelectionEnd }
+        val effectiveCommitText = if (prependAutoSpace) " $committedText" else committedText
+        clearPendingEnglishAutoSpace()
         committingZeroQuery = true
         val committed = try {
-            commitText(committedText, 1)
+            commitText(effectiveCommitText, 1)
         } finally {
             committingZeroQuery = false
         }
@@ -2994,9 +3010,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         // Two commits can be reported together. Keep the absolute end even when the
         // editor supplies no surrounding text and conversion changed the reading length.
-        if (previousEnd != null && previousEnd <= Int.MAX_VALUE - committedText.length) {
-            zeroQueryObservedEnd = previousEnd + committedText.length
+        if (previousEnd != null && previousEnd <= Int.MAX_VALUE - effectiveCommitText.length) {
+            zeroQueryObservedEnd = previousEnd + effectiveCommitText.length
         }
+
+        armPendingEnglishAutoSpaceAfterCommit(
+            committedText = effectiveCommitText,
+            preCommitComposingStart = null,
+            preCommitSelectionStart = effectivePreCommitStart ?: -1,
+            preCommitSelectionEnd = effectivePreCommitStart ?: -1,
+            rawInputLength = 0,
+        )
 
         if (categoryOnly) {
             // Do not connect the word before this unlearned continuation to the next commit.
@@ -4084,6 +4108,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var qwertyGlideTrailWidthDpPreference: Float = 7.5f
     private var qwertyGlideCommitPreviousCandidateOnNewGlidePreference: Boolean = true
     private var qwertyGlideInsertSpaceAfterCommittingPreviousCandidatePreference: Boolean = true
+    private var qwertyEnglishAutoSpaceAfterCommitPreference: Boolean = false
     private var qwertyShowCursorButtonsPreference: Boolean? = false
     private var qwertyShowNumberButtonsPreference: Boolean? = false
     private var qwertyShowSwitchRomajiEnglishPreference: Boolean? = false
@@ -4362,8 +4387,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     @Volatile
     private var romajiGlideNativeEngine: RomajiGlideNativeEngine? = null
     private val romajiGlideSegmentTracker = RomajiGlideSegmentTracker()
+    private data class PendingEnglishAutoSpace(
+        val editorSessionId: Long,
+        val connectionIdentity: Int,
+        val mutationRevision: Long,
+        val expectedCursor: Int?,
+        var observedCursor: Int? = null,
+    )
+
     private var suppressNextQwertyGlideSuggestionRefresh: Boolean = false
     private var currentQwertyGlideCompositionText: String? = null
+    private var pendingEnglishAutoSpace: PendingEnglishAutoSpace? = null
 
 
     private var omissionSearchOffsetScorePreference: Int? = 1900
@@ -6994,6 +7028,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         nazunaDeepConversionRequestToken += 1L
         beginKeyboardTrial(attribute)
         clearEnglishCorrection()
+        clearPendingEnglishAutoSpace()
         backspaceHistoryCoordinator.cancel()
         deletedBuffer.clear()
         if (!restarting) resetSoftwareModifiers()
@@ -7818,6 +7853,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             preferences.qwertyGlideCommitPreviousCandidateOnNewGlidePreference
         qwertyGlideInsertSpaceAfterCommittingPreviousCandidatePreference =
             preferences.qwertyGlideInsertSpaceAfterCommittingPreviousCandidatePreference
+        val autoSpacePreferenceChanged =
+            qwertyEnglishAutoSpaceAfterCommitPreference !=
+                preferences.qwertyEnglishAutoSpaceAfterCommitPreference
+        qwertyEnglishAutoSpaceAfterCommitPreference =
+            preferences.qwertyEnglishAutoSpaceAfterCommitPreference
+        if (autoSpacePreferenceChanged && !qwertyEnglishAutoSpaceAfterCommitPreference) {
+            clearPendingEnglishAutoSpace()
+        }
         if (qwertyGlidePreferenceChanged) {
             qwertyGlideInputCoordinator?.cancelPending()
             englishEngine.invalidateQwertyGlideCache()
@@ -10154,6 +10197,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cancelActiveCandidateTranslation()
         beginZenzRerankRequest()
         clearEnglishCorrection()
+        clearPendingEnglishAutoSpace()
         backspaceHistoryCoordinator.cancel()
         deletedBuffer.clear()
         resetSoftwareModifiers()
@@ -10208,6 +10252,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cancelActiveCandidateTranslation()
         beginZenzRerankRequest()
         clearEnglishCorrection()
+        clearPendingEnglishAutoSpace()
         backspaceHistoryCoordinator.cancel()
         resetSoftwareModifiers()
         resetEnglish12KeyShiftStates(syncPresentation = false)
@@ -10784,6 +10829,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyRomajiGlideDeleteByWordPreference = true
         qwertyGlideTrailFadeMsPreference = 280
         qwertyGlideTrailWidthDpPreference = 7.5f
+        qwertyEnglishAutoSpaceAfterCommitPreference = false
+        clearPendingEnglishAutoSpace()
         romajiGlideSegmentTracker.clear()
         synchronized(romajiGlideLock) {
             romajiGlideNativeEngine?.close()
@@ -14173,6 +14220,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         pendingEnglishCorrection?.let {
             if (newSelStart != it.editor.caret || newSelEnd != it.editor.caret) clearEnglishCorrection()
         }
+        if (pendingEnglishAutoSpace != null && (candidatesStart != -1 || candidatesEnd != -1)) {
+            clearPendingEnglishAutoSpace()
+        }
         forwardDeleteCoordinator.onSelectionChanged(newSelStart, newSelEnd)
         invalidateCustomToggleStateForSelection(newSelStart, newSelEnd)
         cursorNativeSelectionStart = newSelStart
@@ -14503,6 +14553,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             newSelStart = newSelStart,
             newSelEnd = newSelEnd,
         )
+        validatePendingEnglishAutoSpaceOnSelectionUpdate(newSelStart, newSelEnd)
 
         handleZeroQueryOnUpdateSelection(
             oldSelStart = oldSelStart,
@@ -17179,6 +17230,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun setCurrentInputModeForSession(inputMode: InputMode) {
+        if (currentInputModeForSession != inputMode) {
+            clearPendingEnglishAutoSpace()
+        }
         currentInputModeForSession = inputMode
         setInputModeOnActiveSurface(inputMode)
         if (inputMode == InputMode.ModeEnglish) {
@@ -22406,6 +22460,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun handleDeleteLongPress(scrubberSurface: View? = null) {
         if (isKeyboardLayoutEditModeActive()) return
         notifyVoiceSessionOfUserEdit()
+        clearPendingEnglishAutoSpace()
         if (isHenkan.get()) {
             cancelHenkanByLongPressDeleteKey()
             hasConvertedKatakana = isLiveConversionEnable == true
@@ -26486,6 +26541,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun pasteClipboardItemContent(item: ClipboardItem) {
         fever.suppressCommit()
         clearZeroQueryAllState(refresh = false)
+        clearPendingEnglishAutoSpace()
         when (item) {
             is ClipboardItem.Image -> {
                 commitBitmap(item.bitmap)
@@ -27302,6 +27358,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun handleLeftCursor(gestureType: GestureType, insertString: String) {
         notifyVoiceSessionOfUserEdit()
+        clearPendingEnglishAutoSpace()
         feverCursor(CursorDirection.LEFT)
         if (selectMode.value && insertString.isEmpty() && stringInTail.get().isEmpty()) {
             extendOrShrinkLeftOneChar()
@@ -37700,6 +37757,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setOnSymbolRecyclerViewItemClickListener(object : SymbolRecyclerViewItemClickListener {
                 override fun onClick(symbol: ClickedSymbol) {
                     activateSplitView(symbolView)
+                    clearPendingEnglishAutoSpace()
                     vibrate()
                     if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
                         commitCurrentHenkanForNewInput(suppressNextSelectionCleanup = false)
@@ -37822,6 +37880,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setOnSymbolRecyclerViewItemClickListener(object : SymbolRecyclerViewItemClickListener {
                 override fun onClick(symbol: ClickedSymbol) {
                     activateSplitView(floatingSymbol)
+                    clearPendingEnglishAutoSpace()
                     vibrate()
                     if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
                         commitCurrentHenkanForNewInput(suppressNextSelectionCleanup = false)
@@ -38513,7 +38572,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     }
                                 }
                             } else {
-                                handleTap(tap, inputForAppend, sb, mainView)
+                                val nextInputForTap = tap?.let {
+                                    prepareEnglishQwertyAutoSpaceBeforeCharInput(it, inputForAppend)
+                                } ?: inputForAppend
+                                handleTap(tap, nextInputForTap, sb, mainView)
                             }
                             isContinuousTapInputEnabled.set(true)
                             lastFlickConvertedNextHiragana.set(true)
@@ -38650,7 +38712,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             } else {
                                 variationChar
                             }
-                            handleFlick(outputChar, insertString, sb, mainView)
+                            val nextInputForFlick = if (currentInputModeForSession != InputMode.ModeJapanese) {
+                                prepareEnglishQwertyAutoSpaceBeforeCharInput(outputChar, insertString)
+                            } else {
+                                insertString
+                            }
+                            handleFlick(outputChar, nextInputForFlick, sb, mainView)
                         }
                     }
 
@@ -38676,7 +38743,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     // A QWERTY downward flick is a character input gesture, so it must use
                     // the append-only flick path. The tap path can enter the ten-key repeated
                     // character cycle (for example A + a -> B).
-                    handleFlick(character, inputString.value, StringBuilder(), mainView)
+                    val currentInput = inputString.value
+                    val nextInputForFlick = if (currentInputModeForSession != InputMode.ModeJapanese) {
+                        prepareEnglishQwertyAutoSpaceBeforeCharInput(character, currentInput)
+                    } else {
+                        currentInput
+                    }
+                    handleFlick(character, nextInputForFlick, StringBuilder(), mainView)
 
         } finally { fever.end() }
     }
@@ -38817,6 +38890,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
         }
         if (applyFirstCandidate) {
+            clearPendingEnglishAutoSpace()
             clearDeletedBuffer()
             refreshEditHistoryUi()
             val first = candidates.first()
@@ -38858,9 +38932,157 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun isEnglishQwertyAutoSpaceContextEligible(): Boolean =
+        QwertyEnglishAutoSpacePolicy.isEligibleContext(
+            preferenceEnabled = qwertyEnglishAutoSpaceAfterCommitPreference,
+            qwertyMode = qwertyMode.value,
+            inputMode = currentInputModeForSession,
+            currentQwertyRomajiModeForSession = currentQwertyRomajiModeForSession,
+            inputBehavior = currentInputBehavior,
+            inputType = currentInputType,
+        )
+
+    private fun clearPendingEnglishAutoSpace() {
+        pendingEnglishAutoSpace = null
+    }
+
+    private fun validatePendingEnglishAutoSpaceOnSelectionUpdate(
+        newSelStart: Int,
+        newSelEnd: Int,
+    ) {
+        val pending = pendingEnglishAutoSpace ?: return
+        if (newSelStart != newSelEnd || editorTextSelected) {
+            pendingEnglishAutoSpace = null
+            return
+        }
+        if (pending.expectedCursor != null) {
+            if (newSelStart != pending.expectedCursor) {
+                pendingEnglishAutoSpace = null
+            } else {
+                pending.observedCursor = newSelStart
+            }
+        } else {
+            if (pending.observedCursor == null) {
+                pending.observedCursor = newSelStart
+            } else if (newSelStart != pending.observedCursor) {
+                pendingEnglishAutoSpace = null
+            }
+        }
+    }
+
+    private fun isPendingEnglishAutoSpaceValid(): Boolean {
+        val pending = pendingEnglishAutoSpace ?: return false
+        val connection = currentInputConnection ?: return false
+        if (pending.editorSessionId != flickPreviewEditorSessionId) return false
+        if (pending.connectionIdentity != System.identityHashCode(connection)) return false
+        if (!editorMutationRevision.isCurrent(pending.mutationRevision)) return false
+        if (cursorNativeSelectionStart != cursorNativeSelectionEnd) return false
+        if (pending.observedCursor != null && cursorNativeSelectionStart != pending.observedCursor) {
+            return false
+        }
+        return true
+    }
+
+    private fun commitPendingEnglishAutoSpaceIfValid() {
+        val valid = isPendingEnglishAutoSpaceValid()
+        pendingEnglishAutoSpace = null
+        if (!valid) return
+        val beforeChar = runCatching {
+            currentInputConnection?.getTextBeforeCursor(1, 0)?.toString()
+        }.getOrNull()
+        if (beforeChar?.lastOrNull()?.isWhitespace() == true) return
+        commitText(" ", 1)
+    }
+
+    private fun armPendingEnglishAutoSpaceAfterCommit(
+        committedText: String,
+        preCommitComposingStart: Int?,
+        preCommitSelectionStart: Int,
+        preCommitSelectionEnd: Int,
+        rawInputLength: Int,
+    ) {
+        if (isPhysicalFloatingCandidatePathActive()) {
+            pendingEnglishAutoSpace = null
+            return
+        }
+        val shouldArm = QwertyEnglishAutoSpacePolicy.shouldArmPendingSpaceAfterCandidateCommit(
+            autoSpaceAfterCommitPreference = qwertyEnglishAutoSpaceAfterCommitPreference,
+            isEligibleContext = isEnglishQwertyAutoSpaceContextEligible(),
+            committedText = committedText,
+            remainingTail = stringInTail.get(),
+            tailPromotedDuringCommit = tailPromotedDuringCommit,
+        )
+        if (!shouldArm) {
+            pendingEnglishAutoSpace = null
+            return
+        }
+        val connection = currentInputConnection ?: run {
+            pendingEnglishAutoSpace = null
+            return
+        }
+        val expectedCursor = when {
+            preCommitComposingStart != null -> preCommitComposingStart + committedText.length
+            preCommitSelectionStart >= 0 && preCommitSelectionStart == preCommitSelectionEnd ->
+                (preCommitSelectionStart - rawInputLength).coerceAtLeast(0) + committedText.length
+            else -> null
+        }
+        pendingEnglishAutoSpace = PendingEnglishAutoSpace(
+            editorSessionId = flickPreviewEditorSessionId,
+            connectionIdentity = System.identityHashCode(connection),
+            mutationRevision = editorMutationRevision.current(),
+            expectedCursor = expectedCursor,
+        )
+    }
+
+    private fun prepareEnglishQwertyAutoSpaceBeforeCharInput(
+        char: Char,
+        currentInput: String,
+    ): String {
+        val decision = QwertyEnglishAutoSpacePolicy.resolveBeforeTapChar(
+            autoSpaceAfterCommitPreference = qwertyEnglishAutoSpaceAfterCommitPreference,
+            isEligibleContext = isEnglishQwertyAutoSpaceContextEligible(),
+            tappedChar = char,
+            inputString = currentInput,
+            stringInTail = stringInTail.get(),
+            isHenkan = isHenkan.get(),
+            isBunsetsuSessionActive = isBunsetsuCursorMoveSessionActive(),
+            currentQwertyGlideCompositionText = currentQwertyGlideCompositionText,
+            hasPendingAutoSpace = isPendingEnglishAutoSpaceValid(),
+        )
+        return when (decision) {
+            is QwertyEnglishAutoSpaceBeforeTapDecision.CommitGlideComposingAndReset -> {
+                clearPendingEnglishAutoSpace()
+                clearPreeditAndConversionState()
+                beginBatchEdit()
+                try {
+                    setComposingText("", 0)
+                    finishComposingText()
+                    commitText(decision.commitText, 1)
+                } finally {
+                    endBatchEdit()
+                }
+                currentQwertyGlideCompositionText = null
+                resetFlagsSuggestionClick()
+                ""
+            }
+            QwertyEnglishAutoSpaceBeforeTapDecision.InsertPendingSpace -> {
+                commitPendingEnglishAutoSpaceIfValid()
+                currentInput
+            }
+            QwertyEnglishAutoSpaceBeforeTapDecision.ClearPendingSpaceOnly -> {
+                clearPendingEnglishAutoSpace()
+                currentInput
+            }
+            QwertyEnglishAutoSpaceBeforeTapDecision.None -> currentInput
+        }
+    }
+
     private fun commitPreviousQwertyGlideCandidateOnNewGlideIfNeeded() {
         val firstCandidate = suggestionAdapter?.suggestions?.firstOrNull()
-        val decision = QwertyGlideCommitPolicy.resolvePreviousGlideCommitDecision(
+        val eligible = isEnglishQwertyAutoSpaceContextEligible()
+        val decision = QwertyEnglishAutoSpacePolicy.resolveBeforeNewGlide(
+            autoSpaceAfterCommitPreference = qwertyEnglishAutoSpaceAfterCommitPreference,
+            isEligibleContext = eligible,
             qwertyGlideInputPreference = qwertyGlideInputPreference,
             qwertyGlideCommitPreviousCandidateOnNewGlidePreference =
                 qwertyGlideCommitPreviousCandidateOnNewGlidePreference,
@@ -38870,21 +39092,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             stringInTail = stringInTail.get(),
             currentQwertyRomajiModeForSession = currentQwertyRomajiModeForSession,
             firstCandidate = firstCandidate,
-            currentQwertyGlideCompositionText = currentQwertyGlideCompositionText
+            currentQwertyGlideCompositionText = currentQwertyGlideCompositionText,
+            hasPendingAutoSpace = isPendingEnglishAutoSpaceValid(),
         )
-        if (decision !is QwertyGlidePreviousCandidateCommitDecision.Commit) return
-
-        clearPreeditAndConversionState()
-        beginBatchEdit()
-        try {
-            setComposingText("", 0)
-            finishComposingText()
-            commitText(decision.commitText, 1)
-        } finally {
-            endBatchEdit()
+        when (decision) {
+            is QwertyEnglishAutoSpaceBeforeNewGlideDecision.CommitComposing -> {
+                clearPendingEnglishAutoSpace()
+                clearPreeditAndConversionState()
+                beginBatchEdit()
+                try {
+                    setComposingText("", 0)
+                    finishComposingText()
+                    commitText(decision.commitText, 1)
+                } finally {
+                    endBatchEdit()
+                }
+                currentQwertyGlideCompositionText = null
+                resetFlagsSuggestionClick()
+            }
+            QwertyEnglishAutoSpaceBeforeNewGlideDecision.InsertPendingSpace -> {
+                commitPendingEnglishAutoSpaceIfValid()
+            }
+            QwertyEnglishAutoSpaceBeforeNewGlideDecision.Skip -> Unit
         }
-        currentQwertyGlideCompositionText = null
-        resetFlagsSuggestionClick()
     }
 
     private suspend fun setSymbols(mainView: MainLayoutBinding) {
@@ -39105,6 +39335,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 commitQwertyGlideCandidate(candidate)
                 return
             }
+            val preCommitComposingStart = cursorNativeComposingRange?.first
+            val preCommitSelectionStart = cursorNativeSelectionStart
+            val preCommitSelectionEnd = cursorNativeSelectionEnd
+            val preCommitMutationRev = editorMutationRevision.current()
             processCandidate(
                 candidate = candidate,
                 insertString = insertString,
@@ -39112,6 +39346,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 position = position
             )
             setCursorLeftAfterCommitPair(candidate.string)
+            if (inputString.value.isEmpty() &&
+                !editorMutationRevision.isCurrent(preCommitMutationRev) &&
+                !appPreference.cursor_move_after_commit_target_pairs_preference.contains(candidate.string)
+            ) {
+                armPendingEnglishAutoSpaceAfterCommit(
+                    committedText = candidate.commitText,
+                    preCommitComposingStart = preCommitComposingStart,
+                    preCommitSelectionStart = preCommitSelectionStart,
+                    preCommitSelectionEnd = preCommitSelectionEnd,
+                    rawInputLength = insertString.length,
+                )
+            } else {
+                clearPendingEnglishAutoSpace()
+            }
         }
         val shouldConsumeZeroQuery = !tailPromotedDuringCommit && stringInTail.get().isEmpty()
         resetFlagsSuggestionClick()
@@ -39921,6 +40169,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun undoLastHistoryEntry() {
         notifyVoiceSessionOfUserEdit()
         clearZeroQueryAllState(refresh = false)
+        clearPendingEnglishAutoSpace()
         val entry = deletedBuffer.popUndo() ?: return
         if (performUndo(entry)) {
             deletedBuffer.pushRedo(entry)
@@ -40338,18 +40587,35 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (candidate.commitText.isNotBlank()) {
             armZeroQueryRetentionGraceIfEligible(committedKey = candidate.string, allowNonEmptyInput = true)
         }
+        val preCommitComposingStart = cursorNativeComposingRange?.first
+        val preCommitSelectionStart = cursorNativeSelectionStart
+        val preCommitSelectionEnd = cursorNativeSelectionEnd
+        val rawInputLength = inputString.value.length
         clearPreeditAndConversionState()
+        var committed = false
         beginBatchEdit()
         try {
             setComposingText("", 0)
             finishComposingText()
-            if (commitText(candidate.commitText, 1)) {
+            committed = commitText(candidate.commitText, 1)
+            if (committed) {
                 rememberZeroQueryKeyAfterCommit(candidate.string, null)
             } else {
                 clearZeroQueryRetentionGrace()
             }
         } finally {
             endBatchEdit()
+        }
+        if (committed) {
+            armPendingEnglishAutoSpaceAfterCommit(
+                committedText = candidate.commitText,
+                preCommitComposingStart = preCommitComposingStart,
+                preCommitSelectionStart = preCommitSelectionStart,
+                preCommitSelectionEnd = preCommitSelectionEnd,
+                rawInputLength = rawInputLength,
+            )
+        } else {
+            clearPendingEnglishAutoSpace()
         }
         currentQwertyGlideCompositionText = null
         resetFlagsSuggestionClick()
@@ -40728,6 +40994,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearSelectionActionSession(clearSuggestions = true)
         cancelActiveCandidateTranslation()
         clearPhysicalCandidateCompositionSession("reset all flags")
+        clearPendingEnglishAutoSpace()
         suppressedSelectionCleanupCount = 0
         clearStaleCommitSelectionSuppression()
         preservePreEditOnNextSelectionUpdate = null
@@ -40814,6 +41081,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun clearDirectCommitCompositionState(reason: String) {
         clearPhysicalCandidateCompositionSession(reason)
         clearZeroQueryAllState(refresh = false)
+        clearPendingEnglishAutoSpace()
         clearFunctionKeyConversionSource()
         qwertyGlideInputCoordinator?.cancelPending()
         currentQwertyGlideCompositionText = null
@@ -40912,6 +41180,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun actionInDestroy() {
+        clearPendingEnglishAutoSpace()
         cancelPrelaunchedCoreQuery()
         cancelAllNumberKeyboardRenderJobs()
         cachedNumberCustomLayout = null
@@ -43537,6 +43806,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun deleteWordOrSymbolsBeforeCursor(insertString: String) {
         fever.noteCue(FeverCue.DELETE)
         invalidateZeroQueryForEditorMutation()
+        clearPendingEnglishAutoSpace()
         val inputConnection = currentInputConnection ?: return
         if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) return
         if (stringInTail.get().isNotEmpty()) return
@@ -43932,6 +44202,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         notifyVoiceSessionOfUserEdit()
         fever.noteCue(FeverCue.DELETE)
         clearZeroQueryAllState(refresh = false)
+        clearPendingEnglishAutoSpace()
         if (isConfiguredDeleteUndoAvailable() && !hasCursorPreedit()) {
             forwardDeleteCoordinator.cancel()
             backspaceHistoryCoordinator.enqueue()
@@ -44141,6 +44412,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val reverseRomajiSpace = reverseSpaceWidth && currentQwertyRomajiModeForSession
         val englishSpace = if (reverseSpaceWidth && !currentQwertyRomajiModeForSession) "　" else " "
         clearZeroQueryAllState(refresh = false)
+        clearPendingEnglishAutoSpace()
         val directSpace = if (reverseRomajiSpace) {
             oppositeSpace(qwertyEnableZenkakuSpacePreference == true)
         } else {
@@ -44784,6 +45056,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isDownSwipe: Boolean,
         isForceNewLineAction: Boolean,
     ) {
+        clearPendingEnglishAutoSpace()
         if (!fromPhysicalKeyboard) flushCustomScreenComposition()
         if (dispatchDirectEnterIfNeeded()) return
         if (commitBunsetsuConversionSession()) {
@@ -44831,6 +45104,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isDownSwipe: Boolean = false,
         isForceNewLineAction: Boolean = false,
     ) {
+        clearPendingEnglishAutoSpace()
         flushCustomScreenComposition()
         if (dispatchDirectEnterIfNeeded()) return
         if (commitBunsetsuConversionSession()) {
@@ -45052,6 +45326,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun handleEmptyInputEnterKey(mainView: MainLayoutBinding) {
         clearZeroQueryAllState(refresh = false)
+        clearPendingEnglishAutoSpace()
         if (dispatchDirectEnterIfNeeded(editorFacing = true)) {
             refreshCandidateStripContent(
                 candidatesShown = false,
@@ -45075,6 +45350,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun forceNewLine(mainView: MainLayoutBinding) {
         clearZeroQueryAllState(refresh = false)
+        clearPendingEnglishAutoSpace()
         if (dispatchDirectEnterIfNeeded()) {
             refreshCandidateStripContent(
                 candidatesShown = false,
@@ -45098,6 +45374,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun handleEmptyInputEnterKeyFloating(floatingKeyboardLayoutBinding: FloatingKeyboardLayoutBinding) {
         clearZeroQueryAllState(refresh = false)
+        clearPendingEnglishAutoSpace()
         if (dispatchDirectEnterIfNeeded(editorFacing = true)) {
             setDrawableToEnterKeyCorrespondingToImeOptionsFloating(floatingKeyboardLayoutBinding)
             return
@@ -45594,6 +45871,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         feverCursor(CursorDirection.RIGHT)
         clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = false)
+        clearPendingEnglishAutoSpace()
         when {
             insertString.isEmpty() -> {
                 if (stringInTail.get().isEmpty() && selectMode.value) {
@@ -45612,6 +45890,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         feverCursor(CursorDirection.RIGHT)
         clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = false)
+        clearPendingEnglishAutoSpace()
         when {
             insertString.isEmpty() -> handleEmptyInputString()
             !isHenkan.get() -> handleNonHenkan(insertString)
@@ -46155,6 +46434,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     // 2) 次のモードに切り替える関数
     fun switchNextKeyboard() {
+        clearPendingEnglishAutoSpace()
         if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
             commitCurrentHenkanForNewInput(suppressNextSelectionCleanup = false)
         } else if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
