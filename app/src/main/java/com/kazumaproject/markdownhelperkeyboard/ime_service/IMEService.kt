@@ -14852,6 +14852,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
                 else -> {
                     if (!KeyEvent.isModifierKey(keyCode) && !e.isSystem) {
+                        clearPendingEnglishAutoSpace()
                         if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
                             commitCurrentHenkanForNewInput(suppressNextSelectionCleanup = false)
                         } else if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
@@ -14893,6 +14894,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
                 else -> {
                     if (!KeyEvent.isModifierKey(keyCode) && !e.isSystem) {
+                        clearPendingEnglishAutoSpace()
                         if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
                             commitCurrentHenkanForNewInput(suppressNextSelectionCleanup = false)
                         } else if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
@@ -46002,6 +46004,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         fever.noteCue(FeverCue.DELETE)
         invalidateZeroQueryForEditorMutation()
         clearFunctionKeyConversionSource()
+        currentQwertyGlideCompositionText = null
         if (currentQwertyRomajiModeForSession && qwertyRomajiGlideDeleteByWordPreference) {
             val poppedSegment = romajiGlideSegmentTracker.popTrailingSegmentIfMatches(insertString)
             if (poppedSegment != null) {

@@ -331,6 +331,68 @@ class QwertyEnglishAutoSpacePolicyTest {
         )
     }
 
+    @Test
+    fun pendingSpaceClearsOnIneligibleContextHenkanOrTail() {
+        assertEquals(
+            QwertyEnglishAutoSpaceBeforeTapDecision.ClearPendingSpaceOnly,
+            QwertyEnglishAutoSpacePolicy.resolveBeforeTapChar(
+                autoSpaceAfterCommitPreference = false,
+                isEligibleContext = false,
+                tappedChar = 'a',
+                inputString = "",
+                stringInTail = "",
+                isHenkan = false,
+                isBunsetsuSessionActive = false,
+                currentQwertyGlideCompositionText = null,
+                hasPendingAutoSpace = true,
+            ),
+        )
+        assertEquals(
+            QwertyEnglishAutoSpaceBeforeTapDecision.ClearPendingSpaceOnly,
+            QwertyEnglishAutoSpacePolicy.resolveBeforeTapChar(
+                autoSpaceAfterCommitPreference = true,
+                isEligibleContext = true,
+                tappedChar = 'a',
+                inputString = "",
+                stringInTail = "",
+                isHenkan = true,
+                isBunsetsuSessionActive = false,
+                currentQwertyGlideCompositionText = null,
+                hasPendingAutoSpace = true,
+            ),
+        )
+        assertEquals(
+            QwertyEnglishAutoSpaceBeforeTapDecision.ClearPendingSpaceOnly,
+            QwertyEnglishAutoSpacePolicy.resolveBeforeTapChar(
+                autoSpaceAfterCommitPreference = true,
+                isEligibleContext = true,
+                tappedChar = 'a',
+                inputString = "",
+                stringInTail = "tail",
+                isHenkan = false,
+                isBunsetsuSessionActive = false,
+                currentQwertyGlideCompositionText = null,
+                hasPendingAutoSpace = true,
+            ),
+        )
+        assertEquals(
+            QwertyEnglishAutoSpaceBeforeNewGlideDecision.Skip,
+            QwertyEnglishAutoSpacePolicy.resolveBeforeNewGlide(
+                autoSpaceAfterCommitPreference = true,
+                isEligibleContext = true,
+                qwertyGlideInputPreference = true,
+                qwertyGlideCommitPreviousCandidateOnNewGlidePreference = false,
+                qwertyGlideInsertSpaceAfterCommittingPreviousCandidatePreference = true,
+                inputString = "I",
+                stringInTail = "",
+                currentQwertyRomajiModeForSession = false,
+                firstCandidate = null,
+                currentQwertyGlideCompositionText = null,
+                hasPendingAutoSpace = false,
+            ),
+        )
+    }
+
     private fun candidate(string: String, type: Byte, length: Int): Candidate =
         Candidate(string = string, type = type, length = length.toUByte(), score = 1000)
 }
