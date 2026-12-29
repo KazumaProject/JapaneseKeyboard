@@ -35075,6 +35075,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearDirectCommitCompositionState("forced qwerty english direct input")
     }
 
+    private fun shouldReplaceComposingOnCustomDirectInput(): Boolean =
+        customDirectInputReplaceComposingPreference &&
+            _tenKeyQWERTYMode.value == TenKeyQWERTYMode.Custom &&
+            isCustomLayoutDirectMode
+
     private fun applyEffectiveInputBehavior(reason: String) {
         val previousInputBehavior = currentInputBehavior
         val forceQwertyEnglishDirectInput = isQwertyEnglishDirectInputForced()
@@ -35096,9 +35101,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 current = currentInputBehavior,
                 startingNewInput = reason == "start input",
                 canToggleSafely = canToggleRuntimeInputBehaviorSafely(),
-                replaceComposingOnNextInput = customDirectInputReplaceComposingPreference &&
-                        _tenKeyQWERTYMode.value == TenKeyQWERTYMode.Custom &&
-                        isCustomLayoutDirectMode,
+                replaceComposingOnNextInput = shouldReplaceComposingOnCustomDirectInput(),
             )
         ) {
             DirectCommitTransition.NONE -> Unit
@@ -45992,10 +45995,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) ?: return false
         if (currentInputConnection == null) return false
         flickInputPreviewCoordinator.cancel(restore = true)
-        if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
-            commitCurrentHenkanForNewInput(suppressNextSelectionCleanup = false)
-        } else if (inputString.value.isNotEmpty() || committedPreeditCoordinator.isOpen) {
-            finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
+        // The first direct commit must replace the editor's composing span when requested.
+        val replaceComposing = currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT &&
+            shouldReplaceComposingOnCustomDirectInput()
+        if (!replaceComposing) {
+            if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
+                commitCurrentHenkanForNewInput(suppressNextSelectionCleanup = false)
+            } else if (inputString.value.isNotEmpty() || committedPreeditCoordinator.isOpen) {
+                finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
+            }
         }
         if (stringInTail.get().isNotEmpty()) return false
         romajiConverter?.clear()
@@ -46009,6 +46017,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } finally {
             if (batchStarted) endBatchEdit()
         }
+        if (committed && replaceComposing) clearDirectCommitCompositionState("direct bracket pair")
         return committed
     }
 

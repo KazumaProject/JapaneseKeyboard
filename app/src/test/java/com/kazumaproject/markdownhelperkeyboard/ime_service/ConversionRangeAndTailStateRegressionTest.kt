@@ -285,6 +285,36 @@ class ConversionRangeAndTailStateRegressionTest {
         assertAutoClosedParentheses()
     }
 
+    private fun assertDirectBracketAfterComposing(replace: Boolean) {
+        prepareBracketInput(TenKeyQWERTYMode.Custom)
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(service)
+        Reflect.setField(service, "runtimeInputSharedPreferences", prefs)
+        Reflect.setField(service, "cursorSettings\$delegate", lazyOf(FloatingCursorSettings(prefs)))
+        Reflect.setField(service, "customDirectInputReplaceComposingPreference", replace)
+        editor.commitText("前", 1)
+        listener.onAction(KeyAction.Text("か"), false)
+        assertEquals("前か", editorState.fullText())
+        assertEquals("か", inputFlow.value)
+        Reflect.setField(service, "isCustomLayoutDirectMode", true)
+        Reflect.callInstanceMethod<Unit>(service, "refreshBaselineInputBehaviorForCurrentKeyboard",
+            ClassParameter.from(String::class.java, "custom layout input mode loaded"))
+        assertEquals("前か", editorState.fullText())
+        assertEquals(if (replace) "か" else "", inputFlow.value)
+        assertEquals(ResolvedInputBehavior.DIRECT_COMMIT, Reflect.getField(service, "currentInputBehavior"))
+        listener.onAction(KeyAction.Text("("), false)
+        val expected = if (replace) "前(" else "前か("
+        assertEquals(expected + ")", editorState.fullText())
+        assertEquals(expected, editorState.beforeCursor)
+        assertEquals(")", editorState.afterCursor)
+        assertEquals("", inputFlow.value)
+    }
+
+    @Test
+    fun customDirectBracketsReplaceComposingWhenEnabled() = assertDirectBracketAfterComposing(true)
+
+    @Test
+    fun customDirectBracketsPreserveComposingByDefault() = assertDirectBracketAfterComposing(false)
+
     @Test
     fun autoCloseOpeningBracketCustomRomajiInput() {
         prepareBracketInput(TenKeyQWERTYMode.Custom)
