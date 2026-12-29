@@ -137,6 +137,11 @@ object SettingSearchIndex {
             "範囲削除", "一括削除", "連続削除", "TenKey", "QWERTY", "スミレ",
             "delete", "backspace", "long press", "scrubber", "slider", "scrub", "range delete",
         ),
+        AppPreference.QWERTY_ENGLISH_DELETE_BY_WORD_KEY to listOf(
+            "英語", "QWERTY", "グライド", "削除", "削除キー", "タップ", "単語", "単語削除",
+            "英単語", "スペース", "半角スペース", "Backspace",
+            "english", "qwerty", "glide", "delete", "backspace", "word", "space", "tap",
+        ),
         "candidate_fullscreen_button_visibility_preference" to listOf(
             "fullscreen", "full screen", "expand", "button", "arrow", "candidate",
             "全画面", "展開", "ボタン", "矢印", "下矢印", "候補一覧", "変換候補", "切り替え",
