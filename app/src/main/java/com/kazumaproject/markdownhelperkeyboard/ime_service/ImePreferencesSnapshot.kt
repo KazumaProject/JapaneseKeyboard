@@ -148,6 +148,7 @@ data class ImePreferencesSnapshot(
     val qwertyGlideTrailWidthDpPreference: Float,
     val qwertyGlideCommitPreviousCandidateOnNewGlidePreference: Boolean,
     val qwertyGlideInsertSpaceAfterCommittingPreviousCandidatePreference: Boolean,
+    val qwertyEnglishAutoSpaceAfterCommitPreference: Boolean,
     val qwertyEnglishDeleteByWordPreference: Boolean,
     val qwertyShowPopupWindowPreference: Boolean,
     val tenkeySpaceFlickPreference: Boolean,
@@ -530,6 +531,8 @@ data class ImePreferencesSnapshot(
                     appPreference.qwerty_glide_commit_previous_candidate_on_new_glide_preference,
                 qwertyGlideInsertSpaceAfterCommittingPreviousCandidatePreference =
                     appPreference.qwerty_glide_insert_space_after_committing_previous_candidate_preference,
+                qwertyEnglishAutoSpaceAfterCommitPreference =
+                    appPreference.qwerty_english_auto_space_after_commit_preference,
                 qwertyEnglishDeleteByWordPreference =
                     appPreference.qwerty_english_delete_by_word_preference,
                 qwertyShowPopupWindowPreference = appPreference.qwerty_show_popup_window ?: true,

@@ -340,6 +340,8 @@ object AppPreference {
     const val HIDE_CANDIDATE_PASSWORD_KEY = "hide_candidate_password_preference"
     const val QWERTY_ENGLISH_JAPANESE_KEY_LABELS_KEY =
         "qwerty_english_japanese_key_labels_preference"
+    const val QWERTY_ENGLISH_AUTO_SPACE_AFTER_COMMIT_KEY =
+        "qwerty_english_auto_space_after_commit_preference"
     const val QWERTY_ENGLISH_DELETE_BY_WORD_KEY =
         "qwerty_english_delete_by_word_preference"
     internal const val CANDIDATE_HEIGHT_DEFAULTS_MIGRATION_VERSION_KEY =
@@ -583,6 +585,9 @@ object AppPreference {
 
     private val QWERTY_GLIDE_INSERT_SPACE_AFTER_COMMITTING_PREVIOUS_CANDIDATE_PREFERENCE =
         Pair("qwerty_glide_insert_space_after_committing_previous_candidate_preference", true)
+
+    private val QWERTY_ENGLISH_AUTO_SPACE_AFTER_COMMIT_PREFERENCE =
+        Pair(QWERTY_ENGLISH_AUTO_SPACE_AFTER_COMMIT_KEY, false)
 
     private val QWERTY_ENGLISH_DELETE_BY_WORD_PREFERENCE =
         Pair(QWERTY_ENGLISH_DELETE_BY_WORD_KEY, false)
@@ -2046,6 +2051,18 @@ object AppPreference {
         set(value) = preferences.edit {
             it.putBoolean(
                 QWERTY_GLIDE_INSERT_SPACE_AFTER_COMMITTING_PREVIOUS_CANDIDATE_PREFERENCE.first,
+                value
+            )
+        }
+
+    var qwerty_english_auto_space_after_commit_preference: Boolean
+        get() = preferences.getBoolean(
+            QWERTY_ENGLISH_AUTO_SPACE_AFTER_COMMIT_PREFERENCE.first,
+            QWERTY_ENGLISH_AUTO_SPACE_AFTER_COMMIT_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(
+                QWERTY_ENGLISH_AUTO_SPACE_AFTER_COMMIT_PREFERENCE.first,
                 value
             )
         }
