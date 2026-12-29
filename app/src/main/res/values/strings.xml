@@ -2489,6 +2489,12 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_report_metric_tilt">Average flick / key tilt</string>
     <string name="fit_report_metric_expanded">Most enlarged keys</string>
     <string name="fit_report_count_unit">%1$d</string>
+    <string name="shortcut_popup_title_template">Templates</string>
+    <string name="shortcut_popup_title_date">Date</string>
+    <string name="shortcut_popup_title_text_macro">Dynamic templates</string>
+    <string name="shortcut_popup_title_keyboard_switch">Switch keyboard</string>
+    <string name="shortcut_popup_title_voice_language">Voice input language</string>
+    <string name="shortcut_popup_count">%1$d</string>
 
     <!-- Shortcut integrated panel & custom calendar formats -->
     <string name="shortcut_toolbar_integrated_panel_title">Show templates, macros, and calendar inside keyboard</string>

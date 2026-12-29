@@ -51,15 +51,18 @@ internal class ImeSelectionPopupWindow(
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 val availableWidth = View.MeasureSpec.getSize(widthMeasureSpec)
                 val availableHeight = View.MeasureSpec.getSize(heightMeasureSpec)
-                list.layoutParams.width = minOf((200 * density).toInt(),
+                val targetWidth = minOf((260 * density).toInt(),
                     (availableWidth - paddingLeft - paddingRight - listContent.paddingLeft - listContent.paddingRight).coerceAtLeast(0))
+                list.layoutParams.width = targetWidth
                 val adapter = list.adapter
                 var rowsHeight = list.paddingTop + list.paddingBottom
                 val count = minOf(maxVisibleItems, adapter?.count ?: 0)
                 for (index in 0 until count) {
                     val row = requireNotNull(adapter).getView(index, null, list)
-                    row.measure(View.MeasureSpec.makeMeasureSpec(list.layoutParams.width, View.MeasureSpec.EXACTLY),
-                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                    row.measure(View.MeasureSpec.makeMeasureSpec(
+                        (targetWidth - list.paddingLeft - list.paddingRight).coerceAtLeast(0),
+                        View.MeasureSpec.EXACTLY,
+                    ), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
                     rowsHeight += row.measuredHeight
                 }
                 rowsHeight += list.dividerHeight * (count - 1).coerceAtLeast(0)
@@ -71,7 +74,27 @@ internal class ImeSelectionPopupWindow(
                         else -> Unit
                     }
                 }
-                val listBudget = (panelBudget - panelPadding).coerceAtLeast(0)
+                var extraChromeHeight = 0
+                if (listContent is ViewGroup) {
+                    val chromeWidthSpec = View.MeasureSpec.makeMeasureSpec(targetWidth, View.MeasureSpec.EXACTLY)
+                    val chromeParentHeightSpec = View.MeasureSpec.makeMeasureSpec(
+                        (panelBudget - panelPadding).coerceAtLeast(0),
+                        View.MeasureSpec.AT_MOST,
+                    )
+                    for (i in 0 until listContent.childCount) {
+                        val child = listContent.getChildAt(i)
+                        if (child === list || child.visibility == View.GONE) continue
+                        val childLp = child.layoutParams
+                        val childHeightSpec = ViewGroup.getChildMeasureSpec(
+                            chromeParentHeightSpec,
+                            0,
+                            childLp?.height ?: ViewGroup.LayoutParams.WRAP_CONTENT,
+                        )
+                        child.measure(chromeWidthSpec, childHeightSpec)
+                        extraChromeHeight += child.measuredHeight
+                    }
+                }
+                val listBudget = (panelBudget - panelPadding - extraChromeHeight).coerceAtLeast(0)
                 list.layoutParams.height = minOf(rowsHeight, listBudget)
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec)
             }
