@@ -1069,6 +1069,7 @@ open class CommonPreferenceFragment : AsyncPreferenceFragment() {
         val routeTargets = mapOf(
             "candidate_indicator_style_settings" to R.id.candidateIndicatorPreferenceFragment,
             "date_candidate_settings_preference" to R.id.dateCandidateSettingsFragment,
+            "calendar_date_format_settings_preference" to R.id.calendarDateFormatSettingsFragment,
             "setting_route_voice_input" to R.id.voiceInputPreferenceFragment,
             "setting_route_keyboard_display" to R.id.keyboardDisplayPreferenceFragment,
             "setting_route_input_method" to R.id.inputMethodPreferenceFragment,

@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:minHeight="68dp"
+    android:orientation="horizontal"
+    android:paddingTop="4dp"
+    android:paddingBottom="4dp">
+
+    <ImageView
+        android:id="@+id/calendar_format_drag_handle"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:contentDescription="@string/date_candidate_drag_handle"
+        android:focusable="true"
+        android:padding="10dp"
+        app:srcCompat="@drawable/ic_drag_handle" />
+
+    <LinearLayout
+        android:id="@+id/calendar_format_text_container"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:background="?attr/selectableItemBackground"
+        android:orientation="vertical"
+        android:paddingStart="4dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp">
+
+        <TextView
+            android:id="@+id/calendar_format_example"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textAppearance="?attr/textAppearanceListItem"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/calendar_format_pattern"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textAppearance="?attr/textAppearanceBodySmall" />
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/calendar_format_delete"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/calendar_date_format_delete"
+        android:visibility="gone"
+        app:srcCompat="@drawable/baseline_delete_24" />
+
+    <androidx.appcompat.widget.SwitchCompat
+        android:id="@+id/calendar_format_enabled"
+        android:layout_width="wrap_content"
+        android:layout_height="48dp" />
+</LinearLayout>

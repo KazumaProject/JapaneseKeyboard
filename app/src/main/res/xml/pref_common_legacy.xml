@@ -335,6 +335,26 @@
             app:defaultValue="false"
             app:summary="@string/shortcut_toolbar_integrated_in_suggestion_summary" />
 
+        <SwitchPreferenceCompat
+            android:dependency="shortcut_toolbar_visibility_preference"
+            android:key="shortcut_toolbar_integrated_panel_preference"
+            android:title="@string/shortcut_toolbar_integrated_panel_title"
+            app:defaultValue="true"
+            app:summary="@string/shortcut_toolbar_integrated_panel_summary" />
+
+        <SwitchPreferenceCompat
+            android:dependency="shortcut_toolbar_integrated_panel_preference"
+            android:key="shortcut_panel_auto_return_preference"
+            android:title="@string/shortcut_panel_auto_return_title"
+            app:defaultValue="false"
+            app:summary="@string/shortcut_panel_auto_return_summary" />
+
+        <Preference
+            android:icon="@drawable/calendar_today_24px"
+            android:key="calendar_date_format_settings_preference"
+            android:title="@string/calendar_date_format_settings_title"
+            app:summary="@string/calendar_date_format_settings_summary" />
+
         <Preference
             android:icon="@drawable/outline_border_color_24"
             android:key="shortcut_toolbar_item_preference"

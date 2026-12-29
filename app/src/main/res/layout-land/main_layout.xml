@@ -243,4 +243,12 @@
         android:inflatedId="@+id/keyboard_symbol_view"
         android:layout="@layout/stub_keyboard_symbol" />
 
+    <ViewStub
+        android:id="@+id/shortcut_integrated_panel_stub"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:inflatedId="@+id/shortcut_integrated_panel"
+        android:layout="@layout/stub_shortcut_integrated_panel" />
+
 </com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.InkTouchDispatchFrameLayout>

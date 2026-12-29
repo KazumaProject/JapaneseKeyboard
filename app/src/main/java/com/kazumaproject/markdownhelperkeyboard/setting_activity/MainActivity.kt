@@ -451,6 +451,30 @@ class MainActivity : AppCompatActivity() {
                 true
             }
 
+            "calendar_date_format_settings_request" -> {
+                val navController = currentNavController()
+                navigateAwayFromKeyboardEditor(navController) {
+                    navController.navigateSafely(R.id.calendarDateFormatSettingsFragment)
+                }
+                true
+            }
+
+            "user_template_fragment_request" -> {
+                val navController = currentNavController()
+                navigateAwayFromKeyboardEditor(navController) {
+                    navController.navigateSafely(R.id.userTemplateFragment)
+                }
+                true
+            }
+
+            "text_macro_fragment_request" -> {
+                val navController = currentNavController()
+                navigateAwayFromKeyboardEditor(navController) {
+                    navController.navigateSafely(R.id.textMacroFragment)
+                }
+                true
+            }
+
             else -> false
         }
     }
