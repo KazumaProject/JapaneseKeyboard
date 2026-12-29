@@ -3,7 +3,11 @@
     android:id="@android:id/text1"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/list_item_selector"
     android:gravity="center_vertical"
-    android:padding="16dp"
-    android:textColor="@color/keyboard_icon_color" />
+    android:minHeight="44dp"
+    android:paddingStart="12dp"
+    android:paddingTop="11dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="11dp"
+    android:textColor="@color/keyboard_icon_color"
+    android:textSize="15sp" />
