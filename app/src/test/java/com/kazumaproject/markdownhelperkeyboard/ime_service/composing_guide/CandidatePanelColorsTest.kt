@@ -2,6 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide
 
 import android.content.Context
 import android.view.ContextThemeWrapper
+import androidx.core.graphics.ColorUtils
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
@@ -16,6 +17,21 @@ import org.robolectric.annotation.Config
 class CandidatePanelColorsTest {
     private val context = ContextThemeWrapper(ApplicationProvider.getApplicationContext<Context>(),
         com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard)
+
+    @Test @Config(qualifiers = "notnight")
+    fun lightKeyboardKeepsSelectionBackgroundAndUsesReadableCandidateInk() {
+        val colors = CandidatePanelColors.resolve(context)
+        assertEquals(context.getColor(com.kazumaproject.core.R.color.enter_key_bg), colors.selection)
+        assertEquals(colors.text, colors.selectionText)
+        assertTrue(ColorUtils.calculateContrast(colors.selectionText, colors.selection) >= 4.5)
+    }
+
+    @Test @Config(qualifiers = "night")
+    fun darkKeyboardKeepsItsReadableSelectionText() {
+        val colors = CandidatePanelColors.resolve(context)
+        assertEquals(context.getColor(com.kazumaproject.core.R.color.black), colors.selectionText)
+        assertTrue(ColorUtils.calculateContrast(colors.selectionText, colors.selection) >= 4.5)
+    }
 
     @Test fun bothSkinsSupplyEveryColorAndOverrideLegacyCustomColors() {
         val custom = CandidatePanelColors(1, 2, 3, 4, 5, 6, 7)
