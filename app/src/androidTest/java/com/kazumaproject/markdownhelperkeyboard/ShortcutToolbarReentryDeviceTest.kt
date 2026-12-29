@@ -108,6 +108,7 @@ class ShortcutToolbarReentryDeviceTest {
     ): Rect {
         val deadline = SystemClock.uptimeMillis() + 15_000
         var previous: Rect? = null
+        var stationarySince = 0L
         var last = "no active IME"
         do {
             var bounds: Rect? = null
@@ -139,8 +140,13 @@ class ShortcutToolbarReentryDeviceTest {
                 rect.offset(origin[0], origin[1])
                 bounds = rect
             }
-            // The input window can still be animating when the adapter receives its data.
-            if (bounds != null && bounds == previous) return requireNotNull(bounds)
+            // WindowManager can still be sliding the IME onto the screen even after
+            // getLocationOnScreen has reported its final position. Wait for the first
+            // presentation to settle before tapping the icon, including on a cold start.
+            val now = SystemClock.uptimeMillis()
+            if (bounds == null || bounds != previous) stationarySince = now
+            val stableMillis = if (expected.isEmpty() && mode == null) 600L else 160L
+            if (bounds != null && now - stationarySince >= stableMillis) return requireNotNull(bounds)
             previous = bounds
             SystemClock.sleep(80)
         } while (SystemClock.uptimeMillis() < deadline)
