@@ -233,7 +233,21 @@ class NazunaLongKvCacheParityTest {
                 coldTop,
                 warmTop,
             )
-            assertEquals("Expected 'が' to outrank '猫' after '犬'*147", 0, warmTop)
+            // Different bundled models can prefer different suffixes. In particular,
+            // a stale cat147 row can have the same winner as a fresh dog147 row.
+            // Check both scores, and verify that this sequence actually distinguishes the rows.
+            assertTrue(!coldDog147.timedOut && !r1!!.timedOut && !r2!!.timedOut && !r3.timedOut)
+            assertEquals(tailOptions.size, coldDog147.scores.size)
+            assertEquals(tailOptions.size, r3.scores.size)
+            val tolerance = 0.001f
+            assertTrue("The old and rewritten prefixes must yield distinct scores",
+                tailOptions.indices.any { abs(r1!!.scores[it] - coldDog147.scores[it]) > tolerance })
+            for (i in tailOptions.indices) {
+                assertEquals(
+                    "Stale score for suffix ${tailOptions[i]} after a long prefix rewrite",
+                    coldDog147.scores[i], r3.scores[i], tolerance,
+                )
+            }
 
             // Regression 2 (P2): repeated long-sentence replacements hitting chunked prefill +
             // decode_tokens == 0 early return must never leak seq_id=1..K-1 KV cells (previously
