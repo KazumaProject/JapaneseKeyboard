@@ -1,6 +1,5 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.floating_keyboard
 
-import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Rect
 import android.view.Gravity
@@ -9,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
+import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferenceListener
 import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.SplitKeyboardBody
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.updatePadding
@@ -37,12 +37,7 @@ internal class FloatingKeyboardPanel(
     private val preferences = PreferenceManager.getDefaultSharedPreferences(context)
     private var chromeSettings = FloatingKeyboardChromeSettings.read(preferences)
     private val hideButtonBounds = Rect()
-    private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key == FloatingKeyboardChromeSettings.HIDE_BUTTON_POSITION ||
-            key == FloatingKeyboardChromeSettings.SHOW_EDIT_BUTTON) {
-            applyChromeSettings()
-        }
-    }
+    private var preferenceListener: ImePreferenceListener? = null
     private val input = object : FrameLayout(context) {
         override fun dispatchTouchEvent(event: MotionEvent): Boolean =
             if (editing) true else super.dispatchTouchEvent(event)
@@ -108,14 +103,24 @@ internal class FloatingKeyboardPanel(
         binding.floatingHideKeyboardBtn.imageTintList = ColorStateList.valueOf(value.icon)
     }
 
+    private fun createPreferenceListener() = ImePreferenceListener { _, key ->
+        if (key == null || key == FloatingKeyboardChromeSettings.HIDE_BUTTON_POSITION ||
+            key == FloatingKeyboardChromeSettings.SHOW_EDIT_BUTTON) {
+            applyChromeSettings()
+        }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
+        preferenceListener = createPreferenceListener().also {
+            preferences.registerOnSharedPreferenceChangeListener(it)
+        }
         applyChromeSettings()
     }
 
     override fun onDetachedFromWindow() {
-        preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        preferenceListener?.dispose(preferences)
+        preferenceListener = null
         super.onDetachedFromWindow()
     }
 

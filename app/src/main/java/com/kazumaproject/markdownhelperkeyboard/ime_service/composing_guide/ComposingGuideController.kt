@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.LinearLayout
 import androidx.preference.PreferenceManager
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
+import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferenceListener
 
 /** Coordinates mutually exclusive hosts of the single candidate surface. */
 internal class ComposingGuideController(
@@ -24,7 +25,7 @@ internal class ComposingGuideController(
     private var refreshing = false
     private var touchOwner: ComposingGuideWindow? = null
     private val windows = mutableMapOf<GuideProfile, ComposingGuideWindow>()
-    private val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+    private val listener = ImePreferenceListener { _, key ->
         if (key == null || key.startsWith("composing_guide_")) anchor?.post { refresh(); onStateChanged() }
     }
 
@@ -76,7 +77,11 @@ internal class ComposingGuideController(
         // Keep an in-flight transferred gesture captured until UP/CANCEL, even after dismissal.
     }
 
-    fun destroy() { stop(); windows.values.forEach { it.destroy() }; preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    fun destroy() {
+        listener.dispose(preferences)
+        stop()
+        windows.values.forEach { it.destroy() }
+    }
 
     fun dispatchInputWindowTouch(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {

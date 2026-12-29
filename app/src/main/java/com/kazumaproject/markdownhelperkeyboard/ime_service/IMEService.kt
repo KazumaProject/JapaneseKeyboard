@@ -974,13 +974,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var flickGuideMaxCharactersPreference: Int? = 1
 
     private var floatingCandidateWindow: PopupWindow? = null
-    private lateinit var floatingCandidateView: View
     private lateinit var listAdapter: FloatingCandidateListAdapter
 
     private var floatingDockWindow: PopupWindow? = null
-    private lateinit var floatingDockView: FloatingDockView
+    private var floatingDockView: FloatingDockView? = null
     private var floatingPhysicalToolbarWindow: PopupWindow? = null
-    private lateinit var floatingPhysicalToolbarView: FloatingPhysicalToolbarView
+    private var floatingPhysicalToolbarView: FloatingPhysicalToolbarView? = null
     private var physicalToolbarDragStartX = 0
     private var physicalToolbarDragStartY = 0
     private var physicalToolbarPopupX = 0
@@ -990,7 +989,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var physicalToolbarPositionGeneration = 0
 
     private var floatingModeSwitchWindow: PopupWindow? = null
-    private lateinit var floatingModeSwitchView: BubbleTextView
+    private var floatingModeSwitchView: BubbleTextView? = null
 
     private var floatingKeyboardView: PopupWindow? = null
     private var floatingKeyboardBinding: FloatingKeyboardLayoutBinding? = null
@@ -1515,7 +1514,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.DATE_CANDIDATE_ENABLED_FORMATS_KEY,
     )
     private val runtimeInputPreferenceListener =
-        SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
+        ImePreferenceListener { preferences, key ->
             imePreferenceChangeVersion.incrementAndGet()
             if (key == null || key.startsWith("custom_qwerty_") || key == "custom_keyboard_show_key_preview") {
                 runOnMainThread {
@@ -6063,7 +6062,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         inputManager = getSystemService(Context.INPUT_SERVICE) as InputManager
         inputManager.registerInputDeviceListener(this, null)
-        floatingCandidateView = layoutInflater.inflate(R.layout.floating_candidate_layout, null)
         listAdapter = FloatingCandidateListAdapter(
             pageSize = PAGE_SIZE,
         ).apply {
@@ -10118,7 +10116,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         warmUpEnglishEngineForCurrentMode(editorInfo)
         anchorActiveSuggestionStripStartIfLeadingContentExpected()
         if (hasPhysicalKeyboard) {
-            floatingDockView.setText("あ")
+            floatingDockView?.setText("あ")
             ensurePhysicalKeyboardPopupWindows()
         }
         refreshFever()
@@ -10628,9 +10626,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         resetEditorSelectionSnapshot()
         Timber.d("onUpdate onDestroy")
         if (runtimeInputPreferenceListenerRegistered) {
-            runtimeInputSharedPreferences.unregisterOnSharedPreferenceChangeListener(
-                runtimeInputPreferenceListener
-            )
+            runtimeInputPreferenceListener.dispose(runtimeInputSharedPreferences)
             runtimeInputPreferenceListenerRegistered = false
         }
         mainHandler.removeCallbacksAndMessages(null)
@@ -11387,7 +11383,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
 
-        if (floatingDockWindow == null) {
+        if (floatingDockWindow == null && floatingDockView != null) {
             floatingDockWindow = PopupWindow(
                 floatingDockView,
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -11395,7 +11391,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
         }
 
-        if (floatingPhysicalToolbarWindow == null && ::floatingPhysicalToolbarView.isInitialized) {
+        if (floatingPhysicalToolbarWindow == null && floatingPhysicalToolbarView != null) {
             floatingPhysicalToolbarWindow = PopupWindow(
                 floatingPhysicalToolbarView,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -11413,7 +11409,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
 
-        if (floatingModeSwitchWindow == null) {
+        if (floatingModeSwitchWindow == null && floatingModeSwitchView != null) {
             floatingModeSwitchWindow = PopupWindow(
                 floatingModeSwitchView,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -11451,8 +11447,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun clampPhysicalToolbarPosition(x: Int, y: Int): Pair<Int, Int> {
         val bounds = physicalToolbarVisibleBounds()
-        val width = floatingPhysicalToolbarView.measuredWidth
-        val height = floatingPhysicalToolbarView.measuredHeight
+        val toolbar = floatingPhysicalToolbarView ?: return x to y
+        val width = toolbar.measuredWidth
+        val height = toolbar.measuredHeight
         return x.coerceIn(bounds.left, (bounds.right - width).coerceAtLeast(bounds.left)) to
             y.coerceIn(bounds.top, (bounds.bottom - height).coerceAtLeast(bounds.top))
     }
@@ -11490,10 +11487,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun refreshPhysicalToolbar() {
-        if (!::floatingPhysicalToolbarView.isInitialized ||
-            physicalKeyboardEnable.replayCache.firstOrNull() != true ||
-            !isInputViewActive
-        ) return
+        val toolbar = floatingPhysicalToolbarView ?: return
+        if (physicalKeyboardEnable.replayCache.firstOrNull() != true || !isInputViewActive) return
 
         val settings = PhysicalToolbarSettings.read(runtimeInputSharedPreferences)
         if (!settings.floating) {
@@ -11521,14 +11516,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             InputMode.ModeJapanese -> "あ"
             InputMode.ModeEnglish, InputMode.ModeNumber -> "A"
         }
-        floatingPhysicalToolbarView.render(settings, modeText)
-        floatingPhysicalToolbarView.measure(
+        toolbar.render(settings, modeText)
+        toolbar.measure(
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
         )
         val popup = floatingPhysicalToolbarWindow ?: return
-        popup.width = floatingPhysicalToolbarView.measuredWidth
-        popup.height = floatingPhysicalToolbarView.measuredHeight
+        popup.width = toolbar.measuredWidth
+        popup.height = toolbar.measuredHeight
         val bounds = physicalToolbarVisibleBounds()
         val margin = applicationContext.dpToPx(16)
         val savedX = runtimeInputSharedPreferences.getInt(PhysicalToolbarSettings.X_KEY, -1)
@@ -13387,9 +13382,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             .distinct()
             .forEach { applyLocalFontToPopupContent(it.contentView) }
         candidateSurfaceHost?.setKeyboardFont(snapshot)
-        if (::floatingDockView.isInitialized) floatingDockView.setKeyboardFont(snapshot)
-        if (::floatingPhysicalToolbarView.isInitialized) floatingPhysicalToolbarView.setKeyboardFont(snapshot)
-        if (::floatingModeSwitchView.isInitialized) floatingModeSwitchView.setKeyboardFont(snapshot)
+        floatingDockView?.setKeyboardFont(snapshot)
+        floatingPhysicalToolbarView?.setKeyboardFont(snapshot)
+        floatingModeSwitchView?.setKeyboardFont(snapshot)
         zenzFloatingWindow?.setKeyboardFont(snapshot)
         composingGuide?.setKeyboardFont(snapshot)
         clipboardFloat?.setKeyboardFont(snapshot)
@@ -16002,7 +15997,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             InputMode.ModeNumber -> "A"
         }
         Timber.d("e.isCtrlPressed Space: $inputMode $showInputModeText")
-        floatingDockView.setText(showInputModeText)
+        floatingDockView?.setText(showInputModeText)
         setCurrentInputModeForSession(inputMode)
 
         finishActiveComposingAndClearPreedit()
@@ -16019,7 +16014,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val inputMode = InputMode.ModeJapanese
         val showInputModeText = "あ"
         Timber.d("switchToHiraganaMode: $inputMode $showInputModeText")
-        floatingDockView.setText(showInputModeText)
+        floatingDockView?.setText(showInputModeText)
         setCurrentInputModeForSession(inputMode)
         finishActiveComposingAndClearPreedit()
         resetFlagsEnterKeyNotHenkan()
@@ -16044,7 +16039,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val inputMode = InputMode.ModeEnglish
         val showInputModeText = "A"
         Timber.d("switchToEnglishMode (MUHENKAN): $inputMode $showInputModeText")
-        floatingDockView.setText(showInputModeText)
+        floatingDockView?.setText(showInputModeText)
         setCurrentInputModeForSession(inputMode)
         finishActiveComposingAndClearPreedit()
         resetFlagsEnterKeyNotHenkan()
@@ -16091,12 +16086,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun showFloatingModeSwitchView(showInputModeText: String) {
-        if (::floatingPhysicalToolbarView.isInitialized) {
-            floatingPhysicalToolbarView.render(
-                PhysicalToolbarSettings.read(runtimeInputSharedPreferences),
-                showInputModeText,
-            )
-        }
+        floatingPhysicalToolbarView?.render(
+            PhysicalToolbarSettings.read(runtimeInputSharedPreferences),
+            showInputModeText,
+        )
         if (physicalKeyboardEnable.replayCache.firstOrNull() == true &&
             PhysicalToolbarSettings.read(runtimeInputSharedPreferences).floating
         ) {
@@ -16109,7 +16102,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         dismissJob?.cancel()
 
         ensurePhysicalKeyboardPopupWindows()
-        floatingModeSwitchView.text = showInputModeText
+        floatingModeSwitchView?.text = showInputModeText
         floatingModeSwitchWindow?.dismiss()
         modeSwitchAwaitingCursorPosition = floatingModeSwitchWindow != null
         floatingModeSwitchWindow?.let { switchWindow ->
@@ -29545,7 +29538,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         InputMode.ModeNumber -> "A"
                     }
 
-                    floatingDockView.setText(showInputModeText)
+                    floatingDockView?.setText(showInputModeText)
                     floatingKeyboardView?.dismiss()
                     releaseFloatingKeyboardBackgroundVideoPlayer()
                     (mainView.root.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
@@ -40922,6 +40915,25 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         cancelAllNumberKeyboardRenderJobs()
         cachedNumberCustomLayout = null
         teardownKeyboardViews(mainLayoutBinding, floatingKeyboardBinding)
+        // The framework can keep the input view alive through a pending back callback.
+        // Only sever this hierarchy on destruction. A hidden keyboard is reused.
+        keyboardContainer?.removeAllViews()
+        feverWindowHost?.let { host ->
+            host.removeAllViews()
+            val inputFrame = host.parent as? FrameLayout
+            if (inputFrame != null) {
+                setInputView(View(applicationContext))
+                // FrameLayout retains MATCH_PARENT children from its last measurement.
+                // A destroyed input window will never get another layout pass.
+                val zero = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.EXACTLY)
+                inputFrame.measure(zero, zero)
+            }
+        }
+        keyboardContainer = null
+        feverWindowHost = null
+        floatingDockView = null
+        floatingPhysicalToolbarView = null
+        floatingModeSwitchView = null
         mainLayoutBinding = null
         floatingKeyboardBinding = null
         isFloatingQwertyConfigured = false
