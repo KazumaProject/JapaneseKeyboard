@@ -243,4 +243,68 @@ class EnglishWordDeleteCoordinatorTest {
         assertEquals(0, deleteCount)
         assertEquals(0, fallbackCount)
     }
+
+    @Test
+    fun selectionChangeDuringReadDiscardsEveryQueuedTapBeforeNextDelete() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val conn = mock<InputConnection>()
+        var selectionRev = 1L
+        var text = "I have pen "
+        val coordinator = EnglishWordDeleteCoordinator(
+            scope = this,
+            readDispatcher = dispatcher,
+            connection = { conn },
+            session = { 1L },
+            revision = { 1L },
+            selectionRevision = { selectionRev },
+            canDeleteCommittedWord = { true },
+            readEditorState = {
+                val before = text
+                if (selectionRev == 1L) {
+                    selectionRev++
+                    text = "I have "
+                }
+                EnglishWordDeleteCoordinator.EditorSnapshot(false, before)
+            },
+            deleteSurrounding = { count, _ ->
+                text = text.dropLast(count)
+                true
+            },
+            fallbackSingleDelete = { error("Unexpected single delete") },
+        )
+
+        coordinator.enqueue()
+        coordinator.enqueue()
+        advanceUntilIdle()
+        assertEquals("I have ", text)
+
+        coordinator.enqueue()
+        advanceUntilIdle()
+        assertEquals("I ", text)
+        assertEquals(0, coordinator.pendingCountForTest())
+    }
+
+    @Test
+    fun selectionChangeBeforeWorkerStartsInvalidatesTap() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val conn = mock<InputConnection>()
+        var selectionRev = 1L
+        var deletes = 0
+        val coordinator = EnglishWordDeleteCoordinator(
+            scope = this,
+            readDispatcher = dispatcher,
+            connection = { conn },
+            session = { 1L },
+            revision = { 1L },
+            selectionRevision = { selectionRev },
+            canDeleteCommittedWord = { true },
+            readEditorState = { EnglishWordDeleteCoordinator.EditorSnapshot(false, "I have ") },
+            deleteSurrounding = { _, _ -> deletes++; true },
+            fallbackSingleDelete = { error("Unexpected single delete") },
+        )
+        coordinator.enqueue()
+        selectionRev++
+        advanceUntilIdle()
+        assertEquals(0, deletes)
+    }
 }

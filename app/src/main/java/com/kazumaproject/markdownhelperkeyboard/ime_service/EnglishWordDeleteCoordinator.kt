@@ -52,8 +52,14 @@ internal class EnglishWordDeleteCoordinator(
         )
         if (worker?.isActive == true) return
         val token = generation
+        val initialRevision = revision()
+        val initialSelectionRevision = selectionRevision()
         worker = scope.launch {
             try {
+                // The caret can move between the tap and the first dispatch to Main.
+                if (revision() != initialRevision || selectionRevision() != initialSelectionRevision) {
+                    return@launch
+                }
                 while (pending.isNotEmpty()) {
                     val request = pending.removeFirst()
                     val currentEditor = connection() ?: break
@@ -107,6 +113,8 @@ internal class EnglishWordDeleteCoordinator(
                 throw e
             } finally {
                 if (generation == token) {
+                    // On a stale read, never replay the rest of this batch at the new caret.
+                    pending.clear()
                     worker = null
                 }
             }
