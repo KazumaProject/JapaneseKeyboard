@@ -93,8 +93,10 @@ class ImePopupInstrumentedTest {
 
     private fun swipeList(up: Boolean) {
         val rect = Rect().also(awaitNodeId("popup_listview")::getBoundsInScreen)
-        val start = if (up) rect.bottom - 12f else rect.top + 12f
-        val end = if (up) rect.top + 12f else rect.bottom - 12f
+        // Start inside a row. The 6dp ListView padding exceeds 12px on high-density devices.
+        val inset = rect.height() / 10f
+        val start = if (up) rect.bottom - inset else rect.top + inset
+        val end = if (up) rect.top + inset else rect.bottom - inset
         val down = SystemClock.uptimeMillis()
         for (step in 0..12) {
             val action = when (step) { 0 -> MotionEvent.ACTION_DOWN; 12 -> MotionEvent.ACTION_UP; else -> MotionEvent.ACTION_MOVE }
@@ -177,7 +179,10 @@ class ImePopupInstrumentedTest {
             findNode("ユーザー辞書フロート") ?: findNode(ins.targetContext.getString(R.string.shortcut_entry_content_description))?.let {
                 tap(it); null
             }
-        }.let(::tap)
+        }.let { node ->
+            // During the IME entrance animation the icon can still be over a punctuation key.
+            if (!node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) tap(awaitNode("ユーザー辞書フロート"))
+        }
         val searchLabel = ins.targetContext.getString(R.string.floating_dictionary_search)
         tap(awaitNode(searchLabel))
         longPress(awaitNodeId("key_small_letter"))
@@ -738,6 +743,7 @@ class ImePopupInstrumentedTest {
         private var previous: Map<String, Any?> = emptyMap()
         private val defaults = mapOf<String, Any>(
             "shortcut_toolbar_visibility_preference" to true,
+            "shortcut_toolbar_integrated_panel_preference" to false,
             "shortcut_toolbar_integrated_in_suggestion_preference" to false,
             "keyboard_floating_preference" to false,
             "keyboard_order_preference" to "[\"TENKEY\"]",
