@@ -1,5 +1,26 @@
 [
   {
+    "versionName": "1.7.207",
+    "versionCode": 1014,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.207",
+    "summary": "Tap inside a reading to split a segment in the segment edit bar. Fit (12-Key) now supports Sumire β.",
+    "items": [
+      {
+        "type": "improvement",
+        "text": "The segment edit bar now shows hiragana and the candidate row by default. In settings, you can show converted text with furigana or switch to selecting a segment and tapping + to split it."
+      },
+      {
+        "type": "fix",
+        "text": "Choose candidates for a segment after moving its divider. When you confirm the first segment, the remaining text stays visible. Petals and ink stay clear of the text, and selections are easier to read on light backgrounds."
+      },
+      {
+        "type": "feature",
+        "text": "Choose Kana or Sumire β under 12-key input method in Fit (12-Key) settings. Each method saves its own key layout and adjustments."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.206",
     "versionCode": 1011,
     "date": "2026-12",
@@ -58,27 +79,6 @@
       {
         "type": "fix",
         "text": "When the top prediction completes a word you are still typing, the editor now shows that completion before you confirm it. Pressing Enter keeps the displayed text."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.204",
-    "versionCode": 1005,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.204",
-    "summary": "This update fixes dropped characters during fast typing and improves Fit keyboards and phrase conversion.",
-    "items": [
-      {
-        "type": "fix",
-        "text": "Fixed missing characters when typing immediately after confirming a long passage or flicking rapidly on the 12-key keyboard."
-      },
-      {
-        "type": "improvement",
-        "text": "Fit now saves key positions for each screen layout and displays themes and flick guides more consistently."
-      },
-      {
-        "type": "improvement",
-        "text": "You can now try the left and right arrow controls for phrase conversion during setup and in Settings."
       }
     ]
   }
