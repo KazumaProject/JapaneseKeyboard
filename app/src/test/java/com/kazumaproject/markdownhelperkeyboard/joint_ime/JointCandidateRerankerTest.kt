@@ -704,6 +704,124 @@ class JointCandidateRerankerTest {
     }
 
     @Test
+    fun omittedSmallKanaKeepsShiteAheadOfShitaBeforeThePeriod() {
+        val input = "しゆうせいして。"
+        val original = cand("修正して。", 11049, "しゅうせいして。", input.length, mask = ConversionCorrection.OMISSION)
+        val changed = cand(
+            "修正した。", 13105, "しゅうせいした。", input.length,
+            mask = ConversionCorrection.OMISSION or ConversionCorrection.JAPANESE_FLICK,
+        )
+        val pool = JointCandidatePoolBuilder.buildPool(input, listOf(original, changed))
+        val ranked = JointCandidateFusion.fuseAndRank(pool, floatArrayOf(-24.35f, -17.36f))!!
+
+        assertEquals(listOf(original, changed), ranked.map { it.input.candidate })
+    }
+
+    @Test
+    fun omittedDakutenProtectsTheEndingEvenWhenAnotherStemCompetes() {
+        val input = "かいせんして。"
+        val original = cand("改善して。", 10654, "かいぜんして。", input.length, mask = ConversionCorrection.OMISSION)
+        val changed = cand(
+            "改善した。", 12710, "かいぜんした。", input.length,
+            mask = ConversionCorrection.OMISSION or ConversionCorrection.JAPANESE_FLICK,
+        )
+        val other = cand("開戦した。", 13190, "かいせんした。", input.length, mask = ConversionCorrection.JAPANESE_FLICK)
+        val pool = JointCandidatePoolBuilder.buildPool(input, listOf(original, changed, other))
+        val ranked = JointCandidateFusion.fuseAndRank(pool, floatArrayOf(-24.50f, -17.31f, -17.83f))!!
+
+        assertEquals(listOf(original, changed, other), ranked.map { it.input.candidate })
+    }
+
+    @Test
+    fun omittedDakutenDoesNotJustifyChangingTheStemOrShiroEnding() {
+        val input = "けんしつをしろ。"
+        val original = cand("現実をしろ。", 14593, "げんじつをしろ。", input.length, mask = ConversionCorrection.OMISSION)
+        val changed = cand(
+            "現実を知る。", 17449, "げんじつをしる。", input.length,
+            mask = ConversionCorrection.OMISSION or ConversionCorrection.JAPANESE_FLICK,
+        )
+        val stem = cand("建設をしろ。", 16677, "けんせつをしろ。", input.length, mask = ConversionCorrection.JAPANESE_FLICK)
+        val pool = JointCandidatePoolBuilder.buildPool(input, listOf(original, changed, stem))
+        val ranked = JointCandidateFusion.fuseAndRank(pool, floatArrayOf(-28.14f, -23.79f, -27.02f))!!
+        assertEquals(original, ranked.first().input.candidate)
+        assertEquals(setOf(original, changed, stem), ranked.map { it.input.candidate }.toSet())
+
+        val strongerStem = JointCandidateFusion.fuseAndRank(pool, floatArrayOf(-28.14f, -23.79f, -25f))!!
+        assertEquals(original, strongerStem.first().input.candidate)
+    }
+
+    @Test
+    fun omissionGuardDistinguishesRewritesFromCompletionsAndStrongCorrections() {
+        val input = "しゆうせいして"
+        val original = cand("修正して", 8172, "しゅうせいして", input.length, mask = ConversionCorrection.OMISSION)
+        val changed = cand("集計して", 11696, "しゅうけいして", input.length, mask = ConversionCorrection.JAPANESE_FLICK)
+        val (base, flick) = JointCandidatePoolBuilder.buildPool(input, listOf(original, changed))
+        val neural = flick.copy(
+            candidate = changed.copy(correctionMask = ConversionCorrection.NONE),
+            sourceBucket = CandidatePoolBucket.LAYER_B_NEURAL,
+        )
+        val prediction = cand(
+            "修正している", 9000, "しゅうせいしている", input.length,
+            mask = ConversionCorrection.OMISSION or ConversionCorrection.TAIL_PREDICTION,
+        )
+        val tail = JointCandidatePoolBuilder.buildPool(input, listOf(original, prediction)).last()
+        val mixed = cand(
+            "集計している", 10000, "しゅうけいしている", input.length,
+            mask = ConversionCorrection.JAPANESE_FLICK or ConversionCorrection.TAIL_PREDICTION,
+        )
+        fun winner(other: RerankCandidateInput): String =
+            JointCandidateFusion.fuseAndRank(
+                listOf(base, other), floatArrayOf(-18f, -12f), hasExternalContext = true,
+            )!!.first().input.surface
+
+        assertEquals("修正して", winner(flick))
+        assertEquals("修正して", winner(neural))
+        assertEquals("修正して", winner(JointCandidatePoolBuilder.buildPool(input, listOf(original, mixed)).last()))
+        assertEquals("修正している", winner(tail))
+        assertEquals("集計して", winner(neural.copy(viterbiCost = base.viterbiCost - 1600)))
+    }
+
+    @Test
+    fun cheaperNeuralDuplicateDoesNotHideOmissionOnlyRouteOrPinAnotherCorrection() {
+        val input = "しふんをみて。"
+        val original = cand("自分を見て。", 13295, "じぶんをみて。", input.length, mask = ConversionCorrection.OMISSION)
+        val changed = cand(
+            "自分を見た。", 16763, "じぶんをみた。", input.length,
+            mask = ConversionCorrection.OMISSION or ConversionCorrection.JAPANESE_FLICK,
+        )
+        val (base, flick) = JointCandidatePoolBuilder.buildPool(input, listOf(original, changed))
+        val duplicate = base.copy(
+            sourceBucket = CandidatePoolBucket.LAYER_B_NEURAL,
+            viterbiCost = base.viterbiCost - 100,
+            alternateHypotheses = listOf(base),
+        )
+        val pinned = base.copy(surface = "登録語", isUserOrLearnedExact = true)
+        val ranked = JointCandidateFusion.fuseAndRank(
+            listOf(pinned, duplicate, flick), floatArrayOf(-40f, -25.13f, -19.37f),
+        )!!
+        assertEquals(listOf("登録語", "自分を見て。", "自分を見た。"), ranked.map { it.input.surface })
+    }
+
+    @Test
+    fun flickAlreadyFirstInDictionaryStillCompetesWithTheTypedInflection() {
+        val input = "しふんてして。"
+        val original = cand("自分でして。", 16151, "じぶんでして。", input.length, mask = ConversionCorrection.OMISSION)
+        val mask = ConversionCorrection.OMISSION or ConversionCorrection.JAPANESE_FLICK
+        val past = cand("自分でした。", 15365, "じぶんでした。", input.length, mask = mask)
+        val other = cand("自分として。", 13997, "じぶんとして。", input.length, mask = mask)
+        val pool = JointCandidatePoolBuilder.buildPool(input, listOf(other, past, original))
+        val ranked = JointCandidateFusion.fuseAndRank(pool, floatArrayOf(-24.10f, -18.23f, -26.66f))!!
+        assertEquals(original, ranked.first().input.candidate)
+        assertEquals(3, ranked.size)
+
+        val withoutSpatialHint = JointCandidateFusion.fuseAndRank(pool.drop(1), floatArrayOf(-18.23f, -26.66f))!!
+        assertEquals(original, withoutSpatialHint.first().input.candidate)
+
+        val reversed = JointCandidateFusion.fuseAndRank(pool.takeLast(2).reversed(), floatArrayOf(-26.66f, -18.23f))!!
+        assertEquals(original, reversed.first().input.candidate)
+    }
+
+    @Test
     fun pureOmissionGuardPreventsCleanWordHijackWhilePreservingStrongAndRightContextRescues() = runBlocking {
         // Real Layer A Viterbi costs for `たんたい`: 単体(5541, CLEAN) vs 団体(6703, PURE_OMISSION)
         val tantai = RerankCandidateInput(

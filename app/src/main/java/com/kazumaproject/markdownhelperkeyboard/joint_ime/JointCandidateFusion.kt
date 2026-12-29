@@ -52,7 +52,7 @@ object JointCandidateFusion {
      *   present, preventing context-free unigram frequency from overriding strong contextual LM wins.
      * - [betaLayerBTypo]: edit-channel penalty (nats per typo unit) for `LAYER_B_NEURAL` candidates.
      * - [cleanTypoNatGate]: minimum raw-nat LM advantage (~665x) required for a flick-typo or Layer B
-     *   candidate to challenge a clean exact-reading incumbent (pure omission homophones remain active
+     *   candidate to challenge a clean or omission-only incumbent (pure omission homophones remain active
      *   whenever external context is present).
      * - [minPromotionMarginNats]: pool-independent hysteresis margin in nats (~1.65x probability ratio)
      *   to stop coin-flip Rank #1 jitter.
@@ -95,9 +95,9 @@ object JointCandidateFusion {
          */
         val cleanTypoMaxViterbiExcess: Int = DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS,
         /**
-         * Minimum calibrated Viterbi cost improvement below the lowest-cost clean candidate in the
-         * pool (`minCleanVit - c.viterbiCost >= layerBStrongViterbiImprovement`) for a verified
-         * [EditChannel.LAYER_B_NEURAL] correction to qualify for Viterbi-backed rescue.
+         * Minimum dictionary cost improvement required for a verified neural correction to
+         * win with a small LM lead. Also required for a one-kana substitution in an otherwise
+         * identical omission-only word, even with a large LM lead.
          *
          * Because [JointCandidatePoolBuilder] already adds `+1800 * editCount` to Layer B's
          * Viterbi cost, exceeding `1500` requires at least `3300` raw Viterbi improvement for a
@@ -107,7 +107,7 @@ object JointCandidateFusion {
          */
         val layerBStrongViterbiImprovement: Int = 1500,
         /**
-         * Minimum raw Nazuna LM advantage above `bestCleanLm` still required when a verified
+         * Minimum raw Nazuna LM advantage above `bestReferenceLm` still required when a verified
          * [EditChannel.LAYER_B_NEURAL] candidate qualifies via [layerBStrongViterbiImprovement].
          * Ensures Nazuna strictly prefers the corrected surface over every clean candidate in the
          * pool (including colloquial/literal-kana entries like `こんちは`) while blocking
@@ -345,6 +345,19 @@ object JointCandidateFusion {
         }
     }
 
+    // Match the same one-kana substitution in the displayed text and in the reading.
+    // This distinguishes 自分でして。 / 自分でした。 from unrelated kanji conversions.
+    private fun isKanaSubstitution(a: RerankCandidateInput, b: RerankCandidateInput): Boolean {
+        if (a.surface.length != b.surface.length || a.reading.length != b.reading.length) return false
+        val i = a.surface.indices.firstOrNull { a.surface[it] != b.surface[it] } ?: return false
+        if (a.surface[i] !in 'ぁ'..'ゖ' || b.surface[i] !in 'ぁ'..'ゖ' ||
+            !a.surface.regionMatches(i + 1, b.surface, i + 1, a.surface.lastIndex - i)
+        ) return false
+        val j = a.reading.indices.firstOrNull { a.reading[it] != b.reading[it] } ?: return false
+        return a.reading[j] == a.surface[i] && b.reading[j] == b.surface[i] &&
+            a.reading.regionMatches(j + 1, b.reading, j + 1, a.reading.lastIndex - j)
+    }
+
     fun fuseAndRank(
         candidates: List<RerankCandidateInput>,
         lmScores: FloatArray,
@@ -365,12 +378,6 @@ object JointCandidateFusion {
             c.isUserOrLearnedExact &&
                 !(c.isLearnedExactOnly && hasAnyContext && learningStrength != LearningStrength.HIGH)
 
-        val primaryChannels = Array(candidates.size) { classifyChannel(candidates[it]) }
-        val incumbentIdx = candidates.indexOfFirst { !isPinnedExact(it) }
-        val incumbent = if (incumbentIdx >= 0) candidates[incumbentIdx] else null
-        val incumbentIsClean = incumbentIdx >= 0 && primaryChannels[incumbentIdx] == EditChannel.CLEAN
-        val incumbentLm = if (incumbentIdx >= 0) lmScores[incumbentIdx] else Float.NEGATIVE_INFINITY
-
         // Expand any duplicate-surface alternate hypotheses (sharing their primary candidate's LM
         // score) so each `(reading, viterbiCost, channel)` route is evaluated independently under
         // its own suppression & edit-channel penalty rules before deduplicating by surface.
@@ -390,7 +397,7 @@ object JointCandidateFusion {
         for (i in candidates.indices) {
             hypInputs.add(candidates[i])
             hypLmScores[hCursor] = lmScores[i]
-            hypChannels[hCursor] = primaryChannels[i]
+            hypChannels[hCursor] = classifyChannel(candidates[i])
             hypIsPrimary[hCursor] = true
             hCursor++
         }
@@ -409,39 +416,63 @@ object JointCandidateFusion {
             }
         }
 
-        // Compute best and second-best distinct-surface CLEAN LM scores across ALL hypotheses
-        // (both primary and alternateHypotheses) so a CLEAN route kept as an alternate still
-        // participates in `cleanTypoNatGate` suppression against other typo surfaces.
-        var minCleanVit = Int.MAX_VALUE
-        var bestCleanLm = incumbentLm
-        var bestCleanSurface: String? = if (incumbentIsClean) incumbent?.surface else null
-        var secondBestCleanLm = Float.NEGATIVE_INFINITY
-        if (incumbentIsClean) {
+        fun isRewrite(i: Int) = hypChannels[i] == EditChannel.LAYER_B_NEURAL ||
+            hypInputs[i].candidate.correctionMask and ConversionCorrection.JAPANESE_FLICK != 0
+
+        // A diagonal flick can already put the substitution first. Prefer the omission-only
+        // route of that surface, then the same word with the typed kana, as the reference.
+        val firstIdx = candidates.indexOfFirst { !isPinnedExact(it) }
+        var incumbentIdx = firstIdx
+        if (firstIdx >= 0 && isRewrite(firstIdx) &&
+            hypInputs[firstIdx].candidate.correctionMask and ConversionCorrection.TAIL_PREDICTION == 0
+        ) {
+            val first = hypInputs[firstIdx]
+            for (i in hypInputs.indices) {
+                if (hypChannels[i] != EditChannel.PURE_OMISSION || isPinnedExact(hypInputs[i])) continue
+                if (first.surface == hypInputs[i].surface) {
+                    incumbentIdx = i
+                    break
+                }
+                if (incumbentIdx == firstIdx && isKanaSubstitution(first, hypInputs[i])) incumbentIdx = i
+            }
+        }
+        val incumbent = hypInputs.getOrNull(incumbentIdx)
+        val incumbentIsClean = incumbentIdx >= 0 && hypChannels[incumbentIdx] == EditChannel.CLEAN
+        val incumbentIsOmission = incumbentIdx >= 0 && hypChannels[incumbentIdx] == EditChannel.PURE_OMISSION
+        val incumbentLm = if (incumbentIdx >= 0) hypLmScores[incumbentIdx] else Float.NEGATIVE_INFINITY
+
+        // Compare corrections against the two best distinct uncorrected surfaces, including
+        // alternate hypotheses. For an omission-only incumbent, both literal and omission-only
+        // readings are valid references. A clean incumbent retains its stricter reference set.
+        val guardTypos = incumbentIsClean || incumbentIsOmission
+        var minReferenceVit = Int.MAX_VALUE
+        var bestReferenceLm = incumbentLm
+        var bestReferenceSurface: String? = if (guardTypos) incumbent?.surface else null
+        var secondBestReferenceLm = Float.NEGATIVE_INFINITY
+        if (guardTypos) {
             for (i in 0 until totalHypotheses) {
-                if (hypChannels[i] == EditChannel.CLEAN) {
-                    minCleanVit = minOf(minCleanVit, hypInputs[i].viterbiCost)
+                if (hypChannels[i] == EditChannel.CLEAN ||
+                    (incumbentIsOmission && hypChannels[i] == EditChannel.PURE_OMISSION)
+                ) {
+                    minReferenceVit = minOf(minReferenceVit, hypInputs[i].viterbiCost)
                     val surf = hypInputs[i].surface
                     val lm = hypLmScores[i]
-                    if (lm > bestCleanLm) {
-                        if (bestCleanSurface != null && bestCleanSurface != surf) {
-                            secondBestCleanLm = maxOf(secondBestCleanLm, bestCleanLm)
+                    if (lm > bestReferenceLm) {
+                        if (bestReferenceSurface != null && bestReferenceSurface != surf) {
+                            secondBestReferenceLm = maxOf(secondBestReferenceLm, bestReferenceLm)
                         }
-                        bestCleanLm = lm
-                        bestCleanSurface = surf
-                    } else if (surf != bestCleanSurface && lm > secondBestCleanLm) {
-                        secondBestCleanLm = lm
+                        bestReferenceLm = lm
+                        bestReferenceSurface = surf
+                    } else if (surf != bestReferenceSurface && lm > secondBestReferenceLm) {
+                        secondBestReferenceLm = lm
                     }
                 }
             }
         }
 
-        // Clean-input guard: when Layer A's incumbent Rank #1 is a clean exact reading, suppress
-        // flick-typo / Layer B challengers unless they overcome `cleanTypoNatGate` (+6.5 nats)
-        // above the best competing clean candidate in the pool (`competingCleanLm`). Excluding the
-        // hypothesis's own surface prevents a high-cost clean parse of the same surface (`空いた`)
-        // from blocking its own Layer B rescue (`すいた` -> `空いた`), while still blocking
-        // different-surface typos (`人格` vs `字を書く`, `暖かい` vs `温かい`, `飽きた` vs `空いた`).
-        // Verified Layer B can also win with a strong dictionary improvement and a smaller LM lead.
+        // Exclude a contender's own surface so a costly clean parse of 空いた cannot
+        // block its own verified correction. Strong dictionary improvements can also win
+        // with a smaller LM lead.
         val activeIndices = ArrayList<Int>(totalHypotheses)
         val suppressedIndices = ArrayList<Int>()
         for (i in 0 until totalHypotheses) {
@@ -451,28 +482,44 @@ object JointCandidateFusion {
                 incumbentIsClean &&
                 incumbent != null &&
                 c.surface == incumbent.surface
-            val competingCleanLm = if (c.surface == bestCleanSurface) {
-                secondBestCleanLm
+            val competingReferenceLm = if (c.surface == bestReferenceSurface) {
+                secondBestReferenceLm
             } else {
-                bestCleanLm
+                bestReferenceLm
             }
-            val canRescueBrokenClean = incumbent != null &&
+            // A common alternative inflection can have a large LM lead even when
+            // the dictionary only weakly prefers the substitution. Require both signals.
+            val maxExcess = if (incumbentIsOmission && incumbent != null &&
+                isRewrite(i) && isKanaSubstitution(incumbent, c)
+            ) {
+                -config.layerBStrongViterbiImprovement
+            } else {
+                config.cleanTypoMaxViterbiExcess
+            }
+            val canRescueByLm = incumbent != null &&
                 !isAltOfCleanIncumbent &&
-                competingCleanLm > Float.NEGATIVE_INFINITY &&
-                hypLmScores[i] >= competingCleanLm + config.cleanTypoNatGate &&
-                c.viterbiCost <= incumbent.viterbiCost + config.cleanTypoMaxViterbiExcess
+                competingReferenceLm > Float.NEGATIVE_INFINITY &&
+                hypLmScores[i] >= competingReferenceLm + config.cleanTypoNatGate &&
+                c.viterbiCost <= incumbent.viterbiCost + maxExcess
             val canRescueStrongLayerB = incumbent != null &&
                 ch == EditChannel.LAYER_B_NEURAL &&
-                minCleanVit != Int.MAX_VALUE &&
-                c.viterbiCost <= minCleanVit - config.layerBStrongViterbiImprovement &&
-                competingCleanLm > Float.NEGATIVE_INFINITY &&
-                hypLmScores[i] >= competingCleanLm + config.layerBStrongViterbiMinLmAdvantageNats
+                minReferenceVit != Int.MAX_VALUE &&
+                c.viterbiCost <= minReferenceVit - config.layerBStrongViterbiImprovement &&
+                competingReferenceLm > Float.NEGATIVE_INFINITY &&
+                hypLmScores[i] >= competingReferenceLm + config.layerBStrongViterbiMinLmAdvantageNats
+            // Restoring a modifier (しゆ → しゅ) does not justify a second, unrelated
+            // substitution (して → した). Leave ordinary completions and homophones eligible.
+            val requiresRescue = when {
+                incumbentIsClean -> ch != EditChannel.CLEAN &&
+                    !(hasExternalContext && ch == EditChannel.PURE_OMISSION)
+                incumbentIsOmission -> isRewrite(i) && incumbent != null &&
+                    c.surface != incumbent.surface && c.reading != incumbent.reading
+                else -> false
+            }
             val suppress = isAltOfCleanIncumbent || (
-                incumbentIsClean &&
+                requiresRescue &&
                     !isPinnedExact(c) &&
-                    ch != EditChannel.CLEAN &&
-                    !(hasExternalContext && ch == EditChannel.PURE_OMISSION) &&
-                    !canRescueBrokenClean &&
+                    !canRescueByLm &&
                     !canRescueStrongLayerB
                 )
             if (suppress) {
