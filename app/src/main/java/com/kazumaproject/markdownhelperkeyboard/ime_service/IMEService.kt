@@ -588,6 +588,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -821,6 +822,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     )
 
     private var romajiConverter: RomajiKanaConverter? = null
+
+    // A hardware key can arrive before Room delivers the selected (possibly custom) map.
+    // Keep the whole sequence, including Enter/Delete, tied to its original editor.
+    private class PendingRomajiKeys(
+        val editor: InputConnection,
+        val session: Long,
+        val revision: Long,
+        val events: MutableList<KeyEvent>,
+    )
+
+    private var pendingRomajiKeys: PendingRomajiKeys? = null
     private var customRomajiScreenConverter: CustomRomajiScreenConverter? = null
     private var romajiMapSnapshotsById: Map<Long, RomajiMapEntity> = emptyMap()
     private var romajiEnginesByMapId: Map<Long, ResolvedCustomLayoutRomajiEngine> = emptyMap()
@@ -6079,6 +6091,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     override fun onCreate() {
         super.onCreate()
+        observeRomajiMaps()
         localFontScope.launch {
             runCatching { localFontRepository.loadIfNeeded() }
                 .onFailure { Timber.w(it, "Unable to restore the saved local keyboard font") }
@@ -6616,6 +6629,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun resetCursorInputSession() {
+        pendingRomajiKeys = null
         stopCursorInputGestures()
         cursorMovement.reset()
         cursorSynchronization.reset()
@@ -15123,7 +15137,54 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         refreshReconversionUi()
     }
 
+    // Observe once per service. Recreating the input view must not reset a pending consonant.
+    private fun observeRomajiMaps() = ioScope.launch(Dispatchers.Main.immediate) {
+        romajiMapRepository.getAllMaps()
+            .catch { error ->
+                Timber.e(error, "Could not read romaji maps")
+                if (romajiConverter == null) emit(emptyList())
+            }
+            .map { entities ->
+                // Per-layout changes still apply even if the physical rules are unchanged.
+                val active = syncRomajiMapsSnapshot(entities)
+                (active?.mapData ?: romajiMapRepository.getDefaultMapData()) to (active?.isDeletable == true)
+            }
+            .distinctUntilChanged()
+            .collect { (rules, custom) -> installPhysicalRomajiMap(rules, custom) }
+    }
+
+    private fun installPhysicalRomajiMap(rules: Map<String, Pair<String, Int>>, custom: Boolean) {
+        isDefaultRomajiHenkanMap = !custom
+        romajiConverter = RomajiKanaConverter(if (custom) rules else rules.mapKeys { it.key.toZenkaku() })
+
+        val pending = pendingRomajiKeys ?: return
+        pendingRomajiKeys = null
+        if (!editorMutationRevision.isCurrent(pending.revision) ||
+            currentInputModeForSession != InputMode.ModeJapanese ||
+            physicalKeyboardInputMode != PhysicalKeyboardInputMode.ROMAJI
+        ) return
+        for (key in pending.events) {
+            if (serviceDestroyed || pending.session != flickPreviewEditorSessionId ||
+                pending.editor !== currentInputConnection || mainLayoutBinding == null
+            ) return
+            val handled = when (key.action) {
+                KeyEvent.ACTION_DOWN -> onKeyDown(key.keyCode, key)
+                KeyEvent.ACTION_UP -> onKeyUp(key.keyCode, key)
+                else -> false
+            }
+            if (!handled) pending.editor.sendKeyEvent(key)
+        }
+    }
+
+    private fun enqueueWhileAwaitingRomajiMap(event: KeyEvent?): Boolean {
+        val pending = pendingRomajiKeys ?: return false
+        if (event == null || event.isSystem) return false
+        pending.events.add(KeyEvent(event))
+        return true
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (enqueueWhileAwaitingRomajiMap(event)) return true
         if ((event?.isPrintingKey == true && !event.isCtrlPressed) || keyCode in intArrayOf(
                 KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_TAB)) endCursorSelectionForInput()
         val queuedEvent = event?.let { KeyEvent(it) }
@@ -16221,6 +16282,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             // A real Shift+arrow sends a separate Shift event before the arrow. It must
             // not implicitly commit text or tear down the bunsetsu session.
             if (KeyEvent.isModifierKey(keyCode)) return super.onKeyDown(keyCode, e)
+            if (romajiConverter == null && physicalKeyboardInputMode == PhysicalKeyboardInputMode.ROMAJI &&
+                !hasPhysicalTextShortcutModifier(e) && e.unicodeChar != 0
+            ) {
+                val editor = currentInputConnection ?: return super.onKeyDown(keyCode, e)
+                pendingRomajiKeys = PendingRomajiKeys(
+                    editor, flickPreviewEditorSessionId, editorMutationRevision.current(), mutableListOf(KeyEvent(e))
+                )
+                return true
+            }
             scope.launch {
                 // A queued duplicate mode notification resets conversion/highlight state.
                 // Check here so several character events queued before Space only enable once.
@@ -16613,6 +16683,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (enqueueWhileAwaitingRomajiMap(event)) return true
         val queuedEvent = event?.let { KeyEvent(it) }
         if (deferCursorInput { if (!onKeyUp(keyCode, queuedEvent) && queuedEvent != null) currentInputConnection?.sendKeyEvent(queuedEvent) }) return true
         if (imeSwitchPopupConsumedKeyUps.remove(keyCode)) return true
@@ -30131,26 +30202,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 clipboardFloat?.updateItems(uiItems)
                 mainView.keyboardSymbolViewOrNull?.updateClipboardItems(uiItems)
                 updateFloatingClipboardItems(uiItems)
-            }
-        }
-
-        launch {
-            romajiMapRepository.getAllMaps().map { entities ->
-                // Update per-layout and active software settings atomically before
-                // distinctUntilChanged. A settings-only update must not recreate/reset
-                // the existing physical keyboard converter.
-                val activeEntity = syncRomajiMapsSnapshot(entities)
-                activeEntity?.let {
-                    Pair(it.mapData, it.isDeletable)
-                } ?: Pair(romajiMapRepository.getDefaultMapData(), false)
-            }.distinctUntilChanged().collectLatest { (activeMapData, isDeletable) ->
-                val converterMap = if (!isDeletable) {
-                    activeMapData.mapKeys { (key, _) -> key.toZenkaku() }
-                } else {
-                    activeMapData
-                }
-                isDefaultRomajiHenkanMap = !isDeletable
-                romajiConverter = RomajiKanaConverter(converterMap)
             }
         }
 
