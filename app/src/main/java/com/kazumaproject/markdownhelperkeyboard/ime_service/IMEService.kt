@@ -3930,6 +3930,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         _shortcutPanelState.asStateFlow()
     private var shortcutPanelLoadGeneration: Long = 0L
     private var consumeShortcutPanelBackKeyUp: Boolean = false
+    private var shortcutPanelBackDispatcher: OnBackInvokedDispatcher? = null
+    private var shortcutPanelBackCallback: OnBackInvokedCallback? = null
     private fun isShortcutIntegratedPanelShown(): Boolean = shortcutPanelState.value.mode != null
     private fun isSymbolOrShortcutPanelShown(): Boolean =
         keyboardSymbolViewState.value.isShown || isShortcutIntegratedPanelShown()
@@ -10668,6 +10670,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainHandler.removeCallbacksAndMessages(null)
         updateGemmaBackInvokedCallback(registered = false)
         updateKeyboardSelectionPopupBackInvokedCallback(registered = false)
+        unregisterShortcutPanelBackCallback()
         aiVoiceInputController?.destroy()
         aiVoiceInputController = null
         systemVoiceInputSessionController?.cancel(reason = "actionInDestroy")
@@ -13530,6 +13533,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         releaseKeyboardBackgroundVideoPlayer()
         releaseFloatingKeyboardBackgroundVideoPlayer()
         main?.apply {
+            unregisterShortcutPanelBackCallback()
             suggestionRecyclerView.adapter = null
             suggestionRecyclerView.layoutManager = null
             candidatesRowView.adapter = null
@@ -14385,12 +14389,39 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             panel.resetCalendarToToday()
         }
         panel.isVisible = true
+        registerShortcutPanelBackCallback()
         updateKeyboardLayout(mainView, isSymbolOverride = true)
         refreshCandidateStripContent()
         loadShortcutPanelData(mode, mainView)
     }
 
+    private fun registerShortcutPanelBackCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val dispatcher = window.window?.onBackInvokedDispatcher ?: return
+        if (shortcutPanelBackDispatcher === dispatcher) return
+        unregisterShortcutPanelBackCallback()
+        val callback = object : OnBackInvokedCallback {
+            override fun onBackInvoked() {
+                if (shortcutPanelBackCallback !== this || !isShortcutIntegratedPanelShown()) return
+                closeShortcutIntegratedPanel(restoreKeyboard = true)
+            }
+        }
+        dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
+        shortcutPanelBackDispatcher = dispatcher
+        shortcutPanelBackCallback = callback
+    }
+
+    private fun unregisterShortcutPanelBackCallback() {
+        consumeShortcutPanelBackKeyUp = false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val callback = shortcutPanelBackCallback ?: return
+        shortcutPanelBackCallback = null
+        shortcutPanelBackDispatcher?.unregisterOnBackInvokedCallback(callback)
+        shortcutPanelBackDispatcher = null
+    }
+
     private fun closeShortcutIntegratedPanel(restoreKeyboard: Boolean) {
+        unregisterShortcutPanelBackCallback()
         shortcutPanelLoadGeneration += 1L
         val mainView = mainLayoutBinding
         mainView?.shortcutIntegratedPanelOrNull?.let { panel ->
@@ -15024,7 +15055,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_BACK && isShortcutIntegratedPanelShown()) {
-            closeShortcutIntegratedPanel(restoreKeyboard = true)
+            // Keep the overlay registered through key-up so this Back cannot also hide the IME.
             consumeShortcutPanelBackKeyUp = true
             return true
         }
@@ -16449,6 +16480,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (keyCode == KeyEvent.KEYCODE_BACK && consumeShortcutPanelBackKeyUp) {
             consumeShortcutPanelBackKeyUp = false
+            if (event?.isCanceled != true && isShortcutIntegratedPanelShown()) {
+                closeShortcutIntegratedPanel(restoreKeyboard = true)
+            }
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_BACK && consumeKeyboardSelectionPopupBackKeyUp) {

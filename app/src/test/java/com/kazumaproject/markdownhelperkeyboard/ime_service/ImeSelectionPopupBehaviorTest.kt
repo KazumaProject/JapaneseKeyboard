@@ -8,6 +8,9 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.Window
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ListView
@@ -17,10 +20,13 @@ import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.InkTouchDispatchFrameLayout
 import com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.CalendarDateFormatConfig
+import com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.ShortcutPanelMode
+import com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.ShortcutPanelState
 import com.kazumaproject.markdownhelperkeyboard.repository.UserTemplateRepository
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.user_template.database.UserTemplate
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import org.junit.After
 import org.junit.Assert.*
@@ -373,6 +379,52 @@ class ImeSelectionPopupBehaviorTest {
         service.commitText("changed", 1)
         advanceUntilIdle()
         assertNull(popup)
+    }
+
+    @Test fun shortcutPanelConsumesSystemBackAndReleasesItsOverlay() {
+        val dispatcher = mock<OnBackInvokedDispatcher>()
+        val imeWindow = mock<Window>()
+        val dialog = mock<Dialog>()
+        whenever(imeWindow.onBackInvokedDispatcher).thenReturn(dispatcher)
+        whenever(dialog.window).thenReturn(imeWindow)
+        doReturn(dialog).whenever(service).getWindow()
+        val state = ReflectionHelpers.getField<MutableStateFlow<ShortcutPanelState>>(service, "_shortcutPanelState")
+        ReflectionHelpers.setField(service, "mainLayoutBinding", null)
+        state.value = ShortcutPanelState(ShortcutPanelMode.DATE_PICKER)
+        call("registerShortcutPanelBackCallback")
+        call("registerShortcutPanelBackCallback")
+        val callback = argumentCaptor<OnBackInvokedCallback>()
+        verify(dispatcher).registerOnBackInvokedCallback(eq(OnBackInvokedDispatcher.PRIORITY_OVERLAY), callback.capture())
+
+        callback.firstValue.onBackInvoked()
+        assertNull(state.value.mode)
+        verify(dispatcher).unregisterOnBackInvokedCallback(callback.firstValue)
+        assertNull(ReflectionHelpers.getField<OnBackInvokedDispatcher?>(service, "shortcutPanelBackDispatcher"))
+        assertNull(ReflectionHelpers.getField<OnBackInvokedCallback?>(service, "shortcutPanelBackCallback"))
+
+        state.value = ShortcutPanelState(ShortcutPanelMode.TEMPLATE)
+        call("registerShortcutPanelBackCallback")
+        callback.firstValue.onBackInvoked()
+        assertEquals(ShortcutPanelMode.TEMPLATE, state.value.mode)
+        call("unregisterShortcutPanelBackCallback")
+    }
+
+    @Config(sdk = [24, 35])
+    @Test fun shortcutPanelBackWaitsForKeyUpAndHonorsCancellation() {
+        val state = ReflectionHelpers.getField<MutableStateFlow<ShortcutPanelState>>(service, "_shortcutPanelState")
+        ReflectionHelpers.setField(service, "mainLayoutBinding", null)
+        state.value = ShortcutPanelState(ShortcutPanelMode.TEXT_MACRO)
+        call("registerShortcutPanelBackCallback")
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)
+        val up = KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)
+        assertTrue(service.onKeyDown(KeyEvent.KEYCODE_BACK, down))
+        assertEquals(ShortcutPanelMode.TEXT_MACRO, state.value.mode)
+        assertTrue(service.onKeyUp(KeyEvent.KEYCODE_BACK, KeyEvent.changeFlags(up, KeyEvent.FLAG_CANCELED)))
+        assertEquals(ShortcutPanelMode.TEXT_MACRO, state.value.mode)
+        assertTrue(service.onKeyDown(KeyEvent.KEYCODE_BACK, down))
+        assertTrue(service.onKeyUp(KeyEvent.KEYCODE_BACK, up))
+        assertNull(state.value.mode)
+        assertEquals("background", appEditor.text.toString())
     }
 
     @Test fun backClosesOnReleaseWithoutRemovingTheOverlayDuringKeyDown() {
