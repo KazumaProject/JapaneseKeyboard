@@ -221,6 +221,12 @@
             android:title="@string/cursor_move_target_pairs_title" />
 
         <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="auto_close_opening_bracket_preference"
+            android:summary="@string/auto_close_opening_bracket_preference_summary"
+            android:title="@string/auto_close_opening_bracket_preference_title" />
+
+        <SwitchPreferenceCompat
             android:defaultValue="true"
             android:key="undo_enable_preference"
             android:summary="@string/undo_enable_summary"

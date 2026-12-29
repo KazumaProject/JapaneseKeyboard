@@ -241,6 +241,7 @@ data class ImePreferencesSnapshot(
     val isDeleteUpFlickPreference: Boolean,
     val isDeleteDownFlickPreference: Boolean,
     val isDeleteLongPressScrubberPreference: Boolean = false,
+    val autoCloseOpeningBracketPreference: Boolean = false,
     val zenzDebounceTimePreference: Int,
     val zenzMaximumLetterSizePreference: Int,
     val zenzMaximumContextSizePreference: Int,
@@ -683,6 +684,7 @@ data class ImePreferencesSnapshot(
                 isDeleteUpFlickPreference = appPreference.delete_key_up_flick_preference,
                 isDeleteDownFlickPreference = appPreference.delete_key_down_flick_preference,
                 isDeleteLongPressScrubberPreference = appPreference.delete_key_long_press_scrubber_preference,
+                autoCloseOpeningBracketPreference = appPreference.auto_close_opening_bracket_preference,
                 zenzDebounceTimePreference =
                     appPreference.zenz_debounce_time_preference ?: 300,
                 zenzMaximumLetterSizePreference =

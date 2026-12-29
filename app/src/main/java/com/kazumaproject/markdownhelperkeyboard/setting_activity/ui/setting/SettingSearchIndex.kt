@@ -137,6 +137,11 @@ object SettingSearchIndex {
             "範囲削除", "一括削除", "連続削除", "TenKey", "QWERTY", "スミレ",
             "delete", "backspace", "long press", "scrubber", "slider", "scrub", "range delete",
         ),
+        AppPreference.AUTO_CLOSE_OPENING_BRACKET_KEY to listOf(
+            "カッコ", "括弧", "開きカッコ", "閉じカッコ", "自動閉じ", "自動入力", "ペア",
+            "カーソル", "内側", "記号", "()", "[]", "{}", "「」", "『』", "<>",
+            "bracket", "parenthesis", "brace", "auto close", "pair", "cursor",
+        ),
         "candidate_fullscreen_button_visibility_preference" to listOf(
             "fullscreen", "full screen", "expand", "button", "arrow", "candidate",
             "全画面", "展開", "ボタン", "矢印", "下矢印", "候補一覧", "変換候補", "切り替え",

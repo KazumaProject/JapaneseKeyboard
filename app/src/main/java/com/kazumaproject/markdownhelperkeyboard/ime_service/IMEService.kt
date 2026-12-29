@@ -4114,6 +4114,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var isDeleteUpFlickPreference: Boolean? = true
     private var isDeleteDownFlickPreference: Boolean? = true
     private var isDeleteLongPressScrubberPreference: Boolean? = false
+    private var autoCloseOpeningBracketPreference: Boolean = false
     private var activeDeleteScrubberView: java.lang.ref.WeakReference<View>? = null
     private val deleteScrubberCoordinator: DeleteScrubberCoordinator by lazy {
         DeleteScrubberCoordinator(
@@ -7465,6 +7466,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 appPreference.delete_long_press_conversion_behavior
             )
         isDeleteLongPressScrubberPreference = appPreference.delete_key_long_press_scrubber_preference
+        autoCloseOpeningBracketPreference = appPreference.auto_close_opening_bracket_preference
         isVibration = appPreference.vibration_preference ?: true
         vibrationTimingStr = appPreference.vibration_timing_preference ?: "both"
         syncVoiceKeyboardVibrationEnabled()
@@ -8001,6 +8003,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         isDeleteUpFlickPreference = preferences.isDeleteUpFlickPreference
         isDeleteDownFlickPreference = preferences.isDeleteDownFlickPreference
         isDeleteLongPressScrubberPreference = preferences.isDeleteLongPressScrubberPreference
+        autoCloseOpeningBracketPreference = preferences.autoCloseOpeningBracketPreference
         if (deleteKeyFlickPreferencesChanged) {
             refreshDeleteKeyFlickPreferenceLayouts()
         }
@@ -14806,6 +14809,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         } else if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
                             finishActiveComposingAndClearPreedit()
                         }
+                        if (!hasPhysicalTextShortcutModifier(e) && e.isPrintingKey) {
+                            val unicode = e.getUnicodeChar(e.metaState)
+                            if (unicode > 0 && tryAutoCloseOpeningBracket(unicode.toChar().toString())) {
+                                return true
+                            }
+                        }
                     }
                     return super.onKeyDown(keyCode, event)
                 }
@@ -14846,6 +14855,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             commitCurrentHenkanForNewInput(suppressNextSelectionCleanup = false)
                         } else if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
                             finishActiveComposingAndClearPreedit()
+                        }
+                        if (!hasPhysicalTextShortcutModifier(e) && e.isPrintingKey) {
+                            val unicode = e.getUnicodeChar(e.metaState)
+                            if (unicode > 0 && tryAutoCloseOpeningBracket(unicode.toChar().toString())) {
+                                return true
+                            }
                         }
                     }
                     return super.onKeyDown(keyCode, event)
@@ -15860,6 +15875,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 )
                 kana?.let {
                     clearEditHistoryIfPresent()
+                    if (tryAutoCloseOpeningBracket(it)) return true
                     if (dispatchDirectTextIfNeeded(it)) return true
                     _inputString.update { current ->
                         KanaDakutenComposer.append(current, it)
@@ -15873,6 +15889,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 ?: return super.onKeyDown(keyCode, e)
             clearEditHistoryIfPresent()
             Timber.d("onKeyDown: $letterConverted")
+            if (letterConverted.second == 0 && tryAutoCloseOpeningBracket(letterConverted.first)) {
+                return true
+            }
             if (dispatchDirectTextIfNeeded(letterConverted.first)) return true
             val rawPhysicalChar = rawPhysicalRomajiChar(keyCode, e)
             if (effectiveInsertString.isNotEmpty()) {
@@ -19080,6 +19099,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             is MorseOutput.Reading -> {
                 morseRomajiComposition = false
                 setCurrentInputModeForSession(InputMode.ModeJapanese)
+                if (tryAutoCloseOpeningBracket(output.text)) return true
                 if (!dispatchDirectTextIfNeeded(output.text)) _inputString.value += output.text
             }
             is MorseOutput.Romaji -> {
@@ -19117,6 +19137,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                 }
                 setCurrentInputModeForSession(InputMode.ModeEnglish)
+                if (tryAutoCloseOpeningBracket(output.text)) return true
                 if (!dispatchDirectTextIfNeeded(output.text)) commitText(output.text, 1)
             }
             else -> Unit
@@ -20455,6 +20476,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         if (char != null) fever.noteCharacter()
         char?.let {
+            if (tryAutoCloseOpeningBracket(it.toString())) return
             if (dispatchDirectTextIfNeeded(it.toString())) return
         }
         if (isHenkan.get()) {
@@ -26191,6 +26213,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainView: MainLayoutBinding,
         isFlick: Boolean
     ) {
+        if (tryAutoCloseOpeningBracket(text)) return
         if (dispatchDirectTextIfNeeded(text)) return
         if (isCustomLayoutDirectMode) {
             finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
@@ -26210,6 +26233,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun handleOnKeyForSumire(
         text: String, mainView: MainLayoutBinding, isFlick: Boolean
     ) {
+        if (tryAutoCloseOpeningBracket(text)) return
         if (dispatchDirectTextIfNeeded(text)) return
         if (applyPendingFlickTextMutation(text, isFlick)) return
         if (text.length > 1 && isHenkan.get()) {
@@ -37701,12 +37725,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 override fun onClick(symbol: ClickedSymbol) {
                     activateSplitView(symbolView)
                     vibrate()
-                    if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
-                        commitCurrentHenkanForNewInput(suppressNextSelectionCleanup = false)
-                    } else if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
-                        finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
+                    val autoClosed =
+                        symbol.mode == SymbolMode.SYMBOL &&
+                            tryAutoCloseOpeningBracket(symbol.symbol)
+                    if (!autoClosed) {
+                        if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
+                            commitCurrentHenkanForNewInput(suppressNextSelectionCleanup = false)
+                        } else if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
+                            finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
+                        }
+                        commitText(symbol.symbol, 1)
                     }
-                    commitText(symbol.symbol, 1)
                     ioScope.launch {
                         clickedSymbolRepository.insert(
                             mode = symbol.mode, symbol = symbol.symbol
@@ -37823,12 +37852,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 override fun onClick(symbol: ClickedSymbol) {
                     activateSplitView(floatingSymbol)
                     vibrate()
-                    if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
-                        commitCurrentHenkanForNewInput(suppressNextSelectionCleanup = false)
-                    } else if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
-                        finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
+                    val autoClosed =
+                        symbol.mode == SymbolMode.SYMBOL &&
+                            tryAutoCloseOpeningBracket(symbol.symbol)
+                    if (!autoClosed) {
+                        if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
+                            commitCurrentHenkanForNewInput(suppressNextSelectionCleanup = false)
+                        } else if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
+                            finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
+                        }
+                        commitText(symbol.symbol, 1)
                     }
-                    commitText(symbol.symbol, 1)
                     ioScope.launch {
                         clickedSymbolRepository.insert(
                             mode = symbol.mode, symbol = symbol.symbol
@@ -38387,6 +38421,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 insertString
                             }
                             tap?.let {
+                                if (currentInputModeForSession != InputMode.ModeJapanese &&
+                                    tryAutoCloseOpeningBracket(it.toString())
+                                ) {
+                                    isContinuousTapInputEnabled.set(true)
+                                    lastFlickConvertedNextHiragana.set(true)
+                                    return
+                                }
                                 if (dispatchDirectTextIfNeeded(it.toString())) {
                                     isContinuousTapInputEnabled.set(true)
                                     lastFlickConvertedNextHiragana.set(true)
@@ -38408,6 +38449,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                                     } else {
                                                         c
                                                     }
+                                                if (tryAutoCloseOpeningBracket(charToAppend.toString())) {
+                                                    isContinuousTapInputEnabled.set(true)
+                                                    lastFlickConvertedNextHiragana.set(true)
+                                                    return
+                                                }
                                                 Timber.d("QWERTY romaji : $charToAppend")
                                                 sb.append(inputForAppend)
                                                     .append(charToAppend)
@@ -38429,6 +38475,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                                     c.toRomajiQwertyOutputChar()
                                                 } else {
                                                     c
+                                                }
+                                                if (tryAutoCloseOpeningBracket(charToAppend.toString())) {
+                                                    isContinuousTapInputEnabled.set(true)
+                                                    lastFlickConvertedNextHiragana.set(true)
+                                                    return
                                                 }
                                                 Timber.d("QWERTY romaji : $charToAppend")
                                                 sb.append(inputForAppend)
@@ -38468,6 +38519,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                                 } else {
                                                     c
                                                 }
+                                                if (tryAutoCloseOpeningBracket(charToAppend.toString())) {
+                                                    isContinuousTapInputEnabled.set(true)
+                                                    lastFlickConvertedNextHiragana.set(true)
+                                                    return
+                                                }
                                                 Timber.d("QWERTY romaji : $charToAppend")
                                                 sb.append(inputForAppend)
                                                     .append(charToAppend)
@@ -38501,6 +38557,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                                 converter,
                                                 charToAppend.toString()
                                             )
+                                            if (tryAutoCloseOpeningBracket(nextInput) ||
+                                                tryAutoCloseOpeningBracket(charToAppend.toString())
+                                            ) {
+                                                isContinuousTapInputEnabled.set(true)
+                                                lastFlickConvertedNextHiragana.set(true)
+                                                return
+                                            }
                                             preeditState.transition(nextInput = nextInput) {
                                                 composingRomajiTracker.recordTransition(
                                                     beforeInput = "",
@@ -45889,9 +45952,39 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         fever.committed(character.toString(), success)
     }
 
+    private fun tryAutoCloseOpeningBracket(text: String): Boolean {
+        val pair = AutoCloseOpeningBracketPolicy.shouldAutoClose(
+            preferenceEnabled = autoCloseOpeningBracketPreference,
+            text = text,
+            inputType = currentInputType,
+            customToggleEditInProgress = customToggleEditInProgress,
+            hasTail = stringInTail.get().isNotEmpty(),
+        ) ?: return false
+        if (currentInputConnection == null) return false
+        flickInputPreviewCoordinator.cancel(restore = true)
+        if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
+            commitCurrentHenkanForNewInput(suppressNextSelectionCleanup = false)
+        } else if (inputString.value.isNotEmpty() || committedPreeditCoordinator.isOpen) {
+            finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
+        }
+        if (stringInTail.get().isNotEmpty()) return false
+        clearZeroQueryAllState(refresh = false)
+        clearDeletedBuffer()
+        resetFlagsSuggestionClick()
+        val batchStarted = beginBatchEdit()
+        val committed = try {
+            val closeOk = commitText(pair.close.toString(), 0)
+            if (closeOk) commitText(pair.open.toString(), 1) else false
+        } finally {
+            if (batchStarted) endBatchEdit()
+        }
+        return committed
+    }
+
     private fun sendCharTap(
         charToSend: Char, insertString: String, sb: StringBuilder
     ) {
+        if (tryAutoCloseOpeningBracket(charToSend.toString())) return
         if (dispatchDirectTextIfNeeded(charToSend.toString())) return
         if (applyPendingFlickTextMutation(charToSend.toString(), isFlick = false)) return
         when (currentInputType) {
@@ -45941,6 +46034,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun sendCharFlick(
         charToSend: Char, insertString: String, sb: StringBuilder
     ) {
+        if (tryAutoCloseOpeningBracket(charToSend.toString())) return
         if (dispatchDirectTextIfNeeded(charToSend.toString())) return
         if (applyPendingFlickTextMutation(charToSend.toString(), isFlick = true)) return
         when (currentInputType) {

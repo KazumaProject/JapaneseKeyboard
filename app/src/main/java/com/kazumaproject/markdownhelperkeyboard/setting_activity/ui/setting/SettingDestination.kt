@@ -593,6 +593,7 @@ object SettingDestinations {
         "independent_multi_touch_preference",
         "delete_key_flick_left_preference",
         "delete_key_long_press_scrubber_preference",
+        AppPreference.AUTO_CLOSE_OPENING_BRACKET_KEY,
         "undo_enable_preference",
         "vibration_preference",
         "key_sound_preference",

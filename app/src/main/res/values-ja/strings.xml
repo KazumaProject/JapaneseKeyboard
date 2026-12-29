@@ -1036,6 +1036,8 @@
     <string name="delete_key_flick_target_reset_message">初期値「。、！？「」『』ー.」に戻します。</string>
     <string name="cursor_move_target_pairs_title">確定後にカーソル移動する記号ペア</string>
     <string name="cursor_move_target_pairs_summary">確定後にカーソルをペアの間へ移動する2文字ペアを設定します。</string>
+    <string name="auto_close_opening_bracket_preference_title">開きカッコの自動閉じとカーソル移動</string>
+    <string name="auto_close_opening_bracket_preference_summary">( [ { 「 『 &lt; などの開きカッコを入力したとき、対応する閉じカッコも自動で入力してカーソルを内側に移動します。</string>
     <string name="cursor_move_target_pairs_summary_current">現在の設定: %1$s</string>
     <string name="cursor_move_target_pairs_fragment_title">カーソル移動する記号ペア</string>
     <string name="cursor_move_target_pairs_description">PreEdit の確定文字列がここに登録した2文字ペアと完全一致した場合、確定後にカーソルを1つ左へ動かしてペアの間に移動します。</string>

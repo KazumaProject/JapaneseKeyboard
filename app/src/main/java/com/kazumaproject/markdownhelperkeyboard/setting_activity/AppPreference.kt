@@ -331,6 +331,8 @@ object AppPreference {
         "delete_long_press_conversion_behavior"
     const val DELETE_KEY_LONG_PRESS_SCRUBBER_KEY =
         "delete_key_long_press_scrubber_preference"
+    const val AUTO_CLOSE_OPENING_BRACKET_KEY =
+        "auto_close_opening_bracket_preference"
     const val VIBRATION_KEY = "vibration_preference"
     const val VIBRATION_TIMING_KEY = "vibration_timing"
     const val KEY_SOUND_KEY = "key_sound_preference"
@@ -822,6 +824,8 @@ object AppPreference {
         "cursor_move_after_commit_target_pairs_preference",
         gson.toJson(DEFAULT_CURSOR_MOVE_AFTER_COMMIT_TARGET_PAIRS)
     )
+    private val AUTO_CLOSE_OPENING_BRACKET_PREFERENCE =
+        Pair(AUTO_CLOSE_OPENING_BRACKET_KEY, false)
 
     private val KEY_LETTER_SIZE = Pair("key_letter_size_preference", 0.0f)
     private val TENKEY_KEY_WIDTH_SCALE_PERCENT =
@@ -4264,6 +4268,15 @@ object AppPreference {
 
     fun defaultCursorMoveAfterCommitTargetPairs(): List<String> =
         DEFAULT_CURSOR_MOVE_AFTER_COMMIT_TARGET_PAIRS
+
+    var auto_close_opening_bracket_preference: Boolean
+        get() = preferences.getBoolean(
+            AUTO_CLOSE_OPENING_BRACKET_PREFERENCE.first,
+            AUTO_CLOSE_OPENING_BRACKET_PREFERENCE.second,
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(AUTO_CLOSE_OPENING_BRACKET_PREFERENCE.first, value)
+        }
 
     var key_letter_size: Float?
         get() = preferences.getFloat(KEY_LETTER_SIZE.first, KEY_LETTER_SIZE.second)
