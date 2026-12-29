@@ -30,6 +30,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SprayPa
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SuminagashiInkView
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.GeometryCandidateHost
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.VoiceKeyboardView
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.DisposablePreferenceListener
 import com.kazumaproject.morse_keyboard.MorseKeyboardView
 import com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView
 import com.kazumaproject.symbol_keyboard.CustomSymbolKeyboardView
@@ -147,7 +148,7 @@ class MemoryLeakCleanupRegressionTest {
     fun inFlightPreferenceSnapshotCannotNotifyDisposedOwner() {
         val preferences = mock(SharedPreferences::class.java)
         val changes = mutableListOf<String?>()
-        val listener = ImePreferenceListener { _, key -> changes += key }
+        val listener = DisposablePreferenceListener { _, key -> changes += key }
         val snapshot: SharedPreferences.OnSharedPreferenceChangeListener = listener
         snapshot.onSharedPreferenceChanged(preferences, "keyboard_skin_preference")
         snapshot.onSharedPreferenceChanged(preferences, null)
