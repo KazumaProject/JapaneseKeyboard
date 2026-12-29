@@ -249,6 +249,34 @@ class ConversionRangeAndTailStateRegressionTest {
     }
 
     @Test
+    fun autoCloseOpeningBracketCustomPlainInput() {
+        prepareBracketInput(TenKeyQWERTYMode.Custom)
+        listener.onAction(KeyAction.Text("("), false)
+        assertAutoClosedParentheses()
+    }
+
+    @Test
+    fun autoCloseOpeningBracketDisabledKeepsCustomDirectInputSingle() {
+        prepareBracketInput(TenKeyQWERTYMode.Custom)
+        Reflect.setField(service, "autoCloseOpeningBracketPreference", false)
+        Reflect.setField(service, "isCustomLayoutDirectMode", true)
+        listener.onAction(KeyAction.Text("("), false)
+        assertEquals("(", editorState.fullText())
+        assertEquals("(", editorState.beforeCursor)
+    }
+
+    @Test
+    fun autoCloseOpeningBracketRespectsCustomRomajiMapping() {
+        prepareBracketInput(TenKeyQWERTYMode.Custom)
+        Reflect.setField(service, "isCustomLayoutRomajiMode", true)
+        listener.onAction(KeyAction.Text("["), false)
+        assertEquals("「」", editorState.fullText())
+        assertEquals("「", editorState.beforeCursor)
+        assertEquals("」", editorState.afterCursor)
+        assertEquals("", inputFlow.value)
+    }
+
+    @Test
     fun autoCloseOpeningBracketCustomDirectInput() {
         prepareBracketInput(TenKeyQWERTYMode.Custom)
         Reflect.setField(service, "isCustomLayoutDirectMode", true)
