@@ -143,3 +143,15 @@ object CandidateStripPresentationPolicy {
         )
     }
 }
+
+/** Keep the docked keys below the strip even when the IME window is shorter than requested. */
+internal fun fitDockedKeyboardBodyPx(
+    requestedPx: Int,
+    windowHeightPx: Int,
+    bottomPx: Int,
+    visibleChromePx: Int,
+    reservedChromePx: Int,
+): Int {
+    val available = windowHeightPx - bottomPx - maxOf(visibleChromePx, reservedChromePx)
+    return requestedPx.coerceAtMost(available.coerceAtLeast(1))
+}
