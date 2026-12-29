@@ -78,7 +78,7 @@ class SkinFlowViewTest {
         }
     }
 
-    @Test fun movingMotifsAvoidTheVisibleEditBarAndItsCandidateRow() {
+    @Test fun motifsAndInkAvoidTheVisibleEditBarAndItsCandidateRow() {
         Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
             val activity = controller.get()
             val host = FrameLayout(activity)
@@ -92,7 +92,7 @@ class SkinFlowViewTest {
             host.getLocationOnScreen(origin)
             bar.layout(0, 0, 240, 70)
             val bounds = Rect(0, 160, 240, 400)
-            for (id in listOf(KeyboardSkinId.SUMIRE_BLOOM, KeyboardSkinId.FIREFLY_NIGHT, KeyboardSkinId.RAMUNE_GUMMY)) {
+            for (id in KeyboardSkinId.entries.filter { it.hasFlow }) {
                 panel.layout(0, 160 - origin[1], 240, 300 - origin[1])
                 bar.visibility = View.GONE
                 val layer = SkinFlowView(context, SkinFlowSettings(id), bar)
@@ -117,6 +117,18 @@ class SkinFlowViewTest {
                 bar.visibility = View.GONE
                 layer.frame(1)
                 assertTrue(id.name, visible(160, 230))
+
+                if (id.isInk) {
+                    // Stand in for the hardware texture with a fully painted child.
+                    val child = View(activity).apply { setBackgroundColor(Color.BLUE) }
+                    layer.addView(child)
+                    child.layout(0, 0, 240, 400)
+                    bar.visibility = View.VISIBLE
+                    layer.frame(1)
+                    assertTrue(id.name, visible(0, 90))
+                    assertFalse(id.name, visible(90, 230))
+                    assertTrue(id.name, visible(230))
+                }
             }
         }
     }
