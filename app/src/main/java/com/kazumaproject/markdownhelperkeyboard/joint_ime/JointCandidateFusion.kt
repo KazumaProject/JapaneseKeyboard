@@ -97,7 +97,7 @@ object JointCandidateFusion {
         /**
          * Minimum dictionary cost improvement required for a verified neural correction to
          * win with a small LM lead. Also required for a one-kana substitution in an otherwise
-         * identical omission-only word, even with a large LM lead.
+         * identical word, even with a large LM lead.
          *
          * Because [JointCandidatePoolBuilder] already adds `+1800 * editCount` to Layer B's
          * Viterbi cost, exceeding `1500` requires at least `3300` raw Viterbi improvement for a
@@ -419,8 +419,8 @@ object JointCandidateFusion {
         fun isRewrite(i: Int) = hypChannels[i] == EditChannel.LAYER_B_NEURAL ||
             hypInputs[i].candidate.correctionMask and ConversionCorrection.JAPANESE_FLICK != 0
 
-        // A diagonal flick can already put the substitution first. Prefer the omission-only
-        // route of that surface, then the same word with the typed kana, as the reference.
+        // A diagonal flick can put the substitution first. Look for an unedited path to
+        // that surface or the same word with the typed kana before comparing LM scores.
         val firstIdx = candidates.indexOfFirst { !isPinnedExact(it) }
         var incumbentIdx = firstIdx
         if (firstIdx >= 0 && isRewrite(firstIdx) &&
@@ -428,7 +428,9 @@ object JointCandidateFusion {
         ) {
             val first = hypInputs[firstIdx]
             for (i in hypInputs.indices) {
-                if (hypChannels[i] != EditChannel.PURE_OMISSION || isPinnedExact(hypInputs[i])) continue
+                val isReference = hypChannels[i] == EditChannel.PURE_OMISSION ||
+                    (hypIsPrimary[i] && hypChannels[i] == EditChannel.CLEAN)
+                if (!isReference || isPinnedExact(hypInputs[i])) continue
                 if (first.surface == hypInputs[i].surface) {
                     incumbentIdx = i
                     break
@@ -489,7 +491,7 @@ object JointCandidateFusion {
             }
             // A common alternative inflection can have a large LM lead even when
             // the dictionary only weakly prefers the substitution. Require both signals.
-            val maxExcess = if (incumbentIsOmission && incumbent != null &&
+            val maxExcess = if (guardTypos && incumbent != null &&
                 isRewrite(i) && isKanaSubstitution(incumbent, c)
             ) {
                 -config.layerBStrongViterbiImprovement

@@ -822,6 +822,20 @@ class JointCandidateRerankerTest {
     }
 
     @Test
+    fun fullyTypedKanaResistsTheSameRewriteWithAndWithoutDiagonalFlicks() {
+        val input = "じぶんでして。"
+        val original = cand("自分でして。", 12351, input, input.length)
+        val mask = ConversionCorrection.JAPANESE_FLICK
+        val past = cand("自分でした。", 12640, "じぶんでした。", input.length, mask = mask)
+        val other = cand("自分として。", 12247, "じぶんとして。", input.length, mask = mask)
+        val pool = JointCandidatePoolBuilder.buildPool(input, listOf(other, original, past))
+        val scores = floatArrayOf(-24.10f, -26.66f, -18.23f)
+        assertEquals(original, JointCandidateFusion.fuseAndRank(pool, scores)!!.first().input.candidate)
+        val plain = JointCandidateFusion.fuseAndRank(pool.drop(1), scores.copyOfRange(1, 3))!!
+        assertEquals(listOf(original, past), plain.map { it.input.candidate })
+    }
+
+    @Test
     fun pureOmissionGuardPreventsCleanWordHijackWhilePreservingStrongAndRightContextRescues() = runBlocking {
         // Real Layer A Viterbi costs for `たんたい`: 単体(5541, CLEAN) vs 団体(6703, PURE_OMISSION)
         val tantai = RerankCandidateInput(
