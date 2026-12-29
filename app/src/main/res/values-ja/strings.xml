@@ -1160,6 +1160,10 @@
     <string name="bunsetsu_edit_bar_title">文節編集バー</string>
     <string name="bunsetsu_edit_bar_summary_off">オンにすると、キーボード上部で文節を分割・結合したり、文節ごとに変換候補を選んだりできます。</string>
     <string name="bunsetsu_edit_bar_summary_on">区切り線をタップすると前後の文節を結合し、左右にドラッグすると文節の長さを調整できます。</string>
+    <string name="bunsetsu_edit_bar_floating_title">文節編集バーをフロート表示</string>
+    <string name="bunsetsu_edit_bar_floating_summary_off">キーボードの上部に統合して表示します。</string>
+    <string name="bunsetsu_edit_bar_floating_summary_on">キーボードの高さを変えずに、すぐ上にバーを浮かせて表示します。</string>
+    <string name="bunsetsu_edit_bar_text_size_title">文節編集バーの文字サイズ（sp）</string>
     <string name="bunsetsu_edit_bar_hiragana_title">文節をひらがなで表示</string>
     <string name="bunsetsu_edit_bar_hiragana_summary_off">文節編集バーに変換結果を表示します。</string>
     <string name="bunsetsu_edit_bar_hiragana_summary_on">文節編集バーに各文節の読みをひらがなで表示します。</string>

@@ -28,6 +28,7 @@ internal class ComposingGuideWindow(
     private val profile: GuideProfile = GuideProfile.INTEGRATED,
     private val candidateBounds: () -> GuideBounds? = { null },
     private val profileAllowed: ((GuideProfile) -> Boolean)? = null,
+    private val editBarBounds: () -> Rect? = { null },
 ) {
     private val preferences = PreferenceManager.getDefaultSharedPreferences(context)
     private val settings = ComposingGuideSettings(preferences)
@@ -202,8 +203,11 @@ internal class ComposingGuideWindow(
             if (profile == GuideProfile.TEXT && !settings.usesScreenCoordinates(landscape, profile)) {
                 val reference = candidateBounds() ?: run {
                     val referenceArea = if (settings.usesScreenCoordinates(landscape, GuideProfile.CANDIDATES)) area else legacyAvailableArea(host)
+                    // The keyboard can still be unmeasured on first attach. Let the next
+                    // global layout supply its width instead of saving a one-pixel guide.
+                    if (referenceArea.width() <= 0) return
                     settings.load(landscape, GuideProfile.CANDIDATES).resolve(
-                        referenceArea.left, referenceArea.top, referenceArea.width().coerceAtLeast(1),
+                        referenceArea.left, referenceArea.top, referenceArea.width(),
                         (referenceArea.height() - dp(ComposingGuideView.MOVE_BAND_DP)).coerceAtLeast(1), density)
                         .let { it.copy(height = it.height + dp(ComposingGuideView.MOVE_BAND_DP)) }
                 }
@@ -230,7 +234,16 @@ internal class ComposingGuideWindow(
         }
         bounds = bounds?.let { current ->
             val height = current.height.coerceAtLeast(dp(minimumContentHeight) + extra).coerceAtMost(area.height())
-            current.copy(height = height, y = current.y.coerceIn(area.top, area.bottom - height))
+            // Temporarily keep the editable row reachable without overwriting the saved guide position.
+            val y = current.y.coerceIn(area.top, area.bottom - height)
+            val bar = editBarBounds()
+            if (gesture == null && !editing && bar != null &&
+                bar.intersects(current.x, y, current.right, y + height)
+            ) {
+                current.copy(height = height, y = (bar.top - dp(6) - height).coerceAtLeast(area.top))
+            } else {
+                current.copy(height = height, y = y)
+            }
         }
         bounds?.let { updateWindow(it, host) }
     }

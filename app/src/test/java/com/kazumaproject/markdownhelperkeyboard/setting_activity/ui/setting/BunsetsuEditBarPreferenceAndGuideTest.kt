@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
 
+import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Looper
@@ -8,13 +9,18 @@ import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.core.view.allViews
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceManager
+import androidx.preference.SeekBarPreference
 import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.ViewBunsetsuEditBarGuideBinding
+import com.kazumaproject.markdownhelperkeyboard.databinding.ViewBunsetsuEditBarPreviewBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuEditBarConfig
 import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferencesSnapshot
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
@@ -26,6 +32,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -59,6 +66,8 @@ class BunsetsuEditBarPreferenceAndGuideTest {
         val defaultConfig = ImePreferencesSnapshot.from(AppPreference).bunsetsuEditBarConfig
         assertEquals(BunsetsuEditBarConfig(), defaultConfig)
         assertFalse(defaultConfig.enabled)
+        assertFalse(defaultConfig.floating)
+        assertEquals(16, defaultConfig.textSizeSp)
         assertTrue(defaultConfig.showHiragana)
         assertTrue(defaultConfig.tapToSplit)
         assertFalse(defaultConfig.hideCandidatesUntilFocus)
@@ -68,6 +77,8 @@ class BunsetsuEditBarPreferenceAndGuideTest {
         AppPreference.bunsetsu_edit_bar_preference = true
         assertFalse(ImePreferencesSnapshot.from(AppPreference).bunsetsuEditBarConfig.hideCandidatesUntilFocus)
 
+        AppPreference.bunsetsu_edit_bar_floating_preference = true
+        AppPreference.bunsetsu_edit_bar_text_size_preference = 20
         AppPreference.bunsetsu_edit_bar_hiragana_preference = false
         AppPreference.bunsetsu_edit_bar_tap_to_split_preference = false
         AppPreference.bunsetsu_edit_bar_hide_candidates_preference = true
@@ -76,6 +87,8 @@ class BunsetsuEditBarPreferenceAndGuideTest {
 
         val updated = ImePreferencesSnapshot.from(AppPreference).bunsetsuEditBarConfig
         assertTrue(updated.enabled)
+        assertTrue(updated.floating)
+        assertEquals(20, updated.textSizeSp)
         assertFalse(updated.showHiragana)
         assertFalse(updated.tapToSplit)
         assertTrue(updated.hideCandidatesUntilFocus)
@@ -91,6 +104,8 @@ class BunsetsuEditBarPreferenceAndGuideTest {
         engine.onAttached()
 
         val mainPref = requireNotNull(engine.findPreference<SwitchPreferenceCompat>(AppPreference.BUNSETSU_EDIT_BAR_KEY))
+        val floatingPref = requireNotNull(engine.findPreference<SwitchPreferenceCompat>(AppPreference.BUNSETSU_EDIT_BAR_FLOATING_KEY))
+        val sizePref = requireNotNull(engine.findPreference<SeekBarPreference>(AppPreference.BUNSETSU_EDIT_BAR_TEXT_SIZE_KEY))
         val hiraganaPref = requireNotNull(engine.findPreference<SwitchPreferenceCompat>(AppPreference.BUNSETSU_EDIT_BAR_HIRAGANA_KEY))
         val splitPref = requireNotNull(engine.findPreference<SwitchPreferenceCompat>(AppPreference.BUNSETSU_EDIT_BAR_TAP_TO_SPLIT_KEY))
         val hidePref = requireNotNull(engine.findPreference<SwitchPreferenceCompat>(AppPreference.BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY))
@@ -98,7 +113,18 @@ class BunsetsuEditBarPreferenceAndGuideTest {
         val uncertainPref = requireNotNull(engine.findPreference<SwitchPreferenceCompat>(AppPreference.BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_KEY))
 
         assertEquals("settings_engine_conversion", mainPref.parent?.key)
+        val preview = requireNotNull(engine.findPreference<Preference>(BunsetsuEditBarPreviewView.KEY))
+        assertEquals(R.layout.view_bunsetsu_edit_bar_preview, preview.layoutResource)
+        assertFalse(preview.isSelectable)
+        assertFalse(preview.isPersistent)
         assertFalse(mainPref.isChecked)
+        assertFalse(floatingPref.isChecked)
+        assertFalse(floatingPref.isEnabled)
+        assertFalse(sizePref.isEnabled)
+        assertTrue(sizePref.updatesContinuously)
+        assertEquals(12, sizePref.min)
+        assertEquals(16, sizePref.value)
+        assertEquals(24, sizePref.max)
         assertTrue(hiraganaPref.isChecked)
         assertFalse(hiraganaPref.isEnabled)
         assertTrue(splitPref.isChecked)
@@ -111,6 +137,8 @@ class BunsetsuEditBarPreferenceAndGuideTest {
         assertFalse(uncertainPref.isEnabled)
 
         mainPref.isChecked = true
+        assertTrue(floatingPref.isEnabled)
+        assertTrue(sizePref.isEnabled)
         assertTrue(hiraganaPref.isEnabled)
         assertTrue(splitPref.isEnabled)
         assertTrue(hidePref.isEnabled)
@@ -138,6 +166,12 @@ class BunsetsuEditBarPreferenceAndGuideTest {
         val jaContext = context.createConfigurationContext(jaConfig)
         for (scope in listOf(SettingSearchScope.NEW_HOME, SettingSearchScope.LEGACY_TABS)) {
             val index = SettingSearchIndex.searchable(jaContext, scope)
+            assertEquals(1, index.count { it.key == AppPreference.BUNSETSU_EDIT_BAR_FLOATING_KEY })
+            val size = index.single { it.key == AppPreference.BUNSETSU_EDIT_BAR_TEXT_SIZE_KEY }
+            assertFalse(index.any { it.key == BunsetsuEditBarPreviewView.KEY })
+            if (scope == SettingSearchScope.LEGACY_TABS) {
+                assertTrue(BunsetsuEditBarPreviewView.KEY in requireNotNull(size.legacyTarget).relatedPreferenceKeys)
+            }
             assertEquals(1, index.count { it.key == AppPreference.BUNSETSU_EDIT_BAR_HIRAGANA_KEY })
             assertEquals(1, index.count { it.key == AppPreference.BUNSETSU_EDIT_BAR_TAP_TO_SPLIT_KEY })
             assertEquals(
@@ -167,12 +201,18 @@ class BunsetsuEditBarPreferenceAndGuideTest {
             AppPreference.bunsetsu_edit_bar_hide_candidates_preference = enabled
             AppPreference.bunsetsu_edit_bar_hiragana_preference = enabled
             AppPreference.bunsetsu_edit_bar_tap_to_split_preference = !enabled
+            AppPreference.bunsetsu_edit_bar_floating_preference = enabled
+            AppPreference.bunsetsu_edit_bar_text_size_preference = 23
             val backup = AppPreference.exportAllToJson()
+            AppPreference.bunsetsu_edit_bar_floating_preference = !enabled
+            AppPreference.bunsetsu_edit_bar_text_size_preference = 12
             AppPreference.bunsetsu_edit_bar_preference = false
             AppPreference.bunsetsu_edit_bar_hide_candidates_preference = !enabled
             AppPreference.bunsetsu_edit_bar_hiragana_preference = !enabled
             AppPreference.bunsetsu_edit_bar_tap_to_split_preference = enabled
             AppPreference.importAllFromJson(backup)
+            assertEquals(enabled, AppPreference.bunsetsu_edit_bar_floating_preference)
+            assertEquals(23, AppPreference.bunsetsu_edit_bar_text_size_preference)
             assertTrue(AppPreference.bunsetsu_edit_bar_preference)
             assertEquals(enabled, AppPreference.bunsetsu_edit_bar_hide_candidates_preference)
             assertEquals(enabled, AppPreference.bunsetsu_edit_bar_hiragana_preference)
@@ -182,6 +222,40 @@ class BunsetsuEditBarPreferenceAndGuideTest {
         // Legacy backups without segment bar settings use the defaults.
         AppPreference.importAllFromJson("{\"entries\":[]}")
         assertEquals(BunsetsuEditBarConfig(), ImePreferencesSnapshot.from(AppPreference).bunsetsuEditBarConfig)
+    }
+
+    @Test
+    fun previewTracksPlacementAndTextWhileAttachedAndRefreshesWhenRecycled() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            activity.setTheme(R.style.Theme_MarkdownKeyboard)
+            val parent = FrameLayout(activity)
+            activity.setContentView(parent)
+            val preview = ViewBunsetsuEditBarPreviewBinding.inflate(activity.layoutInflater, parent, true)
+            val bar = preview.previewBar
+            fun readingSize() = bar.allViews.filterIsInstance<TextView>().first().textSize
+            val defaultSize = readingSize()
+            assertFalse(bar.isEnabled)
+            assertNull(bar.listener)
+            assertEquals(0f, bar.elevation, 0f)
+
+            AppPreference.bunsetsu_edit_bar_floating_preference = true
+            AppPreference.bunsetsu_edit_bar_text_size_preference = 24
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(bar.elevation > 0f)
+            val enlarged = readingSize()
+            assertTrue(enlarged > defaultSize)
+
+            parent.removeView(preview.root)
+            AppPreference.bunsetsu_edit_bar_floating_preference = false
+            AppPreference.bunsetsu_edit_bar_text_size_preference = 12
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(enlarged, readingSize(), 0f)
+            parent.addView(preview.root)
+            assertEquals(0f, bar.elevation, 0f)
+            assertTrue(readingSize() < defaultSize)
+            assertFalse(AppPreference.bunsetsu_edit_bar_preference)
+        }
     }
 
     @Test
