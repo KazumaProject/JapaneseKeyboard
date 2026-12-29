@@ -39036,6 +39036,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
+    private fun commitEnglishWordBeforeNextInput(text: String) {
+        clearPendingEnglishAutoSpace()
+        // Replace the composing span in a single edit. Its delayed selection update can
+        // arrive after the next tap or glide has started composing at the commit end.
+        armStaleCommitSelectionSuppression(requireMatchingCaret = true)
+        clearPreeditAndConversionState()
+        if (!commitText(text, 1)) clearStaleCommitSelectionSuppression()
+        currentQwertyGlideCompositionText = null
+        resetFlagsSuggestionClick()
+    }
+
     private fun prepareEnglishQwertyAutoSpaceBeforeCharInput(
         char: Char,
         currentInput: String,
@@ -39053,18 +39064,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         return when (decision) {
             is QwertyEnglishAutoSpaceBeforeTapDecision.CommitGlideComposingAndReset -> {
-                clearPendingEnglishAutoSpace()
-                clearPreeditAndConversionState()
-                beginBatchEdit()
-                try {
-                    setComposingText("", 0)
-                    finishComposingText()
-                    commitText(decision.commitText, 1)
-                } finally {
-                    endBatchEdit()
-                }
-                currentQwertyGlideCompositionText = null
-                resetFlagsSuggestionClick()
+                commitEnglishWordBeforeNextInput(decision.commitText)
                 ""
             }
             QwertyEnglishAutoSpaceBeforeTapDecision.InsertPendingSpace -> {
@@ -39099,18 +39099,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         when (decision) {
             is QwertyEnglishAutoSpaceBeforeNewGlideDecision.CommitComposing -> {
-                clearPendingEnglishAutoSpace()
-                clearPreeditAndConversionState()
-                beginBatchEdit()
-                try {
-                    setComposingText("", 0)
-                    finishComposingText()
-                    commitText(decision.commitText, 1)
-                } finally {
-                    endBatchEdit()
-                }
-                currentQwertyGlideCompositionText = null
-                resetFlagsSuggestionClick()
+                commitEnglishWordBeforeNextInput(decision.commitText)
             }
             QwertyEnglishAutoSpaceBeforeNewGlideDecision.InsertPendingSpace -> {
                 commitPendingEnglishAutoSpaceIfValid()
