@@ -15,6 +15,7 @@ import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.ViewBunsetsuEditBarGuideBinding
+import com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuEditBarConfig
 import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferencesSnapshot
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import org.junit.Assert.assertEquals
@@ -49,24 +50,35 @@ class BunsetsuEditBarPreferenceAndGuideTest {
     @Test
     fun defaultsAndSnapshotConfigAreConsistent() {
         assertFalse(AppPreference.bunsetsu_edit_bar_preference)
-        assertTrue(AppPreference.bunsetsu_edit_bar_hide_candidates_preference)
+        assertTrue(AppPreference.bunsetsu_edit_bar_hiragana_preference)
+        assertTrue(AppPreference.bunsetsu_edit_bar_tap_to_split_preference)
+        assertFalse(AppPreference.bunsetsu_edit_bar_hide_candidates_preference)
         assertEquals("1", AppPreference.bunsetsu_edit_bar_max_lines_preference)
         assertTrue(AppPreference.bunsetsu_edit_bar_highlight_uncertain_preference)
 
         val defaultConfig = ImePreferencesSnapshot.from(AppPreference).bunsetsuEditBarConfig
+        assertEquals(BunsetsuEditBarConfig(), defaultConfig)
         assertFalse(defaultConfig.enabled)
-        assertTrue(defaultConfig.hideCandidatesUntilFocus)
+        assertTrue(defaultConfig.showHiragana)
+        assertTrue(defaultConfig.tapToSplit)
+        assertFalse(defaultConfig.hideCandidatesUntilFocus)
         assertEquals(1, defaultConfig.maxLines)
         assertTrue(defaultConfig.highlightUncertain)
 
         AppPreference.bunsetsu_edit_bar_preference = true
-        AppPreference.bunsetsu_edit_bar_hide_candidates_preference = false
+        assertFalse(ImePreferencesSnapshot.from(AppPreference).bunsetsuEditBarConfig.hideCandidatesUntilFocus)
+
+        AppPreference.bunsetsu_edit_bar_hiragana_preference = false
+        AppPreference.bunsetsu_edit_bar_tap_to_split_preference = false
+        AppPreference.bunsetsu_edit_bar_hide_candidates_preference = true
         AppPreference.bunsetsu_edit_bar_max_lines_preference = "2"
         AppPreference.bunsetsu_edit_bar_highlight_uncertain_preference = false
 
         val updated = ImePreferencesSnapshot.from(AppPreference).bunsetsuEditBarConfig
         assertTrue(updated.enabled)
-        assertFalse(updated.hideCandidatesUntilFocus)
+        assertFalse(updated.showHiragana)
+        assertFalse(updated.tapToSplit)
+        assertTrue(updated.hideCandidatesUntilFocus)
         assertEquals(2, updated.maxLines)
         assertFalse(updated.highlightUncertain)
     }
@@ -79,13 +91,19 @@ class BunsetsuEditBarPreferenceAndGuideTest {
         engine.onAttached()
 
         val mainPref = requireNotNull(engine.findPreference<SwitchPreferenceCompat>(AppPreference.BUNSETSU_EDIT_BAR_KEY))
+        val hiraganaPref = requireNotNull(engine.findPreference<SwitchPreferenceCompat>(AppPreference.BUNSETSU_EDIT_BAR_HIRAGANA_KEY))
+        val splitPref = requireNotNull(engine.findPreference<SwitchPreferenceCompat>(AppPreference.BUNSETSU_EDIT_BAR_TAP_TO_SPLIT_KEY))
         val hidePref = requireNotNull(engine.findPreference<SwitchPreferenceCompat>(AppPreference.BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY))
         val linesPref = requireNotNull(engine.findPreference<ListPreference>(AppPreference.BUNSETSU_EDIT_BAR_MAX_LINES_KEY))
         val uncertainPref = requireNotNull(engine.findPreference<SwitchPreferenceCompat>(AppPreference.BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_KEY))
 
         assertEquals("settings_engine_conversion", mainPref.parent?.key)
         assertFalse(mainPref.isChecked)
-        assertTrue(hidePref.isChecked)
+        assertTrue(hiraganaPref.isChecked)
+        assertFalse(hiraganaPref.isEnabled)
+        assertTrue(splitPref.isChecked)
+        assertFalse(splitPref.isEnabled)
+        assertFalse(hidePref.isChecked)
         assertFalse(hidePref.isEnabled)
         assertEquals("1", linesPref.value)
         assertFalse(linesPref.isEnabled)
@@ -93,9 +111,22 @@ class BunsetsuEditBarPreferenceAndGuideTest {
         assertFalse(uncertainPref.isEnabled)
 
         mainPref.isChecked = true
+        assertTrue(hiraganaPref.isEnabled)
+        assertTrue(splitPref.isEnabled)
         assertTrue(hidePref.isEnabled)
+        assertFalse(hidePref.isChecked)
         assertTrue(linesPref.isEnabled)
         assertTrue(uncertainPref.isEnabled)
+
+        hiraganaPref.isChecked = false
+        val convertedText = ImePreferencesSnapshot.from(AppPreference).bunsetsuEditBarConfig
+        assertFalse(convertedText.showHiragana)
+        assertTrue(convertedText.tapToSplit)
+        hiraganaPref.isChecked = true
+        splitPref.isChecked = false
+        val selectOnTap = ImePreferencesSnapshot.from(AppPreference).bunsetsuEditBarConfig
+        assertTrue(selectOnTap.showHiragana)
+        assertFalse(selectOnTap.tapToSplit)
 
         val candidateDisplay = manager.inflateFromResource(context, R.xml.pref_candidate_display, null)
         assertNotNull(candidateDisplay.findPreference<Preference>("settings_engine_enable_bunsetsu_edit_bar_link"))
@@ -107,6 +138,8 @@ class BunsetsuEditBarPreferenceAndGuideTest {
         val jaContext = context.createConfigurationContext(jaConfig)
         for (scope in listOf(SettingSearchScope.NEW_HOME, SettingSearchScope.LEGACY_TABS)) {
             val index = SettingSearchIndex.searchable(jaContext, scope)
+            assertEquals(1, index.count { it.key == AppPreference.BUNSETSU_EDIT_BAR_HIRAGANA_KEY })
+            assertEquals(1, index.count { it.key == AppPreference.BUNSETSU_EDIT_BAR_TAP_TO_SPLIT_KEY })
             assertEquals(
                 1,
                 index.count { it.key == AppPreference.BUNSETSU_EDIT_BAR_KEY },
@@ -129,19 +162,26 @@ class BunsetsuEditBarPreferenceAndGuideTest {
             },
         )
 
-        AppPreference.bunsetsu_edit_bar_preference = true
-        AppPreference.bunsetsu_edit_bar_hide_candidates_preference = false
-        val backup = AppPreference.exportAllToJson()
-        AppPreference.bunsetsu_edit_bar_preference = false
-        AppPreference.bunsetsu_edit_bar_hide_candidates_preference = true
-        AppPreference.importAllFromJson(backup)
-        assertTrue(AppPreference.bunsetsu_edit_bar_preference)
-        assertFalse(AppPreference.bunsetsu_edit_bar_hide_candidates_preference)
+        for (enabled in listOf(false, true)) {
+            AppPreference.bunsetsu_edit_bar_preference = true
+            AppPreference.bunsetsu_edit_bar_hide_candidates_preference = enabled
+            AppPreference.bunsetsu_edit_bar_hiragana_preference = enabled
+            AppPreference.bunsetsu_edit_bar_tap_to_split_preference = !enabled
+            val backup = AppPreference.exportAllToJson()
+            AppPreference.bunsetsu_edit_bar_preference = false
+            AppPreference.bunsetsu_edit_bar_hide_candidates_preference = !enabled
+            AppPreference.bunsetsu_edit_bar_hiragana_preference = !enabled
+            AppPreference.bunsetsu_edit_bar_tap_to_split_preference = enabled
+            AppPreference.importAllFromJson(backup)
+            assertTrue(AppPreference.bunsetsu_edit_bar_preference)
+            assertEquals(enabled, AppPreference.bunsetsu_edit_bar_hide_candidates_preference)
+            assertEquals(enabled, AppPreference.bunsetsu_edit_bar_hiragana_preference)
+            assertEquals(!enabled, AppPreference.bunsetsu_edit_bar_tap_to_split_preference)
+        }
 
-        // Legacy backup missing the keys must retain defaults (bar OFF, hide candidates ON).
+        // Legacy backups without segment bar settings use the defaults.
         AppPreference.importAllFromJson("{\"entries\":[]}")
-        assertFalse(AppPreference.bunsetsu_edit_bar_preference)
-        assertTrue(AppPreference.bunsetsu_edit_bar_hide_candidates_preference)
+        assertEquals(BunsetsuEditBarConfig(), ImePreferencesSnapshot.from(AppPreference).bunsetsuEditBarConfig)
     }
 
     @Test

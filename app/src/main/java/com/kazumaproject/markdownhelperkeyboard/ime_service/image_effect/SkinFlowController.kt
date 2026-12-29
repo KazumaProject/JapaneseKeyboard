@@ -101,7 +101,8 @@ internal class SkinFlowController(private val host: InkTouchDispatchFrameLayout)
             }
             if (flow == null) {
                 var createdLayer: SkinFlowView? = null
-                val layer = SkinFlowView(host.context, settings) {
+                val bar = host.findViewById<View>(R.id.bunsetsu_edit_bar_container)
+                val layer = SkinFlowView(host.context, settings, bar) {
                     if (flow === createdLayer && points.size() == 0) host.post(clear)
                 }
                 createdLayer = layer

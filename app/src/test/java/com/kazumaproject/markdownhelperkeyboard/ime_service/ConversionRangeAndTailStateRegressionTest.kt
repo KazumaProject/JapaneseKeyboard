@@ -44,7 +44,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.clearInvocations
 import org.mockito.Mockito.doReturn
+import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.spy
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
@@ -557,6 +559,100 @@ class ConversionRangeAndTailStateRegressionTest {
         assertEquals("", tailRef.get())
         assertEquals("うえお", editorState.composing.toString())
         assertEquals("愛うえお", editorState.fullText())
+    }
+
+    @Test
+    fun bunsetsuEnterKeepsTailInSameBatchWhileLiveConversionRanks() {
+        checkSplitBunsetsuEnter(live = true)
+    }
+
+    @Test
+    fun bunsetsuEnterKeepsTailInSameBatchWithoutLiveConversion() {
+        checkSplitBunsetsuEnter(live = false)
+    }
+
+    @Test
+    fun bunsetsuEnterWithoutEditBarWaitsForSelectionBeforePromotingTail() {
+        checkSplitBunsetsuEnter(live = false, barEnabled = false)
+    }
+
+    private fun checkSplitBunsetsuEnter(live: Boolean, barEnabled: Boolean = true) {
+        startImmediateInputCollector()
+        Reflect.setField(service, "bunsetsuSeparation", true)
+        Reflect.setField(service, "bunsetsuCursorMove", false)
+        Reflect.setField(service, "bunsetsuEditBarConfig", BunsetsuEditBarConfig(enabled = barEnabled))
+        Reflect.setField(service, "isLiveConversionEnable", live)
+        Reflect.setField(service, "liveConversionStartLength", 2)
+        val reading = "にげながらめざ"
+        listener.onAction(KeyAction.Text(reading), false)
+        if (live) {
+            Reflect.callInstanceMethod<Unit>(
+                service, "applyFirstSuggestion",
+                ClassParameter.from(Candidate::class.java, Candidate(
+                    string = "逃げながら目指す", type = 1, length = 7u, score = 0,
+                )),
+            )
+            assertEquals("逃げながら目指す", editorState.composing.toString())
+        }
+        Reflect.setField(service, "bunsetsuPositionList", listOf(5))
+        Reflect.callInstanceMethod<Unit>(
+            service, "handleJapaneseModeSpaceKeyWithBunsetsu",
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+            ClassParameter.from(List::class.java, emptyList<Candidate>()),
+            ClassParameter.from(String::class.java, reading),
+        )
+        val head = Candidate(string = "逃げながら", type = 1, length = 5u, score = 0)
+        Reflect.callInstanceMethod<Unit>(
+            service, "setSuggestionComposingText",
+            ClassParameter.from(List::class.java, listOf(head)),
+            ClassParameter.from(String::class.java, "にげながら"),
+        )
+        assertEquals("逃げながらめざ", editorState.composing.toString())
+        assertEquals("めざ", tailRef.get())
+
+        clearInvocations(editor)
+        editorState.composingHistory.clear()
+        Reflect.callInstanceMethod<Unit>(
+            service, "setEnterKeyAction",
+            ClassParameter.from(List::class.java, listOf(head)),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(String::class.java, "にげながら"),
+        )
+        assertEquals("逃げながら", editorState.beforeCursor)
+        if (barEnabled) {
+            val order = inOrder(editor)
+            order.verify(editor).beginBatchEdit()
+            order.verify(editor).commitText("逃げながら", 1)
+            order.verify(editor).setComposingText(any(), any())
+            order.verify(editor).endBatchEdit()
+            assertEquals(listOf("めざ"), editorState.composingHistory)
+            assertNull(Reflect.getField<String?>(service, "deferredLiveComposingInput"))
+            assertEquals("めざ", editorState.composing.toString())
+            assertEquals("めざ", inputFlow.value)
+            assertEquals("", tailRef.get())
+        } else {
+            assertEquals("めざ", tailRef.get())
+            assertEquals("", inputFlow.value)
+        }
+
+        // Delayed commit IPC must neither clear nor insert the promoted tail again.
+        service.onUpdateSelection(7, 7, 5, 5, -1, -1)
+        assertEquals("逃げながらめざ", editorState.fullText())
+        assertEquals("めざ", inputFlow.value)
+        assertEquals("", tailRef.get())
+        if (live) {
+            Reflect.callInstanceMethod<Unit>(
+                service, "applyFirstSuggestion",
+                ClassParameter.from(Candidate::class.java, Candidate(
+                    string = "メザ", type = 1, length = 2u, score = 0,
+                )),
+            )
+        }
+        val expected = if (live) "逃げながらメザ" else "逃げながらめざ"
+        assertEquals(expected, editorState.fullText())
+        Reflect.callInstanceMethod<Unit>(service, "finishInputEnterKey")
+        assertEquals(expected, editorState.beforeCursor)
+        assertEquals("", editorState.composing.toString())
     }
 
     @Test

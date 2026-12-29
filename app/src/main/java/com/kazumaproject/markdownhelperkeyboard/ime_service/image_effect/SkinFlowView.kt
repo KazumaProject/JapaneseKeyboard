@@ -3,7 +3,11 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.graphics.Region
+import android.os.Build
 import android.os.SystemClock
+import android.view.View
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import androidx.core.graphics.withSave
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
@@ -12,10 +16,14 @@ import com.kazumaproject.core.domain.skin.KeyboardSkinId
 internal class SkinFlowView(
     context: Context,
     val settings: SkinFlowSettings,
+    private var bunsetsuBar: View? = null,
     private val onEmpty: () -> Unit = {}
 ) : FrameLayout(context) {
     private val board = Rect()
     private val screen = Rect()
+    private val editPanel = Rect()
+    private var observedTree: ViewTreeObserver? = null
+    private val refreshClip = ViewTreeObserver.OnGlobalLayoutListener { invalidate() }
     private val location = IntArray(2)
     private val motifs: SkinMotifs?
     private val ink: SkinInkField?
@@ -49,7 +57,12 @@ internal class SkinFlowView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (!isHardwareAccelerated) water = null
-        water?.let { if (it.parent == null) addView(it) }
+        water?.let {
+            if (it.parent == null) addView(it)
+            // A TextureView can refresh without re-recording this parent's clip.
+            observedTree = bunsetsuBar?.viewTreeObserver
+            observedTree?.addOnGlobalLayoutListener(refreshClip)
+        }
     }
 
     fun add(
@@ -71,15 +84,36 @@ internal class SkinFlowView(
 
     override fun onDetachedFromWindow() {
         removeCallbacks(nextFrame)
+        observedTree?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(refreshClip)
+        observedTree = null
+        bunsetsuBar = null
         super.onDetachedFromWindow()
+    }
+
+    // The bar and its candidate row share a parent on docked and floating keyboards.
+    // Clip the entire layer so the same exclusion covers canvas effects and the ink TextureView.
+    override fun draw(canvas: Canvas) {
+        getLocationOnScreen(location)
+        screen.set(location[0], location[1], location[0] + width, location[1] + height)
+        val bar = bunsetsuBar
+        val panel = bar?.parent as? View
+        if (bar?.isShown != true || panel == null || !panel.getGlobalVisibleRect(editPanel)) {
+            super.draw(canvas)
+            return
+        }
+        panel.rootView.getLocationOnScreen(location)
+        editPanel.offset(location[0] - screen.left, location[1] - screen.top)
+        canvas.withSave {
+            if (Build.VERSION.SDK_INT >= 26) clipOutRect(editPanel)
+            else @Suppress("DEPRECATION") clipRect(editPanel, Region.Op.DIFFERENCE)
+            super.draw(canvas)
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
         if (water != null && canvas.isHardwareAccelerated) return
         if (width <= 0 || height <= 0) return
         val now = SystemClock.uptimeMillis()
-        getLocationOnScreen(location)
-        screen.set(location[0], location[1], location[0] + width, location[1] + height)
         var active = false
         canvas.withSave {
             translate(-screen.left.toFloat(), -screen.top.toFloat())

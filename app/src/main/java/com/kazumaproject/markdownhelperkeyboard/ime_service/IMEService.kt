@@ -1,8 +1,8 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BoundaryEditOutcome
+import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.ResegmentClause
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarSessionController
-import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarThemeColors
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarUiState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarView
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.shouldHideCandidateStripForBunsetsuBar
@@ -1489,6 +1489,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.CONVERSION_CURSOR_RESIZE_RANGE_KEY,
         AppPreference.CONVERSION_KEEP_COMPOSING_TEXT_KEY,
         AppPreference.BUNSETSU_EDIT_BAR_KEY,
+        AppPreference.BUNSETSU_EDIT_BAR_HIRAGANA_KEY,
+        AppPreference.BUNSETSU_EDIT_BAR_TAP_TO_SPLIT_KEY,
         AppPreference.BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY,
         AppPreference.BUNSETSU_EDIT_BAR_MAX_LINES_KEY,
         AppPreference.BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_KEY,
@@ -1908,6 +1910,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         fullCandidates: List<Candidate> = candidates,
         commitInitialCandidates: Boolean = false,
     ) {
+        // Includes the row delivered immediately before the next key interrupts ranking.
+        syncBunsetsuEditBarFromSnapshot(input)
         collapseShortcutEntryExpansion(refreshContent = false)
         currentCandidateStripCandidates = candidates
         currentCandidateStripFullCandidates = fullCandidates
@@ -7362,6 +7366,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val previousBunsetsuEditBarConfig = bunsetsuEditBarConfig
         val updatedBunsetsuEditBarConfig = BunsetsuEditBarConfig(
             enabled = appPreference.bunsetsu_edit_bar_preference,
+            showHiragana = appPreference.bunsetsu_edit_bar_hiragana_preference,
+            tapToSplit = appPreference.bunsetsu_edit_bar_tap_to_split_preference,
             hideCandidatesUntilFocus = appPreference.bunsetsu_edit_bar_hide_candidates_preference,
             maxLines = appPreference.bunsetsu_edit_bar_max_lines_preference
                 .toIntOrNull()?.coerceIn(1, 2) ?: 1,
@@ -13202,6 +13208,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     /** Reapply appearance to reused candidate surfaces at every input session, not only inflation. */
     private fun applyCandidateAppearance() {
         applyVoiceInputThemeAppearance()
+        if (mainBunsetsuEditBarView != null || floatingBunsetsuEditBarView != null) {
+            val colors = resolveCandidatePanelColors()
+            mainBunsetsuEditBarView?.applyThemeColors(colors)
+            floatingBunsetsuEditBarView?.applyThemeColors(colors)
+        }
         mainLayoutBinding?.let {
             applyCandidateExpandedSurfaceBackground(
                 it.candidatesRowView,
@@ -31506,7 +31517,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 shortcutToolbarHeightPx = shortcutToolbarHeightPx()
             )
         }
-        val showBunsetsuBarForLayout = !floatingCandidateSurfaceActive && shouldShowBunsetsuEditBar()
+        val showBunsetsuBarForLayout = !floatingCandidateSurfaceActive && shouldDisplayBunsetsuEditBar()
         val hideCandidatesForBunsetsuBar = showBunsetsuBarForLayout && shouldHideBottomCandidatesForBunsetsuBar()
         val bunsetsuBarHeightPx = if (showBunsetsuBarForLayout) {
             applicationContext.dpToPx(if (bunsetsuEditBarConfig.maxLines == 2) 96 else 56)
@@ -32551,8 +32562,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // segment belongs to the previous reading and cannot be reused after another key.
         if (bunsetsuEditBarConfig.enabled) {
             val bar = bunsetsuEditBarController.currentState()
-            if (bar.reading != string && (bar.manualEdited || bar.focusedIndex >= 0)) {
-                resetBunsetsuEditBarSession(hideUi = true)
+            if (bar.isActive && bar.reading != string) {
+                // Invalidate edits immediately. Keep just the rendered views until the next row.
+                resetBunsetsuEditBarSession(hideUi = string.isEmpty() && !awaitingBunsetsuTail())
             }
         }
         val matchedEditorBoundary = pendingEditorBoundaryInputState == (string to stringInTail.get())
@@ -32657,7 +32669,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             showInitialEnglishCaseCandidates(string, mainView)
             val previousPublish = candidatePublishVersion
-            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY) {
+            if (activeCommitBatchEditDepth > 0 && tailPromotedDuringCommit &&
+                stringInTail.get().isEmpty() && cursorWrittenComposing?.text == string
+            ) {
+                // The split tail is already visible. Rank it normally without rendering it again.
+                requestCandidateRefresh(CandidateShowFlag.Updating, string, typing = true)
+            } else if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY) {
                 handleTenKeyQwertyInput(string)
             } else {
                 handleDefaultInput(string)
@@ -33191,10 +33208,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun applyRawComposingFallback(input: String) {
+    private fun applyRawComposingFallback(
+        input: String,
+        spannable: SpannableString = createSpannableWithTail(input),
+    ) {
         setComposingTextAfterEdit(
             inputString = input,
-            spannableString = createSpannableWithTail(input),
+            spannableString = spannable,
             backgroundColor = if (customComposingTextPreference == true) {
                 inputCompositionAfterBackgroundColor
                     ?: getColor(com.kazumaproject.core.R.color.blue)
@@ -33464,8 +33484,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             initialSplitPositions = bunsetsuPositionList.orEmpty(),
             engineResult = engineResult,
         )
+        // The merged order is provisional. Render only when publishing a candidate row.
         latestBunsetsuConversionSnapshot = snapshot
-        syncBunsetsuEditBarFromSnapshot(input, snapshot)
     }
 
     private fun syncBunsetsuSnapshotWithDisplayedCandidates(
@@ -33489,7 +33509,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             initialSplitPositions = updatedSplitPositions,
         )
         latestBunsetsuConversionSnapshot = updatedSnapshot
-        syncBunsetsuEditBarFromSnapshot(input, updatedSnapshot)
     }
 
     private fun shouldCollectBunsetsuForEditBar(): Boolean =
@@ -33500,48 +33519,32 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             !keyboardSymbolViewState.value.isShown &&
             !isSystemVoiceBarActive()
 
+    private fun canDisplayBunsetsuEditBar(): Boolean =
+        shouldCollectBunsetsuForEditBar() && inputString.value.isNotEmpty() &&
+            !isBunsetsuCursorMoveSessionActive()
+
+    // Actions always require an exact match, even when retaining the last rendered bar.
     private fun shouldShowBunsetsuEditBar(): Boolean =
-        bunsetsuEditBarConfig.enabled &&
-            currentInputModeForSession == InputMode.ModeJapanese &&
-            inputString.value.isNotEmpty() &&
-            !suppressSuggestions &&
-            currentInputType !in passwordTypes &&
-            !keyboardSymbolViewState.value.isShown &&
-            !isSystemVoiceBarActive() &&
-            !isBunsetsuCursorMoveSessionActive() &&
+        canDisplayBunsetsuEditBar() &&
             bunsetsuEditBarController.currentState().let { it.isActive && it.reading == inputString.value }
+
+    // Keep the same read-only frame as the candidate row until onUpdateSelection
+    // promotes the uncommitted tail and its new candidates are ready.
+    private fun awaitingBunsetsuTail(): Boolean =
+        pendingTailPromotionAfterCommit && stringInTail.get().isNotEmpty() && shouldCollectBunsetsuForEditBar()
+
+    private fun shouldDisplayBunsetsuEditBar(): Boolean =
+        shouldShowBunsetsuEditBar() ||
+            ((awaitingBunsetsuTail() || (canDisplayBunsetsuEditBar() && isPendingReadingRow(inputString.value))) &&
+                (mainLayoutBinding?.bunsetsuEditBarContainer?.isVisible == true ||
+                    floatingKeyboardBinding?.bunsetsuEditBarContainer?.isVisible == true))
 
     private fun shouldHideBottomCandidatesForBunsetsuBar(): Boolean =
         shouldHideCandidateStripForBunsetsuBar(
             config = bunsetsuEditBarConfig,
-            barVisible = shouldShowBunsetsuEditBar(),
+            barVisible = shouldDisplayBunsetsuEditBar(),
             focusedIndex = bunsetsuEditBarController.currentState().focusedIndex,
         )
-
-    private fun resolveBunsetsuEditBarThemeColors(): BunsetsuEditBarThemeColors {
-        val isDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        val base = BunsetsuEditBarThemeColors.defaultForDarkMode(isDark)
-        val useCustom = keyboardSkinId != KeyboardSkinId.DEFAULT || keyboardThemeMode == "custom"
-        if (!useCustom) return base
-        val surface = customThemeKeyColor ?: base.bandSurface
-        val text = customThemeCandidateTextColor ?: base.textPrimary
-        val bg = if (isGlassThemeEnabled()) Color.TRANSPARENT else (customThemeBgColor ?: base.barBackground)
-        val pressed = customThemeCandidateItemPressedBgColor ?: base.accentContainer
-        val divider = androidx.core.graphics.ColorUtils.setAlphaComponent(text, 48)
-        val stroke = androidx.core.graphics.ColorUtils.setAlphaComponent(text, 38)
-        val ruby = androidx.core.graphics.ColorUtils.setAlphaComponent(text, 170)
-        return base.copy(
-            barBackground = bg,
-            bandSurface = surface,
-            bandStroke = stroke,
-            textPrimary = text,
-            textRuby = ruby,
-            accentContainer = pressed,
-            onAccentContainer = text,
-            divider = divider,
-        )
-    }
 
     private fun canRegisterBunsetsuSegmentWord(): Boolean =
         !suppressSuggestions &&
@@ -33587,22 +33590,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             override fun onBoundaryTapJoin(rightSegmentIndex: Int) {
+                if (!shouldShowBunsetsuEditBar()) return
                 val prepared = bunsetsuEditBarController.prepareBoundaryTapJoin(rightSegmentIndex) ?: return
                 runBunsetsuEditBarBoundaryEdit(prepared.first, prepared.second)
             }
 
             override fun onBoundaryEditCommitted(outcome: BoundaryEditOutcome) {
+                if (!shouldShowBunsetsuEditBar()) return
                 runBunsetsuEditBarBoundaryEdit(bunsetsuEditBarController.currentGeneration(), outcome)
             }
 
             override fun onUndoJoinClicked() {
-                val restored = bunsetsuEditBarController.undoJoin() ?: return
-                bunsetsuEditBarCandidateModeActive = false
-                bunsetsuEditBarLoadedCandidatesReading = null
-                applyBunsetsuEditBarComposingText(restored)
-                syncVoiceBarSuggestionVisibility()
-                syncBunsetsuEditBarUi()
-                refreshBunsetsuEditBarLayoutIfDocked()
+                if (!shouldShowBunsetsuEditBar()) return
+                val index = bunsetsuEditBarController.currentState().undoSegmentIndex
+                bunsetsuEditBarController.undoJoin() ?: return
+                handleBunsetsuEditBarSegmentTapped(index)
             }
 
             override fun onConfirmClicked() {
@@ -33624,7 +33626,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val existing = container.findViewById<BunsetsuEditBarView>(R.id.bunsetsu_edit_bar)
         val inflated = existing ?: (stub?.inflate() as? BunsetsuEditBarView) ?: return null
         inflated.listener = createBunsetsuEditBarListener()
-        inflated.applyThemeColors(resolveBunsetsuEditBarThemeColors())
+        inflated.applyThemeColors(resolveCandidatePanelColors())
         if (isFloating) {
             floatingBunsetsuEditBarView = inflated
         } else {
@@ -33633,54 +33635,42 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         return inflated
     }
 
-    private fun syncBunsetsuEditBarFromSnapshot(
-        input: String,
-        snapshot: BunsetsuConversionSnapshot,
-    ) {
-        if (!bunsetsuEditBarConfig.enabled ||
-            isBunsetsuCursorMoveSessionActive() ||
-            currentInputModeForSession != InputMode.ModeJapanese ||
-            suppressSuggestions ||
-            currentInputType in passwordTypes
-        ) {
-            return
+    /** Called on Main after the candidate request and editor revision have been checked. */
+    private fun syncBunsetsuEditBarFromSnapshot(input: String) {
+        if (!canDisplayBunsetsuEditBar() || inputString.value != input) return
+        val snapshot = latestBunsetsuConversionSnapshot?.takeIf { it.input == input } ?: return
+        val segments = buildBunsetsuSegments(input, snapshot.initialSplitPositions, snapshot)
+        if (segments.isEmpty()) return
+        val updated = bunsetsuEditBarController.updateFromConversion(
+            reading = input,
+            segments = segments,
+            snapshot = snapshot,
+            displayText = ::displayTextFromCandidate,
+        )
+        if (updated.focusedIndex < 0) {
+            bunsetsuEditBarCandidateModeActive = false
+            bunsetsuEditBarLoadedCandidatesReading = null
         }
-        runOnMainThread {
-            if (!bunsetsuEditBarConfig.enabled ||
-                isBunsetsuCursorMoveSessionActive() ||
-                inputString.value != input
-            ) {
-                return@runOnMainThread
-            }
-            val segments = buildBunsetsuSegments(
-                input = input,
-                splitPositions = snapshot.initialSplitPositions,
-                snapshot = snapshot,
-            )
-            if (segments.isEmpty()) return@runOnMainThread
-            val updated = bunsetsuEditBarController.updateFromConversion(
-                reading = input,
-                segments = segments,
-                snapshot = snapshot,
-                displayText = ::displayTextFromCandidate,
-            )
-            if (updated.focusedIndex < 0) {
-                bunsetsuEditBarCandidateModeActive = false
-                bunsetsuEditBarLoadedCandidatesReading = null
-            }
-            syncBunsetsuEditBarUi()
-            refreshBunsetsuEditBarLayoutIfDocked()
-        }
+        refreshBunsetsuEditBarLayoutIfDocked()
     }
 
     private fun syncBunsetsuEditBarUi() {
         val showBar = shouldShowBunsetsuEditBar()
+        if (!showBar && shouldDisplayBunsetsuEditBar()) {
+            // Keep the last frame without letting the old reading handle a tap or drag.
+            mainBunsetsuEditBarView?.setReadOnly(true)
+            floatingBunsetsuEditBarView?.setReadOnly(true)
+            if (shouldHideBottomCandidatesForBunsetsuBar()) {
+                mainLayoutBinding?.suggestionRecyclerView?.isVisible = false
+                floatingKeyboardBinding?.suggestionRecyclerView?.isVisible = false
+            }
+            return
+        }
         val state = bunsetsuEditBarController.currentState()
         val hideCandidates = shouldHideBottomCandidatesForBunsetsuBar()
         if (hideCandidates && !_suggestionViewStatus.value) {
             _suggestionViewStatus.value = true
         }
-        val themeColors = if (showBar) resolveBunsetsuEditBarThemeColors() else null
         mainLayoutBinding?.let { mainView ->
             val container = mainView.bunsetsuEditBarContainer
             if (showBar && isKeyboardFloatingMode != true && !floatingCandidateSurfaceActive) {
@@ -33689,7 +33679,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     stub = mainView.bunsetsuEditBarStub,
                     isFloating = false,
                 )
-                if (themeColors != null) bar?.applyThemeColors(themeColors)
+                bar?.setReadOnly(false)
                 bar?.render(
                     items = state.bandItems,
                     focusedIndex = state.focusedIndex,
@@ -33698,6 +33688,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     highlightUncertain = bunsetsuEditBarConfig.highlightUncertain,
                     undoRemainingMs = bunsetsuEditBarController.undoRemainingMs(),
                     allowWordRegister = canRegisterBunsetsuSegmentWord(),
+                    showHiragana = bunsetsuEditBarConfig.showHiragana,
+                    tapToSplit = bunsetsuEditBarConfig.tapToSplit,
                 )
                 container.isVisible = true
                 if (hideCandidates) {
@@ -33721,7 +33713,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     stub = floatingView.bunsetsuEditBarStub,
                     isFloating = true,
                 )
-                if (themeColors != null) bar?.applyThemeColors(themeColors)
+                bar?.setReadOnly(false)
                 bar?.render(
                     items = state.bandItems,
                     focusedIndex = state.focusedIndex,
@@ -33730,6 +33722,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     highlightUncertain = bunsetsuEditBarConfig.highlightUncertain,
                     undoRemainingMs = bunsetsuEditBarController.undoRemainingMs(),
                     allowWordRegister = canRegisterBunsetsuSegmentWord(),
+                    showHiragana = bunsetsuEditBarConfig.showHiragana,
+                    tapToSplit = bunsetsuEditBarConfig.tapToSplit,
                 )
                 container.isVisible = true
                 if (hideCandidates) {
@@ -33762,7 +33756,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (isKeyboardFloatingMode == true || floatingCandidateSurfaceActive || splitController != null) return
         val mainView = mainLayoutBinding ?: return
         if (physicalKeyboardEnable.replayCache.firstOrNull() == true) return
-        val showBar = shouldShowBunsetsuEditBar()
+        val showBar = shouldDisplayBunsetsuEditBar()
         val hideCandidates = shouldHideBottomCandidatesForBunsetsuBar()
         updateCandidateStripPresentation(
             mainView = mainView,
@@ -33774,20 +33768,33 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
+    private fun highlightEditBarCandidate(position: Int) {
+        val colors = if (position == RecyclerView.NO_POSITION) null else resolveCandidatePanelColors()
+        suggestionAdapter?.updateHighlightPosition(position, colors)
+        suggestionAdapterFull?.updateHighlightPosition(position, colors)
+        splitInputs.values.forEach { it.adapter.updateHighlightPosition(position, colors) }
+    }
+
     private fun handleBunsetsuEditBarSegmentTapped(segmentIndex: Int) {
         if (!shouldShowBunsetsuEditBar()) return
         val next = bunsetsuEditBarController.toggleFocus(segmentIndex)
         bunsetsuEditBarLoadJob?.cancel()
         bunsetsuEditBarLoadJob = null
         if (next.focusedIndex < 0) {
+            highlightEditBarCandidate(RecyclerView.NO_POSITION)
             bunsetsuEditBarCandidateModeActive = false
             bunsetsuEditBarLoadedCandidatesReading = null
             syncVoiceBarSuggestionVisibility()
             syncBunsetsuEditBarUi()
+            val restoredCandidates = latestBunsetsuConversionSnapshot
+                ?.takeIf { it.input == next.reading }?.candidates
+            val first = restoredCandidates?.firstOrNull()
+            when {
+                next.manualEdited -> applyBunsetsuEditBarComposingText(next)
+                first != null && shouldStartLiveConversion(next.reading) -> applyFirstSuggestion(first)
+                else -> applyRawComposingFallback(next.reading)
+            }
             if (!bunsetsuEditBarConfig.hideCandidatesUntilFocus) {
-                val restoredCandidates = latestBunsetsuConversionSnapshot
-                    ?.takeIf { it.input == inputString.value }
-                    ?.candidates
                 if (!restoredCandidates.isNullOrEmpty()) {
                     setSuggestionAdaptersOnMain(
                         candidates = restoredCandidates,
@@ -33818,19 +33825,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 fullCandidates = target.state.candidates,
                 input = target.reading,
             )
-            syncSoftwareCandidateHighlight(
+            highlightEditBarCandidate(
                 target.state.selectedIndex.coerceIn(0, target.state.candidates.lastIndex),
             )
             return
         }
-        // Clear previous whole-sentence candidates while segment candidates load asynchronously
-        // so a fast tap cannot commit a whole sentence into a single segment.
+        // Show only this segment's current choice while loading alternatives. Never let
+        // a tap on the old sentence row select a whole sentence for one segment.
         bunsetsuEditBarLoadedCandidatesReading = null
-        setSuggestionAdaptersOnMain(
-            candidates = emptyList(),
-            fullCandidates = emptyList(),
-            input = target.reading,
+        val initial = mergeBunsetsuCandidates(
+            target.state.copy(hasConvertedDisplay = true), emptyList(), ::displayTextFromCandidate,
         )
+        setSuggestionAdaptersOnMain(initial.candidates, input = target.reading)
+        highlightEditBarCandidate(0)
         bunsetsuEditBarLoadJob = scope.launch {
             val result = queryBunsetsuConversion(target.reading)
             if (currentConversionCancelRevision() != expectedRevision || !shouldShowBunsetsuEditBar()) {
@@ -33852,19 +33859,30 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     displayText = ::displayTextFromCandidate,
                 ) ?: return@withContext
                 if (updated.focusedIndex == focusedIdx && merged.candidates.isNotEmpty()) {
+                    if (merged.displayText != target.displayText) applyBunsetsuEditBarComposingText(updated)
                     bunsetsuEditBarLoadedCandidatesReading = target.reading
                     setSuggestionAdaptersOnMain(
                         candidates = merged.candidates,
                         fullCandidates = merged.candidates,
                         input = target.reading,
                     )
-                    syncSoftwareCandidateHighlight(
+                    highlightEditBarCandidate(
                         merged.selectedIndex.coerceIn(0, merged.candidates.lastIndex),
                     )
                 }
                 syncBunsetsuEditBarUi()
             }
         }
+    }
+
+    private fun isCurrentEditBarCandidate(candidate: Candidate, position: Int): Boolean {
+        if (!bunsetsuEditBarCandidateModeActive || !shouldShowBunsetsuEditBar() ||
+            staleCandidatesAwaitingEditorBoundaryRefresh || pendingTailPromotionAfterCommit
+        ) return false
+        val segment = bunsetsuEditBarController.currentState().focusedSegment ?: return false
+        return segment.reading == currentCandidateStripInput &&
+            segment.reading == bunsetsuEditBarLoadedCandidatesReading &&
+            segment.state.candidates.getOrNull(position) == candidate
     }
 
     private fun handleBunsetsuEditBarCandidateClick(
@@ -33875,7 +33893,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!bunsetsuEditBarCandidateModeActive || !shouldShowBunsetsuEditBar()) return false
         val current = bunsetsuEditBarController.currentState()
         val focusedSegment = current.focusedSegment ?: return false
-        if (bunsetsuEditBarLoadedCandidatesReading != focusedSegment.reading) {
+        if (bunsetsuEditBarLoadedCandidatesReading != focusedSegment.reading ||
+            displayedCandidates.getOrNull(position) != candidate ||
+            !isCurrentEditBarCandidate(candidate, position)
+        ) {
             return true
         }
         val next = bunsetsuEditBarController.selectCandidateForFocusedSegment(
@@ -33886,13 +33907,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) ?: return false
         bunsetsuEditBarCandidateModeActive = next.focusedIndex >= 0
         if (next.focusedIndex < 0) {
+            highlightEditBarCandidate(RecyclerView.NO_POSITION)
             bunsetsuEditBarLoadedCandidatesReading = null
         }
         applyBunsetsuEditBarComposingText(next)
         if (next.focusedIndex < 0) {
             syncVoiceBarSuggestionVisibility()
         } else {
-            syncSoftwareCandidateHighlight(position)
+            highlightEditBarCandidate(position)
         }
         syncBunsetsuEditBarUi()
         restoreKeyboardFromFullSuggestionViewIfNeeded()
@@ -33948,13 +33970,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     displayText = ::displayTextFromCandidate,
                 ) ?: return@withLock
                 withContext(Dispatchers.Main.immediate) {
-                    if (currentConversionCancelRevision() != expectedRevision) return@withContext
-                    bunsetsuEditBarCandidateModeActive = false
-                    bunsetsuEditBarLoadedCandidatesReading = null
-                    applyBunsetsuEditBarComposingText(updated)
-                    syncVoiceBarSuggestionVisibility()
-                    syncBunsetsuEditBarUi()
-                    refreshBunsetsuEditBarLayoutIfDocked()
+                    if (currentConversionCancelRevision() != expectedRevision ||
+                        updated.generation != bunsetsuEditBarController.currentGeneration() ||
+                        !shouldShowBunsetsuEditBar()
+                    ) return@withContext
+                    // Leading Keep clauses map one-to-one to the unchanged prefix. The
+                    // first converted clause is the segment whose right edge was edited.
+                    val index = outcome.clauses.indexOfFirst { it !is ResegmentClause.Keep }
+                    if (index in updated.segments.indices) {
+                        bunsetsuEditBarLoadJob = null
+                        handleBunsetsuEditBarSegmentTapped(index)
+                    }
                 }
             }
         }
@@ -34023,10 +34049,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun resetBunsetsuEditBarSession(hideUi: Boolean) {
         bunsetsuEditBarLoadJob?.cancel()
         bunsetsuEditBarLoadJob = null
+        if (bunsetsuEditBarCandidateModeActive) highlightEditBarCandidate(RecyclerView.NO_POSITION)
         bunsetsuEditBarCandidateModeActive = false
         bunsetsuEditBarLoadedCandidatesReading = null
         bunsetsuEditBarController.clear()
-        if (hideUi) {
+        if (!hideUi) {
+            mainBunsetsuEditBarView?.setReadOnly(true)
+            floatingBunsetsuEditBarView?.setReadOnly(true)
+        } else {
             runOnMainThread {
                 mainBunsetsuEditBarView?.dismissDragPopup()
                 mainBunsetsuEditBarView?.clearUndoTimer()
@@ -35574,6 +35604,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (
                     !isSelectionActionCandidate(candidate) &&
                     !isBunsetsuCursorMoveSessionActive() &&
+                    !isCurrentEditBarCandidate(candidate, position) &&
                     isDisplayedCandidateStaleForInput(
                         insertString = insertString,
                         candidate = candidate,
@@ -35748,6 +35779,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (
                     !isSelectionActionCandidate(candidate) &&
                     !isBunsetsuCursorMoveSessionActive() &&
+                    !isCurrentEditBarCandidate(candidate, position) &&
                     isDisplayedCandidateStaleForInput(
                         insertString = insertString,
                         candidate = candidate,
@@ -39026,7 +39058,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (
             insertString.isNotEmpty() &&
             !isBunsetsuCursorMoveSessionActive() &&
-            !(bunsetsuEditBarCandidateModeActive && shouldShowBunsetsuEditBar()) &&
+            !isCurrentEditBarCandidate(candidate, position) &&
             isDisplayedCandidateStaleForInput(
                 insertString = insertString,
                 candidate = candidate,
@@ -40439,6 +40471,35 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun commitSplitBunsetsuHead(output: String): Boolean {
+        val tail = stringInTail.get()
+        val tailText = SpannableString(tail)
+        if (!beginBatchEdit()) return commitTextWithTailPromotionTracking(output)
+        activeCommitBatchEditDepth++
+        try {
+            armStaleCommitSelectionSuppression()
+            if (!commitTextWithTailPromotionTracking(output)) {
+                clearStaleCommitSelectionSuppression()
+                return false
+            }
+            if (pendingTailPromotionAfterCommit && inputString.value.isEmpty() &&
+                stringInTail.get() == tail && tail.isNotEmpty()
+            ) {
+                // Editors can draw mid-batch. Restore the tail before publishing it triggers
+                // the immediate candidate lookup. It is still in stringInTail, so pass it once.
+                applyRawComposingFallback(tail, tailText)
+                preeditState.promoteTail {
+                    pendingTailPromotionAfterCommit = false
+                    tailPromotedDuringCommit = true
+                }
+            }
+            return true
+        } finally {
+            endBatchEdit()
+            activeCommitBatchEditDepth = (activeCommitBatchEditDepth - 1).coerceAtLeast(0)
+        }
+    }
+
     private fun commitCandidateWithZeroQuery(output: String, reading: String, candidate: Candidate?) {
         val complete = output.isNotBlank() && stringInTail.get().isEmpty()
         val context = if (complete && candidate != null) zeroQueryContextFor(output, reading, candidate) else null
@@ -40446,8 +40507,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (complete) {
             armZeroQueryRetentionGraceIfEligible(committedKey = output, allowNonEmptyInput = true)
         }
+        val batchSplitHead = henkanPressedWithBunsetsuDetect && bunsetsuSeparation == true &&
+            stringInTail.get().isNotEmpty() && canDisplayBunsetsuEditBar() &&
+            dictionaryInputConnection == null && !committedPreeditConfig.enabled &&
+            !committedPreeditCoordinator.isOpen && !isPhysicalFloatingCandidatePathActive()
         clearInputPreservingTailForCommit()
-        if (!commitTextWithTailPromotionTracking(output)) {
+        val committed = if (batchSplitHead) {
+            commitSplitBunsetsuHead(output)
+        } else {
+            commitTextWithTailPromotionTracking(output)
+        }
+        if (!committed) {
             clearZeroQueryCommittedContext()
             clearZeroQueryAllState(refresh = false)
         } else if (complete) {

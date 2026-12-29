@@ -2,6 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -30,63 +31,14 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.ColorInt
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.doOnLayout
 import com.kazumaproject.android.flexbox.FlexboxLayout
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Theme palette applied to [BunsetsuEditBarView] to match the active keyboard theme/skin. */
-data class BunsetsuEditBarThemeColors(
-    @ColorInt val barBackground: Int,
-    @ColorInt val bandSurface: Int,
-    @ColorInt val bandStroke: Int,
-    @ColorInt val textPrimary: Int,
-    @ColorInt val textRuby: Int,
-    @ColorInt val accent: Int,
-    @ColorInt val accentContainer: Int,
-    @ColorInt val onAccentContainer: Int,
-    @ColorInt val uncertainTint: Int,
-    @ColorInt val divider: Int,
-    @ColorInt val onAccent: Int,
-) {
-    companion object {
-        fun defaultForDarkMode(isDark: Boolean): BunsetsuEditBarThemeColors = if (isDark) {
-            BunsetsuEditBarThemeColors(
-                barBackground = Color.TRANSPARENT,
-                bandSurface = Color.parseColor("#2A2D34"),
-                bandStroke = Color.parseColor("#444954"),
-                textPrimary = Color.parseColor("#F1F3F5"),
-                textRuby = Color.parseColor("#AEB6C2"),
-                accent = Color.parseColor("#7AA2F7"),
-                accentContainer = Color.parseColor("#2D3F6B"),
-                onAccentContainer = Color.parseColor("#E6EEFF"),
-                uncertainTint = Color.parseColor("#4A3B22"),
-                divider = Color.parseColor("#545A68"),
-                onAccent = Color.parseColor("#0F172A"),
-            )
-        } else {
-            BunsetsuEditBarThemeColors(
-                barBackground = Color.TRANSPARENT,
-                bandSurface = Color.parseColor("#FFFFFF"),
-                bandStroke = Color.parseColor("#D5DAE3"),
-                textPrimary = Color.parseColor("#1B2029"),
-                textRuby = Color.parseColor("#616B7A"),
-                accent = Color.parseColor("#2563EB"),
-                accentContainer = Color.parseColor("#DBEAFE"),
-                onAccentContainer = Color.parseColor("#1E3A8A"),
-                uncertainTint = Color.parseColor("#FEF3C7"),
-                divider = Color.parseColor("#CBD2DC"),
-                onAccent = Color.WHITE,
-            )
-        }
-    }
-}
-
-/**
- * Interactive connected-pill bar displaying bunsetsu segments with per-kanji ruby,
- * uncertain-segment tinting, wide hairline tap-to-join + Undo, horizontal boundary
- * drag with a lifted kana preview [PopupWindow], and drag-to-split from the `+` chip.
- */
+/** Edits the same kana positions as the drag preview, independent of the chosen surface text. */
 class BunsetsuEditBarView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -104,7 +56,6 @@ class BunsetsuEditBarView @JvmOverloads constructor(
 
     var listener: Listener? = null
 
-    private val rootRow: LinearLayout
     private val singleScroll: HorizontalScrollView
     private val singleBand: LinearLayout
     private val wrapScroll: ScrollView
@@ -125,11 +76,14 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     private var currentUndoIndex: Int = -1
     private var currentMaxLines: Int = 1
     private var currentHighlightUncertain: Boolean = true
-    private var colors: BunsetsuEditBarThemeColors = BunsetsuEditBarThemeColors.defaultForDarkMode(false)
+    private var currentShowHiragana = true
+    private var currentTapToSplit = true
+    private lateinit var colors: CandidatePanelColors
+    private val kanaSizePx: Float
+        get() = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, resources.displayMetrics)
 
     init {
         LayoutInflater.from(context).inflate(R.layout.view_bunsetsu_edit_bar, this, true)
-        rootRow = findViewById(R.id.bunsetsu_bar_root)
         singleScroll = findViewById(R.id.bunsetsu_bar_scroll)
         singleBand = findViewById(R.id.bunsetsu_bar_band_single)
         wrapScroll = findViewById(R.id.bunsetsu_bar_wrap_scroll)
@@ -146,26 +100,34 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         }
         confirmButton.setOnClickListener { listener?.onConfirmClicked() }
         attachSplitButtonTouch()
-        applyThemeColors(colors)
+        applyThemeColors(CandidatePanelColors.resolve(context))
     }
 
-    fun applyThemeColors(themeColors: BunsetsuEditBarThemeColors) {
+    internal fun setReadOnly(readOnly: Boolean) {
+        if (isEnabled == !readOnly) return
+        isEnabled = !readOnly
+        importantForAccessibility = if (readOnly) IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            else IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        if (readOnly) {
+            dismissDragPopup()
+            clearUndoTimer()
+        }
+    }
+
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
+        !isEnabled || super.onInterceptTouchEvent(event)
+
+    internal fun applyThemeColors(themeColors: CandidatePanelColors) {
+        if (::colors.isInitialized && colors == themeColors) return
         colors = themeColors
-        rootRow.setBackgroundColor(themeColors.barBackground)
-        confirmButton.background = buildCircleRippleBg(
-            ColorUtils.setAlphaComponent(themeColors.accent, 36),
-        )
-        confirmButton.setColorFilter(themeColors.accent)
-        registerWordButton.background = buildCircleRippleBg(
-            ColorUtils.setAlphaComponent(themeColors.bandSurface, 235),
-            strokeColor = themeColors.bandStroke,
-        )
-        registerWordButton.setColorFilter(themeColors.textPrimary)
-        splitButton.background = buildCircleRippleBg(
-            ColorUtils.setAlphaComponent(themeColors.bandSurface, 235),
-            strokeColor = themeColors.bandStroke,
-        )
-        splitButton.setColorFilter(themeColors.textPrimary)
+        dismissDragPopup()
+        confirmButton.background = buildCircleBg(colors.selection)
+        confirmButton.setColorFilter(colors.selectionText)
+        // Custom shortcut icons can be configured for a different background.
+        for (button in listOf(registerWordButton, splitButton)) {
+            button.background = buildCircleBg(colors.candidate)
+            button.imageTintList = ColorStateList.valueOf(colors.text)
+        }
         if (currentItems.isNotEmpty()) {
             rebuildSegments()
         }
@@ -179,22 +141,35 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         highlightUncertain: Boolean = true,
         undoRemainingMs: Long = 0L,
         allowWordRegister: Boolean = true,
+        showHiragana: Boolean = true,
+        tapToSplit: Boolean = true,
     ) {
+        val lines = maxLines.coerceIn(1, 2)
+        val changed = currentItems != items || currentFocusedIndex != focusedIndex ||
+            currentUndoIndex != undoSegmentIndex || currentMaxLines != lines ||
+            currentHighlightUncertain != highlightUncertain ||
+            currentShowHiragana != showHiragana || currentTapToSplit != tapToSplit
         currentItems = items
         currentFocusedIndex = focusedIndex
         currentUndoIndex = undoSegmentIndex
-        currentMaxLines = maxLines.coerceIn(1, 2)
+        currentMaxLines = lines
         currentHighlightUncertain = highlightUncertain
+        currentShowHiragana = showHiragana
+        currentTapToSplit = tapToSplit
 
         val focusedCanRegister = allowWordRegister &&
             focusedIndex in items.indices &&
             items[focusedIndex].reading.isNotBlank()
         registerWordButton.visibility = if (focusedCanRegister) View.VISIBLE else View.GONE
 
-        val focusedCanSplit = focusedIndex in items.indices &&
+        val focusedCanSplit = !tapToSplit && focusedIndex in items.indices &&
             items[focusedIndex].reading.codePointCount(0, items[focusedIndex].reading.length) >= 2
         splitButton.visibility = if (focusedCanSplit) View.VISIBLE else View.GONE
 
+        if (!changed) {
+            if (!hasPendingUndoTimer()) scheduleUndoExpiry(undoSegmentIndex, undoRemainingMs)
+            return
+        }
         singleScroll.visibility = if (currentMaxLines == 1) View.VISIBLE else View.GONE
         wrapScroll.visibility = if (currentMaxLines == 2) View.VISIBLE else View.GONE
         clearWrapResizeRunnable()
@@ -316,7 +291,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
             val pill = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = buildRoundedBg(colors.bandSurface, dpF(17f), colors.bandStroke, dp(1))
+                background = buildRoundedBg(colors.candidate, dpF(17f))
                 setPadding(dp(3), dp(3), dp(3), dp(3))
             }
             populateSegmentsInto(pill, wrapped = false)
@@ -335,10 +310,16 @@ class BunsetsuEditBarView @JvmOverloads constructor(
             val segmentView = buildSegmentView(
                 index = index,
                 item = item,
+                startCp = starts[index],
                 focused = index == currentFocusedIndex,
                 showUndo = index == currentUndoIndex,
                 wrapped = wrapped,
             )
+            if (index == currentFocusedIndex) {
+                segmentView.doOnLayout { view ->
+                    view.requestRectangleOnScreen(android.graphics.Rect(0, 0, view.width, view.height), true)
+                }
+            }
             if (wrapped && index > 0) {
                 val boundaryCp = starts[index]
                 val handle = buildBoundaryHandle(
@@ -354,7 +335,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
                         LayoutParams.WRAP_CONTENT,
                         LayoutParams.WRAP_CONTENT,
                     )
-                    addView(handle, LinearLayout.LayoutParams(dp(18), dp(38)))
+                    addView(handle, LinearLayout.LayoutParams(dp(28), dp(38)))
                     addView(segmentView)
                 }
                 container.addView(pair)
@@ -377,6 +358,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     private fun buildSegmentView(
         index: Int,
         item: BunsetsuBandItem,
+        startCp: Int,
         focused: Boolean,
         showUndo: Boolean,
         wrapped: Boolean,
@@ -395,81 +377,90 @@ class BunsetsuEditBarView @JvmOverloads constructor(
             )
             val isUncertainStyle = currentHighlightUncertain && item.uncertain && !item.userChosen && !focused
             val bgColor = when {
-                focused -> colors.accentContainer
-                isUncertainStyle -> colors.uncertainTint
-                wrapped -> colors.bandSurface
+                focused -> colors.selection
+                wrapped -> colors.candidate
                 else -> Color.TRANSPARENT
             }
-            val strokeColor = when {
-                focused -> colors.accent
-                wrapped -> colors.bandStroke
-                else -> Color.TRANSPARENT
-            }
-            val strokeWidth = if (focused) dp(2).coerceAtLeast(2) else if (wrapped) dp(1) else 0
-            val baseBg = buildRoundedBg(bgColor, dpF(13f), strokeColor, strokeWidth)
+            val baseBg = buildRoundedBg(bgColor, dpF(13f))
             background = if (isUncertainStyle) {
                 buildUncertainSegmentBg(
                     baseBg = baseBg,
-                    dashColor = ColorUtils.setAlphaComponent(this@BunsetsuEditBarView.colors.accent, 175),
+                    dashColor = colors.text,
                 )
             } else {
                 baseBg
             }
-            setOnClickListener { listener?.onSegmentTapped(index) }
         }
 
-        val textColor = if (focused) colors.onAccentContainer else colors.textPrimary
-        val rubyColor = if (focused) {
-            ColorUtils.setAlphaComponent(colors.onAccentContainer, 210)
+        val textColor = if (focused) colors.selectionText else colors.text
+        fun label(value: String, size: Float, bold: Boolean) = TextView(context).apply {
+            text = value
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+            setTextColor(textColor)
+            typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            includeFontPadding = false
+            maxLines = 1
+        }
+
+        // Map the actual text layout to reading offsets. A kanji can cover several kana,
+        // so in annotated mode measure its ruby rather than indexing the surface string.
+        val readingLabels = mutableListOf<TextView>()
+        if (currentShowHiragana) {
+            val reading = label(item.reading, 16f, focused)
+            row.addView(reading)
+            readingLabels.add(reading)
         } else {
-            colors.textRuby
+            val spans = BunsetsuRubySplitter.split(item.displayText, item.reading)
+            val hasRuby = spans.any { it.ruby.isNotEmpty() }
+            for (span in spans) {
+                val cell = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                }
+                val base = label(span.base, 14f, focused)
+                val ruby = if (hasRuby) label(span.ruby, 9f, false) else null
+                if (ruby != null) cell.addView(ruby)
+                cell.addView(base)
+                row.addView(cell)
+                readingLabels.add(if (span.ruby.isNotEmpty() && ruby != null) ruby else base)
+            }
         }
 
-        val rubySpans = BunsetsuRubySplitter.split(item.displayText, item.reading)
-        val rubyGroup = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.BOTTOM
-        }
-        val hasAnyRuby = rubySpans.any { it.ruby.isNotEmpty() }
-        for (span in rubySpans) {
-            val cell = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
+        val length = item.reading.codePointCount(0, item.reading.length)
+        var tapX: Float? = null
+        if (currentTapToSplit && length > 1) {
+            // Keep native click cancellation for scrolling. Accessibility clicks without
+            // coordinates still select the segment.
+            row.setOnTouchListener { _, event ->
+                tapX = event.x.takeIf { event.actionMasked == MotionEvent.ACTION_UP }
+                false
             }
-            if (hasAnyRuby) {
-                cell.addView(
-                    TextView(context).apply {
-                        text = span.ruby
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
-                        setTextColor(rubyColor)
-                        includeFontPadding = false
-                        maxLines = 1
-                    },
+        }
+        row.setOnClickListener {
+            val offset = tapX?.let { x -> readingOffsetAt(row, readingLabels, x) }
+            tapX = null
+            if (offset != null && offset in 1 until length) {
+                val outcome = BunsetsuBandEditor.evaluateDragOutcome(
+                    items = currentItems,
+                    kind = BoundaryEditKind.SPLIT,
+                    originBoundaryCp = startCp + length,
+                    targetBoundaryCp = startCp + offset,
                 )
+                if (!outcome.isNoOp) listener?.onBoundaryEditCommitted(outcome)
+            } else {
+                listener?.onSegmentTapped(index)
             }
-            cell.addView(
-                TextView(context).apply {
-                    text = span.base
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    setTextColor(textColor)
-                    typeface = if (focused) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                    includeFontPadding = false
-                    maxLines = 1
-                },
-            )
-            rubyGroup.addView(cell)
         }
-        row.addView(rubyGroup)
 
         if (showUndo) {
             val undoBadge = TextView(context).apply {
                 text = "↶"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setTextColor(colors.onAccent)
+                setTextColor(colors.selectionText)
                 gravity = Gravity.CENTER
                 minimumWidth = dp(24)
                 minimumHeight = dp(24)
-                background = buildRoundedBg(colors.accent, dpF(12f), Color.TRANSPARENT, 0)
+                background = buildRoundedBg(colors.selection, dpF(12f))
                 contentDescription = context.getString(R.string.bunsetsu_edit_bar_undo_cd)
                 setOnClickListener {
                     clearUndoTimer()
@@ -495,6 +486,22 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         return row
     }
 
+    private fun readingOffsetAt(row: ViewGroup, labels: List<TextView>, x: Float): Int {
+        val bounds = android.graphics.Rect()
+        var preceding = 0
+        for (label in labels) {
+            label.getDrawingRect(bounds)
+            row.offsetDescendantRectToMyCoords(label, bounds)
+            val text = label.text
+            if (x <= bounds.right) {
+                val offset = label.getOffsetForPosition(x - bounds.left, 0f).coerceIn(0, text.length)
+                return preceding + Character.codePointCount(text, 0, offset)
+            }
+            preceding += Character.codePointCount(text, 0, text.length)
+        }
+        return preceding
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun buildBoundaryHandle(
         rightSegmentIndex: Int,
@@ -503,7 +510,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         rightText: String,
     ): View {
         val handle = FrameLayout(context).apply {
-            minimumWidth = dp(22)
+            minimumWidth = dp(28)
             minimumHeight = dp(36)
             contentDescription = context.getString(
                 R.string.bunsetsu_edit_bar_boundary_cd,
@@ -512,14 +519,14 @@ class BunsetsuEditBarView @JvmOverloads constructor(
             )
             addView(
                 View(context).apply {
-                    setBackgroundColor(colors.divider)
+                    background = buildRoundedBg(ColorUtils.setAlphaComponent(colors.text, 125), dpF(2f))
                 },
-                LayoutParams(dp(1).coerceAtLeast(1), dp(22), Gravity.CENTER),
+                LayoutParams(dp(3), dp(22), Gravity.CENTER),
             )
             layoutParams = if (currentMaxLines == 2) {
-                FlexboxLayout.LayoutParams(dp(22), dp(36))
+                FlexboxLayout.LayoutParams(dp(28), dp(36))
             } else {
-                LinearLayout.LayoutParams(dp(22), dp(36))
+                LinearLayout.LayoutParams(dp(28), dp(36))
             }
         }
 
@@ -561,7 +568,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
                         }
                     }
                     if (dragging) {
-                        val stepPx = dpF(18f).coerceAtLeast(1f)
+                        val stepPx = kanaSizePx.coerceAtLeast(1f)
                         val deltaCp = (dx / stepPx).roundToInt()
                         val targetCp = (originBoundaryCp + deltaCp).coerceIn(0, totalCp)
                         lastTargetCp = targetCp
@@ -641,7 +648,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
 
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downRawX
-                    val stepPx = dpF(18f).coerceAtLeast(1f)
+                    val stepPx = kanaSizePx.coerceAtLeast(1f)
                     val midCp = segStart + segLen / 2
                     val targetCp = (midCp + (dx / stepPx).roundToInt()).coerceIn(segStart + 1, segEnd - 1)
                     val outcome = BunsetsuBandEditor.evaluateDragOutcome(
@@ -697,7 +704,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(6), dp(8), dp(6))
-            background = buildRoundedBg(colors.bandSurface, dpF(12f), colors.bandStroke, dp(1))
+            background = buildRoundedBg(colors.background, dpF(12f))
             elevation = dpF(6f)
         }.also { dragPopupContent = it }
 
@@ -706,7 +713,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
             if (i == cursorCp) {
                 row.addView(
                     View(context).apply {
-                        setBackgroundColor(colors.accent)
+                        setBackgroundColor(colors.selection)
                     },
                     LinearLayout.LayoutParams(dp(2).coerceAtLeast(2), dp(26)),
                 )
@@ -715,12 +722,12 @@ class BunsetsuEditBarView @JvmOverloads constructor(
                 val role = outcome.charRoles.getOrNull(i) ?: CharChangeRole.KEEP
                 val cellBg = when (role) {
                     CharChangeRole.KEEP -> Color.TRANSPARENT
-                    CharChangeRole.MOVED, CharChangeRole.SPLIT -> colors.accentContainer
-                    CharChangeRole.MERGED, CharChangeRole.AUTO_RESEGMENT -> colors.uncertainTint
+                    CharChangeRole.MOVED, CharChangeRole.SPLIT -> colors.selection
+                    CharChangeRole.MERGED, CharChangeRole.AUTO_RESEGMENT -> colors.pressed
                 }
                 val cellTextColor = when (role) {
-                    CharChangeRole.MOVED, CharChangeRole.SPLIT -> colors.onAccentContainer
-                    else -> colors.textPrimary
+                    CharChangeRole.MOVED, CharChangeRole.SPLIT -> colors.selectionText
+                    else -> colors.text
                 }
                 row.addView(
                     TextView(context).apply {
@@ -731,7 +738,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
                         gravity = Gravity.CENTER
                         minimumWidth = dp(20)
                         setPadding(dp(3), dp(3), dp(3), dp(3))
-                        background = buildRoundedBg(cellBg, dpF(5f), Color.TRANSPARENT, 0)
+                        background = buildRoundedBg(cellBg, dpF(5f))
                     },
                 )
             }
@@ -769,15 +776,10 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     private fun buildRoundedBg(
         @ColorInt fillColor: Int,
         radiusPx: Float,
-        @ColorInt strokeColor: Int,
-        strokeWidthPx: Int,
     ): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = radiusPx
         setColor(fillColor)
-        if (strokeWidthPx > 0 && strokeColor != Color.TRANSPARENT) {
-            setStroke(strokeWidthPx, strokeColor)
-        }
     }
 
     private fun buildUncertainSegmentBg(
@@ -820,15 +822,9 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
-    private fun buildCircleRippleBg(
-        @ColorInt fillColor: Int,
-        @ColorInt strokeColor: Int = Color.TRANSPARENT,
-    ): GradientDrawable = GradientDrawable().apply {
+    private fun buildCircleBg(@ColorInt fillColor: Int) = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
         setColor(fillColor)
-        if (strokeColor != Color.TRANSPARENT) {
-            setStroke(dp(1), strokeColor)
-        }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()

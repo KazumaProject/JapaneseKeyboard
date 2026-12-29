@@ -1,16 +1,20 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
+import android.view.View
+import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -71,6 +75,61 @@ class SkinFlowViewTest {
             assertTrue(id.name, crossed)
             layer.frame(layer.lifetimeMs)
             assertFalse(id.name, visible())
+        }
+    }
+
+    @Test fun motifsAndInkAvoidTheVisibleEditBarAndItsCandidateRow() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val host = FrameLayout(activity)
+            val panel = FrameLayout(activity)
+            val bar = View(activity)
+            activity.setContentView(host)
+            host.addView(panel)
+            panel.addView(bar)
+            host.layout(0, 0, 240, 400)
+            val origin = IntArray(2)
+            host.getLocationOnScreen(origin)
+            bar.layout(0, 0, 240, 70)
+            val bounds = Rect(0, 160, 240, 400)
+            for (id in KeyboardSkinId.entries.filter { it.hasFlow }) {
+                panel.layout(0, 160 - origin[1], 240, 300 - origin[1])
+                bar.visibility = View.GONE
+                val layer = SkinFlowView(context, SkinFlowSettings(id), bar)
+                layer.layout(0, 0, 240, 400)
+                for (y in listOf(195f, 265f, 355f)) {
+                    layer.add(120f, y, bounds, true, 0, false)
+                    layer.add(120f, y, bounds, false, 0, true)
+                }
+                layer.frame(120)
+                assertTrue(id.name, visible(160, 230))
+                assertTrue(id.name, visible(230, 300))
+
+                bar.visibility = View.VISIBLE
+                layer.frame(1)
+                assertFalse(id.name, visible(160, 300))
+                assertTrue(id.name, visible(300))
+
+                panel.offsetTopAndBottom(-70)
+                layer.frame(1)
+                assertFalse(id.name, visible(90, 230))
+                assertTrue(id.name, visible(230, 300))
+                bar.visibility = View.GONE
+                layer.frame(1)
+                assertTrue(id.name, visible(160, 230))
+
+                if (id.isInk) {
+                    // Stand in for the hardware texture with a fully painted child.
+                    val child = View(activity).apply { setBackgroundColor(Color.BLUE) }
+                    layer.addView(child)
+                    child.layout(0, 0, 240, 400)
+                    bar.visibility = View.VISIBLE
+                    layer.frame(1)
+                    assertTrue(id.name, visible(0, 90))
+                    assertFalse(id.name, visible(90, 230))
+                    assertTrue(id.name, visible(230))
+                }
+            }
         }
     }
 
