@@ -2957,9 +2957,7 @@ class SuggestionAdapter internal constructor(
                 keyboardFontSnapshot,
             )
             contentDescription = shortcutType.description
-            shortcutIconColor?.let { color ->
-                setColorFilter(color, PorterDuff.Mode.SRC_IN)
-            } ?: clearColorFilter()
+            applyShortcutTint(shortcutType, shortcutIconColor)
         }
         holder.itemView.contentDescription = shortcutType.description
         holder.itemView.setOnClickListener {
