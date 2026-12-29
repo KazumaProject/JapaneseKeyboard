@@ -1,5 +1,18 @@
 [
   {
+    "versionName": "1.7.208",
+    "versionCode": 1017,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.208",
+    "summary": "Sumire now frees memory used by the keyboard layout sooner when you switch to another keyboard.",
+    "items": [
+      {
+        "type": "fix",
+        "text": "Fixed an issue that could keep the input guide, floating keyboard, or split keyboard in memory if Sumire shut down during a settings change."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.207",
     "versionCode": 1014,
     "date": "2026-12",
@@ -66,19 +79,6 @@
       {
         "type": "improvement",
         "text": "Updated the Nazuna model that ranks conversion candidates in the Full edition."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.205",
-    "versionCode": 1008,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.205",
-    "summary": "Fixed a mismatch between the top prediction and the text shown during live conversion.",
-    "items": [
-      {
-        "type": "fix",
-        "text": "When the top prediction completes a word you are still typing, the editor now shows that completion before you confirm it. Pressing Enter keeps the displayed text."
       }
     ]
   }
