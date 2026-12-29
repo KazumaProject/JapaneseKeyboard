@@ -11,6 +11,10 @@
         "text": "The toolbar and conversion candidates now return when you switch fields after inserting a template, macro or date."
       },
       {
+        "type": "fix",
+        "text": "Shortcuts and conversion candidates now fit on shorter screens in landscape."
+      },
+      {
         "type": "improvement",
         "text": "Some shortcut icons are easier to see in dark themes. The keyboard now explains when a shortcut needs microphone access or an AI model."
       },
