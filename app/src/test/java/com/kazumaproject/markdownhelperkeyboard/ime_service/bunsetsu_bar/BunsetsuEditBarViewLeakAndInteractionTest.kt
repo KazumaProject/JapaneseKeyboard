@@ -313,6 +313,55 @@ class BunsetsuEditBarViewLeakAndInteractionTest {
     }
 
     @Test
+    fun dragPreviewClosesOnReleaseEvenWhenJoinUndoExpiresDuringTheDrag() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            activity.setTheme(R.style.Theme_MarkdownKeyboard)
+            val bar = BunsetsuEditBarView(activity)
+            activity.setContentView(bar)
+            var committed: BoundaryEditOutcome? = null
+            bar.listener = object : BunsetsuEditBarView.Listener {
+                override fun onSegmentTapped(segmentIndex: Int) = Unit
+                override fun onBoundaryTapJoin(rightSegmentIndex: Int) = Unit
+                override fun onBoundaryEditCommitted(outcome: BoundaryEditOutcome) { committed = outcome }
+                override fun onUndoJoinClicked() = Unit
+                override fun onConfirmClicked() = Unit
+            }
+            val items = sampleItems()
+            bar.render(items, focusedIndex = 0, undoSegmentIndex = 0, undoRemainingMs = 4_000L)
+            bar.measure(
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            bar.layout(0, 0, 1080, bar.measuredHeight)
+            val boundary = bar.allViews.single {
+                it.contentDescription == activity.getString(
+                    R.string.bunsetsu_edit_bar_boundary_cd, items[0].displayText, items[1].displayText,
+                )
+            }
+            val rect = Rect().also(boundary::getDrawingRect)
+            bar.offsetDescendantRectToMyCoords(boundary, rect)
+            val now = SystemClock.uptimeMillis()
+            fun touch(action: Int, offset: Float) {
+                val event = MotionEvent.obtain(
+                    now, SystemClock.uptimeMillis(), action, rect.exactCenterX() + offset, rect.exactCenterY(), 0,
+                )
+                try { bar.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            touch(MotionEvent.ACTION_DOWN, 0f)
+            touch(MotionEvent.ACTION_MOVE, -40f)
+            assertTrue(bar.isDragPopupShowing())
+            assertTrue(bar.hasPendingUndoTimer())
+            shadowOf(Looper.getMainLooper()).idleFor(4_100, java.util.concurrent.TimeUnit.MILLISECONDS)
+            assertFalse(bar.hasPendingUndoTimer())
+            assertTrue(bar.allViews.none { it.contentDescription == activity.getString(R.string.bunsetsu_edit_bar_undo_cd) })
+            touch(MotionEvent.ACTION_UP, -40f)
+            assertFalse(bar.isDragPopupShowing())
+            assertTrue(committed?.isNoOp == false)
+        }
+    }
+
+    @Test
     fun dragPopupDismissesAndReleaseClearsTimersListenersAndChildren() {
         Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
             val activity = controller.get()

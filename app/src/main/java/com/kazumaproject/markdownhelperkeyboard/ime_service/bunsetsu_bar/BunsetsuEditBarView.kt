@@ -265,6 +265,8 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         group.removeAllViews()
     }
 
+    private object UndoBadgeTag
+
     private fun scheduleUndoExpiry(undoSegmentIndex: Int, remainingMs: Long) {
         clearUndoTimer()
         if (undoSegmentIndex !in currentItems.indices || remainingMs <= 0L) return
@@ -272,7 +274,11 @@ class BunsetsuEditBarView @JvmOverloads constructor(
             undoClearRunnable = null
             if (currentUndoIndex != -1) {
                 currentUndoIndex = -1
-                rebuildSegments()
+                // Rebuilding the row removes the active divider's touch listener before UP.
+                // Only retire the badge so a drag spanning the timeout can still finish.
+                findViewWithTag<View>(UndoBadgeTag)?.let { badge ->
+                    (badge.parent as? ViewGroup)?.removeView(badge)
+                }
             }
         }
         undoClearRunnable = runnable
@@ -452,6 +458,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
 
         if (showUndo) {
             val undoBadge = TextView(context).apply {
+                tag = UndoBadgeTag
                 text = "↶"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTextColor(colors.selectionText)
