@@ -43,6 +43,8 @@ SOURCES = {
 CACHE = ROOT / '.cache/classified-distribution'
 ENGLISH_SUPPORT_FILE = 'english_dictionary_runtime_support.zip'
 ENGLISH_ASSET_ROOT = 'app/src/main/assets/english/'
+ENGLISH_READING_ASSETS = tuple(f'app/src/main/assets/english_reading/{part}.dat.zip'
+                               for part in ('tango', 'token', 'yomi'))
 ENGLISH_ASSETS = {
     'reading.dat.zip': 'reading.dat.zip',
     'word.dat': 'word.dat',
@@ -149,7 +151,8 @@ def archive(root, release, download_base):
         assert sha(zipped.read(name)) == checksum, name
     # English payloads and notices are imported separately into the app layout.
     assets = {name: digest for name, digest in manifest.pop('files').items()
-              if not name.startswith(ENGLISH_ASSET_ROOT)}
+              if not name.startswith(ENGLISH_ASSET_ROOT)
+              and not (release['version'] == 'v1.7.296' and name in ENGLISH_READING_ASSETS)}
     for name in assets:
         write(root / name, zipped.read(name))
     # Normalize the release's person IDs to full asset paths for every consumer.
@@ -543,7 +546,34 @@ def render_dictionary_notices(output, source_directory, distribution, provenance
         ('ngram', 'N-gram / Unigram dictionaries', ['data','corpus','mozc','ipadic','cc-by-sa-4']),
         ('auxiliary', 'Reading correction / Proverbs / 読み修正・ことわざ辞書', ['converter','mozc']),
     ]:
-        write(output / (ident + '.html'), page(title, common, keys))
+        details = common
+        if ident == 'english-reading' and distribution['version'] == 'v1.7.296':
+            english = distribution['englishDictionary']
+            url = f'https://github.com/{REPOSITORY}/releases/tag/{english["version"]}'
+            details += '<p>' + translated(
+                '上記の配布版から共通の品詞表と通知文を使用しています。英語読み辞書本体の配布元は次のとおりです。',
+                'The shared POS table and notices come from the distribution above. The English reading dictionary files come from the following release.',
+            ) + f' <a href="{url}">{english["version"]} ({english["distributionRevision"]})</a></p>'
+        write(output / (ident + '.html'), page(title, details, keys))
+
+
+def retain_english(root, distribution, previous):
+    # The Japanese-only v1.7.296 archive also contains a filtered reading
+    # dictionary. Keep the complete set from the English release together.
+    english = dict(previous['englishDictionary'], distributionRevision=ENGLISH_DISTRIBUTION_REVISION)
+    assert (english['version'], english['archiveSha256'], english['supportArchiveSha256']) == ENGLISH_PIN
+    pos = 'app/src/main/assets/pos_table.dat'
+    assert distribution['assets'][pos] == previous['assets'][pos], 'English reading POS table changed'
+    if previous['version'] == english['version']:
+        assert previous['archiveSha256'] == english['archiveSha256']
+        readings = {path: previous['assets'][path] for path in ENGLISH_READING_ASSETS}
+        english['assets'] = {**english['assets'], **readings}
+    assert set(ENGLISH_READING_ASSETS) <= english['assets'].keys()
+    for path, digest in english['assets'].items():
+        data = (ROOT / path).read_bytes()
+        assert sha(data) == digest, path
+        write(root / path, data)
+    distribution['englishDictionary'] = english
 
 def english_dictionary(root, archive, distribution, release, release_page, download_base):
     support_sha = release['englishDictionary']['supportArchiveSha256']
@@ -667,7 +697,11 @@ def check(root, update_docs=False, generated_licenses=None):
         assert (english['version'], english['archiveSha256']) == (version, manifest['archiveSha256'])
     assert re.fullmatch(r'[0-9a-f]{40}', english['revision'])
     assert re.fullmatch(r'[0-9a-f]{64}', english['supportArchiveSha256'])
-    assert set(english['assets']) == {ENGLISH_ASSET_ROOT + name for name in ENGLISH_ASSETS.values()} | {ENGLISH_NOTICE, ENGLISH_VERB_FORMS}
+    english_assets = {ENGLISH_ASSET_ROOT + name for name in ENGLISH_ASSETS.values()} | {ENGLISH_NOTICE, ENGLISH_VERB_FORMS}
+    if version == 'v1.7.296':
+        english_assets.update(ENGLISH_READING_ASSETS)
+        assert not english_assets.intersection(manifest['assets'])
+    assert set(english['assets']) == english_assets
     for path, checksum in english['assets'].items():
         asset = license_pages / 'english.html' if path == ENGLISH_NOTICE else root / path
         assert sha(asset.read_bytes()) == checksum, path
@@ -759,14 +793,7 @@ def prepare(tag):
         distribution, zipped = archive(stage, release, download_base)
         with zipped:
             if version == 'v1.7.296':
-                # Japanese-only release. Retain the independently verified English assets.
-                english = dict(previous['englishDictionary'], distributionRevision=ENGLISH_DISTRIBUTION_REVISION)
-                assert (english['version'], english['archiveSha256'], english['supportArchiveSha256']) == ENGLISH_PIN
-                for path, digest in english['assets'].items():
-                    data = (ROOT / path).read_bytes()
-                    assert sha(data) == digest, path
-                    write(stage / path, data)
-                distribution['englishDictionary'] = english
+                retain_english(stage, distribution, previous)
             else:
                 english_dictionary(stage, zipped, distribution, release, release_page, download_base)
         evidence = provenance(stage, distribution, previous, raw)

@@ -4,7 +4,7 @@
 
 <!-- BEGIN GENERATED: release -->
 
-配布版は [`v1.7.296`](https://github.com/KazumaProject/kotlin-kana-kanji-converter/releases/tag/v1.7.296)、配布コミットは `9c159708c118a1c18ba63747350f08597f3b5958` です。[配布マニフェスト](../../tools/classified-dictionaries/distribution-manifest.json) に英単語辞書を除く464同梱ファイル、143カテゴリの863,770レコード、および英単語辞書の配布情報を記録しています。語が収録されているカテゴリは141件です。
+配布版は [`v1.7.296`](https://github.com/KazumaProject/kotlin-kana-kanji-converter/releases/tag/v1.7.296)、配布コミットは `9c159708c118a1c18ba63747350f08597f3b5958` です。[配布マニフェスト](../../tools/classified-dictionaries/distribution-manifest.json) にこの配布版から採用した461ファイル、143カテゴリの863,770レコード、および英語辞書の配布情報を記録しています。語が収録されているカテゴリは141件です。
 
 <!-- END GENERATED: release -->
 
@@ -262,7 +262,7 @@ Mozc由来レコードには、Mozcおよび各辞書入力の条件が適用さ
 
 <!-- BEGIN GENERATED: english -->
 
-英語読み辞書の採用件数は5,138組です。英単語辞書の配布版は `v1.7.292`、生成コミットは `f4c7151ac69d41586135037e658364bf48dae7a8` です。[出典・語彙台帳](https://github.com/KazumaProject/kotlin-kana-kanji-converter/blob/f4c7151ac69d41586135037e658364bf48dae7a8/english-ime/data/catalog/NAMED-VOCABULARY.md)と[動詞訂正表の入力原本](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/dbbb97fc9b7cdd32441d3719b76eb0493fa787a2/english-ime/data/reviewed/reviewed-source.tar.gz)を参照できます。
+英語読み辞書の採用件数は5,138組です。英語読み辞書と英単語辞書の配布版は `v1.7.292`、英単語辞書の生成コミットは `f4c7151ac69d41586135037e658364bf48dae7a8` です。[出典・語彙台帳](https://github.com/KazumaProject/kotlin-kana-kanji-converter/blob/f4c7151ac69d41586135037e658364bf48dae7a8/english-ime/data/catalog/NAMED-VOCABULARY.md)と[動詞訂正表の入力原本](https://raw.githubusercontent.com/KazumaProject/kotlin-kana-kanji-converter/dbbb97fc9b7cdd32441d3719b76eb0493fa787a2/english-ime/data/reviewed/reviewed-source.tar.gz)を参照できます。
 
 <!-- END GENERATED: english -->
 
