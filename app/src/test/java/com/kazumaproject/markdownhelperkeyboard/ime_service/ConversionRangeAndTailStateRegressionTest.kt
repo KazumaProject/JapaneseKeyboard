@@ -14,6 +14,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import com.kazumaproject.android.flexbox.FlexboxLayoutManager
 import com.kazumaproject.core.data.floating_candidate.CandidateItem
+import com.kazumaproject.core.domain.extensions.toZenkaku
 import com.kazumaproject.core.domain.state.GestureType
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
@@ -22,14 +23,20 @@ import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_TEXT_MACRO
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.QWERTY_GLIDE_CANDIDATE_TYPE
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.floating_cursor.FloatingCursorSettings
+import com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.CustomRomajiScreenConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
+import com.kazumaproject.markdownhelperkeyboard.repository.RomajiMapRepository
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
+import com.kazumaproject.morse_keyboard.MorseKeyboardView
+import com.kazumaproject.morse_keyboard.MorsePresets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -224,6 +231,130 @@ class ConversionRangeAndTailStateRegressionTest {
     fun tearDown() {
         collectorScope.cancel()
         listOf("scope", "ioScope").forEach { Reflect.getField<CoroutineScope>(service, it).cancel() }
+    }
+
+    private fun prepareBracketInput(mode: TenKeyQWERTYMode) {
+        Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value = mode
+        Reflect.setField(service, "currentInputType", InputTypeForIME.Text)
+        Reflect.setField(service, "autoCloseOpeningBracketPreference", true)
+        Reflect.setField(service, "isDefaultRomajiHenkanMap", true)
+        val rules = RomajiMapRepository(mock()).getDefaultMapData().mapKeys { it.key.toZenkaku() }
+        Reflect.setField(service, "romajiConverter", RomajiKanaConverter(rules))
+        startImmediateInputCollector()
+    }
+
+    private fun assertAutoClosedParentheses() {
+        assertEquals("()", editorState.fullText())
+        assertEquals("(", editorState.beforeCursor)
+        assertEquals(")", editorState.afterCursor)
+        assertEquals("", inputFlow.value)
+    }
+
+    @Test
+    fun autoCloseOpeningBracketCustomPlainInput() {
+        prepareBracketInput(TenKeyQWERTYMode.Custom)
+        listener.onAction(KeyAction.Text("("), false)
+        assertAutoClosedParentheses()
+    }
+
+    @Test
+    fun autoCloseOpeningBracketDisabledKeepsCustomDirectInputSingle() {
+        prepareBracketInput(TenKeyQWERTYMode.Custom)
+        Reflect.setField(service, "autoCloseOpeningBracketPreference", false)
+        Reflect.setField(service, "isCustomLayoutDirectMode", true)
+        listener.onAction(KeyAction.Text("("), false)
+        assertEquals("(", editorState.fullText())
+        assertEquals("(", editorState.beforeCursor)
+    }
+
+    @Test
+    fun autoCloseOpeningBracketRespectsCustomRomajiMapping() {
+        prepareBracketInput(TenKeyQWERTYMode.Custom)
+        Reflect.setField(service, "isCustomLayoutRomajiMode", true)
+        listener.onAction(KeyAction.Text("["), false)
+        assertEquals("「」", editorState.fullText())
+        assertEquals("「", editorState.beforeCursor)
+        assertEquals("」", editorState.afterCursor)
+        assertEquals("", inputFlow.value)
+    }
+
+    @Test
+    fun autoCloseOpeningBracketCustomDirectInput() {
+        prepareBracketInput(TenKeyQWERTYMode.Custom)
+        Reflect.setField(service, "isCustomLayoutDirectMode", true)
+        listener.onAction(KeyAction.Text("("), false)
+        assertAutoClosedParentheses()
+    }
+
+    private fun assertDirectBracketAfterComposing(replace: Boolean) {
+        prepareBracketInput(TenKeyQWERTYMode.Custom)
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(service)
+        Reflect.setField(service, "runtimeInputSharedPreferences", prefs)
+        Reflect.setField(service, "cursorSettings\$delegate", lazyOf(FloatingCursorSettings(prefs)))
+        Reflect.setField(service, "customDirectInputReplaceComposingPreference", replace)
+        editor.commitText("前", 1)
+        listener.onAction(KeyAction.Text("か"), false)
+        assertEquals("前か", editorState.fullText())
+        assertEquals("か", inputFlow.value)
+        Reflect.setField(service, "isCustomLayoutDirectMode", true)
+        Reflect.callInstanceMethod<Unit>(service, "refreshBaselineInputBehaviorForCurrentKeyboard",
+            ClassParameter.from(String::class.java, "custom layout input mode loaded"))
+        assertEquals("前か", editorState.fullText())
+        assertEquals(if (replace) "か" else "", inputFlow.value)
+        assertEquals(ResolvedInputBehavior.DIRECT_COMMIT, Reflect.getField(service, "currentInputBehavior"))
+        listener.onAction(KeyAction.Text("("), false)
+        val expected = if (replace) "前(" else "前か("
+        assertEquals(expected + ")", editorState.fullText())
+        assertEquals(expected, editorState.beforeCursor)
+        assertEquals(")", editorState.afterCursor)
+        assertEquals("", inputFlow.value)
+    }
+
+    @Test
+    fun customDirectBracketsReplaceComposingWhenEnabled() = assertDirectBracketAfterComposing(true)
+
+    @Test
+    fun customDirectBracketsPreserveComposingByDefault() = assertDirectBracketAfterComposing(false)
+
+    @Test
+    fun autoCloseOpeningBracketCustomRomajiInput() {
+        prepareBracketInput(TenKeyQWERTYMode.Custom)
+        Reflect.setField(service, "isCustomLayoutRomajiMode", true)
+        listener.onAction(KeyAction.Text("("), false)
+        assertAutoClosedParentheses()
+    }
+
+    @Test
+    fun autoCloseOpeningBracketCustomDirectCommitBehavior() {
+        prepareBracketInput(TenKeyQWERTYMode.Custom)
+        Reflect.setField(service, "currentInputBehavior", ResolvedInputBehavior.DIRECT_COMMIT)
+        listener.onAction(KeyAction.Text("("), false)
+        assertAutoClosedParentheses()
+    }
+
+    @Test
+    fun autoCloseOpeningBracketMorseRomajiDirectCommit() {
+        prepareBracketInput(TenKeyQWERTYMode.Morse)
+        Reflect.setField(service, "currentInputBehavior", ResolvedInputBehavior.DIRECT_COMMIT)
+        enterMorseParenthesis()
+        assertAutoClosedParentheses()
+    }
+
+    @Test
+    fun autoCloseOpeningBracketMorseRomajiInput() {
+        prepareBracketInput(TenKeyQWERTYMode.Morse)
+        enterMorseParenthesis()
+        assertAutoClosedParentheses()
+    }
+
+    private fun enterMorseParenthesis() {
+        val view = binding.inflateMorseView()
+        Reflect.callInstanceMethod<Unit>(
+            service, "configureMorseView", ClassParameter.from(MorseKeyboardView::class.java, view),
+        )
+        val map = MorsePresets.maps().single { it.id == MorsePresets.ROMAJI }
+        assertTrue(view.onOutput(requireNotNull(map.decode("-.--."))))
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
@@ -5650,5 +5781,122 @@ class ConversionRangeAndTailStateRegressionTest {
             "Deferred space conversion must enter henkan as soon as candidates for flushed 'ん' publish",
             isHenkanRef.get(),
         )
+    }
+
+    private fun prepareEnglishAutoSpace() {
+        Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value =
+            TenKeyQWERTYMode.TenKeyQWERTY
+        Reflect.setField(service, "currentInputType", com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME.Text)
+        Reflect.setField(service, "currentInputModeForSession", InputMode.ModeEnglish)
+        Reflect.setField(service, "currentQwertyRomajiModeForSession", false)
+        Reflect.setField(service, "isLiveConversionEnable", true)
+        Reflect.setField(service, "qwertyEnglishAutoSpaceAfterCommitPreference", true)
+        Reflect.setField(service, "qwertyGlideInputPreference", true)
+        Reflect.setField(service, "qwertyGlideCommitPreviousCandidateOnNewGlidePreference", true)
+        Reflect.setField(service, "qwertyGlideInsertSpaceAfterCommittingPreviousCandidatePreference", true)
+        startImmediateInputCollector()
+    }
+
+    private fun tapEnglishCharacter(char: Char) {
+        val prefix = Reflect.callInstanceMethod<String>(
+            service, "prepareEnglishQwertyAutoSpaceBeforeCharInput",
+            ClassParameter.from(Char::class.javaPrimitiveType, char),
+            ClassParameter.from(String::class.java, inputFlow.value),
+        )
+        Reflect.callInstanceMethod<Unit>(
+            service, "handleTap",
+            ClassParameter.from(Char::class.javaObjectType, char),
+            ClassParameter.from(String::class.java, prefix),
+            ClassParameter.from(StringBuilder::class.java, StringBuilder()),
+            ClassParameter.from(MainLayoutBinding::class.java, binding),
+        )
+    }
+
+    private fun glideEnglishWord(text: String) {
+        Reflect.callInstanceMethod<Unit>(service, "commitPreviousQwertyGlideCandidateOnNewGlideIfNeeded")
+        val candidate = Candidate(
+            text, QWERTY_GLIDE_CANDIDATE_TYPE,
+            text.length.toUByte(), 0,
+        )
+        Reflect.callInstanceMethod<Unit>(
+            service, "showQwertyGlideCandidates",
+            ClassParameter.from(List::class.java, listOf(candidate)),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, true),
+        )
+    }
+
+    @Test
+    fun englishAutoSpacePreservesTapBetweenGlidesAfterDelayedCommitSelection() {
+        prepareEnglishAutoSpace()
+        tapEnglishCharacter('I')
+        service.onUpdateSelection(0, 0, 1, 1, 0, 1)
+        glideEnglishWord("have")
+        service.onUpdateSelection(1, 1, 6, 6, 2, 6)
+        assertEquals("I have", editorState.fullText())
+        tapEnglishCharacter('a')
+        assertEquals("I have a", editorState.fullText())
+        // The previous word's commit callback arrives after the next tap is already composing.
+        service.onUpdateSelection(6, 6, 7, 7, -1, -1)
+        service.onUpdateSelection(7, 7, 8, 8, 7, 8)
+        glideEnglishWord("pen")
+        assertEquals("I have a pen", editorState.fullText())
+        assertEquals("pen", inputFlow.value)
+    }
+
+    @Test
+    fun englishAutoSpaceCommitsWithoutErasingThePreviousWord() {
+        prepareEnglishAutoSpace()
+        tapEnglishCharacter('I')
+        editorState.composingHistory.clear()
+        glideEnglishWord("have")
+        tapEnglishCharacter('a')
+        assertEquals("I have a", editorState.fullText())
+        assertFalse(editorState.composingHistory.contains(""))
+    }
+
+    @Test
+    fun englishAutoSpaceDoesNotIgnoreACursorMoveAfterCommit() {
+        prepareEnglishAutoSpace()
+        glideEnglishWord("have")
+        service.onUpdateSelection(0, 0, 4, 4, 0, 4)
+        tapEnglishCharacter('a')
+        assertEquals("a", inputFlow.value)
+        service.onUpdateSelection(4, 4, 1, 1, -1, -1)
+        assertEquals("", inputFlow.value)
+    }
+
+    private fun selectHaveGlideCandidate() {
+        prepareEnglishAutoSpace()
+        glideEnglishWord("have")
+        service.onUpdateSelection(0, 0, 4, 4, 0, 4)
+        editorState.composingHistory.clear()
+        val candidate = Candidate("have", QWERTY_GLIDE_CANDIDATE_TYPE, 4.toUByte(), 0)
+        Reflect.callInstanceMethod<Unit>(
+            service, "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, candidate),
+            ClassParameter.from(String::class.java, "have"),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeEnglish),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(candidate)),
+        )
+        assertEquals("have", editorState.beforeCursor)
+        service.onUpdateSelection(4, 4, 4, 4, -1, -1)
+    }
+
+    @Test
+    fun englishAutoSpaceAfterCandidateSurvivesDelayedSpaceSelection() {
+        selectHaveGlideCandidate()
+        tapEnglishCharacter('a')
+        assertEquals("have a", editorState.fullText())
+        service.onUpdateSelection(4, 4, 5, 5, -1, -1)
+        service.onUpdateSelection(5, 5, 6, 6, 5, 6)
+        glideEnglishWord("pen")
+        assertEquals("have a pen", editorState.fullText())
+    }
+
+    @Test
+    fun englishGlideCandidateCommitsWithoutErasingTheWord() {
+        selectHaveGlideCandidate()
+        assertFalse(editorState.composingHistory.contains(""))
     }
 }

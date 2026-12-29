@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide
 
 import android.content.Context
+import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
@@ -16,6 +17,7 @@ internal class ComposingGuideController(
     onSurfaceChanged: (LinearLayout?) -> Unit,
     colors: () -> CandidatePanelColors,
     minimumCandidateHeight: () -> Int,
+    editBarBounds: () -> Rect? = { null },
 ) {
     private val preferences = PreferenceManager.getDefaultSharedPreferences(context)
     private val settings = ComposingGuideSettings(preferences)
@@ -34,7 +36,8 @@ internal class ComposingGuideController(
             windows[profile] = ComposingGuideWindow(context, eligible,
                 onSurfaceChanged, colors, minimumCandidateHeight, profile,
                 candidateBounds = { windows[GuideProfile.CANDIDATES]?.currentBounds() },
-                profileAllowed = { it in allowedProfiles() })
+                profileAllowed = { it in allowedProfiles() },
+                editBarBounds = editBarBounds)
         }
         preferences.registerOnSharedPreferenceChangeListener(listener)
     }

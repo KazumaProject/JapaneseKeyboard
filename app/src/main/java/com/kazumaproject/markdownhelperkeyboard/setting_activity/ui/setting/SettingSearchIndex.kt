@@ -107,6 +107,12 @@ object SettingSearchIndex {
             "文節編集バー", "文節", "スライド", "境界", "結合", "分割", "ルビ", "ふりがな",
             "やり直し", "確定", "segment", "bunsetsu", "bar", "slide", "boundary", "split", "join", "ruby",
         ),
+        AppPreference.BUNSETSU_EDIT_BAR_FLOATING_KEY to listOf(
+            "文節編集バー", "統合", "フロート", "フローティング", "bunsetsu", "floating", "integrated",
+        ),
+        AppPreference.BUNSETSU_EDIT_BAR_TEXT_SIZE_KEY to listOf(
+            "文節編集バー", "文字サイズ", "文字の大きさ", "プレビュー", "bunsetsu", "font size", "preview",
+        ),
         AppPreference.BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY to listOf(
             "文節編集バー", "候補を隠す", "候補欄", "タップ", "コンパクト", "bunsetsu", "hide candidates", "focus",
         ),
@@ -136,6 +142,21 @@ object SettingSearchIndex {
             "削除", "削除キー", "長押し", "スクラブ", "スクラバー", "スライダー", "取り消し線",
             "範囲削除", "一括削除", "連続削除", "TenKey", "QWERTY", "スミレ",
             "delete", "backspace", "long press", "scrubber", "slider", "scrub", "range delete",
+        ),
+        AppPreference.AUTO_CLOSE_OPENING_BRACKET_KEY to listOf(
+            "カッコ", "括弧", "開きカッコ", "閉じカッコ", "自動閉じ", "自動入力", "ペア",
+            "カーソル", "内側", "記号", "()", "[]", "{}", "「」", "『』", "<>",
+            "bracket", "parenthesis", "brace", "auto close", "pair", "cursor",
+        ),
+        AppPreference.QWERTY_ENGLISH_AUTO_SPACE_AFTER_COMMIT_KEY to listOf(
+            "英語", "QWERTY", "グライド", "タップ", "1文字", "スペース", "半角スペース",
+            "空白", "自動", "候補", "確定", "句読点",
+            "english", "qwerty", "glide", "tap", "space", "auto space", "commit", "punctuation",
+        ),
+        AppPreference.QWERTY_ENGLISH_DELETE_BY_WORD_KEY to listOf(
+            "英語", "QWERTY", "グライド", "削除", "削除キー", "タップ", "単語", "単語削除",
+            "英単語", "スペース", "半角スペース", "Backspace",
+            "english", "qwerty", "glide", "delete", "backspace", "word", "space", "tap",
         ),
         "candidate_fullscreen_button_visibility_preference" to listOf(
             "fullscreen", "full screen", "expand", "button", "arrow", "candidate",
@@ -586,6 +607,7 @@ object SettingSearchIndex {
                             !key.isNullOrBlank() &&
                             isVisibleInCurrentVariant(key) &&
                             key != ConversionCursorRangePreviewPreference.KEY &&
+                            key != BunsetsuEditBarPreviewView.KEY &&
                             key != "candidate_display_preview" &&
                             key != "sumire_free_flick_preview" &&
                             key != "delete_key_long_press_scrubber_preview" &&
@@ -663,6 +685,7 @@ object SettingSearchIndex {
                             key != "delete_key_long_press_scrubber_preview" &&
                             (!key.startsWith("setting_route_") || key == "setting_route_utility_candidates") &&
                             key != ConversionCursorRangePreviewPreference.KEY &&
+                            key != BunsetsuEditBarPreviewView.KEY &&
                             !key.startsWith("setting_management_") &&
                             !key.startsWith("settings_theme_enable_") &&
                             !key.startsWith("settings_theme_unavailable_") &&
@@ -719,6 +742,14 @@ object SettingSearchIndex {
             }
             if (key == AppPreference.CONVERSION_CURSOR_RESIZE_RANGE_KEY) {
                 add(ConversionCursorRangePreviewPreference.KEY)
+            }
+            if (key == AppPreference.BUNSETSU_EDIT_BAR_KEY ||
+                key == AppPreference.BUNSETSU_EDIT_BAR_FLOATING_KEY ||
+                key == AppPreference.BUNSETSU_EDIT_BAR_TEXT_SIZE_KEY
+            ) {
+                add(AppPreference.BUNSETSU_EDIT_BAR_FLOATING_KEY)
+                add(AppPreference.BUNSETSU_EDIT_BAR_TEXT_SIZE_KEY)
+                add(BunsetsuEditBarPreviewView.KEY)
             }
             if (key.startsWith("live_conversion_candidate_yomi_")) add("settings_theme_enable_live_conversion_link")
             if (key == "composing_guide_show_live_reading" || key == "composing_guide_text_size_setting") add("settings_theme_enable_composing_guide_link")
