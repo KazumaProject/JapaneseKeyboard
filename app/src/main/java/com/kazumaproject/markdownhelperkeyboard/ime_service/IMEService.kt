@@ -605,7 +605,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.text.BreakIterator
-import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.BitSet
 import java.util.Calendar
@@ -22663,39 +22662,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
         val dates = calendarDateFormatConfig.enabledItems
             .map { CalendarDateFormatter.format(it.pattern, nowCal, nowMillis) }
-            .ifEmpty { createDateStrings(nowCal) }
         showKeyboardSelectionList(
             request,
-            dates,
+            dates.ifEmpty { listOf(getString(R.string.shortcut_panel_empty_formats)) },
             "dates",
             title = getString(R.string.shortcut_popup_title_date),
-        ) { position -> commitText(dates[position], 1) }
-    }
-
-    private fun createDateStrings(calendar: Calendar): List<String> {
-        val formatter1 = SimpleDateFormat("M/d", Locale.getDefault())
-        val formatter2 = SimpleDateFormat("yyyy/MM/dd", Locale.getDefault())
-        val formatter3 = SimpleDateFormat("M月d日(EEE)", Locale.getDefault())
-        val formatterReiwa =
-            "令和${calendar.get(Calendar.YEAR) - 2018}年${calendar.get(Calendar.MONTH) + 1}月${
-                calendar.get(Calendar.DAY_OF_MONTH)
-            }日"
-        val formatterR06 = "R${calendar.get(Calendar.YEAR) - 2018}/${
-            String.format(
-                Locale.getDefault(), "%02d", calendar.get(Calendar.MONTH) + 1
-            )
-        }/${String.format(Locale.getDefault(), "%02d", calendar.get(Calendar.DAY_OF_MONTH))}"
-        val dayOfWeek = SimpleDateFormat("EEEE", Locale.getDefault()).format(calendar.time)
-
-        // Candidateオブジェクトを作成せず、文字列を直接リストにして返す
-        return listOf(
-            formatter1.format(calendar.time),  // M/d
-            formatter2.format(calendar.time),  // yyyy/MM/dd
-            formatter3.format(calendar.time),  // M月d日(EEE)
-            formatterReiwa,                    // 令和n年M月d日
-            formatterR06,                      // Rxx/MM/dd
-            dayOfWeek                          // EEEE (曜日)
-        )
+        ) { position ->
+            if (dates.isEmpty()) {
+                requestHideSelf(0)
+                launchSettingsActivity("calendar_date_format_settings_request")
+            } else {
+                commitText(dates[position], 1)
+            }
+        }
     }
 
     private fun createDeleteScrubberListener(sourceView: View): DeleteScrubberListener {

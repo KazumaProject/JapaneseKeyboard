@@ -3,6 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
+import android.content.Intent
 import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
@@ -15,6 +16,7 @@ import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.InkTouchDispatchFrameLayout
+import com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.CalendarDateFormatConfig
 import com.kazumaproject.markdownhelperkeyboard.repository.UserTemplateRepository
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.user_template.database.UserTemplate
@@ -90,6 +92,27 @@ class ImeSelectionPopupBehaviorTest {
         }
         Dispatchers.resetMain()
         activity.finish()
+    }
+
+    @Test fun datePopupOnlyOffersSettingsWhenEveryFormatIsDisabled() {
+        val config = CalendarDateFormatConfig(
+            CalendarDateFormatConfig.DEFAULT_ITEMS.map { it.copy(enabled = false) },
+        )
+        ReflectionHelpers.setField(service, "calendarDateFormatConfig", config)
+        call("showCurrentDateListPopup")
+        val list = requireNotNull(popup).contentView.findViewById<ListView>(R.id.popup_listview)
+        assertEquals(1, list.count)
+        assertEquals(activity.getString(R.string.shortcut_panel_empty_formats), list.adapter.getItem(0))
+
+        doNothing().whenever(service).requestHideSelf(0)
+        doNothing().whenever(service).startActivity(any<Intent>())
+        list.performItemClick(list.adapter.getView(0, null, list), 0, list.adapter.getItemId(0))
+
+        verify(service).startActivity(argThat<Intent> {
+            getStringExtra("openSettingActivity") == "calendar_date_format_settings_request"
+        })
+        assertNull(popup)
+        assertEquals("background", appEditor.text.toString())
     }
 
     @Test fun dateSelectionKeepsEditorFocusAndCommitsOnce() {
