@@ -1,14 +1,10 @@
 package com.kazumaproject.markdownhelperkeyboard.custom_romaji
 
-import android.content.Context
-import androidx.room.Room
-import androidx.test.core.app.ApplicationProvider
 import com.google.gson.Gson
 import com.kazumaproject.markdownhelperkeyboard.custom_romaji.database.RomajiMapEntity
 import com.kazumaproject.markdownhelperkeyboard.custom_romaji.ui.RomajiMapFragment
-import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase
+import com.kazumaproject.markdownhelperkeyboard.database.verifyAppDatabaseMigration
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,19 +52,11 @@ class RomajiBehaviorPersistenceTest {
         }
     }
 
-    @Test fun migrationPreservesRulesAndSettingsSurviveReopening() = runBlocking<Unit> {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val name = "romaji-migration-${System.nanoTime()}.db"
-        fun open() = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.MIGRATION_47_48, AppDatabase.MIGRATION_48_49,
-                AppDatabase.MIGRATION_49_50, AppDatabase.MIGRATION_50_51, AppDatabase.MIGRATION_51_52)
-            .allowMainThreadQueries().build()
-        suspend fun withDatabase(block: suspend (AppDatabase) -> Unit) {
-            val database = open()
-            try { block(database) } finally { database.close() }
-        }
-        try {
-            withDatabase { database ->
+    @Config(application = android.app.Application::class)
+    @Test fun migrationPreservesRulesAndSettingsSurviveReopening() {
+        verifyAppDatabaseMigration(
+            fromVersion = 47,
+            prepare = { database ->
                 val db = database.openHelper.writableDatabase
                 db.execSQL("DROP TABLE romaji_maps")
                 db.execSQL("CREATE TABLE romaji_maps (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, mapData TEXT NOT NULL, isActive INTEGER NOT NULL, isDeletable INTEGER NOT NULL)")
@@ -78,9 +66,8 @@ class RomajiBehaviorPersistenceTest {
                 db.execSQL("ALTER TABLE key_definitions DROP COLUMN qwertyConfigJson")
                 db.execSQL("ALTER TABLE key_definitions DROP COLUMN popupMapConfigJson")
                 db.execSQL("ALTER TABLE key_definitions DROP COLUMN longPressAction")
-                db.execSQL("PRAGMA user_version = 47")
-            }
-            withDatabase { database ->
+            },
+            verify = { database ->
                 val dao = database.romajiMapDao()
                 val migrated = dao.getMapById(1).first()!!
                 assertEquals(mapOf("pp" to ("っ" to 2)), migrated.mapData)
@@ -92,14 +79,14 @@ class RomajiBehaviorPersistenceTest {
                 dao.setAutoN(2, false)
                 assertTrue(dao.getMapById(2).first()!!.autoSokuon)
                 assertTrue(dao.getMapById(2).first()!!.autoN)
-            }
-            withDatabase { database ->
+            },
+            verifyAfterReopen = { database ->
                 val restored = database.romajiMapDao().getMapById(1).first()!!
                 assertFalse(restored.autoSokuon)
                 assertFalse(restored.autoN)
                 assertEquals("custom", restored.name)
                 assertTrue(restored.isActive)
-            }
-        } finally { context.deleteDatabase(name) }
+            },
+        )
     }
 }

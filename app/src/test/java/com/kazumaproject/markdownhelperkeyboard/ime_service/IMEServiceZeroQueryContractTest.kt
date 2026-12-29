@@ -56,12 +56,14 @@ class IMEServiceZeroQueryContractTest {
     fun editorDeletionMutationsInvalidateZeroQueryState() {
         val source = imeServiceSource()
 
+        val delegate = source.functionBody("private fun deleteStringCommon(insertString: String)", "\n    private fun")
+        assertTrue(delegate.contains("deleteStringCommon(insertString = insertString, fromQwertyDeleteKey = false)"))
         listOf(
             "private fun deleteWordOrSymbolsBeforeCursor",
             "private fun deleteWordOrSymbolsAfterCursor",
             "private fun deleteLongPress",
             "private fun deleteLastGraphemeOrSelection",
-            "private fun deleteStringCommon",
+            "private fun deleteStringCommon(\n",
         ).forEach { functionStart ->
             assertTrue(
                 "$functionStart must invalidate zero-query before mutating editor text",

@@ -35,8 +35,8 @@ class KanaTypoFlickV4E2ETest {
 
         private fun assetFile(dir: String, name: String): File {
             val candidates = listOf(
-                File("src/main/assets/$dir/$name"),
-                File("app/src/main/assets/$dir/$name"),
+                File("src/full/assets/$dir/$name"),
+                File("app/src/full/assets/$dir/$name"),
             )
             return candidates.firstOrNull { it.isFile }
                 ?: error("Asset file not found: $dir/$name")

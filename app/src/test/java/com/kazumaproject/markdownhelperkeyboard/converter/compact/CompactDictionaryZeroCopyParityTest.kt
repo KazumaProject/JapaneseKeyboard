@@ -7,6 +7,8 @@ import com.kazumaproject.Louds.with_term_id.LOUDSWithTermId
 import com.kazumaproject.dictionary.TokenArray
 import com.kazumaproject.markdownhelperkeyboard.converter.bitset.MappedBitSet
 import com.kazumaproject.markdownhelperkeyboard.converter.bitset.SuccinctBitVector
+import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
+import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.ClassifiedDictionaries
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryBinaryReader
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
@@ -22,6 +24,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.kotlin.atLeastOnce
 import org.mockito.kotlin.never
 import org.mockito.kotlin.spy
 import org.mockito.kotlin.verify
@@ -392,10 +395,13 @@ class CompactDictionaryZeroCopyParityTest {
         store.setDisableableCategoryEnabled(DictionaryCategory.CLASSIFIED_PERSON_ACTOR, true, true)
 
         val spiedResolver = spy(DictionarySourceResolver(context, store))
+        // Native search can map the same container independently of the JVM buffer.
+        val classifiedAsset = "categories/classified.compact.kdict"
+        org.mockito.kotlin.doAnswer { null }.`when`(spiedResolver).openBundledAssetMmapDescriptor(classifiedAsset)
         org.mockito.kotlin.doAnswer {
             throw java.io.IOException("Simulated corrupt KDC1")
         }.`when`(spiedResolver).readBundledAssetBuffer<Any?>(
-            org.mockito.kotlin.eq("categories/classified.compact.kdict"),
+            org.mockito.kotlin.eq(classifiedAsset),
             org.mockito.kotlin.any(),
         )
         for (spec in DictionaryFileSpecs.forCategory(DictionaryCategory.CLASSIFIED_STATION)) {
@@ -405,18 +411,31 @@ class CompactDictionaryZeroCopyParityTest {
         }
 
         val reader = DictionaryBinaryReader(spiedResolver, store)
-        val engine = com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine()
-        engine.setDictionaryBinaryReader(reader)
-        engine.initializeOptionalDictionaryStateFromCurrentSources()
+        val engine = KanaKanjiEngine()
+        try {
+            engine.setDictionaryBinaryReader(reader)
+            engine.initializeOptionalDictionaryStateFromCurrentSources()
+            assertTrue("Optional state must finish even if one bundled KDC1 category is unreadable", engine.isInitialOptionalDictionaryStateLoaded())
+            assertTrue("english_reading (in system.compact.kdict) must still load cleanly", engine.isEnglishReadingDictionaryLoaded())
 
-        assertTrue("Optional state must finish even if one bundled KDC1 category is unreadable", engine.isInitialOptionalDictionaryStateLoaded())
-        assertTrue("english_reading (in system.compact.kdict) must still load cleanly", engine.isEnglishReadingDictionaryLoaded())
-        @Suppress("UNCHECKED_CAST")
-        val loadedClassified = org.robolectric.util.ReflectionHelpers.getField<Map<DictionaryCategory, Any>>(
-            engine,
-            "classifiedDictionaries",
-        )
-        assertTrue("External classified override must still load", DictionaryCategory.CLASSIFIED_PERSON_ACTOR in loadedClassified)
-        assertTrue("Unreadable bundled category must be skipped safely", DictionaryCategory.CLASSIFIED_STATION !in loadedClassified)
+            // With native lookup the Kotlin map stays empty until a fallback is needed.
+            val config = PredictionConfig()
+            val actor = DictionaryCategory.CLASSIFIED_PERSON_ACTOR
+            val station = DictionaryCategory.CLASSIFIED_STATION
+            val actors = engine.getClassifiedCandidates("さとう", setOf(actor), config)
+            assertTrue("External classified override must still load", actors.isNotEmpty())
+            assertTrue(actors.all { it.dictionaryCategories == setOf(actor) && it.string.isNotEmpty() })
+            for (spec in DictionaryFileSpecs.forCategory(actor)) {
+                verify(spiedResolver, atLeastOnce()).openOverrideForKey(spec.key)
+                verify(spiedResolver, never()).openBundledForKey(spec.key)
+            }
+            assertTrue(
+                "Unreadable bundled category must be skipped safely",
+                engine.getClassifiedCandidates("とうきょう", setOf(station), config).isEmpty(),
+            )
+        } finally {
+            engine.releaseClassifiedDictionaries()
+            dir.deleteRecursively()
+        }
     }
 }
