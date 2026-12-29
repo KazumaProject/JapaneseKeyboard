@@ -18,6 +18,51 @@ import java.util.concurrent.atomic.AtomicInteger
 class ZenzRuntimeServiceLifecycleTest {
 
     @Test
+    fun retainedBinderDropsDestroyedServiceAndIgnoresLateTransactions() {
+        val controller = Robolectric.buildService(ZenzRuntimeService::class.java).create()
+        val service = controller.get()
+        val interrupts = AtomicInteger()
+        val cancels = AtomicInteger()
+        val closes = AtomicInteger()
+        val callbacks = AtomicInteger()
+        service.engineHooks = object : ZenzRuntimeService.EngineHooks {
+            override fun initModel(modelPath: String): Boolean = true
+            override fun setRuntimeConfig(nCtx: Int, nThreads: Int) = Unit
+            override fun closeModel() { closes.incrementAndGet() }
+            override fun cancelCurrent() { cancels.incrementAndGet() }
+            override fun interruptCurrent() { interrupts.incrementAndGet() }
+        }
+        val callback = object : IZenzRuntimeCallback.Stub() {
+            override fun onReady(requestId: Long, processId: Int) { callbacks.incrementAndGet() }
+            override fun onStringResult(requestId: Long, result: String) { callbacks.incrementAndGet() }
+            override fun onScoresResult(requestId: Long, scores: FloatArray) { callbacks.incrementAndGet() }
+            override fun onError(requestId: Long, message: String) { callbacks.incrementAndGet() }
+        }
+        val retained = service.onBind(null)
+        val runtime = IZenzRuntime.Stub.asInterface(retained)
+        // Check the reference itself, including any synthetic outer instance field.
+        fun retainsService() = retained.javaClass.declaredFields.any { field ->
+            field.isAccessible = true
+            field.get(retained) === service
+        }
+        assertTrue(retainsService())
+        controller.destroy()
+        assertFalse("A Binder held by JNI must not pin a destroyed service", retainsService())
+
+        runtime.initialize(1L, "/tmp/old.gguf", 512, 2, callback)
+        runtime.generate(2L, "", "", "", "", "", "", "あ", 4, callback)
+        runtime.evaluate(3L, "", "", "", "", "", "", "あ", "亜", "old", callback)
+        runtime.score(4L, "", "", "", "", "", "", "あ", arrayOf("亜"), callback)
+        runtime.cancel(4L)
+        runtime.finishDraftReview("old")
+        runtime.closeEngine()
+        assertEquals(0, interrupts.get())
+        assertEquals(1, cancels.get())
+        assertEquals(1, closes.get())
+        assertEquals(0, callbacks.get())
+    }
+
+    @Test
     fun onDestroyDuringInFlightInitModelClosesLoadedModelAndNeverReportsReady() {
         val initEntered = CountDownLatch(1)
         val releaseInit = CountDownLatch(1)

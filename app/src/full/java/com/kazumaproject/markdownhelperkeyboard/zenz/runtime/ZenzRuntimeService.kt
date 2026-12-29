@@ -50,21 +50,38 @@ class ZenzRuntimeService : Service() {
 
     internal var engineHooks: EngineHooks = DefaultEngineHooks
 
-    private val binder = object : IZenzRuntime.Stub() {
+    private val binder = RuntimeBinder(this)
+
+    // A remote process may retain the Binder long after Android destroys this service.
+    // Only guard the short dispatch step. Native inference runs outside this lock.
+    private class RuntimeBinder(private var service: ZenzRuntimeService?) : IZenzRuntime.Stub() {
+        private val lock = Any()
+
+        fun detach() {
+            synchronized(lock) { service = null }
+        }
+
+        private inline fun withService(action: ZenzRuntimeService.() -> Unit) {
+            synchronized(lock) {
+                val current = service ?: return
+                if (current.isCurrentInstance()) current.action()
+            }
+        }
+
         override fun initialize(
             requestId: Long,
             modelPath: String,
             nCtx: Int,
             nThreads: Int,
             callback: IZenzRuntimeCallback,
-        ) {
+        ) = withService {
             submit(requestId, callback) {
-                if (destroyed || serviceEpoch.get() != instanceEpoch) return@submit
+                if (!isCurrentInstance()) return@submit
                 if (!initialized || initializedModelPath != modelPath) {
                     initialized = false
                     initializedModelPath = null
                     val loaded = engineHooks.initModel(modelPath)
-                    if (destroyed || serviceEpoch.get() != instanceEpoch) {
+                    if (!isCurrentInstance()) {
                         if (loaded && serviceEpoch.get() == instanceEpoch) {
                             closeNativeRuntime()
                         }
@@ -76,10 +93,10 @@ class ZenzRuntimeService : Service() {
                     }
                     initializedModelPath = modelPath
                 }
-                if (destroyed || serviceEpoch.get() != instanceEpoch) return@submit
+                if (!isCurrentInstance()) return@submit
                 engineHooks.setRuntimeConfig(nCtx, nThreads)
                 initialized = true
-                callback.safeReady(requestId, android.os.Process.myPid())
+                if (isLatest(requestId)) callback.safeReady(requestId, android.os.Process.myPid())
             }
         }
 
@@ -94,7 +111,7 @@ class ZenzRuntimeService : Service() {
             input: String,
             maxTokens: Int,
             callback: IZenzRuntimeCallback,
-        ) {
+        ) = withService {
             submitInitialized(requestId, callback) {
                 val result = ZenzEngine.generateWithContextAndConditionsV32(
                     profile,
@@ -122,7 +139,7 @@ class ZenzRuntimeService : Service() {
             candidate: String,
             draftReviewId: String,
             callback: IZenzRuntimeCallback,
-        ) {
+        ) = withService {
             submitInitialized(requestId, callback) {
                 val result = ZenzEngine.candidateEvaluateDraftV32(
                     profile,
@@ -150,7 +167,7 @@ class ZenzRuntimeService : Service() {
             input: String,
             candidates: Array<String>,
             callback: IZenzRuntimeCallback,
-        ) {
+        ) = withService {
             submitInitialized(requestId, callback) {
                 val scores = ZenzEngine.scoreCandidatesV32(
                     profile,
@@ -166,24 +183,24 @@ class ZenzRuntimeService : Service() {
             }
         }
 
-        override fun cancel(requestId: Long) {
+        override fun cancel(requestId: Long) = withService {
             val cancelledQueuedRequest = latestRequestId.compareAndSet(requestId, NO_REQUEST)
             if (cancelledQueuedRequest || activeRequestId.get() == requestId) {
                 engineHooks.cancelCurrent()
             }
         }
 
-        override fun finishDraftReview(draftReviewId: String) {
+        override fun finishDraftReview(draftReviewId: String) = withService {
             actorScope.launch {
-                ZenzEngine.finishDraftReview(draftReviewId)
+                if (isCurrentInstance()) ZenzEngine.finishDraftReview(draftReviewId)
             }
         }
 
-        override fun closeEngine() {
+        override fun closeEngine() = withService {
             latestRequestId.set(NO_REQUEST)
             engineHooks.cancelCurrent()
             actorScope.launch {
-                closeNativeRuntime()
+                if (isCurrentInstance()) closeNativeRuntime()
             }
         }
     }
@@ -192,6 +209,7 @@ class ZenzRuntimeService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        binder.detach()
         latestRequestId.set(NO_REQUEST)
         engineHooks.cancelCurrent()
         if (serviceEpoch.get() == instanceEpoch) {
@@ -245,8 +263,11 @@ class ZenzRuntimeService : Service() {
         }
     }
 
+    private fun isCurrentInstance(): Boolean =
+        !destroyed && serviceEpoch.get() == instanceEpoch
+
     private fun isLatest(requestId: Long): Boolean =
-        !destroyed && latestRequestId.get() == requestId
+        isCurrentInstance() && latestRequestId.get() == requestId
 
     private fun closeNativeRuntime() {
         runCatching { engineHooks.closeModel() }
