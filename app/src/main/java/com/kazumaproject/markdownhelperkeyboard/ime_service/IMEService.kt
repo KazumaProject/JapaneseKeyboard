@@ -31512,11 +31512,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val showBunsetsuBarForLayout = !floatingCandidateSurfaceActive && shouldDisplayBunsetsuEditBar()
         val hideCandidatesForBunsetsuBar = showBunsetsuBarForLayout && shouldHideBottomCandidatesForBunsetsuBar()
         val integratedBar = showBunsetsuBarForLayout && !bunsetsuEditBarConfig.floating
-        val bunsetsuBarHeightPx = if (integratedBar) {
+        // A resizing IME window also shifts its child guide for a frame. Keep its drawing
+        // area stable while the integrated bar appears, without making the empty area touchable.
+        val reserveBarForGuide = !bunsetsuEditBarConfig.floating &&
+            shouldCollectBunsetsuForEditBar() && composingGuideSettings.textEnabled
+        val barMaxHeightPx = if (integratedBar || reserveBarForGuide) {
             BunsetsuEditBarView.maxHeightPx(this, bunsetsuEditBarConfig)
         } else {
             0
         }
+        val bunsetsuBarHeightPx = if (integratedBar) barMaxHeightPx else 0
         val candidateAreaHeight = when {
             floatingCandidateSurfaceActive -> 0
             voiceBarActive && !candidatesShown -> 0
@@ -31547,12 +31552,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val reserveCandidateDrawingSpace = !isSymbol && !floatingCandidateSurfaceActive &&
             isKeyboardFloatingMode != true &&
             physicalKeyboardEnable.replayCache.firstOrNull() != true && !isFullscreenMode &&
-            (stabilizeCandidateStripHeightPreference || presentation.showIndependentShortcutToolbar ||
-                presentation.reserveIndependentShortcutToolbarSpace)
+            (reserveBarForGuide || stabilizeCandidateStripHeightPreference ||
+                presentation.showIndependentShortcutToolbar || presentation.reserveIndependentShortcutToolbarSpace)
         val transparentContainerHeight = if (reserveCandidateDrawingSpace) {
             maxOf(
                 resolveDockedCandidateContainerHeightPx(
-                    keyboardBodyHeightPx = heightPx,
+                    keyboardBodyHeightPx = heightPx + if (reserveBarForGuide) barMaxHeightPx else 0,
                     emptyCandidateHeightPx = candidateHeightPx(prefs.candidateEmptyHeight),
                     activeCandidateHeightPx = candidateHeightPx(prefs.candidateHeight),
                     candidateTabHeightPx = if (candidateTabVisibility == true) candidateTabHeightPx else 0,

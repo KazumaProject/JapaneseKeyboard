@@ -54,6 +54,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateR
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.QuickActionsState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidateSurfaceHost
+import com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.ComposingGuideSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.GeometryCandidateHost
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.GeometryCandidatePlacement
@@ -852,8 +853,16 @@ class CandidateStripZeroFlickerRegressionTest {
             publishCandidates(service, "き", "木", "き")
             display(BunsetsuEditBarConfig())
             val heightWithoutBar = binding.root.height
+            PreferenceManager.getDefaultSharedPreferences(service).edit()
+                .putBoolean(ComposingGuideSettings.TEXT_ENABLED, true).apply()
+            val integrated = BunsetsuEditBarConfig(enabled = true, textSizeSp = 24)
+            display(integrated)
+            val guideHostHeight = harness.container.layoutParams.height
+            assertEquals(heightWithoutBar, binding.root.height)
+            assertTrue(guideHostHeight > heightWithoutBar)
+
             session.updateFromConversion("き", listOf(BunsetsuSegmentState("き", "木")), null)
-            val floating = BunsetsuEditBarConfig(enabled = true, floating = true, textSizeSp = 24)
+            val floating = integrated.copy(floating = true)
             display(floating)
             val panel = ReflectionHelpers.getField<BunsetsuEditBarWindow>(service, "bunsetsuBarWindow")
             assertTrue(panel.bar.isAttachedToWindow)
@@ -861,7 +870,8 @@ class CandidateStripZeroFlickerRegressionTest {
             assertTrue(binding.suggestionRecyclerView.isShown)
             assertEquals(heightWithoutBar, binding.root.height)
 
-            display(floating.copy(floating = false))
+            display(integrated)
+            assertEquals(guideHostHeight, harness.container.layoutParams.height)
             assertFalse(panel.isShowing)
             assertNull(panel.bar.parent)
             assertTrue(binding.bunsetsuEditBarContainer.isShown)
