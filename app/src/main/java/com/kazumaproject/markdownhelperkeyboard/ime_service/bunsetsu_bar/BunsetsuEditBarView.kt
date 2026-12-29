@@ -12,6 +12,7 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
@@ -34,8 +35,13 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.doOnLayout
 import com.kazumaproject.android.flexbox.FlexboxLayout
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuEditBarConfig
+import com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuEditBarConfig.Companion.DEFAULT_TEXT_SIZE_SP
+import com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuEditBarConfig.Companion.MAX_TEXT_SIZE_SP
+import com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuEditBarConfig.Companion.MIN_TEXT_SIZE_SP
 import com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /** Edits the same kana positions as the drag preview, independent of the chosen surface text. */
@@ -45,7 +51,30 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     defStyleAttr: Int = 0,
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
+    companion object {
+        private fun baseSizeSp(size: Int) = size * 14f / DEFAULT_TEXT_SIZE_SP
+        private fun rubySizeSp(size: Int) = size * 9f / DEFAULT_TEXT_SIZE_SP
+
+        /** Reserve stable space for the configured number of rows, even before a conversion arrives. */
+        internal fun maxHeightPx(context: Context, config: BunsetsuEditBarConfig): Int {
+            val metrics = context.resources.displayMetrics
+            fun dp(value: Int) = (value * metrics.density).roundToInt()
+            fun sp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, metrics)
+
+            val size = config.textSizeSp.coerceIn(MIN_TEXT_SIZE_SP, MAX_TEXT_SIZE_SP)
+            // Convert each label separately to respect Android's non-linear font scaling.
+            // Japanese fallback glyphs can occupy 1.5 em. Each TextView rounds independently.
+            fun lineHeight(sizeSp: Float) = ceil(sp(sizeSp) * 1.5f).toInt()
+            val textHeight = if (config.showHiragana) lineHeight(size.toFloat())
+                else lineHeight(baseSizeSp(size)) + lineHeight(rubySizeSp(size))
+            val rowHeight = textHeight + dp(9)
+            return if (config.maxLines == 2) maxOf(dp(96), 2 * (rowHeight + dp(4)) + dp(8))
+                else maxOf(dp(56), rowHeight + dp(14))
+        }
+    }
+
     interface Listener {
+        fun popupAnchor(): View? = null
         fun onSegmentTapped(segmentIndex: Int)
         fun onBoundaryTapJoin(rightSegmentIndex: Int)
         fun onBoundaryEditCommitted(outcome: BoundaryEditOutcome)
@@ -67,7 +96,6 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     private val touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
     private val undoClearHandler = Handler(Looper.getMainLooper())
     private var undoClearRunnable: Runnable? = null
-    private var wrapResizeRunnable: Runnable? = null
 
     private var dragPopupWindow: PopupWindow? = null
     private var dragPopupContent: LinearLayout? = null
@@ -78,9 +106,10 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     private var currentHighlightUncertain: Boolean = true
     private var currentShowHiragana = true
     private var currentTapToSplit = true
+    private var currentTextSizeSp = DEFAULT_TEXT_SIZE_SP
     private lateinit var colors: CandidatePanelColors
     private val kanaSizePx: Float
-        get() = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, resources.displayMetrics)
+        get() = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, currentTextSizeSp.toFloat(), resources.displayMetrics)
 
     init {
         LayoutInflater.from(context).inflate(R.layout.view_bunsetsu_edit_bar, this, true)
@@ -143,11 +172,13 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         allowWordRegister: Boolean = true,
         showHiragana: Boolean = true,
         tapToSplit: Boolean = true,
+        textSizeSp: Int = DEFAULT_TEXT_SIZE_SP,
     ) {
+        val size = textSizeSp.coerceIn(MIN_TEXT_SIZE_SP, MAX_TEXT_SIZE_SP)
         val lines = maxLines.coerceIn(1, 2)
         val changed = currentItems != items || currentFocusedIndex != focusedIndex ||
             currentUndoIndex != undoSegmentIndex || currentMaxLines != lines ||
-            currentHighlightUncertain != highlightUncertain ||
+            currentHighlightUncertain != highlightUncertain || currentTextSizeSp != size ||
             currentShowHiragana != showHiragana || currentTapToSplit != tapToSplit
         currentItems = items
         currentFocusedIndex = focusedIndex
@@ -156,6 +187,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         currentHighlightUncertain = highlightUncertain
         currentShowHiragana = showHiragana
         currentTapToSplit = tapToSplit
+        currentTextSizeSp = size
 
         val focusedCanRegister = allowWordRegister &&
             focusedIndex in items.indices &&
@@ -172,26 +204,6 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         }
         singleScroll.visibility = if (currentMaxLines == 1) View.VISIBLE else View.GONE
         wrapScroll.visibility = if (currentMaxLines == 2) View.VISIBLE else View.GONE
-        clearWrapResizeRunnable()
-        if (currentMaxLines == 2) {
-            val resizeRunnable = Runnable {
-                wrapResizeRunnable = null
-                val maxWrapHeight = dp(96)
-                val lp = wrapScroll.layoutParams ?: return@Runnable
-                if (wrapBand.measuredHeight > maxWrapHeight) {
-                    if (lp.height != maxWrapHeight) {
-                        lp.height = maxWrapHeight
-                        wrapScroll.layoutParams = lp
-                    }
-                } else if (lp.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
-                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
-                    wrapScroll.layoutParams = lp
-                }
-            }
-            wrapResizeRunnable = resizeRunnable
-            wrapScroll.post(resizeRunnable)
-        }
-
         rebuildSegments()
         scheduleUndoExpiry(undoSegmentIndex, undoRemainingMs)
     }
@@ -200,12 +212,16 @@ class BunsetsuEditBarView @JvmOverloads constructor(
 
     fun hasPendingUndoTimer(): Boolean = undoClearRunnable != null
 
-    fun hasPendingWrapResize(): Boolean = wrapResizeRunnable != null
-
-    private fun clearWrapResizeRunnable() {
-        val runnable = wrapResizeRunnable ?: return
-        wrapResizeRunnable = null
-        wrapScroll.removeCallbacks(runnable)
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (currentMaxLines != 2 || MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) return
+        // Use the actual wrapped rows on the first frame, including larger ruby and system fonts.
+        val lines = wrapBand.flexLines
+        if (lines.size <= 2) return
+        val overflow = wrapScroll.measuredHeight - lines[0].crossSize - lines[1].crossSize
+        if (overflow > 0) {
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(measuredHeight - overflow, MeasureSpec.AT_MOST))
+        }
     }
 
     fun dismissDragPopup() {
@@ -230,7 +246,6 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     fun release() {
         dismissDragPopup()
         clearUndoTimer()
-        clearWrapResizeRunnable()
         listener = null
         registerWordButton.setOnClickListener(null)
         confirmButton.setOnClickListener(null)
@@ -244,14 +259,12 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         if (visibility != View.VISIBLE) {
             dismissDragPopup()
             clearUndoTimer()
-            clearWrapResizeRunnable()
         }
     }
 
     override fun onDetachedFromWindow() {
         dismissDragPopup()
         clearUndoTimer()
-        clearWrapResizeRunnable()
         super.onDetachedFromWindow()
     }
 
@@ -406,7 +419,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         // so in annotated mode measure its ruby rather than indexing the surface string.
         val readingLabels = mutableListOf<TextView>()
         if (currentShowHiragana) {
-            val reading = label(item.reading, 16f, focused)
+            val reading = label(item.reading, currentTextSizeSp.toFloat(), focused)
             row.addView(reading)
             readingLabels.add(reading)
         } else {
@@ -417,8 +430,8 @@ class BunsetsuEditBarView @JvmOverloads constructor(
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
                 }
-                val base = label(span.base, 14f, focused)
-                val ruby = if (hasRuby) label(span.ruby, 9f, false) else null
+                val base = label(span.base, baseSizeSp(currentTextSizeSp), focused)
+                val ruby = if (hasRuby) label(span.ruby, rubySizeSp(currentTextSizeSp), false) else null
                 if (ruby != null) cell.addView(ruby)
                 cell.addView(base)
                 row.addView(cell)
@@ -732,7 +745,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
                 row.addView(
                     TextView(context).apply {
                         text = cps[i]
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, currentTextSizeSp * 13f / DEFAULT_TEXT_SIZE_SP)
                         setTextColor(cellTextColor)
                         typeface = if (role != CharChangeRole.KEEP) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                         gravity = Gravity.CENTER
@@ -759,16 +772,27 @@ class BunsetsuEditBarView @JvmOverloads constructor(
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
         )
+        // A floating bar is itself a subwindow. Attach its drag preview to the IME window.
+        val anchor = listener?.popupAnchor() ?: this
         val loc = IntArray(2)
-        getLocationInWindow(loc)
-        val popupX = (loc[0] + (width - row.measuredWidth) / 2).coerceAtLeast(dp(4))
-        val popupY = (loc[1] - row.measuredHeight - dp(8)).coerceAtLeast(0)
+        getLocationOnScreen(loc)
+        var popupX = (loc[0] + (width - row.measuredWidth) / 2).coerceAtLeast(dp(4))
+        var popupY = (loc[1] - row.measuredHeight - dp(8)).coerceAtLeast(0)
+        if (Build.VERSION.SDK_INT >= 29) {
+            popup.setIsLaidOutInScreen(true)
+        } else {
+            val inWindow = IntArray(2)
+            anchor.getLocationOnScreen(loc)
+            anchor.getLocationInWindow(inWindow)
+            popupX -= loc[0] - inWindow[0]
+            popupY -= loc[1] - inWindow[1]
+        }
 
         runCatching {
             if (popup.isShowing) {
                 popup.update(popupX, popupY, row.measuredWidth, row.measuredHeight)
             } else {
-                popup.showAtLocation(this, Gravity.NO_GRAVITY, popupX, popupY)
+                popup.showAtLocation(anchor, Gravity.NO_GRAVITY, popupX, popupY)
             }
         }
     }

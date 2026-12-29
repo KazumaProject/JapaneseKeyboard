@@ -91,6 +91,32 @@
             app:iconSpaceReserved="false" />
 
         <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:dependency="bunsetsu_edit_bar_preference"
+            android:key="bunsetsu_edit_bar_floating_preference"
+            android:summaryOff="@string/bunsetsu_edit_bar_floating_summary_off"
+            android:summaryOn="@string/bunsetsu_edit_bar_floating_summary_on"
+            android:title="@string/bunsetsu_edit_bar_floating_title"
+            app:iconSpaceReserved="false" />
+
+        <SeekBarPreference
+            android:defaultValue="16"
+            android:dependency="bunsetsu_edit_bar_preference"
+            android:key="bunsetsu_edit_bar_text_size_preference"
+            android:max="24"
+            android:title="@string/bunsetsu_edit_bar_text_size_title"
+            app:iconSpaceReserved="false"
+            app:min="12"
+            app:showSeekBarValue="true"
+            app:updatesContinuously="true" />
+
+        <Preference
+            android:key="bunsetsu_edit_bar_preview"
+            android:layout="@layout/view_bunsetsu_edit_bar_preview"
+            android:persistent="false"
+            android:selectable="false" />
+
+        <SwitchPreferenceCompat
             android:defaultValue="true"
             android:dependency="bunsetsu_edit_bar_preference"
             android:key="bunsetsu_edit_bar_hiragana_preference"

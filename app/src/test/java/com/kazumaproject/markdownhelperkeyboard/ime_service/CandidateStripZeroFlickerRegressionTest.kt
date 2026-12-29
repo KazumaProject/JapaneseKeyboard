@@ -48,6 +48,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCan
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.InlineSuggestionStripState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarSessionController
+import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarWindow
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRequestToken
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
@@ -828,6 +829,67 @@ class CandidateStripZeroFlickerRegressionTest {
                 layoutHost(harness.container)
                 assertFalse("$mode: stale bar after refresh failure", bar.isVisible)
             }
+        }
+    }
+
+    @Test
+    fun floatingBunsetsuEditBarKeepsKeyboardHeightRejectsStaleTapsAndDetaches() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val harness = createHarness(controller.get())
+            val service = harness.service
+            val binding = harness.mainBinding
+            val input = inputFlow(service)
+            val session = ReflectionHelpers.getField<BunsetsuEditBarSessionController>(
+                service, "bunsetsuEditBarController",
+            )
+            fun display(config: BunsetsuEditBarConfig) {
+                ReflectionHelpers.setField(service, "bunsetsuEditBarConfig", config)
+                ReflectionHelpers.callInstanceMethod<Unit>(service, "refreshBunsetsuEditBarAppearanceAndLayout")
+                layoutHost(harness.container)
+            }
+
+            input.value = "き"
+            publishCandidates(service, "き", "木", "き")
+            display(BunsetsuEditBarConfig())
+            val heightWithoutBar = binding.root.height
+            session.updateFromConversion("き", listOf(BunsetsuSegmentState("き", "木")), null)
+            val floating = BunsetsuEditBarConfig(enabled = true, floating = true, textSizeSp = 24)
+            display(floating)
+            val panel = ReflectionHelpers.getField<BunsetsuEditBarWindow>(service, "bunsetsuBarWindow")
+            assertTrue(panel.bar.isAttachedToWindow)
+            assertFalse(binding.bunsetsuEditBarContainer.isVisible)
+            assertTrue(binding.suggestionRecyclerView.isShown)
+            assertEquals(heightWithoutBar, binding.root.height)
+
+            display(floating.copy(floating = false))
+            assertFalse(panel.isShowing)
+            assertNull(panel.bar.parent)
+            assertTrue(binding.bunsetsuEditBarContainer.isShown)
+            assertTrue(binding.root.height > heightWithoutBar)
+
+            display(floating)
+            assertEquals(heightWithoutBar, binding.root.height)
+            input.value = "きょう"
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(48))
+            assertTrue(panel.bar.isShown)
+            assertFalse(panel.bar.isEnabled)
+            val beforeTap = harness.editText.text.toString()
+            val oldLabel = service.getString(R.string.bunsetsu_edit_bar_segment_cd, "木", "き")
+            panel.bar.allViews.single { it.contentDescription == oldLabel }.performClick()
+            panel.bar.findViewById<View>(R.id.bunsetsu_bar_confirm_button).performClick()
+            assertEquals(-1, session.currentState().focusedIndex)
+            assertEquals("きょう", input.value)
+            assertEquals(beforeTap, harness.editText.text.toString())
+
+            session.updateFromConversion("きょう", listOf(BunsetsuSegmentState("きょう", "今日")), null)
+            publishCandidates(service, "きょう", "今日", "きょう")
+            layoutHost(harness.container)
+            assertTrue(panel.bar.isShown && panel.bar.isEnabled)
+            doReturn(mock(android.app.Dialog::class.java)).`when`(service).getWindow()
+            service.onWindowHidden()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(panel.isShowing)
+            assertNull(panel.bar.parent)
         }
     }
 
