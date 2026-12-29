@@ -19109,10 +19109,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 if (!dispatchDirectTextIfNeeded(output.text)) _inputString.value += output.text
             }
             is MorseOutput.Romaji -> {
-                if (dispatchDirectTextIfNeeded(output.text)) return true
+                if (currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT) {
+                    return tryAutoCloseOpeningBracket(output.text) || dispatchDirectTextIfNeeded(output.text)
+                }
                 val converter = romajiConverter ?: return false
                 setCurrentInputModeForSession(InputMode.ModeJapanese)
-                morseRomajiComposition = true
                 val existingInput = inputString.value
                 val nextInput = if (isDefaultRomajiHenkanMap) {
                     converter.convertCustomLayoutAppend(existingInput, output.text)
@@ -19120,6 +19121,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     customRomajiScreenConverter?.convertAppend(existingInput, output.text)
                         ?: (existingInput + output.text)
                 }
+                if (tryAutoCloseAppendedRomajiBracket(output.text, existingInput, nextInput)) {
+                    morseRomajiComposition = false
+                    return true
+                }
+                morseRomajiComposition = true
                 preeditState.transition(nextInput = nextInput) {
                     composingRomajiTracker.recordTransition(
                         beforeInput = existingInput,
@@ -25122,7 +25128,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             TenKeyQWERTYMode.Custom -> {
                                 if (text.isEmpty()) return
                                 val shiftedText = outputCase(text)
-                                if (dispatchDirectTextIfNeeded(shiftedText)) {
+                                val direct = isCustomLayoutDirectMode ||
+                                    currentInputBehavior == ResolvedInputBehavior.DIRECT_COMMIT
+                                if ((direct && tryAutoCloseOpeningBracket(shiftedText)) ||
+                                    dispatchDirectTextIfNeeded(shiftedText)
+                                ) {
                                     consumeCustomKeyboardOneShotShift()
                                     return
                                 }
@@ -26185,6 +26195,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             !isShiftOrCapsActive
         }
         if (!shouldConvert) {
+            if (!isMultiChar && tryAutoCloseOpeningBracket(shiftedText)) return
             val literal = input + shiftedText
             preeditState.transition(nextInput = literal) {
                 customRomajiLiterals.insert(input.length, literal.length, stringInTail.get().length)
@@ -26204,6 +26215,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             engine.customScreenConverter?.convertAppend(pending, inputToConvert)
         } ?: (pending + inputToConvert)
         val nextInput = if (literalEnd == 0) converted else input.take(literalEnd) + converted
+        if (tryAutoCloseAppendedRomajiBracket(inputToConvert, input, nextInput)) return
         preeditState.transition(nextInput = nextInput) {
             composingRomajiTracker.recordTransition(
                 beforeInput = input,
@@ -45960,6 +45972,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             down && up
         } else connection.commitText(character.toString(), 1)
         fever.committed(character.toString(), success)
+    }
+
+    private fun tryAutoCloseAppendedRomajiBracket(raw: String, before: String, after: String): Boolean {
+        // Use the mapped character (e.g. [ → 「) only when the previous composition is unchanged.
+        if (!autoCloseOpeningBracketPreference || raw.length != 1 ||
+            after.length != before.length + 1 || !after.startsWith(before)
+        ) return false
+        return tryAutoCloseOpeningBracket(after.last().toString())
     }
 
     private fun tryAutoCloseOpeningBracket(text: String): Boolean {

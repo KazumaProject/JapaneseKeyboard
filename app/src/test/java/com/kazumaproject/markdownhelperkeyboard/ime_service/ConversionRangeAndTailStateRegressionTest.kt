@@ -27,6 +27,7 @@ import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.floating_cursor.FloatingCursorSettings
+import com.kazumaproject.markdownhelperkeyboard.ime_service.input_behavior.ResolvedInputBehavior
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.CustomRomajiScreenConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
@@ -293,15 +294,36 @@ class ConversionRangeAndTailStateRegressionTest {
     }
 
     @Test
+    fun autoCloseOpeningBracketCustomDirectCommitBehavior() {
+        prepareBracketInput(TenKeyQWERTYMode.Custom)
+        Reflect.setField(service, "currentInputBehavior", ResolvedInputBehavior.DIRECT_COMMIT)
+        listener.onAction(KeyAction.Text("("), false)
+        assertAutoClosedParentheses()
+    }
+
+    @Test
+    fun autoCloseOpeningBracketMorseRomajiDirectCommit() {
+        prepareBracketInput(TenKeyQWERTYMode.Morse)
+        Reflect.setField(service, "currentInputBehavior", ResolvedInputBehavior.DIRECT_COMMIT)
+        enterMorseParenthesis()
+        assertAutoClosedParentheses()
+    }
+
+    @Test
     fun autoCloseOpeningBracketMorseRomajiInput() {
         prepareBracketInput(TenKeyQWERTYMode.Morse)
+        enterMorseParenthesis()
+        assertAutoClosedParentheses()
+    }
+
+    private fun enterMorseParenthesis() {
         val view = binding.inflateMorseView()
         Reflect.callInstanceMethod<Unit>(
             service, "configureMorseView", ClassParameter.from(MorseKeyboardView::class.java, view),
         )
         val map = MorsePresets.maps().single { it.id == MorsePresets.ROMAJI }
         assertTrue(view.onOutput(requireNotNull(map.decode("-.--."))))
-        assertAutoClosedParentheses()
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
