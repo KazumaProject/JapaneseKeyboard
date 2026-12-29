@@ -2,13 +2,17 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.Editable
 import android.text.Selection
 import android.text.SpannableString
+import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.ExtractedText
@@ -16,6 +20,8 @@ import android.view.inputmethod.ExtractedTextRequest
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.PopupWindow
+import android.widget.TextView
+import androidx.core.view.allViews
 import androidx.core.view.isVisible
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.GridLayoutManager
@@ -31,12 +37,17 @@ import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
+import com.kazumaproject.markdownhelperkeyboard.converter.session.KanaKanjiConversionSession
+import com.kazumaproject.markdownhelperkeyboard.converter.session.KanaKanjiQueryRequest
+import com.kazumaproject.markdownhelperkeyboard.converter.session.KanaKanjiQueryResult
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCandidateListAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.InlineSuggestionStripState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarSessionController
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRequestToken
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
@@ -54,9 +65,12 @@ import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateReranker
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import com.kazumaproject.markdownhelperkeyboard.text_macro.ExpandedMacro
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +81,7 @@ import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -78,6 +93,8 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.spy
 import org.mockito.Mockito.verify
+import org.mockito.kotlin.any
+import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -748,6 +765,196 @@ class CandidateStripZeroFlickerRegressionTest {
                 assertEquals("いい天気", harness.adapter.suggestions.first().string)
                 harness.adapter.unregisterAdapterDataObserver(recorder)
             }
+        }
+    }
+
+    @Test
+    fun bunsetsuEditBarStaysVisibleButReadOnlyWhileTypingUntilResultsOrFailure() {
+        for (live in listOf(false, true)) for (separate in listOf(false, true)) {
+            val mode = "live=$live, separate=$separate"
+            Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+                val harness = createHarness(controller.get(), liveConversion = live)
+                val service = harness.service
+                ReflectionHelpers.setField(service, "bunsetsuSeparation", separate)
+                ReflectionHelpers.setField(
+                    service, "bunsetsuEditBarConfig",
+                    BunsetsuEditBarConfig(enabled = true, hideCandidatesUntilFocus = false),
+                )
+                val session = ReflectionHelpers.getField<BunsetsuEditBarSessionController>(
+                    service, "bunsetsuEditBarController",
+                )
+                val bar = harness.mainBinding.bunsetsuEditBarContainer
+                val input = inputFlow(service)
+                fun publish(surface: String) {
+                    val reading = input.value
+                    session.updateFromConversion(reading, listOf(BunsetsuSegmentState(reading, surface)), null)
+                    publishCandidates(service, reading, surface, reading)
+                    layoutHost(harness.container)
+                }
+
+                input.value = "き"
+                publish("木")
+                assertTrue(mode, bar.isShown && bar.height > 0)
+                val originalHeight = bar.height
+                input.value = "きょう"
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(48))
+                layoutHost(harness.container)
+                assertTrue("$mode: bar disappeared while awaiting candidates", bar.isShown)
+                assertEquals(mode, originalHeight, bar.height)
+                assertTrue(mode, harness.mainBinding.suggestionRecyclerView.isShown)
+                assertTrue(mode, harness.adapter.showingRetainedCandidates)
+
+                val beforeTap = harness.editText.text.toString()
+                val oldSegment = bar.context.getString(R.string.bunsetsu_edit_bar_segment_cd, "木", "き")
+                bar.allViews.single { it.contentDescription == oldSegment }.performClick()
+                assertEquals(mode, -1, session.currentState().focusedIndex)
+                bar.findViewById<View>(R.id.bunsetsu_bar_confirm_button).performClick()
+                assertEquals(mode, "きょう", input.value)
+                assertEquals(mode, beforeTap, harness.editText.text.toString())
+
+                publish("今日")
+                val newSegment = bar.context.getString(R.string.bunsetsu_edit_bar_segment_cd, "今日", "きょう")
+                assertTrue(mode, bar.allViews.any { it.isShown && it.contentDescription == newSegment })
+                assertFalse(mode, harness.adapter.showingRetainedCandidates)
+
+                input.value = "きょうは"
+                layoutHost(harness.container)
+                assertTrue(mode, bar.isShown)
+                val request = coordinator(service).requests.value
+                ReflectionHelpers.callInstanceMethod<Unit>(
+                    service, "restoreRawComposingTextAfterCandidateFailure",
+                    ClassParameter.from(request.javaClass, request),
+                )
+                layoutHost(harness.container)
+                assertFalse("$mode: stale bar after refresh failure", bar.isVisible)
+            }
+        }
+    }
+
+    @Test
+    fun bunsetsuEditBarCandidateTapUpdatesOnlyTheFocusedSegmentAndRestoresItsSelection() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val harness = createHarness(controller.get(), liveConversion = true, candidateTabVisible = false)
+            val service = harness.service
+            val binding = harness.mainBinding
+            ReflectionHelpers.setField(service, "isVibration", false)
+            ReflectionHelpers.setField(service, "bunsetsuSeparation", false)
+            ReflectionHelpers.setField(
+                service, "bunsetsuEditBarConfig", BunsetsuEditBarConfig(enabled = true, tapToSplit = false),
+            )
+            // Install the actual strip listener. Calling setCandidateClick directly bypasses its stale-input check.
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                service, "setSuggestionRecyclerView",
+                ClassParameter.from(MainLayoutBinding::class.java, binding),
+                ClassParameter.from(FlexboxLayoutManager::class.java, FlexboxLayoutManager(controller.get())),
+            )
+            val session = ReflectionHelpers.getField<BunsetsuEditBarSessionController>(
+                service, "bunsetsuEditBarController",
+            )
+            fun segment(reading: String, text: String) = BunsetsuSegmentState(
+                reading, text, listOf(candidate(text, reading.length), candidate(reading)),
+                hasConvertedDisplay = true, candidatesLoaded = true,
+            )
+            val first = segment("にげながら", "逃げながら")
+            val second = segment("めざ", "メザ")
+            val reading = first.reading + second.reading
+            inputFlow(service).value = reading
+            session.updateFromConversion(reading, listOf(first, second), null)
+            val whole = publishCandidates(service, reading, "逃げながら目指す", reading)
+            ReflectionHelpers.setField(
+                service, "latestBunsetsuConversionSnapshot", BunsetsuConversionSnapshot(reading, whole, emptyMap()),
+            )
+            layoutHost(harness.container)
+
+            fun tapSegment(segment: BunsetsuSegmentState, text: String = segment.displayText) {
+                val bar = binding.bunsetsuEditBarContainer
+                val label = bar.context.getString(R.string.bunsetsu_edit_bar_segment_cd, text, segment.reading)
+                assertTrue(bar.allViews.filterIsInstance<TextView>().any {
+                    it.isShown && it.text.toString() == segment.reading
+                })
+                assertTrue(bar.allViews.single { it.contentDescription == label }.performClick())
+                layoutHost(harness.container)
+                val expected = if (session.currentState().focusedIndex < 0) whole else segment.candidates
+                assertEquals(expected, harness.adapter.suggestions)
+            }
+            fun candidateView(index: Int) =
+                requireNotNull(binding.suggestionRecyclerView.findViewHolderForAdapterPosition(index)).itemView
+            fun candidateColor(index: Int): Int {
+                val drawable = requireNotNull(candidateView(index).background).current as GradientDrawable
+                return requireNotNull(drawable.color).defaultColor
+            }
+
+            tapSegment(first)
+            tapSegment(first)
+            assertEquals(-1, session.currentState().focusedIndex)
+            assertEquals("逃げながら目指す", harness.editText.text.toString())
+            assertFalse(candidateView(0).isSelected)
+            tapSegment(first)
+            assertTrue(candidateView(1).performClick())
+            layoutHost(harness.container)
+            candidateView(1).isPressed = false
+            assertTrue(candidateView(1).isSelected)
+            assertFalse(candidateView(0).isSelected)
+            val selectedColor = candidateColor(1)
+            assertNotEquals(candidateColor(0), selectedColor)
+            assertEquals("にげながらメザ", harness.editText.text.toString())
+            assertEquals(1, session.currentState().segments[0].state.selectedIndex)
+            assertEquals(0, session.currentState().segments[1].state.selectedIndex)
+            assertEquals(reading, inputFlow(service).value)
+
+            tapSegment(first, "にげながら")
+            assertEquals(-1, session.currentState().focusedIndex)
+            assertEquals("にげながらメザ", harness.editText.text.toString())
+            assertFalse(candidateView(1).isSelected)
+            tapSegment(second)
+            tapSegment(first, "にげながら")
+            assertTrue(candidateView(1).isSelected)
+            assertEquals(selectedColor, candidateColor(1))
+            assertTrue(candidateView(0).performClick())
+            assertEquals("逃げながらメザ", harness.editText.text.toString())
+            assertEquals(0, session.currentState().segments[0].state.selectedIndex)
+
+            // Drag the boundary one kana left. Only conversion results are supplied by the test.
+            val converter = mock(KanaKanjiConversionSession::class.java)
+            runBlocking {
+                whenever(converter.query(any())).thenAnswer {
+                    val query = it.getArgument<KanaKanjiQueryRequest>(0).input
+                    KanaKanjiQueryResult(when (query) {
+                        "にげなが" -> listOf(candidate("逃げなが"), candidate("逃げ名が"))
+                        "らめざ" -> listOf(candidate("ラメ座"))
+                        else -> error("Unexpected segment: $query")
+                    })
+                }
+            }
+            ReflectionHelpers.setField(service, "kanaKanjiConversionSession", converter)
+            ReflectionHelpers.getField<CompletableDeferred<KanaKanjiEngine>>(service, "kanaKanjiEngineReady")
+                .complete(mock(KanaKanjiEngine::class.java))
+            ReflectionHelpers.getField<ExecutorCoroutineDispatcher>(service, "kanaKanjiConversionDispatcher").close()
+            ReflectionHelpers.setField(
+                service, "kanaKanjiConversionDispatcher", Executor { it.run() }.asCoroutineDispatcher(),
+            )
+            layoutHost(harness.container)
+            val bar = binding.bunsetsuEditBarContainer
+            val label = bar.context.getString(R.string.bunsetsu_edit_bar_boundary_cd, "逃げながら", "メザ")
+            val boundary = bar.allViews.single { it.contentDescription == label }
+            val start = SystemClock.uptimeMillis()
+            val step = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, boundary.resources.displayMetrics)
+            fun touch(action: Int, x: Float) {
+                val event = MotionEvent.obtain(start, start, action, x, 10f, 0)
+                try { boundary.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            touch(MotionEvent.ACTION_DOWN, step)
+            touch(MotionEvent.ACTION_MOVE, 0f)
+            touch(MotionEvent.ACTION_UP, 0f)
+            layoutHost(harness.container)
+            assertEquals("にげなが", session.currentState().focusedSegment?.reading)
+            assertEquals(listOf("逃げなが", "逃げ名が"), harness.adapter.suggestions.map { it.string })
+            assertTrue(candidateView(0).isSelected)
+            assertEquals(selectedColor, candidateColor(0))
+            assertEquals("逃げながラメ座", harness.editText.text.toString())
+            assertTrue(candidateView(1).performClick())
+            assertEquals("逃げ名がラメ座", harness.editText.text.toString())
+            assertEquals(reading, inputFlow(service).value)
         }
     }
 

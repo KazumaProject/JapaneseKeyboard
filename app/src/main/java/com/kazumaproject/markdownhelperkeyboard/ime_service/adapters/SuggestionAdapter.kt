@@ -52,6 +52,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.QWERTY_GLIDE
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
 import com.kazumaproject.markdownhelperkeyboard.gemma.GemmaTranslationManager
 import com.kazumaproject.markdownhelperkeyboard.ime_service.CandidateStripLayoutPolicy
+import com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.InlineSuggestionToggle
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.correctReading
@@ -644,7 +645,7 @@ class SuggestionAdapter internal constructor(
         onZeroQueryCloseClickListener = { source.onZeroQueryCloseClickListener?.invoke() }
         onShowSoftKeyboardClick = { source.onShowSoftKeyboardClick?.invoke() }
         mirrorSplitRowFrom(source)
-        updateHighlightPosition(source.highlightedPosition)
+        updateHighlightPosition(source.highlightedPosition, source.editBarColors)
     }
 
     internal fun mirrorSplitRowFrom(source: SuggestionAdapter) {
@@ -1088,6 +1089,7 @@ class SuggestionAdapter internal constructor(
         }
 
     private var highlightedPosition: Int = RecyclerView.NO_POSITION
+    private var editBarColors: CandidatePanelColors? = null
     internal var retainedForPendingZeroQuery: Boolean = false
         private set
 
@@ -1966,8 +1968,8 @@ class SuggestionAdapter internal constructor(
         val imageView: ImageView = itemView.findViewById(R.id.shortcut_entry_image)
     }
 
-    private var floatingPanelColors: com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors? = null
-    internal fun setFloatingPanelColors(colors: com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors) {
+    private var floatingPanelColors: CandidatePanelColors? = null
+    internal fun setFloatingPanelColors(colors: CandidatePanelColors) {
         if (floatingPanelColors == colors) return
         floatingPanelColors = colors
         if (floatingPanelWidth > 0) notifyDataSetChanged()
@@ -2391,7 +2393,7 @@ class SuggestionAdapter internal constructor(
         val root = holder.itemView
         val density = root.resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
-        val colors = floatingPanelColors ?: com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors.resolve(root.context)
+        val colors = floatingPanelColors ?: CandidatePanelColors.resolve(root.context)
         val ink = colors.text
         if (holder is ShortcutViewHolder || holder is ShortcutEntryViewHolder || holder is ZeroQueryToggleViewHolder) {
             if (holder is ZeroQueryToggleViewHolder) {
@@ -2416,7 +2418,9 @@ class SuggestionAdapter internal constructor(
             root.background = null
             return
         }
-        val selected = position == 0 && (holder is SuggestionViewHolder || holder is ZeroQueryViewHolder)
+        val selected = if (editBarColors != null && holder is SuggestionViewHolder) {
+            root.isSelected
+        } else position == 0 && (holder is SuggestionViewHolder || holder is ZeroQueryViewHolder)
         val candidateText = when (holder) {
             is SuggestionViewHolder -> holder.text
             is ZeroQueryViewHolder -> holder.text
@@ -3187,7 +3191,10 @@ class SuggestionAdapter internal constructor(
         allowYomi: Boolean,
         isHighlighted: Boolean,
     ) {
-        applyCandidateItemBackground(holder.itemView)
+        // Pressed state ends on touch-up, but a segment choice stays selected.
+        val selected = editBarColors?.takeIf { isHighlighted }
+        holder.itemView.isSelected = selected != null
+        applyCandidateItemBackground(holder.itemView, selected?.selection)
         val formulaPresentation = suggestion.presentation
         val isFormula = formulaPresentation != null
         (holder.itemView as? CandidateReadingLayout)?.fitFirstCandidate =
@@ -3233,15 +3240,12 @@ class SuggestionAdapter internal constructor(
                 holder.itemView.context, yomiPresentation.textSize)
         } else yomiPresentation.textSize
 
-        candidateTextColor?.let { color ->
+        (selected?.selectionText ?: candidateTextColor)?.let { color ->
             holder.text.setTextColor(color)
-            // 必要であれば typeText（[半]などの補足テキスト）にも同じ色、またはその色の薄い版などを適用
             holder.typeText.setTextColor(color)
             holder.yomiText.setTextColor(color)
         }
-        holder.formulaView.setFormulaTextColor(
-            candidateTextColor ?: holder.text.currentTextColor
-        )
+        holder.formulaView.setFormulaTextColor(holder.text.currentTextColor)
 
         val displayedBody = if (suggestion.type == 15.toByte()) readingCorrectionString.first else suggestion.string
         (holder.text as CandidateCharacterTextView).setCharacterIndicators(
@@ -3476,7 +3480,7 @@ class SuggestionAdapter internal constructor(
         }
     }
 
-    private fun applyCandidateItemBackground(itemView: View) {
+    private fun applyCandidateItemBackground(itemView: View, selection: Int? = null) {
         val backgroundColor = candidateItemColorState.backgroundColor
         val pressedColor = candidateItemColorState.pressedBackgroundColor
         itemView.findViewById<View>(R.id.candidate_divider)?.let { divider ->
@@ -3497,6 +3501,13 @@ class SuggestionAdapter internal constructor(
                     divider.layoutParams = params
                 }
             }
+        }
+        if (selection != null) {
+            itemView.background = GradientDrawable().apply {
+                cornerRadius = candidateItemColorState.cornerRadiusDp * itemView.resources.displayMetrics.density
+                setColor(selection)
+            }
+            return
         }
         if (feverCandidateBorders) {
             itemView.background = com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
@@ -3527,10 +3538,11 @@ class SuggestionAdapter internal constructor(
         }
     }
 
-    fun updateHighlightPosition(newPosition: Int) {
+    internal fun updateHighlightPosition(newPosition: Int, segmentColors: CandidatePanelColors? = null) {
         if (newPosition != RecyclerView.NO_POSITION) flushStripFrame()
         val previous = highlightedPosition
         highlightedPosition = newPosition
+        editBarColors = segmentColors
         if (previous != RecyclerView.NO_POSITION) {
             notifyCandidateDisplayItemChanged(previous)
         }

@@ -25,9 +25,11 @@ import com.kazumaproject.markdownhelperkeyboard.variant.AppVariantConfig
 /** Grouped configuration for the interactive bunsetsu editing bar. */
 data class BunsetsuEditBarConfig(
     val enabled: Boolean = false,
-    val hideCandidatesUntilFocus: Boolean = true,
+    val hideCandidatesUntilFocus: Boolean = false,
     val maxLines: Int = 1,
     val highlightUncertain: Boolean = true,
+    val showHiragana: Boolean = true,
+    val tapToSplit: Boolean = true,
 )
 
 /** Grouped configuration for underline-free committed-state live input. */
@@ -650,6 +652,8 @@ data class ImePreferencesSnapshot(
                     maxLines = appPreference.bunsetsu_edit_bar_max_lines_preference
                         .toIntOrNull()?.coerceIn(1, 2) ?: 1,
                     highlightUncertain = appPreference.bunsetsu_edit_bar_highlight_uncertain_preference,
+                    showHiragana = appPreference.bunsetsu_edit_bar_hiragana_preference,
+                    tapToSplit = appPreference.bunsetsu_edit_bar_tap_to_split_preference,
                 ),
                 committedPreeditConfig = CommittedPreeditConfig(
                     enabled = appPreference.committed_preedit_input_preference,

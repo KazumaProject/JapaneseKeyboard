@@ -93,6 +93,24 @@
         <SwitchPreferenceCompat
             android:defaultValue="true"
             android:dependency="bunsetsu_edit_bar_preference"
+            android:key="bunsetsu_edit_bar_hiragana_preference"
+            android:summaryOff="@string/bunsetsu_edit_bar_hiragana_summary_off"
+            android:summaryOn="@string/bunsetsu_edit_bar_hiragana_summary_on"
+            android:title="@string/bunsetsu_edit_bar_hiragana_title"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:dependency="bunsetsu_edit_bar_preference"
+            android:key="bunsetsu_edit_bar_tap_to_split_preference"
+            android:summaryOff="@string/bunsetsu_edit_bar_tap_to_split_summary_off"
+            android:summaryOn="@string/bunsetsu_edit_bar_tap_to_split_summary_on"
+            android:title="@string/bunsetsu_edit_bar_tap_to_split_title"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:dependency="bunsetsu_edit_bar_preference"
             android:key="bunsetsu_edit_bar_hide_candidates_preference"
             android:summaryOff="@string/bunsetsu_edit_bar_hide_candidates_summary_off"
             android:summaryOn="@string/bunsetsu_edit_bar_hide_candidates_summary_on"

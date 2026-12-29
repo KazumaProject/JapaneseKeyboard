@@ -938,6 +938,8 @@ object AppPreference {
     const val CONVERSION_CURSOR_RESIZE_RANGE_KEY = "conversion_cursor_resize_range_preference"
 
     const val BUNSETSU_EDIT_BAR_KEY = "bunsetsu_edit_bar_preference"
+    const val BUNSETSU_EDIT_BAR_HIRAGANA_KEY = "bunsetsu_edit_bar_hiragana_preference"
+    const val BUNSETSU_EDIT_BAR_TAP_TO_SPLIT_KEY = "bunsetsu_edit_bar_tap_to_split_preference"
     const val BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY = "bunsetsu_edit_bar_hide_candidates_preference"
     const val BUNSETSU_EDIT_BAR_MAX_LINES_KEY = "bunsetsu_edit_bar_max_lines_preference"
     const val BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_KEY = "bunsetsu_edit_bar_highlight_uncertain_preference"
@@ -959,8 +961,12 @@ object AppPreference {
         Pair(CONVERSION_KEEP_COMPOSING_TEXT_KEY, false)
 
     private val BUNSETSU_EDIT_BAR_PREFERENCE = Pair(BUNSETSU_EDIT_BAR_KEY, false)
+    private val BUNSETSU_EDIT_BAR_HIRAGANA_PREFERENCE =
+        Pair(BUNSETSU_EDIT_BAR_HIRAGANA_KEY, true)
+    private val BUNSETSU_EDIT_BAR_TAP_TO_SPLIT_PREFERENCE =
+        Pair(BUNSETSU_EDIT_BAR_TAP_TO_SPLIT_KEY, true)
     private val BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_PREFERENCE =
-        Pair(BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY, true)
+        Pair(BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY, false)
     private val BUNSETSU_EDIT_BAR_MAX_LINES_PREFERENCE =
         Pair(BUNSETSU_EDIT_BAR_MAX_LINES_KEY, "1")
     private val BUNSETSU_EDIT_BAR_HIGHLIGHT_UNCERTAIN_PREFERENCE =
@@ -4873,6 +4879,24 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(BUNSETSU_EDIT_BAR_PREFERENCE.first, value)
+        }
+
+    var bunsetsu_edit_bar_hiragana_preference: Boolean
+        get() = preferences.getBoolean(
+            BUNSETSU_EDIT_BAR_HIRAGANA_PREFERENCE.first,
+            BUNSETSU_EDIT_BAR_HIRAGANA_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(BUNSETSU_EDIT_BAR_HIRAGANA_PREFERENCE.first, value)
+        }
+
+    var bunsetsu_edit_bar_tap_to_split_preference: Boolean
+        get() = preferences.getBoolean(
+            BUNSETSU_EDIT_BAR_TAP_TO_SPLIT_PREFERENCE.first,
+            BUNSETSU_EDIT_BAR_TAP_TO_SPLIT_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(BUNSETSU_EDIT_BAR_TAP_TO_SPLIT_PREFERENCE.first, value)
         }
 
     var bunsetsu_edit_bar_hide_candidates_preference: Boolean
