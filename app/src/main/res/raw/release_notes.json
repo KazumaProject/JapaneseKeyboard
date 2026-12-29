@@ -25,6 +25,10 @@
       {
         "type": "fix",
         "text": "Shortcut dialogs, the keyboard switcher and other popups now use the colors of your selected theme or skin."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed a memory leak after using Gemma or Zenz in the Full edition."
       }
     ]
   },
