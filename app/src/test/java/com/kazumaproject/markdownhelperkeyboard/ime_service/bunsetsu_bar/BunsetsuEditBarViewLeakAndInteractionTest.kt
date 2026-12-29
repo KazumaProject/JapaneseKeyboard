@@ -3,6 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar
 import android.app.Activity
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Looper
 import android.os.SystemClock
@@ -14,6 +15,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.allViews
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
@@ -212,6 +214,150 @@ class BunsetsuEditBarViewLeakAndInteractionTest {
                     assertEquals(panel.text, label.currentTextColor)
                 }
             }
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun dragPreviewSeparatesReadingsAtTheProposedBoundaryEvenWithIdenticalThemeColors() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            activity.setTheme(R.style.Theme_MarkdownKeyboard)
+            val bar = BunsetsuEditBarView(activity)
+            activity.setContentView(bar)
+            bar.applyThemeColors(
+                CandidatePanelColors(
+                    background = Color.WHITE, candidate = Color.WHITE, text = Color.BLACK,
+                    selection = Color.WHITE, selectionText = Color.WHITE, pressed = Color.WHITE,
+                ),
+            )
+            val items = sampleItems()
+            bar.render(items, 1, -1, showHiragana = false, tapToSplit = false)
+            bar.measure(
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            bar.layout(0, 0, 1080, bar.measuredHeight)
+            val step = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, bar.resources.displayMetrics)
+            fun View.touch(action: Int, delta: Int = 0) {
+                val now = SystemClock.uptimeMillis()
+                val event = MotionEvent.obtain(now, now, action, 100f + delta * step, 10f, 0)
+                try { dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            fun checkPreview(vararg expected: String, changed: Boolean = true) {
+                val popup = requireNotNull(shadowOf(activity.application).latestPopupWindow)
+                val content = popup.contentView as ViewGroup
+                val labels = content.allViews.filterIsInstance<TextView>().toList()
+                val marker = content.allViews.single { it.javaClass == View::class.java }
+                val parts = content.allViews.filter { it is TextView || it == marker }.toList()
+                assertEquals(expected.toList(), parts.map { if (it is TextView) it.text.toString() else "|" })
+                fun View.fill() = (background as GradientDrawable).color!!.defaultColor
+                assertTrue(ColorUtils.calculateContrast(marker.fill(), Color.WHITE) >= 3.0)
+                for (label in labels) {
+                    assertTrue(ColorUtils.calculateContrast(label.currentTextColor, label.fill()) >= 4.5)
+                }
+                val i = parts.indexOf(marker)
+                if (changed && i in 1 until labels.size) {
+                    assertTrue(ColorUtils.calculateContrast(labels[i - 1].fill(), labels[i].fill()) >= 3.0)
+                }
+                // Constrain the popup to a narrow window. The marker must remain visible
+                // even when it is near the end of a reading wider than the window.
+                val width = (step * 6).toInt()
+                content.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                )
+                content.layout(0, 0, width, content.measuredHeight)
+                val bounds = Rect()
+                marker.getDrawingRect(bounds)
+                content.offsetDescendantRectToMyCoords(marker, bounds)
+                bounds.offset(-content.scrollX, 0)
+                assertTrue(bounds.left >= 0 && bounds.right <= width)
+            }
+
+            val boundary = bar.allViews.single {
+                it.contentDescription == activity.getString(
+                    R.string.bunsetsu_edit_bar_boundary_cd, items[0].displayText, items[1].displayText,
+                )
+            }
+            boundary.touch(MotionEvent.ACTION_DOWN)
+            boundary.touch(MotionEvent.ACTION_MOVE, -1)
+            checkPreview("ここで", "|", "はきものを", "ぬぐ")
+            boundary.touch(MotionEvent.ACTION_MOVE, 0)
+            checkPreview("ここでは", "|", "きものを", "ぬぐ", changed = false)
+            boundary.touch(MotionEvent.ACTION_MOVE, 1)
+            checkPreview("ここではき", "|", "ものを", "ぬぐ")
+            boundary.touch(MotionEvent.ACTION_MOVE, 4)
+            checkPreview("ここではきものを", "|", "ぬぐ")
+            boundary.touch(MotionEvent.ACTION_MOVE, 5)
+            checkPreview("ここではきものをぬ", "|", "ぐ")
+            boundary.touch(MotionEvent.ACTION_MOVE, 6)
+            checkPreview("ここではきものをぬぐ", "|")
+            boundary.touch(MotionEvent.ACTION_MOVE, -4)
+            checkPreview("|", "ここではきものを", "ぬぐ")
+            boundary.touch(MotionEvent.ACTION_CANCEL)
+            assertFalse(bar.isDragPopupShowing())
+
+            val split = bar.findViewById<View>(R.id.bunsetsu_bar_split_button)
+            split.touch(MotionEvent.ACTION_DOWN)
+            checkPreview("ここでは", "きも", "|", "のを", "ぬぐ")
+            split.touch(MotionEvent.ACTION_CANCEL)
+            assertFalse(bar.isDragPopupShowing())
+
+            bar.render(listOf(BunsetsuBandItem("😀テスト", "😀てすと")), 0, -1, tapToSplit = false)
+            split.touch(MotionEvent.ACTION_DOWN)
+            split.touch(MotionEvent.ACTION_MOVE, -1)
+            checkPreview("😀", "|", "てすと")
+            split.touch(MotionEvent.ACTION_CANCEL)
+        }
+    }
+
+    @Test
+    fun dragPreviewClosesOnReleaseEvenWhenJoinUndoExpiresDuringTheDrag() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            activity.setTheme(R.style.Theme_MarkdownKeyboard)
+            val bar = BunsetsuEditBarView(activity)
+            activity.setContentView(bar)
+            var committed: BoundaryEditOutcome? = null
+            bar.listener = object : BunsetsuEditBarView.Listener {
+                override fun onSegmentTapped(segmentIndex: Int) = Unit
+                override fun onBoundaryTapJoin(rightSegmentIndex: Int) = Unit
+                override fun onBoundaryEditCommitted(outcome: BoundaryEditOutcome) { committed = outcome }
+                override fun onUndoJoinClicked() = Unit
+                override fun onConfirmClicked() = Unit
+            }
+            val items = sampleItems()
+            bar.render(items, focusedIndex = 0, undoSegmentIndex = 0, undoRemainingMs = 4_000L)
+            bar.measure(
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            bar.layout(0, 0, 1080, bar.measuredHeight)
+            val boundary = bar.allViews.single {
+                it.contentDescription == activity.getString(
+                    R.string.bunsetsu_edit_bar_boundary_cd, items[0].displayText, items[1].displayText,
+                )
+            }
+            val rect = Rect().also(boundary::getDrawingRect)
+            bar.offsetDescendantRectToMyCoords(boundary, rect)
+            val now = SystemClock.uptimeMillis()
+            fun touch(action: Int, offset: Float) {
+                val event = MotionEvent.obtain(
+                    now, SystemClock.uptimeMillis(), action, rect.exactCenterX() + offset, rect.exactCenterY(), 0,
+                )
+                try { bar.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            touch(MotionEvent.ACTION_DOWN, 0f)
+            touch(MotionEvent.ACTION_MOVE, -40f)
+            assertTrue(bar.isDragPopupShowing())
+            assertTrue(bar.hasPendingUndoTimer())
+            shadowOf(Looper.getMainLooper()).idleFor(4_100, java.util.concurrent.TimeUnit.MILLISECONDS)
+            assertFalse(bar.hasPendingUndoTimer())
+            assertTrue(bar.allViews.none { it.contentDescription == activity.getString(R.string.bunsetsu_edit_bar_undo_cd) })
+            touch(MotionEvent.ACTION_UP, -40f)
+            assertFalse(bar.isDragPopupShowing())
+            assertTrue(committed?.isNoOp == false)
         }
     }
 
