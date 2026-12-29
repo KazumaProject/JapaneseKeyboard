@@ -55,6 +55,7 @@ internal class AdaptiveKeyIcons(private val context: Context) {
         color: Int,
         theme: AdaptiveRenderTheme,
         appearance: AdaptiveKeyAppearance = AdaptiveKeyAppearance(),
+        overrideResId: Int? = null,
     ): Boolean {
         if (currentTheme !== theme) {
             clear()
@@ -66,7 +67,7 @@ internal class AdaptiveKeyIcons(private val context: Context) {
             else drawQwertyMode(canvas, widthPx, heightPx, color, theme, appearance)
             return true
         }
-        val resId = when (keyId) {
+        val resId = overrideResId ?: when (keyId) {
             AdaptivePresets.KEY_ID_CURSOR_LEFT -> R.drawable.baseline_arrow_left_24
             AdaptivePresets.KEY_ID_CURSOR_RIGHT -> R.drawable.baseline_arrow_right_24
             AdaptivePresets.KEY_ID_PREV -> R.drawable.undo_24px

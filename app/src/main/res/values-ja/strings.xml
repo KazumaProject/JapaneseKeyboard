@@ -2398,6 +2398,8 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_editor_title">キー配置の調整</string>
     <string name="fit_report_title">指の癖カルテ</string>
     <string name="fit_settings_category_profile">プロファイルと位置合わせ</string>
+    <string name="fit_settings_input_method">12キーの入力方式</string>
+    <string name="fit_settings_input_method_summary">フィットの設定とプロファイルは入力方式ごとに保存します。スミレ入力 β では、スミレのキー配列と操作設定を使います。</string>
     <string name="fit_settings_category_adaptation">タッチ判定と操作</string>
     <string name="fit_settings_category_visual">表示スタイルと見た目</string>
     <string name="fit_settings_category_data">指の癖カルテとデータ管理</string>

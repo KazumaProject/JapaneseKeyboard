@@ -392,6 +392,20 @@ class FlickKeyboardView @JvmOverloads constructor(
     private fun isUnsupported(key: KeyData): Boolean =
         key.keyType == null
 
+    /** Set before setKeyboard so the same Sumire layout can switch between regular and Fit. */
+    var keySurface: FlickKeySurface? = null
+        set(value) {
+            if (field === value) return
+            cancelTrackedTouchState()
+            if (field == null || value == null || field?.showFlickGuide != value.showFlickGuide) {
+                keyboardRenderRevision++
+            }
+            field?.release()
+            field = value
+            requestLayout()
+            invalidate()
+        }
+
     // Used only for the built-in Sumire layout. User-defined layouts keep the legacy path.
     private var geometry = KeyboardGeometry()
     private var geometryBaseHeight = 0
@@ -428,6 +442,10 @@ class FlickKeyboardView @JvmOverloads constructor(
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         val base = if (!geometry.isDefault && geometryBaseHeight > 0 && height > geometryBaseHeight) geometryBaseHeight else height
         super.onLayout(changed, left, top, right, top + base)
+        keySurface?.let { surface ->
+            currentLayout?.let { surface.layout(this, it) }
+            return
+        }
         if (geometry.isDefault) return
         val items = keyInfos.map { KeyboardGeometryItem(it.view, KeyboardGeometryGroup.SINGLE) }
         val result = KeyboardViewGeometry.apply(this, items, geometry, qwerty = false, baselineHeight = base.toFloat())
@@ -481,6 +499,7 @@ class FlickKeyboardView @JvmOverloads constructor(
     private val lastLocalXByPointer = mutableMapOf<Int, Float>()
     private var borderWidth: Int = 1
     private var flickGuideEnabled: Boolean = false
+    private val showFlickGuide get() = flickGuideEnabled || keySurface?.showFlickGuide == true
     private var flickGuideAllowsMultiCharacterLabels: Boolean = false
     private var flickGuideTextSizeSp: Float = 9f
     private var flickGuideMaxCodePoints: Int = 1
@@ -847,6 +866,7 @@ class FlickKeyboardView @JvmOverloads constructor(
     }
 
     override fun dispatchDraw(canvas: Canvas) {
+        keySurface?.draw(this, canvas)
         super.dispatchDraw(canvas)
         if (deleteScrubberController.isRendering) {
             deleteScrubberController.draw(canvas)
@@ -1796,7 +1816,7 @@ class FlickKeyboardView @JvmOverloads constructor(
         val eligibleMultiCharacterLabel =
             (flickGuideAllowsMultiCharacterLabels || keyData.popupMapConfig != null) && !keyData.isSpecialKey
         if (
-            !flickGuideEnabled ||
+            !showFlickGuide ||
             (!singleCharacterLabel && !eligibleMultiCharacterLabel) ||
             !labels.hasVisibleGuides()
         ) {
@@ -1994,6 +2014,10 @@ class FlickKeyboardView @JvmOverloads constructor(
             }
         }
 
+        if (keySurface != null) {
+            keyView.background = null
+            keyView.stateListAnimator = null
+        }
         return keyView
     }
 
@@ -2082,7 +2106,7 @@ class FlickKeyboardView @JvmOverloads constructor(
 
     private fun attachKeyBehavior(keyView: View, keyData: KeyData): Any? {
         val popupConfig = keyData.popupMapConfig
-        if (flickGuideEnabled && keyView is AutoSizeButton && popupConfig != null && !isUnsupported(keyData)) {
+        if (showFlickGuide && keyView is AutoSizeButton && popupConfig != null && !isUnsupported(keyData)) {
             popupConfig.map(popupConfig.startMapId)?.let { startMap ->
                 applyResolvedGuideLabels(
                     keyView,
@@ -2548,7 +2572,16 @@ class FlickKeyboardView @JvmOverloads constructor(
 
                     val segmentedDrawable: SegmentedBackgroundDrawable
 
-                    if (themeMode == "custom") {
+                    if (keySurface != null) {
+                        // Standard flick draws its two-line lettering inside the background.
+                        segmentedDrawable = SegmentedBackgroundDrawable(
+                            label, Color.TRANSPARENT, Color.TRANSPARENT, getGuideTextColor(keyData),
+                            cornerRadius = 0f, primaryTextSizePx = primaryTextSizePx,
+                            secondaryTextSizePx = secondaryTextSizePx
+                        )
+                        keyView.background = segmentedDrawable
+                        keyView.setTextColor(Color.TRANSPARENT)
+                    } else if (themeMode == "custom") {
                         if (customBorderEnable) {
                             keyView.backgroundTintList = null
 
@@ -3538,6 +3571,7 @@ class FlickKeyboardView @JvmOverloads constructor(
         val displayScaleX: Float = 1f,
         val displayScaleY: Float = 1f,
         val inverseKeyMatrix: Matrix? = null,
+        val gestureTransform: Matrix? = null,
         val ownerOriginX: Float = 0f,
         val ownerOriginY: Float = 0f,
         val ownerScaleX: Float = 1f,
@@ -3774,7 +3808,7 @@ class FlickKeyboardView @JvmOverloads constructor(
     }
 
     private fun findTargetView(displayX: Float, displayY: Float): MotionTarget? {
-        if (!geometry.isDefault) return findGeometryTarget(displayX, displayY)
+        if (keySurface != null || !geometry.isDefault) return findGeometryTarget(displayX, displayY)
         when (keyHitTestMode) {
             KeyHitTestMode.NEAREST_KEY -> return findNearestKeyTarget(displayX, displayY)
             KeyHitTestMode.NEAREST_KEY_IN_KEY_CELLS ->
@@ -3814,27 +3848,35 @@ class FlickKeyboardView @JvmOverloads constructor(
         val x = (displayX - location[0]) / sx
         val y = (displayY - location[1]) / sy
         if (x < 0f || x >= width || y < 0f || y >= height) return null
+        val surface = keySurface
+        val selected = if (surface != null) {
+            surface.hitTest(this, x, y)
+        } else findTransformedKey(x, y)
+        if (selected == null || !selected.isEnabled || selected.visibility != View.VISIBLE) return null
+        val inverse = Matrix()
+        if (!selected.matrix.invert(inverse)) return null
+        val local = KeyboardViewGeometry.parentToLocal(selected, x, y) ?: return null
+        val inside = KeyboardViewGeometry.containsParentPoint(selected, x, y)
+        return MotionTarget(
+            view = selected, displayOriginX = 0f, displayOriginY = 0f,
+            localOffsetX = if (inside) 0f else local.first.coerceIn(0f, selected.width - 1f) - local.first,
+            localOffsetY = if (inside) 0f else local.second.coerceIn(0f, selected.height - 1f) - local.second,
+            gestureTransform = surface?.gestureTransform(indexOfChild(selected), displayX, displayY),
+            inverseKeyMatrix = inverse, ownerOriginX = location[0].toFloat(), ownerOriginY = location[1].toFloat(),
+            ownerScaleX = sx, ownerScaleY = sy, keyLeft = selected.left, keyTop = selected.top,
+        )
+    }
+
+    private fun findTransformedKey(x: Float, y: Float): View? {
         val views = keyInfos.filter {
             it.view.visibility == View.VISIBLE && it.view.width > 0 && it.view.height > 0 &&
                 (it.view.isEnabled || isUnsupported(it.keyData))
         }.map { it.view }
         val hit = views.firstOrNull { KeyboardViewGeometry.containsParentPoint(it, x, y) }
-        val selected = hit ?: if (keyHitTestMode == KeyHitTestMode.NEAREST_KEY) views.minByOrNull { key ->
+        return hit ?: if (keyHitTestMode == KeyHitTestMode.NEAREST_KEY) views.minByOrNull { key ->
             val (cx, cy) = KeyboardViewGeometry.centerInParent(key)
             (x - cx) * (x - cx) + (y - cy) * (y - cy)
         } else null
-        selected ?: return null
-        if (!selected.isEnabled) return null
-        val inverse = Matrix()
-        if (!selected.matrix.invert(inverse)) return null
-        val local = KeyboardViewGeometry.parentToLocal(selected, x, y) ?: return null
-        return MotionTarget(
-            view = selected, displayOriginX = 0f, displayOriginY = 0f,
-            localOffsetX = if (hit == null) local.first.coerceIn(0f, selected.width - 1f) - local.first else 0f,
-            localOffsetY = if (hit == null) local.second.coerceIn(0f, selected.height - 1f) - local.second else 0f,
-            inverseKeyMatrix = inverse, ownerOriginX = location[0].toFloat(), ownerOriginY = location[1].toFloat(),
-            ownerScaleX = sx, ownerScaleY = sy, keyLeft = selected.left, keyTop = selected.top,
-        )
     }
 
     /**
@@ -3946,8 +3988,14 @@ class FlickKeyboardView @JvmOverloads constructor(
                 }
             }
         }
-        val displayX = source.displayX(pointerIndex)
-        val displayY = source.displayY(pointerIndex)
+        var displayX = source.displayX(pointerIndex)
+        var displayY = source.displayY(pointerIndex)
+        target.gestureTransform?.let { transform ->
+            val point = floatArrayOf(displayX, displayY)
+            transform.mapPoints(point)
+            displayX = point[0]
+            displayY = point[1]
+        }
         when (action) {
             MotionEvent.ACTION_DOWN ->
                 scheduleAssignedLongPress(source.getPointerId(pointerIndex), target, displayX, displayY, downTime)
@@ -3991,6 +4039,7 @@ class FlickKeyboardView @JvmOverloads constructor(
             )
         }
         target.view.dispatchTouchEvent(childEvent)
+        if (keySurface != null) invalidate()
         childEvent.recycle()
     }
 
@@ -4452,6 +4501,7 @@ class FlickKeyboardView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        keySurface?.release()
         doubleTapActionDispatcher.cancel()
         cancelDeleteScrubberMode()
         lastLocalXByPointer.clear()

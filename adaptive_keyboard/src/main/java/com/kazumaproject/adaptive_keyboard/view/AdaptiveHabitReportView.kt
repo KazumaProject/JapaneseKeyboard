@@ -9,6 +9,7 @@ import android.view.View
 import androidx.core.graphics.ColorUtils
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveHabitSummary
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSettings
@@ -27,6 +28,7 @@ class AdaptiveHabitReportView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     private val renderer = AdaptiveKeyboardRenderer(context)
+    var iconResolver: ((AdaptiveKeySpec) -> Int?)? = null
     var keyAppearance = AdaptiveKeyAppearance()
         set(value) {
             field = value
@@ -61,8 +63,10 @@ class AdaptiveHabitReportView @JvmOverloads constructor(
             settings = settings,
             theme = theme,
             appearance = keyAppearance,
-            labelResolver = { keyAppearance.previewLabel(context, profile.layoutKind, it) },
+            labelResolver = { if (iconResolver != null) it.label else keyAppearance.previewLabel(context, profile.layoutKind, it) },
+            iconResolver = iconResolver,
             subLabelsResolver = { key ->
+                if (iconResolver != null) return@drawKeyboard null
                 val entry = AdaptivePresets.TENKEY_KANA_MAP[key.id] ?: return@drawKeyboard null
                 buildMap {
                     entry.left?.let { put(com.kazumaproject.adaptive_keyboard.model.AdaptiveFlickDirection.LEFT, it) }
@@ -72,7 +76,7 @@ class AdaptiveHabitReportView @JvmOverloads constructor(
                 }
             },
             forceFullVisual = true,
-            showFlickAxesOverlay = true,
+            showFlickAxesOverlay = iconResolver == null,
         )
 
         // Overlay 16x10 heatmap density bubbles

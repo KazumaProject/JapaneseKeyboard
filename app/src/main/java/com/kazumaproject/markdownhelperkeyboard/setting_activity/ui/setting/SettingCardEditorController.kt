@@ -19,6 +19,7 @@ import com.google.android.material.R as MaterialR
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.CandidateReadingSizeLimits
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.adaptive.AdaptivePreferences
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.FlickPreviewDelaySettings
 import kotlin.math.abs
@@ -94,8 +95,12 @@ class SettingCardEditorController(
             is SettingDestinationType.ManagementDestination -> false
         }
 
+    // Search and favorite cards edit preferences without opening the Fit settings fragment.
+    private fun storageKey(key: String): String =
+        if (key.startsWith("fit_tenkey_")) AdaptivePreferences(context).tenkeyStorageKey(key) else key
+
     fun readSwitchPreference(target: SettingDestinationType.SwitchPreference): Boolean =
-        safeGetBoolean(target.preferenceKey, target.defaultValue)
+        safeGetBoolean(storageKey(target.preferenceKey), target.defaultValue)
 
     fun currentValueLabel(destination: SettingDestination): String? =
         when (val target = destination.destination) {
@@ -111,7 +116,7 @@ class SettingCardEditorController(
             is SettingDestinationType.SeekBarPreference ->
                 formatNumberPreferenceValue(
                     preferenceKey = target.preferenceKey,
-                    value = readIntPreference(target.preferenceKey, target.defaultValue),
+                    value = readIntPreference(storageKey(target.preferenceKey), target.defaultValue),
                 )
 
             is SettingDestinationType.EditTextPreference -> {
@@ -144,7 +149,8 @@ class SettingCardEditorController(
             ?: return
         if (entries.isEmpty() || entries.size != entryValues.size) return
 
-        val currentValue = readStringPreference(target.preferenceKey, target.defaultValue)
+        val key = storageKey(target.preferenceKey)
+        val currentValue = readStringPreference(key, target.defaultValue)
         val checkedIndex = entryValues.indexOf(currentValue)
             .takeIf { it >= 0 }
             ?: entryValues.indexOf(target.defaultValue).takeIf { it >= 0 }
@@ -154,7 +160,7 @@ class SettingCardEditorController(
             .setTitle(destination.title)
             .setSingleChoiceItems(entries, checkedIndex) { dialog, which ->
                 entryValues.getOrNull(which)?.let { value ->
-                    writeStringPreference(target.preferenceKey, value)
+                    writeStringPreference(key, value)
                     onChanged()
                 }
                 dialog.dismiss()
@@ -169,6 +175,7 @@ class SettingCardEditorController(
         target: SettingDestinationType.SeekBarPreference,
         onChanged: () -> Unit,
     ) {
+        val key = storageKey(target.preferenceKey)
         val readingSize = target.preferenceKey == AppPreference.LIVE_CONVERSION_CANDIDATE_YOMI_SIZE_KEY
         val maximum = if (readingSize) {
             CandidateReadingSizeLimits.maximumSp(context)
@@ -180,10 +187,10 @@ class SettingCardEditorController(
             max = maximum,
             step = target.increment,
             defaultValue = target.defaultValue.coerceIn(target.min, maximum),
-            currentValue = readIntPreference(target.preferenceKey, target.defaultValue),
+            currentValue = readIntPreference(key, target.defaultValue),
             unit = "",
             onSave = { value ->
-                writeIntPreference(target.preferenceKey, value)
+                writeIntPreference(key, value)
                 onChanged()
             },
         )
@@ -346,13 +353,11 @@ class SettingCardEditorController(
     }
 
     private fun listPreferenceLabel(target: SettingDestinationType.ListPreference): String {
+        val currentValue = readStringPreference(storageKey(target.preferenceKey), target.defaultValue)
         val entries = runCatching { context.resources.getStringArray(target.entriesResId) }
-            .getOrNull()
-            ?: return readStringPreference(target.preferenceKey, target.defaultValue)
+            .getOrNull() ?: return currentValue
         val entryValues = runCatching { context.resources.getStringArray(target.entryValuesResId) }
-            .getOrNull()
-            ?: return readStringPreference(target.preferenceKey, target.defaultValue)
-        val currentValue = readStringPreference(target.preferenceKey, target.defaultValue)
+            .getOrNull() ?: return currentValue
         val index = entryValues.indexOf(currentValue)
         return if (index >= 0) {
             entries.getOrNull(index) ?: currentValue
@@ -409,7 +414,7 @@ class SettingCardEditorController(
         value: Boolean,
     ) {
         preferences.edit()
-            .putBoolean(target.preferenceKey, value)
+            .putBoolean(storageKey(target.preferenceKey), value)
             .apply()
         if (target.preferenceKey == "app_setting_language_preference") {
             if (value) {

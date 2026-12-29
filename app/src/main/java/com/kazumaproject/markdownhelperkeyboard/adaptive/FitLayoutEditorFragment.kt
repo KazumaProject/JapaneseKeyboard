@@ -23,13 +23,15 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveRenderTheme
-import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPresentationContext
-import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveLayoutEditorView
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPresentationContext
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
+import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.SumireSpecialKeyRepository
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 import kotlin.math.roundToInt
 
 /**
@@ -42,7 +44,11 @@ import kotlin.math.roundToInt
 @AndroidEntryPoint
 class FitLayoutEditorFragment : Fragment() {
 
+    @Inject lateinit var sumireKeys: SumireSpecialKeyRepository
+    private lateinit var prefs: AdaptivePreferences
+    private var sumireGuide: FitSumireGuide? = null
     private lateinit var layoutKind: AdaptiveLayoutKind
+    private val isSumire get() = layoutKind == AdaptiveLayoutKind.TENKEY && prefs.isFitSumire
     private lateinit var theme: AdaptiveRenderTheme
     private var contentContainer: View? = null
     private var editorView: AdaptiveLayoutEditorView? = null
@@ -69,7 +75,7 @@ class FitLayoutEditorFragment : Fragment() {
         savedInstanceState: Bundle?,
     ): View {
         val ctx = requireContext()
-        val prefs = AdaptivePreferences(ctx)
+        prefs = AdaptivePreferences(ctx)
         val keyboardContext = KeyboardPresentationContext.create(ctx)
         theme = KeyboardVisualStyle.read(keyboardContext).adaptiveTheme(keyboardContext, layoutKind)
         val accentTint = ColorStateList.valueOf(theme.accentColor)
@@ -110,11 +116,12 @@ class FitLayoutEditorFragment : Fragment() {
 
         // Editor Canvas
         val editor = AdaptiveLayoutEditorView(ctx).apply {
-            keyAppearance = when (layoutKind) {
-                AdaptiveLayoutKind.TENKEY -> KeyboardKeyPresentation.adaptiveTenkeyAppearance(
+            keyAppearance = when {
+                isSumire -> fitSumireAppearance()
+                layoutKind == AdaptiveLayoutKind.QWERTY -> KeyboardKeyPresentation.adaptiveQwertyAppearance()
+                else -> KeyboardKeyPresentation.adaptiveTenkeyAppearance(
                     fitGuide = prefs.settings(layoutKind).showFlickGuide,
                 )
-                AdaptiveLayoutKind.QWERTY -> KeyboardKeyPresentation.adaptiveQwertyAppearance()
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -283,26 +290,41 @@ class FitLayoutEditorFragment : Fragment() {
 
         contentContainer = content
         ResponsiveSettingsLayout.applyCenteredMaxWidth(content)
-        val surface = AdaptivePreferences.currentOrientationSurface(ctx)
-        val active = prefs.activeProfile(layoutKind, surface)
-        bindProfile(active)
         return ScrollView(ctx).apply {
             setBackgroundColor(theme.fieldPalette.backgroundArgb)
             addView(content)
         }
     }
 
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        val ctx = requireContext()
+        val active = prefs.activeProfile(layoutKind, AdaptivePreferences.currentOrientationSurface(ctx))
+        if (!isSumire) {
+            bindProfile(active)
+            return
+        }
+        loadFitSumireGuide(sumireKeys, requireNotNull(contentContainer)) {
+            sumireGuide = it
+            bindProfile(active)
+        }
+    }
+
     private fun bindProfile(profile: AdaptiveProfile) {
-        val ctx = context ?: return
-        val prefs = AdaptivePreferences(ctx)
-        editorView?.bind(profile, prefs.settings(layoutKind), theme)
+        val editor = editorView ?: return
+        val guide = sumireGuide
+        val displayed = guide?.display(profile) ?: profile
+        if (guide != null) {
+            editor.iconResolver = guide::icon
+            editor.onProfileChanged = { prefs.saveProfile(profile.withSumireEdits(displayed.keys, it)) }
+        }
+        editor.bind(displayed, prefs.settings(layoutKind), theme)
         rebuildProfileButtons(profile.id)
     }
 
     private fun rebuildProfileButtons(activeId: String) {
         val ctx = context ?: return
         val bar = profileBar ?: return
-        val prefs = AdaptivePreferences(ctx)
         val density = resources.displayMetrics.density
         fun dp(v: Float) = (v * density).toInt()
 
@@ -331,7 +353,7 @@ class FitLayoutEditorFragment : Fragment() {
     private fun syncControlsFromKey(key: AdaptiveKeySpec) {
         if (!isAdded) return
         updatingSliders = true
-        val label = editorView?.keyAppearance?.previewLabel(requireContext(), layoutKind, key) ?: key.label
+        val label = editorView?.previewLabel(key) ?: key.label
         selectedKeyTitle?.text = getString(R.string.fit_editor_selected_key, label)
         val sizePct = (key.sizeWeight * 100f).roundToInt().coerceIn(65, 145)
         sizeLabel?.text = getString(R.string.fit_editor_size_label, sizePct)
@@ -348,9 +370,11 @@ class FitLayoutEditorFragment : Fragment() {
     }
 
     private fun resetSelectedKey() {
-        val base = AdaptivePresets.createBaseKeys(layoutKind)
-            .firstOrNull { it.id == editorView?.selectedKeyId } ?: return
-        editorView?.updateSelectedKey { base }
+        val editor = editorView ?: return
+        val defaults = AdaptivePresets.createBaseKeys(layoutKind)
+        val keys = sumireGuide?.display(editor.currentProfile().copy(keys = defaults))?.keys ?: defaults
+        val base = keys.firstOrNull { it.id == editor.selectedKeyId } ?: return
+        editor.updateSelectedKey { base }
         syncControlsFromKey(base)
     }
 
@@ -367,6 +391,8 @@ class FitLayoutEditorFragment : Fragment() {
         contentContainer = null
         editorView?.onKeySelected = null
         editorView?.onProfileChanged = null
+        editorView?.iconResolver = null
+        sumireGuide = null
         editorView = null
         selectedKeyTitle = null
         sizeLabel = null

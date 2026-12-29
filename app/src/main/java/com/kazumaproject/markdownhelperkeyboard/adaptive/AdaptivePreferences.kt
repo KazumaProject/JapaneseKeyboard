@@ -3,6 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.adaptive
 import android.content.Context
 import android.content.res.Configuration
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.preference.PreferenceDataStore
 import androidx.preference.PreferenceManager
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveGripTag
@@ -25,6 +26,9 @@ class AdaptivePreferences(context: Context) {
     private val contextLocaleLang: String? =
         context.resources.configuration.locales.takeIf { !it.isEmpty }?.get(0)?.language
     private val prefs = PreferenceManager.getDefaultSharedPreferences(appContext)
+    // Keep a view's edits in its original namespace even if another screen switches methods.
+    val isFitSumire: Boolean = prefs.getString(KEY_INPUT_METHOD, null) == "sumire"
+
     private val isJapanese: Boolean
         get() {
             val appLocales = runCatching { AppCompatDelegate.getApplicationLocales() }.getOrNull()
@@ -40,7 +44,7 @@ class AdaptivePreferences(context: Context) {
         }
 
     private fun prefix(kind: AdaptiveLayoutKind): String = when (kind) {
-        AdaptiveLayoutKind.TENKEY -> "fit_tenkey"
+        AdaptiveLayoutKind.TENKEY -> if (isFitSumire) "fit_sumire" else "fit_tenkey"
         AdaptiveLayoutKind.QWERTY -> "fit_qwerty"
     }
 
@@ -49,6 +53,30 @@ class AdaptivePreferences(context: Context) {
 
     fun setSwapOnDropEnabled(kind: AdaptiveLayoutKind, enabled: Boolean) {
         prefs.edit().putBoolean("${prefix(kind)}_swap_on_drop", enabled).apply()
+    }
+
+    /** Keep the XML keys stable for search and navigation while scoping persisted Fit controls. */
+    internal fun tenkeyStorageKey(key: String): String =
+        if (key == KEY_INPUT_METHOD) key else key.replaceFirst("fit_tenkey", prefix(AdaptiveLayoutKind.TENKEY))
+
+    internal fun tenkeyPreferenceStore(): PreferenceDataStore = object : PreferenceDataStore() {
+        override fun getString(key: String, defValue: String?): String? =
+            prefs.getString(tenkeyStorageKey(key), defValue)
+
+        override fun putString(key: String, value: String?) =
+            prefs.edit().putString(tenkeyStorageKey(key), value).apply()
+
+        override fun getBoolean(key: String, defValue: Boolean): Boolean =
+            prefs.getBoolean(tenkeyStorageKey(key), defValue)
+
+        override fun putBoolean(key: String, value: Boolean) =
+            prefs.edit().putBoolean(tenkeyStorageKey(key), value).apply()
+
+        override fun getInt(key: String, defValue: Int): Int =
+            prefs.getInt(tenkeyStorageKey(key), defValue)
+
+        override fun putInt(key: String, value: Int) =
+            prefs.edit().putInt(tenkeyStorageKey(key), value).apply()
     }
 
     fun settings(kind: AdaptiveLayoutKind): AdaptiveSettings {
@@ -255,6 +283,7 @@ class AdaptivePreferences(context: Context) {
         "${prefix(kind)}_active_${surface.name.lowercase()}"
 
     companion object {
+        const val KEY_INPUT_METHOD = "fit_tenkey_input_method"
         const val MAX_CUSTOM_PROFILES = 12
         const val IMPORT_CAPACITY_EXCEEDED = -1
 

@@ -2,6 +2,13 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <PreferenceCategory android:title="@string/fit_settings_category_profile">
+        <ListPreference
+            android:key="fit_tenkey_input_method"
+            android:title="@string/fit_settings_input_method"
+            android:summary="@string/fit_settings_input_method_summary"
+            android:entries="@array/fit_input_method_entries"
+            android:entryValues="@array/fit_input_method_values"
+            android:defaultValue="tenkey" />
         <Preference
             android:key="fit_tenkey_active_profile"
             android:title="@string/fit_settings_active_profile" />

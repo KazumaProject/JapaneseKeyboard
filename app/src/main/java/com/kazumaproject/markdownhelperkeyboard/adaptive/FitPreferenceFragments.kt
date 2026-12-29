@@ -8,7 +8,9 @@ import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.os.bundleOf
+import androidx.preference.ListPreference
 import androidx.preference.Preference
+import androidx.preference.PreferenceScreen
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -106,6 +108,7 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
 
     private fun showImportDialog() {
         val ctx = context ?: return
+        val prefs = AdaptivePreferences(ctx)
         val input = EditText(ctx).apply {
             hint = "{ ... } / [ ... ]"
             minLines = 3
@@ -116,7 +119,7 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
             .setTitle(R.string.fit_settings_import_json)
             .setView(input)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                val count = AdaptivePreferences(ctx).importProfilesJson(layoutKind, input.text.toString())
+                val count = prefs.importProfilesJson(layoutKind, input.text.toString())
                 val msg = when (count) {
                     AdaptivePreferences.IMPORT_CAPACITY_EXCEEDED ->
                         getString(R.string.fit_toast_import_capacity, AdaptivePreferences.MAX_CUSTOM_PROFILES)
@@ -133,12 +136,13 @@ abstract class BaseFitPreferenceFragment : AsyncPreferenceFragment() {
 
     private fun showResetAllDialog() {
         val ctx = context ?: return
+        val prefs = AdaptivePreferences(ctx)
         activeDialog?.dismiss()
         activeDialog = MaterialAlertDialogBuilder(ctx)
             .setTitle(R.string.fit_settings_reset_all)
             .setMessage(R.string.fit_settings_reset_all_summary)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                AdaptivePreferences(ctx).resetAllLearningData(layoutKind)
+                prefs.resetAllLearningData(layoutKind)
                 Toast.makeText(ctx, getString(R.string.fit_toast_reset_done), Toast.LENGTH_SHORT).show()
                 refreshProfileSummary()
             }
@@ -157,6 +161,37 @@ class FitTenkeyPreferenceFragment : BaseFitPreferenceFragment() {
     override val preferencesXmlRes = R.xml.pref_fit_tenkey
     override val layoutKind = AdaptiveLayoutKind.TENKEY
     override val keyPrefix = "fit_tenkey"
+    private var showingSumire = false
+
+    override fun createPreferenceHierarchy(context: Context): PreferenceScreen {
+        val prefs = AdaptivePreferences(context)
+        preferenceManager.preferenceDataStore = prefs.tenkeyPreferenceStore()
+        configureHierarchyOnMain { showingSumire = prefs.isFitSumire }
+        return super.createPreferenceHierarchy(context)
+    }
+
+    override fun onPreferencesReady(savedInstanceState: Bundle?, rootKey: String?) {
+        super.onPreferencesReady(savedInstanceState, rootKey)
+        findPreference<ListPreference>(AdaptivePreferences.KEY_INPUT_METHOD)?.apply {
+            summaryProvider = Preference.SummaryProvider<ListPreference> {
+                "${it.entry}\n${it.context.getString(R.string.fit_settings_input_method_summary)}"
+            }
+            setOnPreferenceChangeListener { _, method ->
+                // ListPreference persists after this callback. Reload the controls from the new scope.
+                if (value != method) view?.post { refreshInputMethod() }
+                true
+            }
+        }
+    }
+
+    override fun onPreferencesResumed() = refreshInputMethod()
+
+    private fun refreshInputMethod() {
+        val ctx = context ?: return
+        if (preferencesReady && showingSumire != AdaptivePreferences(ctx).isFitSumire) {
+            reloadPreferences()
+        }
+    }
 }
 
 @AndroidEntryPoint
