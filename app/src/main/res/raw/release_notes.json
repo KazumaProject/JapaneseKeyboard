@@ -1,5 +1,34 @@
 [
   {
+    "versionName": "1.7.210",
+    "versionCode": 1023,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.210",
+    "summary": "Use templates and the calendar right on the keyboard. New settings let you customize the segment edit bar, English input and bracket pairing.",
+    "items": [
+      {
+        "type": "feature",
+        "text": "Open templates, text macros and the calendar from the shortcut toolbar without leaving the keyboard. Add and reorder date and time formats, or switch back to dialogs in settings."
+      },
+      {
+        "type": "improvement",
+        "text": "Float the segment edit bar above the keyboard and preview its text size as you adjust it. A fill and an outline now distinguish the two segments as you drag a divider."
+      },
+      {
+        "type": "feature",
+        "text": "English QWERTY has two new options. Add spaces between words when mixing taps and glides, or delete the previous word with one tap of Backspace. Turn them on separately in settings."
+      },
+      {
+        "type": "feature",
+        "text": "An optional setting inserts the matching closing bracket and places the cursor inside the pair. It is off by default."
+      },
+      {
+        "type": "fix",
+        "text": "Shortcut dialogs, the keyboard switcher and other popups now use the colors of your selected theme or skin."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.209",
     "versionCode": 1020,
     "date": "2026-12",
@@ -34,55 +63,6 @@
       {
         "type": "feature",
         "text": "Choose Kana or Sumire β under 12-key input method in Fit (12-Key) settings. Each method saves its own key layout and adjustments."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.206",
-    "versionCode": 1011,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.206",
-    "summary": "Try Underline-free live input and the Segment edit bar in Conversion Engine → Conversion and segments. Both are off by default.",
-    "items": [
-      {
-        "type": "feature",
-        "text": "With Underline-free live input, you can change candidates as you type. Choose whether Enter also starts a new line when it confirms your text."
-      },
-      {
-        "type": "feature",
-        "text": "Tap a segment to choose a candidate or add it to your dictionary. Drag a divider to adjust the segment length."
-      },
-      {
-        "type": "feature",
-        "text": "You can set the arrow keys to adjust the conversion range one character at a time. Move Segments with Cursor Keys takes priority when enabled."
-      },
-      {
-        "type": "feature",
-        "text": "Turn on the delete key scrubber in Optimization. Hold the delete key, slide to select text, then lift your finger to delete it."
-      },
-      {
-        "type": "feature",
-        "text": "Flick Sensitivity Studio shows the detection area as you adjust sensitivity in each direction. QWERTY has separate settings."
-      },
-      {
-        "type": "improvement",
-        "text": "Add or edit text clips and undo deletions from the keyboard. Search and filter clipboard history in Settings."
-      },
-      {
-        "type": "improvement",
-        "text": "Switch languages during voice input. On custom keyboards, you can set each voice key to Auto, Japanese or English."
-      },
-      {
-        "type": "improvement",
-        "text": "Key swapping is now optional in the Fit editor. Stealth Fit uses standard key shapes for 12-key and QWERTY."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed multi-touch on the Gojuon keyboard, conversion of ん before uppercase letters in custom romaji rules, and animations in some themes."
-      },
-      {
-        "type": "improvement",
-        "text": "Updated the Nazuna model that ranks conversion candidates in the Full edition."
       }
     ]
   }
