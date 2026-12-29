@@ -98,7 +98,6 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     private var undoClearRunnable: Runnable? = null
 
     private var dragPopupWindow: PopupWindow? = null
-    private var dragPopupContent: LinearLayout? = null
     private var currentItems: List<BunsetsuBandItem> = emptyList()
     private var currentFocusedIndex: Int = -1
     private var currentUndoIndex: Int = -1
@@ -227,7 +226,6 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     fun dismissDragPopup() {
         val popup = dragPopupWindow
         dragPopupWindow = null
-        dragPopupContent = null
         if (popup != null) {
             runCatching {
                 popup.dismiss()
@@ -698,86 +696,114 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         }
     }
 
+    private inner class DragPreview : HorizontalScrollView(context) {
+        private val surface = ColorUtils.setAlphaComponent(colors.background, 255)
+        private val ink = readableText(colors.text, surface)
+        private val accent = ColorUtils.compositeColors(colors.selection, surface)
+            .takeIf { ColorUtils.calculateContrast(it, surface) >= 3.0 } ?: ink
+        private var lastCursorCp = -1
+        private val row = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.HORIZONTAL
+        }
+        private val marker = View(context).apply {
+            background = buildRoundedBg(ink, dpF(2f))
+            layoutParams = LinearLayout.LayoutParams(dp(3), dp(32)).apply {
+                setMargins(dp(5), 0, dp(5), 0)
+            }
+        }
+
+        init {
+            isHorizontalScrollBarEnabled = false
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = buildRoundedBg(surface, dpF(12f))
+            addView(row)
+        }
+
+        private fun readableText(preferred: Int, fill: Int): Int = when {
+            ColorUtils.calculateContrast(preferred, fill) >= 4.5 -> ColorUtils.compositeColors(preferred, fill)
+            ColorUtils.calculateContrast(Color.WHITE, fill) >= 4.5 -> Color.WHITE
+            else -> Color.BLACK
+        }
+
+        fun render(items: List<BunsetsuBandItem>, outcome: BoundaryEditOutcome, cursorCp: Int) {
+            if (cursorCp == lastCursorCp) return
+            lastCursorCp = cursorCp
+            // Both sides can have the same change role. Use the actual proposed clauses,
+            // or the original boundaries when the drag returns to its starting point.
+            val clauses = outcome.clauses.ifEmpty {
+                items.map { ResegmentClause.Keep(it.reading, it.displayText) }
+            }
+            // The IME selects the first re-converted segment on release.
+            val focus = clauses.indexOfFirst { it !is ResegmentClause.Keep }
+            row.removeAllViews()
+            var startCp = 0
+            clauses.forEachIndexed { index, clause ->
+                if (startCp == cursorCp) row.addView(marker)
+                val changed = clause !is ResegmentClause.Keep
+                val fill = when {
+                    index == focus -> accent
+                    changed -> surface
+                    else -> ColorUtils.blendARGB(surface, ink, 0.08f)
+                }
+                val label = TextView(context).apply {
+                    text = clause.reading
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, currentTextSizeSp * 15f / DEFAULT_TEXT_SIZE_SP)
+                    setTextColor(readableText(if (index == focus) colors.selectionText else ink, fill))
+                    if (changed) typeface = Typeface.DEFAULT_BOLD
+                    includeFontPadding = false
+                    maxLines = 1
+                    gravity = Gravity.CENTER
+                    minimumHeight = dp(32)
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                    background = buildRoundedBg(fill, dpF(8f)).apply {
+                        if (changed && index != focus) setStroke(dpF(1.5f).roundToInt(), accent)
+                    }
+                }
+                row.addView(label, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                    if (index > 0 && startCp != cursorCp) marginStart = dp(4)
+                })
+                startCp += clause.reading.codePointCount(0, clause.reading.length)
+            }
+            if (startCp == cursorCp) row.addView(marker)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            super.onLayout(changed, l, t, r, b)
+            // Keep the edit in view even when the entire reading cannot fit.
+            scrollTo(marker.left + marker.width / 2 - (width - paddingLeft - paddingRight) / 2, 0)
+        }
+    }
+
     private fun showOrUpdateDragPopup(
         items: List<BunsetsuBandItem>,
         outcome: BoundaryEditOutcome,
         cursorCp: Int,
     ) {
-        val fullReading = items.joinToString("") { it.reading }
-        val cps = ArrayList<String>(outcome.charRoles.size)
-        var offset = 0
-        while (offset < fullReading.length) {
-            val cp = fullReading.codePointAt(offset)
-            cps.add(String(Character.toChars(cp)))
-            offset += Character.charCount(cp)
-        }
-        if (cps.isEmpty()) return
-
-        val row = dragPopupContent ?: LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            background = buildRoundedBg(colors.background, dpF(12f))
-            elevation = dpF(6f)
-        }.also { dragPopupContent = it }
-
-        row.removeAllViews()
-        for (i in 0..cps.size) {
-            if (i == cursorCp) {
-                row.addView(
-                    View(context).apply {
-                        setBackgroundColor(colors.selection)
-                    },
-                    LinearLayout.LayoutParams(dp(2).coerceAtLeast(2), dp(26)),
-                )
-            }
-            if (i < cps.size) {
-                val role = outcome.charRoles.getOrNull(i) ?: CharChangeRole.KEEP
-                val cellBg = when (role) {
-                    CharChangeRole.KEEP -> Color.TRANSPARENT
-                    CharChangeRole.MOVED, CharChangeRole.SPLIT -> colors.selection
-                    CharChangeRole.MERGED, CharChangeRole.AUTO_RESEGMENT -> colors.pressed
-                }
-                val cellTextColor = when (role) {
-                    CharChangeRole.MOVED, CharChangeRole.SPLIT -> colors.selectionText
-                    else -> colors.text
-                }
-                row.addView(
-                    TextView(context).apply {
-                        text = cps[i]
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, currentTextSizeSp * 13f / DEFAULT_TEXT_SIZE_SP)
-                        setTextColor(cellTextColor)
-                        typeface = if (role != CharChangeRole.KEEP) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                        gravity = Gravity.CENTER
-                        minimumWidth = dp(20)
-                        setPadding(dp(3), dp(3), dp(3), dp(3))
-                        background = buildRoundedBg(cellBg, dpF(5f))
-                    },
-                )
-            }
-        }
-
-        val popup = dragPopupWindow ?: PopupWindow(
-            row,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            false,
-        ).apply {
+        val preview = dragPopupWindow?.contentView as? DragPreview ?: DragPreview()
+        preview.render(items, outcome, cursorCp)
+        // A floating bar is itself a subwindow. Attach its drag preview to the IME window.
+        val anchor = listener?.popupAnchor() ?: this
+        val windowWidth = anchor.rootView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val margin = dp(4)
+        preview.measure(
+            MeasureSpec.makeMeasureSpec((windowWidth - 2 * margin).coerceAtLeast(1), MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+        )
+        val popupWidth = preview.measuredWidth
+        val popupHeight = preview.measuredHeight
+        val popup = dragPopupWindow ?: PopupWindow(preview, popupWidth, popupHeight, false).apply {
             isTouchable = false
             isOutsideTouchable = false
             isClippingEnabled = true
+            elevation = dpF(6f)
         }.also { dragPopupWindow = it }
 
-        row.measure(
-            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
-            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
-        )
-        // A floating bar is itself a subwindow. Attach its drag preview to the IME window.
-        val anchor = listener?.popupAnchor() ?: this
         val loc = IntArray(2)
         getLocationOnScreen(loc)
-        var popupX = (loc[0] + (width - row.measuredWidth) / 2).coerceAtLeast(dp(4))
-        var popupY = (loc[1] - row.measuredHeight - dp(8)).coerceAtLeast(0)
+        var popupX = (loc[0] + (width - popupWidth) / 2)
+            .coerceIn(margin, (windowWidth - popupWidth - margin).coerceAtLeast(margin))
+        var popupY = (loc[1] - popupHeight - dp(8)).coerceAtLeast(0)
         if (Build.VERSION.SDK_INT >= 29) {
             popup.setIsLaidOutInScreen(true)
         } else {
@@ -790,7 +816,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
 
         runCatching {
             if (popup.isShowing) {
-                popup.update(popupX, popupY, row.measuredWidth, row.measuredHeight)
+                popup.update(popupX, popupY, popupWidth, popupHeight)
             } else {
                 popup.showAtLocation(anchor, Gravity.NO_GRAVITY, popupX, popupY)
             }
