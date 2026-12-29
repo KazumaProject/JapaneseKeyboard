@@ -611,6 +611,7 @@ class ConversionRangeAndTailStateRegressionTest {
         assertEquals("めざ", tailRef.get())
 
         clearInvocations(editor)
+        editorState.composingHistory.clear()
         Reflect.callInstanceMethod<Unit>(
             service, "setEnterKeyAction",
             ClassParameter.from(List::class.java, listOf(head)),
@@ -624,6 +625,8 @@ class ConversionRangeAndTailStateRegressionTest {
             order.verify(editor).commitText("逃げながら", 1)
             order.verify(editor).setComposingText(any(), any())
             order.verify(editor).endBatchEdit()
+            assertEquals(listOf("めざ"), editorState.composingHistory)
+            assertNull(Reflect.getField<String?>(service, "deferredLiveComposingInput"))
             assertEquals("めざ", editorState.composing.toString())
             assertEquals("めざ", inputFlow.value)
             assertEquals("", tailRef.get())

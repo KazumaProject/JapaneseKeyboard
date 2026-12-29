@@ -32650,7 +32650,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             showInitialEnglishCaseCandidates(string, mainView)
             val previousPublish = candidatePublishVersion
-            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY) {
+            if (activeCommitBatchEditDepth > 0 && tailPromotedDuringCommit &&
+                stringInTail.get().isEmpty() && cursorWrittenComposing?.text == string
+            ) {
+                // The split tail is already visible. Rank it normally without rendering it again.
+                requestCandidateRefresh(CandidateShowFlag.Updating, string, typing = true)
+            } else if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY) {
                 handleTenKeyQwertyInput(string)
             } else {
                 handleDefaultInput(string)
@@ -33184,10 +33189,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun applyRawComposingFallback(input: String) {
+    private fun applyRawComposingFallback(
+        input: String,
+        spannable: SpannableString = createSpannableWithTail(input),
+    ) {
         setComposingTextAfterEdit(
             inputString = input,
-            spannableString = createSpannableWithTail(input),
+            spannableString = spannable,
             backgroundColor = if (customComposingTextPreference == true) {
                 inputCompositionAfterBackgroundColor
                     ?: getColor(com.kazumaproject.core.R.color.blue)
@@ -40457,6 +40465,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun commitSplitBunsetsuHead(output: String): Boolean {
+        val tail = stringInTail.get()
+        val tailText = SpannableString(tail)
         if (!beginBatchEdit()) return commitTextWithTailPromotionTracking(output)
         activeCommitBatchEditDepth++
         try {
@@ -40465,17 +40475,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 clearStaleCommitSelectionSuppression()
                 return false
             }
-            if (pendingTailPromotionAfterCommit && inputString.value.isEmpty()) {
-                val promoted = preeditState.promoteTail {
+            if (pendingTailPromotionAfterCommit && inputString.value.isEmpty() &&
+                stringInTail.get() == tail && tail.isNotEmpty()
+            ) {
+                // Editors can draw mid-batch. Restore the tail before publishing it triggers
+                // the immediate candidate lookup. It is still in stringInTail, so pass it once.
+                applyRawComposingFallback(tail, tailText)
+                preeditState.promoteTail {
                     pendingTailPromotionAfterCommit = false
                     tailPromotedDuringCommit = true
-                }
-                // The immediate input collector can defer rendering until live ranking finishes.
-                // Keep the reading in the editor while waiting, without replacing a ready result.
-                if (promoted != null && inputString.value == promoted.input &&
-                    stringInTail.get().isEmpty() && !composingTextArbiter.hasCanonicalText()
-                ) {
-                    applyRawComposingFallback(promoted.input)
                 }
             }
             return true
@@ -40497,8 +40505,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             dictionaryInputConnection == null && !committedPreeditConfig.enabled &&
             !committedPreeditCoordinator.isOpen && !isPhysicalFloatingCandidatePathActive()
         clearInputPreservingTailForCommit()
-        val committed = if (batchSplitHead) commitSplitBunsetsuHead(output)
-            else commitTextWithTailPromotionTracking(output)
+        val committed = if (batchSplitHead) {
+            commitSplitBunsetsuHead(output)
+        } else {
+            commitTextWithTailPromotionTracking(output)
+        }
         if (!committed) {
             clearZeroQueryCommittedContext()
             clearZeroQueryAllState(refresh = false)
