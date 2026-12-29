@@ -1,14 +1,18 @@
 [
   {
-    "versionName": "1.7.208",
-    "versionCode": 1017,
+    "versionName": "1.7.209",
+    "versionCode": 1020,
     "date": "2026-12",
-    "headline": "What's new in v1.7.208",
-    "summary": "Sumire now frees memory used by the keyboard layout sooner when you switch to another keyboard.",
+    "headline": "What's new in v1.7.209",
+    "summary": "Sumire now frees memory used by closed screens more reliably. The Full edition also makes fewer unwanted corrections during Japanese flick input with Nazuna.",
     "items": [
       {
         "type": "fix",
-        "text": "Fixed an issue that could keep the input guide, floating keyboard, or split keyboard in memory if Sumire shut down during a settings change."
+        "text": "In the Full edition, using Nazuna with Japanese flick typo correction is less likely to change a typed ending, such as turning 修正して。 into 修正した。 You can still select other candidates."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed an issue that could keep the settings screen in memory after you closed it, or retain the input guide, floating keyboard, or split keyboard when you switched keyboards during a settings change."
       }
     ]
   },
