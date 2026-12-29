@@ -23,6 +23,12 @@
             app:summary="@string/qwerty_glide_insert_space_after_committing_previous_candidate_preference_summary" />
 
         <SwitchPreferenceCompat
+            android:key="qwerty_english_auto_space_after_commit_preference"
+            android:title="@string/qwerty_english_auto_space_after_commit_preference_title"
+            app:defaultValue="false"
+            app:summary="@string/qwerty_english_auto_space_after_commit_preference_summary" />
+
+        <SwitchPreferenceCompat
             android:key="qwerty_english_direct_input_preference"
             android:title="@string/qwerty_english_direct_input_preference_title"
             app:defaultValue="false"
