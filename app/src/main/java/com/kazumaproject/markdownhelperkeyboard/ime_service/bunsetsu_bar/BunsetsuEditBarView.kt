@@ -12,6 +12,7 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
@@ -34,8 +35,13 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.doOnLayout
 import com.kazumaproject.android.flexbox.FlexboxLayout
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuEditBarConfig
+import com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuEditBarConfig.Companion.DEFAULT_TEXT_SIZE_SP
+import com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuEditBarConfig.Companion.MAX_TEXT_SIZE_SP
+import com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuEditBarConfig.Companion.MIN_TEXT_SIZE_SP
 import com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /** Edits the same kana positions as the drag preview, independent of the chosen surface text. */
@@ -45,7 +51,30 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     defStyleAttr: Int = 0,
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
+    companion object {
+        private fun baseSizeSp(size: Int) = size * 14f / DEFAULT_TEXT_SIZE_SP
+        private fun rubySizeSp(size: Int) = size * 9f / DEFAULT_TEXT_SIZE_SP
+
+        /** Reserve stable space for the configured number of rows, even before a conversion arrives. */
+        internal fun maxHeightPx(context: Context, config: BunsetsuEditBarConfig): Int {
+            val metrics = context.resources.displayMetrics
+            fun dp(value: Int) = (value * metrics.density).roundToInt()
+            fun sp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, metrics)
+
+            val size = config.textSizeSp.coerceIn(MIN_TEXT_SIZE_SP, MAX_TEXT_SIZE_SP)
+            // Convert each label separately to respect Android's non-linear font scaling.
+            // Japanese fallback glyphs can occupy 1.5 em. Each TextView rounds independently.
+            fun lineHeight(sizeSp: Float) = ceil(sp(sizeSp) * 1.5f).toInt()
+            val textHeight = if (config.showHiragana) lineHeight(size.toFloat())
+                else lineHeight(baseSizeSp(size)) + lineHeight(rubySizeSp(size))
+            val rowHeight = textHeight + dp(9)
+            return if (config.maxLines == 2) maxOf(dp(96), 2 * (rowHeight + dp(4)) + dp(8))
+                else maxOf(dp(56), rowHeight + dp(14))
+        }
+    }
+
     interface Listener {
+        fun popupAnchor(): View? = null
         fun onSegmentTapped(segmentIndex: Int)
         fun onBoundaryTapJoin(rightSegmentIndex: Int)
         fun onBoundaryEditCommitted(outcome: BoundaryEditOutcome)
@@ -67,10 +96,8 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     private val touchSlop: Int = ViewConfiguration.get(context).scaledTouchSlop
     private val undoClearHandler = Handler(Looper.getMainLooper())
     private var undoClearRunnable: Runnable? = null
-    private var wrapResizeRunnable: Runnable? = null
 
     private var dragPopupWindow: PopupWindow? = null
-    private var dragPopupContent: LinearLayout? = null
     private var currentItems: List<BunsetsuBandItem> = emptyList()
     private var currentFocusedIndex: Int = -1
     private var currentUndoIndex: Int = -1
@@ -78,9 +105,10 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     private var currentHighlightUncertain: Boolean = true
     private var currentShowHiragana = true
     private var currentTapToSplit = true
+    private var currentTextSizeSp = DEFAULT_TEXT_SIZE_SP
     private lateinit var colors: CandidatePanelColors
     private val kanaSizePx: Float
-        get() = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, resources.displayMetrics)
+        get() = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, currentTextSizeSp.toFloat(), resources.displayMetrics)
 
     init {
         LayoutInflater.from(context).inflate(R.layout.view_bunsetsu_edit_bar, this, true)
@@ -143,11 +171,13 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         allowWordRegister: Boolean = true,
         showHiragana: Boolean = true,
         tapToSplit: Boolean = true,
+        textSizeSp: Int = DEFAULT_TEXT_SIZE_SP,
     ) {
+        val size = textSizeSp.coerceIn(MIN_TEXT_SIZE_SP, MAX_TEXT_SIZE_SP)
         val lines = maxLines.coerceIn(1, 2)
         val changed = currentItems != items || currentFocusedIndex != focusedIndex ||
             currentUndoIndex != undoSegmentIndex || currentMaxLines != lines ||
-            currentHighlightUncertain != highlightUncertain ||
+            currentHighlightUncertain != highlightUncertain || currentTextSizeSp != size ||
             currentShowHiragana != showHiragana || currentTapToSplit != tapToSplit
         currentItems = items
         currentFocusedIndex = focusedIndex
@@ -156,6 +186,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         currentHighlightUncertain = highlightUncertain
         currentShowHiragana = showHiragana
         currentTapToSplit = tapToSplit
+        currentTextSizeSp = size
 
         val focusedCanRegister = allowWordRegister &&
             focusedIndex in items.indices &&
@@ -172,26 +203,6 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         }
         singleScroll.visibility = if (currentMaxLines == 1) View.VISIBLE else View.GONE
         wrapScroll.visibility = if (currentMaxLines == 2) View.VISIBLE else View.GONE
-        clearWrapResizeRunnable()
-        if (currentMaxLines == 2) {
-            val resizeRunnable = Runnable {
-                wrapResizeRunnable = null
-                val maxWrapHeight = dp(96)
-                val lp = wrapScroll.layoutParams ?: return@Runnable
-                if (wrapBand.measuredHeight > maxWrapHeight) {
-                    if (lp.height != maxWrapHeight) {
-                        lp.height = maxWrapHeight
-                        wrapScroll.layoutParams = lp
-                    }
-                } else if (lp.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
-                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
-                    wrapScroll.layoutParams = lp
-                }
-            }
-            wrapResizeRunnable = resizeRunnable
-            wrapScroll.post(resizeRunnable)
-        }
-
         rebuildSegments()
         scheduleUndoExpiry(undoSegmentIndex, undoRemainingMs)
     }
@@ -200,18 +211,21 @@ class BunsetsuEditBarView @JvmOverloads constructor(
 
     fun hasPendingUndoTimer(): Boolean = undoClearRunnable != null
 
-    fun hasPendingWrapResize(): Boolean = wrapResizeRunnable != null
-
-    private fun clearWrapResizeRunnable() {
-        val runnable = wrapResizeRunnable ?: return
-        wrapResizeRunnable = null
-        wrapScroll.removeCallbacks(runnable)
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (currentMaxLines != 2 || MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) return
+        // Use the actual wrapped rows on the first frame, including larger ruby and system fonts.
+        val lines = wrapBand.flexLines
+        if (lines.size <= 2) return
+        val overflow = wrapScroll.measuredHeight - lines[0].crossSize - lines[1].crossSize
+        if (overflow > 0) {
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(measuredHeight - overflow, MeasureSpec.AT_MOST))
+        }
     }
 
     fun dismissDragPopup() {
         val popup = dragPopupWindow
         dragPopupWindow = null
-        dragPopupContent = null
         if (popup != null) {
             runCatching {
                 popup.dismiss()
@@ -230,7 +244,6 @@ class BunsetsuEditBarView @JvmOverloads constructor(
     fun release() {
         dismissDragPopup()
         clearUndoTimer()
-        clearWrapResizeRunnable()
         listener = null
         registerWordButton.setOnClickListener(null)
         confirmButton.setOnClickListener(null)
@@ -244,14 +257,12 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         if (visibility != View.VISIBLE) {
             dismissDragPopup()
             clearUndoTimer()
-            clearWrapResizeRunnable()
         }
     }
 
     override fun onDetachedFromWindow() {
         dismissDragPopup()
         clearUndoTimer()
-        clearWrapResizeRunnable()
         super.onDetachedFromWindow()
     }
 
@@ -267,6 +278,8 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         group.removeAllViews()
     }
 
+    private object UndoBadgeTag
+
     private fun scheduleUndoExpiry(undoSegmentIndex: Int, remainingMs: Long) {
         clearUndoTimer()
         if (undoSegmentIndex !in currentItems.indices || remainingMs <= 0L) return
@@ -274,7 +287,11 @@ class BunsetsuEditBarView @JvmOverloads constructor(
             undoClearRunnable = null
             if (currentUndoIndex != -1) {
                 currentUndoIndex = -1
-                rebuildSegments()
+                // Rebuilding the row removes the active divider's touch listener before UP.
+                // Only retire the badge so a drag spanning the timeout can still finish.
+                findViewWithTag<View>(UndoBadgeTag)?.let { badge ->
+                    (badge.parent as? ViewGroup)?.removeView(badge)
+                }
             }
         }
         undoClearRunnable = runnable
@@ -406,7 +423,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         // so in annotated mode measure its ruby rather than indexing the surface string.
         val readingLabels = mutableListOf<TextView>()
         if (currentShowHiragana) {
-            val reading = label(item.reading, 16f, focused)
+            val reading = label(item.reading, currentTextSizeSp.toFloat(), focused)
             row.addView(reading)
             readingLabels.add(reading)
         } else {
@@ -417,8 +434,8 @@ class BunsetsuEditBarView @JvmOverloads constructor(
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
                 }
-                val base = label(span.base, 14f, focused)
-                val ruby = if (hasRuby) label(span.ruby, 9f, false) else null
+                val base = label(span.base, baseSizeSp(currentTextSizeSp), focused)
+                val ruby = if (hasRuby) label(span.ruby, rubySizeSp(currentTextSizeSp), false) else null
                 if (ruby != null) cell.addView(ruby)
                 cell.addView(base)
                 row.addView(cell)
@@ -454,6 +471,7 @@ class BunsetsuEditBarView @JvmOverloads constructor(
 
         if (showUndo) {
             val undoBadge = TextView(context).apply {
+                tag = UndoBadgeTag
                 text = "↶"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTextColor(colors.selectionText)
@@ -685,90 +703,129 @@ class BunsetsuEditBarView @JvmOverloads constructor(
         }
     }
 
+    private inner class DragPreview : HorizontalScrollView(context) {
+        private val surface = ColorUtils.setAlphaComponent(colors.background, 255)
+        private val ink = readableText(colors.text, surface)
+        private val accent = ColorUtils.compositeColors(colors.selection, surface)
+            .takeIf { ColorUtils.calculateContrast(it, surface) >= 3.0 } ?: ink
+        private var lastCursorCp = -1
+        private val row = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.HORIZONTAL
+        }
+        private val marker = View(context).apply {
+            background = buildRoundedBg(ink, dpF(2f))
+            layoutParams = LinearLayout.LayoutParams(dp(3), dp(32)).apply {
+                setMargins(dp(5), 0, dp(5), 0)
+            }
+        }
+
+        init {
+            isHorizontalScrollBarEnabled = false
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = buildRoundedBg(surface, dpF(12f))
+            addView(row)
+        }
+
+        private fun readableText(preferred: Int, fill: Int): Int = when {
+            ColorUtils.calculateContrast(preferred, fill) >= 4.5 -> ColorUtils.compositeColors(preferred, fill)
+            ColorUtils.calculateContrast(Color.WHITE, fill) >= 4.5 -> Color.WHITE
+            else -> Color.BLACK
+        }
+
+        fun render(items: List<BunsetsuBandItem>, outcome: BoundaryEditOutcome, cursorCp: Int) {
+            if (cursorCp == lastCursorCp) return
+            lastCursorCp = cursorCp
+            // Both sides can have the same change role. Use the actual proposed clauses,
+            // or the original boundaries when the drag returns to its starting point.
+            val clauses = outcome.clauses.ifEmpty {
+                items.map { ResegmentClause.Keep(it.reading, it.displayText) }
+            }
+            // The IME selects the first re-converted segment on release.
+            val focus = clauses.indexOfFirst { it !is ResegmentClause.Keep }
+            row.removeAllViews()
+            var startCp = 0
+            clauses.forEachIndexed { index, clause ->
+                if (startCp == cursorCp) row.addView(marker)
+                val changed = clause !is ResegmentClause.Keep
+                val fill = when {
+                    index == focus -> accent
+                    changed -> surface
+                    else -> ColorUtils.blendARGB(surface, ink, 0.08f)
+                }
+                val label = TextView(context).apply {
+                    text = clause.reading
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, currentTextSizeSp * 15f / DEFAULT_TEXT_SIZE_SP)
+                    setTextColor(readableText(if (index == focus) colors.selectionText else ink, fill))
+                    if (changed) typeface = Typeface.DEFAULT_BOLD
+                    includeFontPadding = false
+                    maxLines = 1
+                    gravity = Gravity.CENTER
+                    minimumHeight = dp(32)
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                    background = buildRoundedBg(fill, dpF(8f)).apply {
+                        if (changed && index != focus) setStroke(dpF(1.5f).roundToInt(), accent)
+                    }
+                }
+                row.addView(label, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                    if (index > 0 && startCp != cursorCp) marginStart = dp(4)
+                })
+                startCp += clause.reading.codePointCount(0, clause.reading.length)
+            }
+            if (startCp == cursorCp) row.addView(marker)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            super.onLayout(changed, l, t, r, b)
+            // Keep the edit in view even when the entire reading cannot fit.
+            scrollTo(marker.left + marker.width / 2 - (width - paddingLeft - paddingRight) / 2, 0)
+        }
+    }
+
     private fun showOrUpdateDragPopup(
         items: List<BunsetsuBandItem>,
         outcome: BoundaryEditOutcome,
         cursorCp: Int,
     ) {
-        val fullReading = items.joinToString("") { it.reading }
-        val cps = ArrayList<String>(outcome.charRoles.size)
-        var offset = 0
-        while (offset < fullReading.length) {
-            val cp = fullReading.codePointAt(offset)
-            cps.add(String(Character.toChars(cp)))
-            offset += Character.charCount(cp)
-        }
-        if (cps.isEmpty()) return
-
-        val row = dragPopupContent ?: LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            background = buildRoundedBg(colors.background, dpF(12f))
-            elevation = dpF(6f)
-        }.also { dragPopupContent = it }
-
-        row.removeAllViews()
-        for (i in 0..cps.size) {
-            if (i == cursorCp) {
-                row.addView(
-                    View(context).apply {
-                        setBackgroundColor(colors.selection)
-                    },
-                    LinearLayout.LayoutParams(dp(2).coerceAtLeast(2), dp(26)),
-                )
-            }
-            if (i < cps.size) {
-                val role = outcome.charRoles.getOrNull(i) ?: CharChangeRole.KEEP
-                val cellBg = when (role) {
-                    CharChangeRole.KEEP -> Color.TRANSPARENT
-                    CharChangeRole.MOVED, CharChangeRole.SPLIT -> colors.selection
-                    CharChangeRole.MERGED, CharChangeRole.AUTO_RESEGMENT -> colors.pressed
-                }
-                val cellTextColor = when (role) {
-                    CharChangeRole.MOVED, CharChangeRole.SPLIT -> colors.selectionText
-                    else -> colors.text
-                }
-                row.addView(
-                    TextView(context).apply {
-                        text = cps[i]
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                        setTextColor(cellTextColor)
-                        typeface = if (role != CharChangeRole.KEEP) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                        gravity = Gravity.CENTER
-                        minimumWidth = dp(20)
-                        setPadding(dp(3), dp(3), dp(3), dp(3))
-                        background = buildRoundedBg(cellBg, dpF(5f))
-                    },
-                )
-            }
-        }
-
-        val popup = dragPopupWindow ?: PopupWindow(
-            row,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            false,
-        ).apply {
+        val preview = dragPopupWindow?.contentView as? DragPreview ?: DragPreview()
+        preview.render(items, outcome, cursorCp)
+        // A floating bar is itself a subwindow. Attach its drag preview to the IME window.
+        val anchor = listener?.popupAnchor() ?: this
+        val windowWidth = anchor.rootView.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val margin = dp(4)
+        preview.measure(
+            MeasureSpec.makeMeasureSpec((windowWidth - 2 * margin).coerceAtLeast(1), MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+        )
+        val popupWidth = preview.measuredWidth
+        val popupHeight = preview.measuredHeight
+        val popup = dragPopupWindow ?: PopupWindow(preview, popupWidth, popupHeight, false).apply {
             isTouchable = false
             isOutsideTouchable = false
             isClippingEnabled = true
+            elevation = dpF(6f)
         }.also { dragPopupWindow = it }
 
-        row.measure(
-            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
-            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
-        )
         val loc = IntArray(2)
-        getLocationInWindow(loc)
-        val popupX = (loc[0] + (width - row.measuredWidth) / 2).coerceAtLeast(dp(4))
-        val popupY = (loc[1] - row.measuredHeight - dp(8)).coerceAtLeast(0)
+        getLocationOnScreen(loc)
+        var popupX = (loc[0] + (width - popupWidth) / 2)
+            .coerceIn(margin, (windowWidth - popupWidth - margin).coerceAtLeast(margin))
+        var popupY = (loc[1] - popupHeight - dp(8)).coerceAtLeast(0)
+        if (Build.VERSION.SDK_INT >= 29) {
+            popup.setIsLaidOutInScreen(true)
+        } else {
+            val inWindow = IntArray(2)
+            anchor.getLocationOnScreen(loc)
+            anchor.getLocationInWindow(inWindow)
+            popupX -= loc[0] - inWindow[0]
+            popupY -= loc[1] - inWindow[1]
+        }
 
         runCatching {
             if (popup.isShowing) {
-                popup.update(popupX, popupY, row.measuredWidth, row.measuredHeight)
+                popup.update(popupX, popupY, popupWidth, popupHeight)
             } else {
-                popup.showAtLocation(this, Gravity.NO_GRAVITY, popupX, popupY)
+                popup.showAtLocation(anchor, Gravity.NO_GRAVITY, popupX, popupY)
             }
         }
     }

@@ -30,7 +30,27 @@ data class BunsetsuEditBarConfig(
     val highlightUncertain: Boolean = true,
     val showHiragana: Boolean = true,
     val tapToSplit: Boolean = true,
-)
+    val floating: Boolean = false,
+    val textSizeSp: Int = DEFAULT_TEXT_SIZE_SP,
+) {
+    companion object {
+        const val MIN_TEXT_SIZE_SP = 12
+        const val DEFAULT_TEXT_SIZE_SP = 16
+        const val MAX_TEXT_SIZE_SP = 24
+
+        fun from(appPreference: AppPreference) = BunsetsuEditBarConfig(
+            enabled = appPreference.bunsetsu_edit_bar_preference,
+            hideCandidatesUntilFocus = appPreference.bunsetsu_edit_bar_hide_candidates_preference,
+            maxLines = appPreference.bunsetsu_edit_bar_max_lines_preference
+                .toIntOrNull()?.coerceIn(1, 2) ?: 1,
+            highlightUncertain = appPreference.bunsetsu_edit_bar_highlight_uncertain_preference,
+            showHiragana = appPreference.bunsetsu_edit_bar_hiragana_preference,
+            tapToSplit = appPreference.bunsetsu_edit_bar_tap_to_split_preference,
+            floating = appPreference.bunsetsu_edit_bar_floating_preference,
+            textSizeSp = appPreference.bunsetsu_edit_bar_text_size_preference,
+        )
+    }
+}
 
 /** Grouped configuration for underline-free committed-state live input. */
 data class CommittedPreeditConfig(
@@ -649,15 +669,7 @@ data class ImePreferencesSnapshot(
                     appPreference.conversion_cursor_resize_range_preference,
                 keepComposingTextOnConversion =
                     appPreference.conversion_keep_composing_text_preference,
-                bunsetsuEditBarConfig = BunsetsuEditBarConfig(
-                    enabled = appPreference.bunsetsu_edit_bar_preference,
-                    hideCandidatesUntilFocus = appPreference.bunsetsu_edit_bar_hide_candidates_preference,
-                    maxLines = appPreference.bunsetsu_edit_bar_max_lines_preference
-                        .toIntOrNull()?.coerceIn(1, 2) ?: 1,
-                    highlightUncertain = appPreference.bunsetsu_edit_bar_highlight_uncertain_preference,
-                    showHiragana = appPreference.bunsetsu_edit_bar_hiragana_preference,
-                    tapToSplit = appPreference.bunsetsu_edit_bar_tap_to_split_preference,
-                ),
+                bunsetsuEditBarConfig = BunsetsuEditBarConfig.from(appPreference),
                 committedPreeditConfig = CommittedPreeditConfig(
                     enabled = appPreference.committed_preedit_input_preference,
                     enterBehavior = CommittedPreeditEnterBehavior.fromPreferenceValue(

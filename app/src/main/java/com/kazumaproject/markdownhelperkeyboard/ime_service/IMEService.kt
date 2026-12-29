@@ -5,6 +5,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.Resegme
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarSessionController
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarUiState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarView
+import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarWindow
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.shouldHideCandidateStripForBunsetsuBar
 import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.CommittedPreeditCoordinator
 import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.CommittedPreeditEnterBehavior
@@ -1039,6 +1040,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val bunsetsuEditBarController = BunsetsuEditBarSessionController()
     private var mainBunsetsuEditBarView: BunsetsuEditBarView? = null
     private var floatingBunsetsuEditBarView: BunsetsuEditBarView? = null
+    private var bunsetsuBarWindow: BunsetsuEditBarWindow? = null
     private var bunsetsuEditBarLoadJob: Job? = null
     private var bunsetsuEditBarCandidateModeActive: Boolean = false
     private var bunsetsuEditBarLoadedCandidatesReading: String? = null
@@ -1489,6 +1491,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.CONVERSION_CURSOR_RESIZE_RANGE_KEY,
         AppPreference.CONVERSION_KEEP_COMPOSING_TEXT_KEY,
         AppPreference.BUNSETSU_EDIT_BAR_KEY,
+        AppPreference.BUNSETSU_EDIT_BAR_FLOATING_KEY,
+        AppPreference.BUNSETSU_EDIT_BAR_TEXT_SIZE_KEY,
         AppPreference.BUNSETSU_EDIT_BAR_HIRAGANA_KEY,
         AppPreference.BUNSETSU_EDIT_BAR_TAP_TO_SPLIT_KEY,
         AppPreference.BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY,
@@ -6937,6 +6941,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 },
                 minimumCandidateHeight = { candidateSurfaceHost?.minimumHeightPx() ?: applicationContext.dpToPx(48) },
                 onSurfaceChanged = ::moveCandidateSurface,
+                editBarBounds = ::bunsetsuEditBarBounds,
                 colors = ::resolveCandidatePanelColors,
             )
         }
@@ -7398,15 +7403,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             appPreference.conversion_cursor_resize_range_preference
 
         val previousBunsetsuEditBarConfig = bunsetsuEditBarConfig
-        val updatedBunsetsuEditBarConfig = BunsetsuEditBarConfig(
-            enabled = appPreference.bunsetsu_edit_bar_preference,
-            showHiragana = appPreference.bunsetsu_edit_bar_hiragana_preference,
-            tapToSplit = appPreference.bunsetsu_edit_bar_tap_to_split_preference,
-            hideCandidatesUntilFocus = appPreference.bunsetsu_edit_bar_hide_candidates_preference,
-            maxLines = appPreference.bunsetsu_edit_bar_max_lines_preference
-                .toIntOrNull()?.coerceIn(1, 2) ?: 1,
-            highlightUncertain = appPreference.bunsetsu_edit_bar_highlight_uncertain_preference,
-        )
+        val updatedBunsetsuEditBarConfig = BunsetsuEditBarConfig.from(appPreference)
         bunsetsuEditBarConfig = updatedBunsetsuEditBarConfig
         if (previousBunsetsuEditBarConfig != updatedBunsetsuEditBarConfig) {
             if (!updatedBunsetsuEditBarConfig.enabled) {
@@ -13251,10 +13248,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     /** Reapply appearance to reused candidate surfaces at every input session, not only inflation. */
     private fun applyCandidateAppearance() {
         applyVoiceInputThemeAppearance()
-        if (mainBunsetsuEditBarView != null || floatingBunsetsuEditBarView != null) {
+        if (mainBunsetsuEditBarView != null || floatingBunsetsuEditBarView != null || bunsetsuBarWindow != null) {
             val colors = resolveCandidatePanelColors()
             mainBunsetsuEditBarView?.applyThemeColors(colors)
             floatingBunsetsuEditBarView?.applyThemeColors(colors)
+            bunsetsuBarWindow?.applyThemeColors(colors)
         }
         mainLayoutBinding?.let {
             applyCandidateExpandedSurfaceBackground(
@@ -31572,11 +31570,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         val showBunsetsuBarForLayout = !floatingCandidateSurfaceActive && shouldDisplayBunsetsuEditBar()
         val hideCandidatesForBunsetsuBar = showBunsetsuBarForLayout && shouldHideBottomCandidatesForBunsetsuBar()
-        val bunsetsuBarHeightPx = if (showBunsetsuBarForLayout) {
-            applicationContext.dpToPx(if (bunsetsuEditBarConfig.maxLines == 2) 96 else 56)
+        val integratedBar = showBunsetsuBarForLayout && !bunsetsuEditBarConfig.floating
+        // A resizing IME window also shifts its child guide for a frame. Keep its drawing
+        // area stable while the integrated bar appears, without making the empty area touchable.
+        val reserveBarForGuide = !bunsetsuEditBarConfig.floating &&
+            shouldCollectBunsetsuForEditBar() && composingGuideSettings.textEnabled
+        val barMaxHeightPx = if (integratedBar || reserveBarForGuide) {
+            BunsetsuEditBarView.maxHeightPx(this, bunsetsuEditBarConfig)
         } else {
             0
         }
+        val bunsetsuBarHeightPx = if (integratedBar) barMaxHeightPx else 0
         val candidateAreaHeight = when {
             floatingCandidateSurfaceActive -> 0
             voiceBarActive && !candidatesShown -> 0
@@ -31607,12 +31611,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val reserveCandidateDrawingSpace = !isSymbol && !floatingCandidateSurfaceActive &&
             isKeyboardFloatingMode != true &&
             physicalKeyboardEnable.replayCache.firstOrNull() != true && !isFullscreenMode &&
-            (stabilizeCandidateStripHeightPreference || presentation.showIndependentShortcutToolbar ||
-                presentation.reserveIndependentShortcutToolbarSpace)
+            (reserveBarForGuide || stabilizeCandidateStripHeightPreference ||
+                presentation.showIndependentShortcutToolbar || presentation.reserveIndependentShortcutToolbarSpace)
         val transparentContainerHeight = if (reserveCandidateDrawingSpace) {
             maxOf(
                 resolveDockedCandidateContainerHeightPx(
-                    keyboardBodyHeightPx = heightPx,
+                    keyboardBodyHeightPx = heightPx + if (reserveBarForGuide) barMaxHeightPx else 0,
                     emptyCandidateHeightPx = candidateHeightPx(prefs.candidateEmptyHeight),
                     activeCandidateHeightPx = candidateHeightPx(prefs.candidateHeight),
                     candidateTabHeightPx = if (candidateTabVisibility == true) candidateTabHeightPx else 0,
@@ -31672,7 +31676,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             heightPx = heightPx,
             candidateStripHeightPx = when {
                 floatingCandidateSurfaceActive -> null
-                showBunsetsuBarForLayout -> ViewGroup.LayoutParams.WRAP_CONTENT
+                integratedBar -> ViewGroup.LayoutParams.WRAP_CONTENT
                 keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC ->
                     if (voiceBarActive) {
                         ViewGroup.LayoutParams.WRAP_CONTENT
@@ -33590,7 +33594,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         shouldShowBunsetsuEditBar() ||
             ((awaitingBunsetsuTail() || (canDisplayBunsetsuEditBar() && isPendingReadingRow(inputString.value))) &&
                 (mainLayoutBinding?.bunsetsuEditBarContainer?.isVisible == true ||
-                    floatingKeyboardBinding?.bunsetsuEditBarContainer?.isVisible == true))
+                    floatingKeyboardBinding?.bunsetsuEditBarContainer?.isVisible == true ||
+                    bunsetsuBarWindow?.isShowing == true))
+
+    private fun bunsetsuEditBarBounds(): Rect? {
+        bunsetsuBarWindow?.screenBounds?.let { return it }
+        // Position the guide when preedit starts. Waiting for the first candidate and
+        // measuring the newly inflated bar leaves the two windows out of sync for a frame.
+        if (bunsetsuEditBarConfig.floating || !dockedCandidateContainerActive ||
+            !canDisplayBunsetsuEditBar()
+        ) return null
+        val host = keyboardContainer?.takeIf { it.isShown } ?: return null
+        val location = IntArray(2).also(host::getLocationOnScreen)
+        val height = BunsetsuEditBarView.maxHeightPx(this, bunsetsuEditBarConfig)
+        return Rect(location[0], location[1], location[0] + host.width, location[1] + height)
+    }
 
     private fun shouldHideBottomCandidatesForBunsetsuBar(): Boolean =
         shouldHideCandidateStripForBunsetsuBar(
@@ -33616,6 +33634,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ngWordRegistrationPopup?.dismiss()
         mainBunsetsuEditBarView?.dismissDragPopup()
         floatingBunsetsuEditBarView?.dismissDragPopup()
+        bunsetsuBarWindow?.bar?.dismissDragPopup()
         val opened = controller.openAddForm(
             kind = DictionaryKind.USER,
             initialReading = reading,
@@ -33638,6 +33657,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun createBunsetsuEditBarListener(): BunsetsuEditBarView.Listener =
         object : BunsetsuEditBarView.Listener {
+            override fun popupAnchor(): View? = mainLayoutBinding?.root
+
             override fun onSegmentTapped(segmentIndex: Int) {
                 handleBunsetsuEditBarSegmentTapped(segmentIndex)
             }
@@ -33713,6 +33734,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             // Keep the last frame without letting the old reading handle a tap or drag.
             mainBunsetsuEditBarView?.setReadOnly(true)
             floatingBunsetsuEditBarView?.setReadOnly(true)
+            bunsetsuBarWindow?.bar?.setReadOnly(true)
             if (shouldHideBottomCandidatesForBunsetsuBar()) {
                 mainLayoutBinding?.suggestionRecyclerView?.isVisible = false
                 floatingKeyboardBinding?.suggestionRecyclerView?.isVisible = false
@@ -33724,72 +33746,63 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (hideCandidates && !_suggestionViewStatus.value) {
             _suggestionViewStatus.value = true
         }
-        mainLayoutBinding?.let { mainView ->
-            val container = mainView.bunsetsuEditBarContainer
-            if (showBar && isKeyboardFloatingMode != true && !floatingCandidateSurfaceActive) {
-                val bar = ensureBunsetsuEditBarView(
-                    container = container,
-                    stub = mainView.bunsetsuEditBarStub,
-                    isFloating = false,
-                )
-                bar?.setReadOnly(false)
-                bar?.render(
-                    items = state.bandItems,
-                    focusedIndex = state.focusedIndex,
-                    undoSegmentIndex = state.undoSegmentIndex,
-                    maxLines = bunsetsuEditBarConfig.maxLines,
-                    highlightUncertain = bunsetsuEditBarConfig.highlightUncertain,
-                    undoRemainingMs = bunsetsuEditBarController.undoRemainingMs(),
-                    allowWordRegister = canRegisterBunsetsuSegmentWord(),
-                    showHiragana = bunsetsuEditBarConfig.showHiragana,
-                    tapToSplit = bunsetsuEditBarConfig.tapToSplit,
-                )
-                container.isVisible = true
-                if (hideCandidates) {
-                    mainView.suggestionRecyclerView.isVisible = false
-                    mainView.suggestionVisibility.isVisible = false
-                    mainView.candidateTabLayout.isVisible = false
-                } else {
-                    showCandidateFullscreenButtonIfNeeded()
-                }
-            } else {
-                mainBunsetsuEditBarView?.dismissDragPopup()
-                mainBunsetsuEditBarView?.clearUndoTimer()
-                container.isVisible = false
+        val useWindow = showBar && bunsetsuEditBarConfig.floating && isInputViewActive &&
+            physicalKeyboardEnable.replayCache.firstOrNull() != true
+        val main = mainLayoutBinding
+        val floating = floatingKeyboardBinding
+        val onMain = showBar && isKeyboardFloatingMode != true && !floatingCandidateSurfaceActive
+        val onFloating = showBar && isKeyboardFloatingMode == true && splitController == null
+        main?.bunsetsuEditBarContainer?.isVisible = onMain && !useWindow
+        floating?.bunsetsuEditBarContainer?.isVisible = onFloating && !useWindow
+        val panel = if (useWindow && main != null) {
+            bunsetsuBarWindow ?: BunsetsuEditBarWindow(main.root.context) { composingGuide?.refresh() }.also {
+                it.bar.listener = createBunsetsuEditBarListener()
+                it.applyThemeColors(resolveCandidatePanelColors())
+                bunsetsuBarWindow = it
             }
+        } else {
+            bunsetsuBarWindow?.dismiss()
+            null
         }
-        floatingKeyboardBinding?.let { floatingView ->
-            val container = floatingView.bunsetsuEditBarContainer ?: return@let
-            if (showBar && isKeyboardFloatingMode == true && splitController == null) {
-                val bar = ensureBunsetsuEditBarView(
-                    container = container,
-                    stub = floatingView.bunsetsuEditBarStub,
-                    isFloating = true,
-                )
-                bar?.setReadOnly(false)
-                bar?.render(
-                    items = state.bandItems,
-                    focusedIndex = state.focusedIndex,
-                    undoSegmentIndex = state.undoSegmentIndex,
-                    maxLines = bunsetsuEditBarConfig.maxLines,
-                    highlightUncertain = bunsetsuEditBarConfig.highlightUncertain,
-                    undoRemainingMs = bunsetsuEditBarController.undoRemainingMs(),
-                    allowWordRegister = canRegisterBunsetsuSegmentWord(),
-                    showHiragana = bunsetsuEditBarConfig.showHiragana,
-                    tapToSplit = bunsetsuEditBarConfig.tapToSplit,
-                )
-                container.isVisible = true
-                if (hideCandidates) {
-                    floatingView.suggestionRecyclerView.isVisible = false
-                    floatingView.suggestionVisibility.isVisible = false
-                } else {
-                    showCandidateFullscreenButtonIfNeeded()
-                }
-            } else {
-                floatingBunsetsuEditBarView?.dismissDragPopup()
-                floatingBunsetsuEditBarView?.clearUndoTimer()
-                container.isVisible = false
+        val bar = when {
+            panel != null -> panel.bar
+            onMain && main != null -> ensureBunsetsuEditBarView(
+                main.bunsetsuEditBarContainer, main.bunsetsuEditBarStub, isFloating = false,
+            )
+            onFloating && floating != null -> floating.bunsetsuEditBarContainer?.let {
+                ensureBunsetsuEditBarView(it, floating.bunsetsuEditBarStub, isFloating = true)
             }
+            else -> null
+        } ?: return
+        bar.setReadOnly(false)
+        bar.render(
+            items = state.bandItems,
+            focusedIndex = state.focusedIndex,
+            undoSegmentIndex = state.undoSegmentIndex,
+            maxLines = bunsetsuEditBarConfig.maxLines,
+            highlightUncertain = bunsetsuEditBarConfig.highlightUncertain,
+            undoRemainingMs = bunsetsuEditBarController.undoRemainingMs(),
+            allowWordRegister = canRegisterBunsetsuSegmentWord(),
+            showHiragana = bunsetsuEditBarConfig.showHiragana,
+            tapToSplit = bunsetsuEditBarConfig.tapToSplit,
+            textSizeSp = bunsetsuEditBarConfig.textSizeSp,
+        )
+        if (panel != null && main != null) {
+            val anchor = if (isKeyboardFloatingMode == true) floating?.root?.rootView else main.root
+            if (anchor != null) panel.show(anchor, main.root) else panel.dismiss()
+        }
+        if (hideCandidates) {
+            if (onMain || floatingCandidateSurfaceActive) {
+                main?.suggestionRecyclerView?.isVisible = false
+                main?.suggestionVisibility?.isVisible = false
+                main?.candidateTabLayout?.isVisible = false
+            }
+            if (onFloating) {
+                floating?.suggestionRecyclerView?.isVisible = false
+                floating?.suggestionVisibility?.isVisible = false
+            }
+        } else {
+            showCandidateFullscreenButtonIfNeeded()
         }
     }
 
@@ -34091,6 +34104,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun hideBunsetsuEditBarPopupsAndTimers() {
         bunsetsuEditBarLoadJob?.cancel()
         bunsetsuEditBarLoadJob = null
+        hideBunsetsuEditBarViews()
+    }
+
+    private fun hideBunsetsuEditBarViews() {
+        bunsetsuBarWindow?.dismiss()
         mainBunsetsuEditBarView?.dismissDragPopup()
         mainBunsetsuEditBarView?.clearUndoTimer()
         floatingBunsetsuEditBarView?.dismissDragPopup()
@@ -34109,14 +34127,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!hideUi) {
             mainBunsetsuEditBarView?.setReadOnly(true)
             floatingBunsetsuEditBarView?.setReadOnly(true)
+            bunsetsuBarWindow?.bar?.setReadOnly(true)
         } else {
             runOnMainThread {
-                mainBunsetsuEditBarView?.dismissDragPopup()
-                mainBunsetsuEditBarView?.clearUndoTimer()
-                floatingBunsetsuEditBarView?.dismissDragPopup()
-                floatingBunsetsuEditBarView?.clearUndoTimer()
-                mainLayoutBinding?.bunsetsuEditBarContainer?.isVisible = false
-                floatingKeyboardBinding?.bunsetsuEditBarContainer?.isVisible = false
+                hideBunsetsuEditBarViews()
                 syncVoiceBarSuggestionVisibility()
             }
         }
@@ -34128,6 +34142,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         bunsetsuEditBarLoadJob?.cancel()
         bunsetsuEditBarLoadJob = null
+        bunsetsuBarWindow?.dismiss()
+        bunsetsuBarWindow?.bar?.release()
+        bunsetsuBarWindow = null
         mainBunsetsuEditBarView?.release()
         mainBunsetsuEditBarView = null
         floatingBunsetsuEditBarView?.release()
