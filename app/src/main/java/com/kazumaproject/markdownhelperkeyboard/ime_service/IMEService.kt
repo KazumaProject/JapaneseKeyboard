@@ -7114,6 +7114,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        shortcutMessageJob?.cancel()
         // WebView can switch fields with restartInput and no intervening onFinishInputView.
         // End the old panel before the new editor resolves its keyboard and candidate strip.
         if (isShortcutIntegratedPanelShown()) closeShortcutIntegratedPanel(restoreKeyboard = false)
@@ -9896,6 +9897,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
+        shortcutMessageJob?.cancel()
         lastAppliedUpdatingLayoutKey = null
         beginKeyboardTrial(editorInfo)
         stopSplitKeyboard()
@@ -10310,6 +10312,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInput() {
+        shortcutMessageJob?.cancel()
         cancelActiveDeleteScrubber()
         clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = false)
@@ -10366,6 +10369,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        shortcutMessageJob?.cancel()
         cancelActiveDeleteScrubber()
         val hadActiveComposing = hasAnyActiveEditorComposing()
         clearClipboardPreviewSnapshotPending()
@@ -10473,6 +10477,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onWindowHidden() {
+        shortcutMessageJob?.cancel()
         cancelActiveDeleteScrubber()
         clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = false)
@@ -10715,6 +10720,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onDestroy() {
+        shortcutMessageJob?.cancel()
         // Flip serviceDestroyed atomically under candidateRerankerLock and cancel background
         // scopes/jobs BEFORE releasing native engines so in-flight startup warmup coroutines
         // cannot lazily construct or re-create CandidateReranker, KanaTypoCorrector,
@@ -12969,14 +12975,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            showToastMessage(getString(R.string.physical_toolbar_voice_permission_denied))
+            showShortcutMessage(getString(R.string.physical_toolbar_voice_permission_denied))
             return
         }
 
         val recognizerAvailable = speechRecognizer != null ||
             runCatching { SpeechRecognizer.isRecognitionAvailable(this) }.getOrDefault(false)
         if (!recognizerAvailable) {
-            showToastMessage(getString(R.string.voice_input_error_unavailable))
+            showShortcutMessage(getString(R.string.voice_input_error_unavailable))
             return
         }
 
@@ -37851,7 +37857,49 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
+    private var shortcutMessageJob: Job? = null
+
+    // Android can suppress an IME's toast when another app owns the focused editor.
+    // Keep the explanation inside the keyboard without taking focus or consuming touches.
+    private fun showShortcutMessage(message: String) {
+        val host = when {
+            splitController != null -> activeSplitSlot?.let { splitInputs[it]?.binding?.floatingKeyboardContainer }
+            isKeyboardFloatingMode == true -> floatingKeyboardBinding?.floatingKeyboardContainer
+            else -> keyboardContainer
+        }
+        if (host == null || !host.isShown || !host.isAttachedToWindow) {
+            showToastMessage(message)
+            return
+        }
+        shortcutMessageJob?.cancel()
+        shortcutMessageJob = scope.launch(Dispatchers.Main.immediate) {
+            val palette = resolveVoiceInputPalette()
+            val notice = TextView(host.context).apply {
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                gravity = Gravity.CENTER
+                setTextColor(palette.primaryButtonText)
+                background = GradientDrawable().apply {
+                    cornerRadius = host.dpToPx(16).toFloat()
+                    setColor(palette.primaryButtonBg)
+                }
+                setPadding(dpToPx(14), dpToPx(8), dpToPx(14), dpToPx(8))
+                text = message
+            }
+            val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+            host.addView(notice, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER).apply {
+                val margin = host.dpToPx(8)
+                setMargins(margin, 0, margin, 0)
+            })
+            try {
+                delay(2500L)
+            } finally {
+                host.removeView(notice)
+            }
+        }
+    }
+
     private fun handleShortcutAction(type: ShortcutType, mainView: MainLayoutBinding) {
+        shortcutMessageJob?.cancel()
         // Some actions only open a popup and never trigger another strip update.
         clearZeroQueryAllState(refresh = true)
         when (type) {
@@ -38098,7 +38146,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun launchGemmaImageAction() {
         if (!gemmaTranslationManager.supportsMedia(com.kazumaproject.markdownhelperkeyboard.gemma.runtime.GemmaMediaType.IMAGE)) {
-            showToastMessage(getString(R.string.gemma_handwriting_unavailable))
+            showShortcutMessage(getString(R.string.gemma_handwriting_unavailable))
             return
         }
         prepareForGemmaMediaPanel()
@@ -38107,7 +38155,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun launchGemmaAudioAction() {
         if (!gemmaTranslationManager.supportsMedia(com.kazumaproject.markdownhelperkeyboard.gemma.runtime.GemmaMediaType.AUDIO)) {
-            showToastMessage(getString(R.string.ai_audio_model_required))
+            showShortcutMessage(getString(R.string.ai_audio_model_required))
             return
         }
         prepareForGemmaMediaPanel()
@@ -38121,7 +38169,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         if (gemmaTranslationManager.imageInputCapability() !is GemmaImageCapability.Available) {
-            showToastMessage(getString(R.string.gemma_handwriting_unavailable))
+            showShortcutMessage(getString(R.string.gemma_handwriting_unavailable))
             return
         }
         prepareForGemmaHandwriting()
