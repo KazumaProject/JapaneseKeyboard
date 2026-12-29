@@ -148,6 +148,7 @@ internal fun AdaptiveProfile.withSumireEdits(
                 angleDeg = after.angleDeg,
                 flickScale = after.flickScale,
                 flickVectors = after.flickVectors,
+                manualFrame = after.manualFrame,
             ).sanitized()
         },
     )

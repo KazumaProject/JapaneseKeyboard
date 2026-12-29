@@ -1,15 +1,23 @@
 package com.kazumaproject.markdownhelperkeyboard.adaptive
 
 import android.content.Context
+import android.graphics.Canvas
+import android.os.SystemClock
+import android.view.MotionEvent
 import androidx.preference.ListPreference
 import androidx.preference.PreferenceManager
 import androidx.preference.SeekBarPreference
 import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveGripTag
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind.QWERTY
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind.TENKEY
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveVisualStyle
+import com.kazumaproject.adaptive_keyboard.view.AdaptiveLayoutEditorView
+import com.kazumaproject.custom_keyboard.data.KeyboardInputMode
+import com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.adaptive.AdaptivePreferences.Companion.KEY_INPUT_METHOD
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
@@ -17,6 +25,7 @@ import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.Sett
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.SettingSearchIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -95,6 +104,56 @@ class FitInputMethodTest {
             assertEquals(profile.id, active.id)
             assertTrue(active.locked)
         }
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land-mdpi")
+    fun sumireFreeDropKeepsTheKeyFrameAfterReloadUntilTheKeyIsResized() {
+        screen().findPreference<ListPreference>(KEY_INPUT_METHOD)!!.value = "sumire"
+        val prefs = AdaptivePreferences(context)
+        val layout = KeyboardDefaultLayouts.createFinalLayout(
+            KeyboardInputMode.HIRAGANA, emptyMap(), "toggle", "default",
+        )
+        val guide = FitSumireGuide(layout, emptyMap())
+        val editor = AdaptiveLayoutEditorView(context).apply {
+            layout(0, 0, 600, 320)
+            keyAppearance = fitSumireAppearance()
+            iconResolver = guide::icon
+            swapOnDropEnabled = false
+        }
+        fun reopen() {
+            val profile = prefs.allProfiles(TENKEY).single { it.gripTag == AdaptiveGripTag.STANDARD }
+            val displayed = guide.display(profile)
+            editor.onProfileChanged = { prefs.saveProfile(profile.withSumireEdits(displayed.keys, it)) }
+            editor.bind(displayed, prefs.settings(TENKEY))
+            editor.draw(Canvas())
+        }
+        val downTime = SystemClock.uptimeMillis()
+        fun touch(action: Int, key: AdaptiveKeySpec, offsetX: Float = 0f) {
+            val now = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(
+                downTime, now, action, key.x * editor.width + offsetX, key.y * editor.height, 0,
+            )
+            try {
+                assertTrue(editor.dispatchTouchEvent(event))
+            } finally {
+                event.recycle()
+            }
+        }
+
+        reopen()
+        val ta = requireNotNull(editor.currentProfile().keyById("ta"))
+        val na = requireNotNull(editor.currentProfile().keyById("na"))
+        touch(MotionEvent.ACTION_DOWN, ta)
+        touch(MotionEvent.ACTION_MOVE, na)
+        touch(MotionEvent.ACTION_UP, na, 10f)
+        val frame = requireNotNull(editor.currentProfile().keyById("ta")?.manualFrame)
+        reopen()
+        assertEquals(frame, editor.currentProfile().keyById("ta")?.manualFrame)
+
+        editor.updateSelectedKey { it.copy(sizeWeight = 1.15f) }
+        reopen()
+        assertNull(editor.currentProfile().keyById("ta")?.manualFrame)
     }
 
     @Test
