@@ -8,7 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
-import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferenceListener
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.DisposablePreferenceListener
 import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.SplitKeyboardBody
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.updatePadding
@@ -37,7 +37,7 @@ internal class FloatingKeyboardPanel(
     private val preferences = PreferenceManager.getDefaultSharedPreferences(context)
     private var chromeSettings = FloatingKeyboardChromeSettings.read(preferences)
     private val hideButtonBounds = Rect()
-    private var preferenceListener: ImePreferenceListener? = null
+    private var preferenceListener: DisposablePreferenceListener? = null
     private val input = object : FrameLayout(context) {
         override fun dispatchTouchEvent(event: MotionEvent): Boolean =
             if (editing) true else super.dispatchTouchEvent(event)
@@ -103,7 +103,7 @@ internal class FloatingKeyboardPanel(
         binding.floatingHideKeyboardBtn.imageTintList = ColorStateList.valueOf(value.icon)
     }
 
-    private fun createPreferenceListener() = ImePreferenceListener { _, key ->
+    private fun createPreferenceListener() = DisposablePreferenceListener { _, key ->
         if (key == null || key == FloatingKeyboardChromeSettings.HIDE_BUTTON_POSITION ||
             key == FloatingKeyboardChromeSettings.SHOW_EDIT_BUTTON) {
             applyChromeSettings()
