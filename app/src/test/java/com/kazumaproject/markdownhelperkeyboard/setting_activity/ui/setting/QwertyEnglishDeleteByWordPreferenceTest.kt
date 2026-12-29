@@ -68,7 +68,7 @@ class QwertyEnglishDeleteByWordPreferenceTest {
 
         val previous = requireNotNull(
             screen.findPreference<SwitchPreferenceCompat>(
-                "qwerty_glide_insert_space_after_committing_previous_candidate_preference"
+                AppPreference.QWERTY_ENGLISH_AUTO_SPACE_AFTER_COMMIT_KEY
             )
         )
         assertEquals(previous.parent?.key, pref.parent?.key)
