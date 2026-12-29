@@ -121,7 +121,7 @@ class GemmaRuntimeInstrumentedTest {
         this.connection = connection
         val intent = Intent().setClassName(
             context.packageName,
-            "${context.packageName}.gemma.runtime.GemmaRuntimeService",
+            "com.kazumaproject.markdownhelperkeyboard.gemma.runtime.GemmaRuntimeService",
         )
         assertTrue("Gemma runtime service could not be bound", context.bindService(intent, connection, Context.BIND_AUTO_CREATE))
         assertTrue("Timed out binding Gemma runtime service", connected.await(10, TimeUnit.SECONDS))

@@ -32269,17 +32269,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             hideCandidatesForBunsetsuBar -> bunsetsuBarHeightPx
             else -> applicationContext.dpToPx(candidateStripHeightDp) + bunsetsuBarHeightPx
         }
-        val heightPx = geometryHeight(activeGeometryView, geometry, baseHeightPx, candidateAreaHeight + dockedCandidateChromeHeight)
-        val baseKeyboardHeight = heightPx + candidateAreaHeight
-        val contentKeyboardHeight = if (floatingCandidateSurfaceActive) {
-            heightPx
-        } else {
-            baseKeyboardHeight + dockedCandidateChromeHeight
-        }
-        // Keep the candidate/body budget independent from the navigation-bar safe area.
-        // The visible input view includes the safe area, while its bottom padding keeps content
-        // above it. This prevents the inset from shrinking the configured candidate view.
-        val inputViewHeight = contentKeyboardHeight + systemBottomInset
+        val finalBottomMargin =
+            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) {
+                prefs.qwertyBottomMargin
+            } else {
+                prefs.bottomMargin
+            }
+
         fun candidateHeightPx(configuredHeightDp: Int): Int = applicationContext.dpToPx(
             if (keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC) {
                 com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CupertinoClassicCandidateChrome
@@ -32295,19 +32291,54 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             physicalKeyboardEnable.replayCache.firstOrNull() != true && !isFullscreenMode &&
             (reserveBarForGuide || stabilizeCandidateStripHeightPreference ||
                 presentation.showIndependentShortcutToolbar || presentation.reserveIndependentShortcutToolbarSpace)
-        val transparentContainerHeight = if (reserveCandidateDrawingSpace) {
-            maxOf(
-                resolveDockedCandidateContainerHeightPx(
-                    keyboardBodyHeightPx = heightPx + if (reserveBarForGuide) barMaxHeightPx else 0,
-                    emptyCandidateHeightPx = candidateHeightPx(prefs.candidateEmptyHeight),
-                    activeCandidateHeightPx = candidateHeightPx(prefs.candidateHeight),
-                    candidateTabHeightPx = if (candidateTabVisibility == true) candidateTabHeightPx else 0,
-                    shortcutToolbarHeightPx = if (independentToolbarEnabled) shortcutToolbarHeightPx() else 0,
-                    bottomInsetPx = systemBottomInset,
-                    normalZeroQueryEnabled = zeroQuerySuggestionPreference && zeroQueryDisplayAsNormalCandidate,
-                ),
-                inputViewHeight,
+        // Reserve the larger idle/typing strip before capping the key area. Otherwise
+        // hiding the toolbar on the first keystroke moves every key under the finger.
+        val reservedChromePx = if (reserveCandidateDrawingSpace) {
+            resolveDockedCandidateContainerHeightPx(
+                keyboardBodyHeightPx = if (reserveBarForGuide) barMaxHeightPx else 0,
+                emptyCandidateHeightPx = candidateHeightPx(prefs.candidateEmptyHeight),
+                activeCandidateHeightPx = candidateHeightPx(prefs.candidateHeight),
+                candidateTabHeightPx = if (candidateTabVisibility == true) candidateTabHeightPx else 0,
+                shortcutToolbarHeightPx = if (independentToolbarEnabled) shortcutToolbarHeightPx() else 0,
+                bottomInsetPx = 0,
+                normalZeroQueryEnabled = zeroQuerySuggestionPreference && zeroQueryDisplayAsNormalCandidate,
             )
+        } else {
+            0
+        }
+        val chromeHeightPx = candidateAreaHeight + dockedCandidateChromeHeight
+        val requestedHeightPx = geometryHeight(activeGeometryView, geometry, baseHeightPx, chromeHeightPx)
+        val heightPx = if (isFloating || isKeyboardFloatingMode == true || floatingCandidateSurfaceActive) {
+            requestedHeightPx
+        } else {
+            // A wrap-content IME is clipped below the status bar. Use the display bounds,
+            // not the previous IME view height, so rotation can grow the keys again.
+            val windowHeightPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val metrics = getSystemService(WindowManager::class.java).currentWindowMetrics
+                val top = metrics.windowInsets.getInsets(
+                    android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.displayCutout()
+                ).top
+                metrics.bounds.height() - top
+            } else {
+                resources.displayMetrics.heightPixels
+            }
+            fitDockedKeyboardBodyPx(
+                requestedHeightPx, windowHeightPx, systemBottomInset + finalBottomMargin,
+                chromeHeightPx, reservedChromePx
+            )
+        }
+        val baseKeyboardHeight = heightPx + candidateAreaHeight
+        val contentKeyboardHeight = if (floatingCandidateSurfaceActive) {
+            heightPx
+        } else {
+            baseKeyboardHeight + dockedCandidateChromeHeight
+        }
+        // Keep the candidate/body budget independent from the navigation-bar safe area.
+        // The visible input view includes the safe area, while its bottom padding keeps content
+        // above it. This prevents the inset from shrinking the configured candidate view.
+        val inputViewHeight = contentKeyboardHeight + systemBottomInset
+        val transparentContainerHeight = if (reserveCandidateDrawingSpace) {
+            maxOf(heightPx + reservedChromePx + systemBottomInset, inputViewHeight)
         } else {
             null
         }
@@ -32330,13 +32361,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             !floatingCandidateSurfaceActive && isKeyboardFloatingMode != true && sideWidth > 0
         // The configured width is the width of the complete surface, including side candidates.
         val finalKeyboardWidth = if (sidePlacement) desiredWidth else baseHorizontalBounds.finalKeyboardWidth
-
-        val finalBottomMargin =
-            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) {
-                prefs.qwertyBottomMargin
-            } else {
-                prefs.bottomMargin
-            }
 
         updateDockedCandidateContainerHeight(
             heightPx = transparentContainerHeight?.plus(finalBottomMargin),

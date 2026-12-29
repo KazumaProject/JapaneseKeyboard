@@ -8,6 +8,18 @@ import org.junit.Test
 class CandidateStripPresentationPolicyTest {
 
     @Test
+    fun compactLandscapeKeepsRoomForTheStripAndInsets() {
+        val reserved = resolveDockedCandidateContainerHeightPx(0, 120, 120, 0, 72, 0)
+        for (visible in listOf(192, 120)) {
+            assertEquals(296, fitDockedKeyboardBodyPx(440, 584, 96, visible, reserved))
+            assertEquals(376, fitDockedKeyboardBodyPx(440, 664, 96, visible, reserved))
+            assertEquals(440, fitDockedKeyboardBodyPx(440, 1200, 96, visible, reserved))
+        }
+        assertEquals(368, fitDockedKeyboardBodyPx(440, 584, 96, 120, 0))
+        assertEquals(1, fitDockedKeyboardBodyPx(440, 160, 48, 120, 0))
+    }
+
+    @Test
     fun shortcutToolbarVisibilityFalseDisablesIndependentAndIntegratedShortcuts() {
         val presentation = CandidateStripPresentationPolicy.resolve(
             baseState(shortcutToolbarVisible = false)
