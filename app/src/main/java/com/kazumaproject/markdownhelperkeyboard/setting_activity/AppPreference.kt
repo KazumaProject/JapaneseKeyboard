@@ -29,6 +29,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.utility.Precision
 import com.kazumaproject.markdownhelperkeyboard.converter.utility.RegionalUnitProfile
 import com.kazumaproject.markdownhelperkeyboard.converter.utility.UnitTargetSettingsJsonCodec
 import com.kazumaproject.markdownhelperkeyboard.converter.utility.UtilityCandidateConfig
+import com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuEditBarConfig
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.CinematicWaveSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.KeyboardTouchEffectQuality
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
@@ -342,6 +343,10 @@ object AppPreference {
     const val HIDE_CANDIDATE_PASSWORD_KEY = "hide_candidate_password_preference"
     const val QWERTY_ENGLISH_JAPANESE_KEY_LABELS_KEY =
         "qwerty_english_japanese_key_labels_preference"
+    const val QWERTY_ENGLISH_AUTO_SPACE_AFTER_COMMIT_KEY =
+        "qwerty_english_auto_space_after_commit_preference"
+    const val QWERTY_ENGLISH_DELETE_BY_WORD_KEY =
+        "qwerty_english_delete_by_word_preference"
     internal const val CANDIDATE_HEIGHT_DEFAULTS_MIGRATION_VERSION_KEY =
         "candidate_height_defaults_migration_version_preference"
     private const val MIN_CANDIDATE_VISIBLE_HEIGHT_DP = 30
@@ -583,6 +588,12 @@ object AppPreference {
 
     private val QWERTY_GLIDE_INSERT_SPACE_AFTER_COMMITTING_PREVIOUS_CANDIDATE_PREFERENCE =
         Pair("qwerty_glide_insert_space_after_committing_previous_candidate_preference", true)
+
+    private val QWERTY_ENGLISH_AUTO_SPACE_AFTER_COMMIT_PREFERENCE =
+        Pair(QWERTY_ENGLISH_AUTO_SPACE_AFTER_COMMIT_KEY, false)
+
+    private val QWERTY_ENGLISH_DELETE_BY_WORD_PREFERENCE =
+        Pair(QWERTY_ENGLISH_DELETE_BY_WORD_KEY, false)
 
     private val QWERTY_ENABLE_FLICK_UP_WINDOW = Pair("qwerty_enable_flick_up_preference", false)
 
@@ -942,6 +953,8 @@ object AppPreference {
     const val CONVERSION_CURSOR_RESIZE_RANGE_KEY = "conversion_cursor_resize_range_preference"
 
     const val BUNSETSU_EDIT_BAR_KEY = "bunsetsu_edit_bar_preference"
+    const val BUNSETSU_EDIT_BAR_FLOATING_KEY = "bunsetsu_edit_bar_floating_preference"
+    const val BUNSETSU_EDIT_BAR_TEXT_SIZE_KEY = "bunsetsu_edit_bar_text_size_preference"
     const val BUNSETSU_EDIT_BAR_HIRAGANA_KEY = "bunsetsu_edit_bar_hiragana_preference"
     const val BUNSETSU_EDIT_BAR_TAP_TO_SPLIT_KEY = "bunsetsu_edit_bar_tap_to_split_preference"
     const val BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY = "bunsetsu_edit_bar_hide_candidates_preference"
@@ -2045,6 +2058,30 @@ object AppPreference {
         set(value) = preferences.edit {
             it.putBoolean(
                 QWERTY_GLIDE_INSERT_SPACE_AFTER_COMMITTING_PREVIOUS_CANDIDATE_PREFERENCE.first,
+                value
+            )
+        }
+
+    var qwerty_english_auto_space_after_commit_preference: Boolean
+        get() = preferences.getBoolean(
+            QWERTY_ENGLISH_AUTO_SPACE_AFTER_COMMIT_PREFERENCE.first,
+            QWERTY_ENGLISH_AUTO_SPACE_AFTER_COMMIT_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(
+                QWERTY_ENGLISH_AUTO_SPACE_AFTER_COMMIT_PREFERENCE.first,
+                value
+            )
+        }
+
+    var qwerty_english_delete_by_word_preference: Boolean
+        get() = preferences.getBoolean(
+            QWERTY_ENGLISH_DELETE_BY_WORD_PREFERENCE.first,
+            QWERTY_ENGLISH_DELETE_BY_WORD_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(
+                QWERTY_ENGLISH_DELETE_BY_WORD_PREFERENCE.first,
                 value
             )
         }
@@ -4892,6 +4929,20 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(BUNSETSU_EDIT_BAR_PREFERENCE.first, value)
+        }
+
+    var bunsetsu_edit_bar_floating_preference: Boolean
+        get() = preferences.getBoolean(BUNSETSU_EDIT_BAR_FLOATING_KEY, false)
+        set(value) = preferences.edit { it.putBoolean(BUNSETSU_EDIT_BAR_FLOATING_KEY, value) }
+
+    var bunsetsu_edit_bar_text_size_preference: Int
+        get() = readIntPreference(BUNSETSU_EDIT_BAR_TEXT_SIZE_KEY, BunsetsuEditBarConfig.DEFAULT_TEXT_SIZE_SP)
+            .coerceIn(BunsetsuEditBarConfig.MIN_TEXT_SIZE_SP, BunsetsuEditBarConfig.MAX_TEXT_SIZE_SP)
+        set(value) = preferences.edit {
+            it.putInt(
+                BUNSETSU_EDIT_BAR_TEXT_SIZE_KEY,
+                value.coerceIn(BunsetsuEditBarConfig.MIN_TEXT_SIZE_SP, BunsetsuEditBarConfig.MAX_TEXT_SIZE_SP),
+            )
         }
 
     var bunsetsu_edit_bar_hiragana_preference: Boolean

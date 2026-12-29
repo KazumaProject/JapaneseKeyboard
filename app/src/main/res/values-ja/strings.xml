@@ -993,6 +993,10 @@
     <string name="qwerty_glide_commit_previous_candidate_on_new_glide_preference_summary">グライド候補が入力中の状態で次のグライドを開始したとき、候補を置換せず現在の一番目候補を確定します。</string>
     <string name="qwerty_glide_insert_space_after_committing_previous_candidate_preference_title">前のグライド候補の確定後に空白を追加</string>
     <string name="qwerty_glide_insert_space_after_committing_previous_candidate_preference_summary">次のグライド開始前に前の候補を確定するとき、後ろに半角スペースを追加します。</string>
+    <string name="qwerty_english_auto_space_after_commit_preference_title">タップ入力や候補確定後にも自動で半角スペースを追加</string>
+    <string name="qwerty_english_auto_space_after_commit_preference_summary">英語 QWERTY で 1 文字単語・タップ入力とグライド入力の間や候補確定後の次の単語入力時に半角スペースを自動追加します（句読点などの前は追加しません）。</string>
+    <string name="qwerty_english_delete_by_word_preference_title">削除タップで直前の英単語をまとめて削除</string>
+    <string name="qwerty_english_delete_by_word_preference_summary">英語 QWERTY で削除キーをタップしたとき、直前の英単語と後ろの半角スペースをまとめて削除します。</string>
     <string name="qwerty_romaji_glide_category_title">ローマ字グライド入力</string>
     <string name="qwerty_glide_trail_category_title">グライド入力の軌跡（日本語・英語共通）</string>
     <string name="qwerty_romaji_glide_input_preference_title">日本語ローマ字 QWERTY でグライド入力を使う</string>
@@ -1158,6 +1162,10 @@
     <string name="bunsetsu_edit_bar_title">文節編集バー</string>
     <string name="bunsetsu_edit_bar_summary_off">オンにすると、キーボード上部で文節を分割・結合したり、文節ごとに変換候補を選んだりできます。</string>
     <string name="bunsetsu_edit_bar_summary_on">区切り線をタップすると前後の文節を結合し、左右にドラッグすると文節の長さを調整できます。</string>
+    <string name="bunsetsu_edit_bar_floating_title">文節編集バーをフロート表示</string>
+    <string name="bunsetsu_edit_bar_floating_summary_off">キーボードの上部に統合して表示します。</string>
+    <string name="bunsetsu_edit_bar_floating_summary_on">キーボードの高さを変えずに、すぐ上にバーを浮かせて表示します。</string>
+    <string name="bunsetsu_edit_bar_text_size_title">文節編集バーの文字サイズ（sp）</string>
     <string name="bunsetsu_edit_bar_hiragana_title">文節をひらがなで表示</string>
     <string name="bunsetsu_edit_bar_hiragana_summary_off">文節編集バーに変換結果を表示します。</string>
     <string name="bunsetsu_edit_bar_hiragana_summary_on">文節編集バーに各文節の読みをひらがなで表示します。</string>
