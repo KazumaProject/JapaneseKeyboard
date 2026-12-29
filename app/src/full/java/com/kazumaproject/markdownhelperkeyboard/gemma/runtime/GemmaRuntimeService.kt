@@ -22,18 +22,32 @@ class GemmaRuntimeService : Service() {
     @Volatile private var runtimeBackend: AiRuntimeBackend? = null
     @Volatile private var activeRequestId = NO_REQUEST
 
-    private val binder = object : IGemmaRuntime.Stub() {
+    private val binder = RuntimeBinder(this)
+
+    // Native Binder references can outlive the service, including after a successful unbind.
+    private class RuntimeBinder(service: GemmaRuntimeService) : IGemmaRuntime.Stub() {
+        @Volatile private var delegate: GemmaRuntimeService? = service
+        val isAttached: Boolean get() = delegate != null
+
+        fun detach() {
+            delegate = null
+        }
+
+        private fun submit(action: GemmaRuntimeService.() -> Unit) {
+            delegate?.scope?.launch { delegate?.run(action) }
+        }
+
         // Retained for existing internal clients; capabilities now come from model metadata.
         override fun initialize(modelPath: String, backend: String, modalityFlags: Int, callback: IGemmaRuntimeCallback) {
             initializeModel(modelPath, backend, "", callback)
         }
 
         override fun initializeModel(modelPath: String, backend: String, projectorPath: String, callback: IGemmaRuntimeCallback) {
-            scope.launch { initializeEngine(modelPath, backend, projectorPath, callback) }
+            submit { initializeEngine(modelPath, backend, projectorPath, callback) }
         }
 
         override fun inspect(requestId: Long, modelPath: String, format: String, callback: IGemmaRuntimeCallback) {
-            scope.launch {
+            submit {
                 runCatching { newBackend(format).use { it.inspect(modelPath).encode() } }
                     .onSuccess { callback.result(requestId, it) }
                     .onFailure { callback.error(requestId, it) }
@@ -41,31 +55,33 @@ class GemmaRuntimeService : Service() {
         }
 
         override fun generate(requestId: Long, prompt: String, mediaPath: String, mediaType: Int, callback: IGemmaRuntimeCallback) {
-            scope.launch { generateResponse(requestId, prompt, mediaPath, mediaType, callback) }
+            submit { generateResponse(requestId, prompt, mediaPath, mediaType, callback) }
         }
 
         override fun generatePreview(requestId: Long, prompt: String, instruction: String, callback: IGemmaRuntimeCallback) {
-            scope.launch { generateResponse(requestId, prompt, "", MEDIA_TEXT, callback, true, instruction) }
+            submit { generateResponse(requestId, prompt, "", MEDIA_TEXT, callback, true, instruction) }
         }
 
         override fun generateText(requestId: Long, text: String, instruction: String, callback: IGemmaRuntimeCallback) {
-            scope.launch { generateResponse(requestId, text, "", MEDIA_TEXT, callback, false, instruction) }
+            submit { generateResponse(requestId, text, "", MEDIA_TEXT, callback, false, instruction) }
         }
 
         override fun generateTranslation(requestId: Long, text: String, instruction: String, targetLanguage: String, callback: IGemmaRuntimeCallback) {
-            scope.launch { generateResponse(requestId, text, "", MEDIA_TEXT, callback, false, instruction, targetLanguage) }
+            submit { generateResponse(requestId, text, "", MEDIA_TEXT, callback, false, instruction, targetLanguage) }
         }
 
         override fun cancel(requestId: Long) {
-            if (activeRequestId == requestId) runtimeBackend?.cancel()
+            val service = delegate ?: return
+            if (service.activeRequestId == requestId) service.runtimeBackend?.cancel()
         }
 
-        override fun closeEngine() { scope.launch { closeRuntime() } }
+        override fun closeEngine() { submit { closeRuntime() } }
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
+        binder.detach()
         runtimeBackend?.cancel()
         scope.cancel()
         executor.execute {
@@ -92,6 +108,7 @@ class GemmaRuntimeService : Service() {
             candidate = newBackend(File(path).extension)
             val resolved = requireNotNull(candidate).initialize(path, backend, projectorPath)
             runtimeBackend = candidate
+            if (!binder.isAttached) return // onDestroy queued closeRuntime on this actor.
             callback.state("MODEL_NAME", requireNotNull(candidate).inspect(path).name)
             callback.state("CAPABILITIES", requireNotNull(candidate).modalityFlags.toString())
             callback.state("READY", resolved)
@@ -116,6 +133,7 @@ class GemmaRuntimeService : Service() {
                 require(backend.modalityFlags and flag != 0) { "The selected model does not support this media input." }
             }
             backend.resetCancellation()
+            if (!binder.isAttached) return
             activeRequestId = requestId
             callback.state("RUNNING", requestId.toString())
             val result = backend.generate(prompt, mediaPath, mediaType, instruction, targetLanguage.lowercase(java.util.Locale.ROOT))
@@ -133,9 +151,16 @@ class GemmaRuntimeService : Service() {
         activeRequestId = NO_REQUEST
     }
 
-    private fun IGemmaRuntimeCallback.state(state: String, detail: String) { runCatching { onStateChanged(state, detail) } }
-    private fun IGemmaRuntimeCallback.result(id: Long, text: String) { runCatching { onResult(id, text) } }
+    private fun IGemmaRuntimeCallback.state(state: String, detail: String) {
+        if (binder.isAttached) runCatching { onStateChanged(state, detail) }
+    }
+
+    private fun IGemmaRuntimeCallback.result(id: Long, text: String) {
+        if (binder.isAttached) runCatching { onResult(id, text) }
+    }
+
     private fun IGemmaRuntimeCallback.error(id: Long, error: Throwable) {
+        if (!binder.isAttached) return
         val root = generateSequence(error) { it.cause }.last()
         runCatching { onError(id, root.localizedMessage ?: root.javaClass.simpleName) }
     }
