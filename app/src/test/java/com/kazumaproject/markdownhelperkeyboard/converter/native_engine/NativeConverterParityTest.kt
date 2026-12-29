@@ -444,11 +444,11 @@ class NativeConverterParityTest {
             "きのうのよるおそくまでかいはつしていたぷろじぇくとのばぐがようやくかいけつしたのできょうはすこしはやめにかえってゆっくりやすみたいとおもっていますらいしゅうからはあたらしいきのうのじっそうにもとりかかるよていです",
         )
 
-        val residentExact = engine.createNativeResidentSession(beamWidth = 20, enableOmission = false)
+        val residentExact = engine.createNativeResidentSession(beamWidth = 20, enableOmission = false, useMozcSegmenter = false)
             ?: error("Failed to create NativeResidentSession")
-        val residentWin12 = engine.createNativeResidentSession(beamWidth = 20, enableOmission = false)
+        val residentWin12 = engine.createNativeResidentSession(beamWidth = 20, enableOmission = false, useMozcSegmenter = false)
             ?: error("Failed to create NativeResidentSession")
-        val residentBest1 = engine.createNativeResidentSession(beamWidth = 20, enableOmission = false)
+        val residentBest1 = engine.createNativeResidentSession(beamWidth = 20, enableOmission = false, useMozcSegmenter = false)
             ?: error("Failed to create NativeResidentSession")
 
         residentExact.use { exact ->

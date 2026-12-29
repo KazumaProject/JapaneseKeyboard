@@ -11,7 +11,9 @@ class QwertyDownFlickInputContractTest {
         val callback = qwertyContractSource().standardQwertyListener()
             .qwertyBlock("override fun onFlickDownQWERTYKey(")
 
-        assertTrue(callback.contains("handleFlick(character, inputString.value"))
-        assertFalse(callback.contains("handleTap(character, inputString.value"))
+        assertTrue(callback.contains("val currentInput = inputString.value"))
+        assertTrue(callback.contains("prepareEnglishQwertyAutoSpaceBeforeCharInput(character, currentInput)"))
+        assertTrue(callback.contains("handleFlick(character, nextInputForFlick,"))
+        assertFalse(callback.contains("handleTap("))
     }
 }

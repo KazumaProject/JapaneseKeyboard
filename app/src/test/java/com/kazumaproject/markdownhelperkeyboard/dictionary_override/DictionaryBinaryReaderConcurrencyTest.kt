@@ -3,6 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.dictionary_override
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.google.gson.JsonObject
+import com.kazumaproject.markdownhelperkeyboard.converter.reverse.ReverseDictionaryIndex
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
@@ -237,7 +238,9 @@ class DictionaryBinaryReaderConcurrencyTest {
             "system.compact.kdict must still be prewarmed for single kanji/emoji/symbol when only SYSTEM is overridden",
             reader.prepareBundledCoreCache(),
         )
-        verify(spiedResolver).prepareBundledAssetCache(listOf("system/system.compact.kdict"))
+        verify(spiedResolver).prepareBundledAssetCache(
+            listOf("system/system.compact.kdict", ReverseDictionaryIndex.ASSET_PATH),
+        )
     }
 
     @Test

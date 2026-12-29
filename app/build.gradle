@@ -2487,11 +2487,32 @@ def buildHostConverterNative = tasks.register("buildHostConverterNative", BuildH
     outputFile.set(layout.buildDirectory.file("host-native/${System.mapLibraryName('converter_native')}"))
 }
 
+def hostKanaTypoLibrary = layout.buildDirectory.file("host-native/${System.mapLibraryName('kana_typo_neon')}")
+def buildHostKanaTypoNative = tasks.register("buildHostKanaTypoNative", Exec) {
+    group = "build"
+    description = "Compile the kana correction JNI library for JVM tests."
+    def cpp = layout.projectDirectory.dir("src/main/cpp")
+    def jni = new File(System.getProperty("java.home"), "include")
+    def platform = ["darwin", "linux", "win32"].find { new File(jni, "${it}/jni_md.h").isFile() }
+    if (!platform) throw new GradleException("Missing platform JNI headers under ${jni}")
+    inputs.files(cpp.file("kana_typo_neon.cpp"), cpp.file("kana_typo_jni.cpp"), cpp.file("kana_typo_neon.h"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.file(hostKanaTypoLibrary)
+    workingDir(cpp.asFile)
+    commandLine("c++", "-std=c++17", "-O3", "-ffast-math", "-fvisibility=hidden", "-DNDEBUG",
+        "-shared", "-fPIC", "-I", jni, "-I", new File(jni, platform),
+        "kana_typo_neon.cpp", "kana_typo_jni.cpp", "-o", hostKanaTypoLibrary.get().asFile)
+}
+
 tasks.withType(Test).configureEach {
-    dependsOn(buildHostConverterNative)
+    dependsOn(buildHostConverterNative, buildHostKanaTypoNative)
     inputs.file(buildHostConverterNative.flatMap { it.outputFile })
         .withPathSensitivity(PathSensitivity.NONE)
         .optional()
+    inputs.file(hostKanaTypoLibrary).withPathSensitivity(PathSensitivity.NONE)
+    // Both flavors exercise the same model on the host. Lite packaging stays independent.
+    inputs.dir(layout.projectDirectory.dir("src/full/assets/kana_typo_flick_v4"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 tasks.register("updateReleaseNotes", Exec) {

@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard
 
 import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase
+import com.kazumaproject.markdownhelperkeyboard.repository.UserTemplateRepository
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
@@ -10,4 +11,5 @@ import dagger.hilt.components.SingletonComponent
 @InstallIn(SingletonComponent::class)
 interface BunsetsuTestDatabaseEntryPoint {
     fun database(): AppDatabase
+    fun userTemplateRepository(): UserTemplateRepository
 }

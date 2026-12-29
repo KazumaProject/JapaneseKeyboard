@@ -130,9 +130,11 @@ class PhysicalCandidateCompositionInstrumentedTest {
         ngWord: NgWord? = null,
         block: () -> Unit,
     ) {
-        val db = EntryPointAccessors.fromApplication(
+        val entryPoint = EntryPointAccessors.fromApplication(
             instrumentation.targetContext.applicationContext, BunsetsuTestDatabaseEntryPoint::class.java,
-        ).database()
+        )
+        val db = entryPoint.database()
+        val templateRepository = entryPoint.userTemplateRepository()
         val insertedTemplates = mutableListOf<Int>()
         var insertedNgWord: NgWord? = null
         try {
@@ -140,7 +142,7 @@ class PhysicalCandidateCompositionInstrumentedTest {
                 for (template in templates) {
                     val existing = db.userTemplateDao().searchByReadingExactSuspend(template.reading, Int.MAX_VALUE)
                     check(existing.none { it.word == template.word }) { "Fixture already exists" }
-                    db.userTemplateDao().insert(template)
+                    templateRepository.insert(template)
                     insertedTemplates += db.userTemplateDao().searchByReadingExactSuspend(template.reading, Int.MAX_VALUE)
                         .single { it.word == template.word }.id
                 }
@@ -152,7 +154,7 @@ class PhysicalCandidateCompositionInstrumentedTest {
             block()
         } finally {
             runBlocking {
-                insertedTemplates.forEach { db.userTemplateDao().delete(it) }
+                insertedTemplates.forEach { templateRepository.delete(it) }
                 insertedNgWord?.let { db.ngWordDao().delete(it) }
             }
         }

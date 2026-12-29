@@ -24,12 +24,13 @@ class QwertyGlideCandidatePrefilter(
         if (entries.isEmpty()) return emptyList()
         val keyByChar = proximityInfo.keys.associateBy { it.char }
         val strokeMask = pointProbabilities.strokeCharacterMask()
+        val proximityCosts = StrokeProximityCosts(pointProbabilities)
         val scored = ArrayList<QwertyGlidePrefilteredCandidate>(entries.size)
         for (entry in entries) {
             val cheapCost = cheapScore(
                 entry = entry,
                 stroke = stroke,
-                pointProbabilities = pointProbabilities,
+                proximityCosts = proximityCosts,
                 proximityInfo = proximityInfo,
                 keyByChar = keyByChar,
                 strokeMask = strokeMask
@@ -43,7 +44,7 @@ class QwertyGlideCandidatePrefilter(
     private fun cheapScore(
         entry: QwertyGlideIndexedEntry,
         stroke: NormalizedGlideStroke,
-        pointProbabilities: List<List<PointKeyProbability>>,
+        proximityCosts: StrokeProximityCosts,
         proximityInfo: QwertyKeyboardProximityInfo,
         keyByChar: Map<Char, QwertyKeyProximity>,
         strokeMask: Int
@@ -57,7 +58,7 @@ class QwertyGlideCandidatePrefilter(
 
         val missingMask = entry.characterMask and strokeMask.inv()
         val missingCost = missingMask.countOneBits() * 0.42f
-        val proximityCost = entry.word.fastProximityCost(pointProbabilities)
+        val proximityCost = proximityCosts.averageFor(entry.word)
         val rawPathLength = entry.word.rawPathLength(keyByChar) ?: return null
         val lengthCost = roughLengthCost(stroke, rawPathLength, proximityInfo, entry.length)
         val directionCost = roughDirectionCost(stroke, keyByChar[entry.word.first()], keyByChar[entry.word.last()])
@@ -110,17 +111,25 @@ private fun List<List<PointKeyProbability>>.strokeCharacterMask(): Int {
     return mask
 }
 
-private fun String.fastProximityCost(pointProbabilities: List<List<PointKeyProbability>>): Float {
-    var total = 0f
-    for (ch in this) {
-        var best = 5.0f
-        for (probs in pointProbabilities) {
-            val cost = probs.firstOrNull { it.char == ch }?.cost ?: continue
-            if (cost < best) best = cost
+// The best cost for a character depends on the current stroke, not the dictionary entry.
+// Share it across candidates for this call only and keep the original summation order.
+private class StrokeProximityCosts(private val points: List<List<PointKeyProbability>>) {
+    private val bestByChar = HashMap<Char, Float>()
+
+    fun averageFor(word: String): Float {
+        var total = 0f
+        for (ch in word) {
+            total += bestByChar.getOrPut(ch) {
+                var best = 5.0f
+                for (probs in points) {
+                    val cost = probs.firstOrNull { it.char == ch }?.cost ?: continue
+                    if (cost < best) best = cost
+                }
+                best
+            }
         }
-        total += best
+        return total / word.length.coerceAtLeast(1)
     }
-    return total / length.coerceAtLeast(1)
 }
 
 private fun String.rawPathLength(keyByChar: Map<Char, QwertyKeyProximity>): Float? {

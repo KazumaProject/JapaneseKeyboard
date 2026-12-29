@@ -264,6 +264,8 @@ class CandidateCorrectionDeviceTest {
                     .putBoolean("conversion_bunsetsu_separation_preference", mode.bunsetsu)
                     .putBoolean("conversion_bunsetsu_cursor_move_preference", mode.cursor)
                     .putBoolean("incremental_conversion_session_preference", incremental)
+                    // Committing one case must not teach the typo as an exact reading for the next.
+                    .putBoolean("learn_dictionary_preference", false)
                     .putBoolean("omission_search_preference", omission)
                     .putBoolean("enable_typo_correction_japanese_flick_keyboard_preference", !omission)
                     .putInt("n_best_preference", 8)

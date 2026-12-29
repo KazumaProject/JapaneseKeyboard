@@ -17,6 +17,22 @@ import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 
+/** Only override monochrome resources that ship with a fixed black or white fill. */
+internal fun ImageView.applyShortcutTint(type: ShortcutType, customColor: Int?) {
+    if (customColor != null) {
+        setColorFilter(customColor, PorterDuff.Mode.SRC_IN)
+        return
+    }
+    clearColorFilter()
+    when (type) {
+        ShortcutType.GEMMA_AUDIO, ShortcutType.GEMMA_IMAGE, ShortcutType.GEMMA_HANDWRITING,
+        ShortcutType.KEYBOARD_FLOATING_TOGGLE, ShortcutType.KEYBOARD_LAYOUT_EDIT -> {
+            drawable?.mutate()?.setTint(context.getColor(com.kazumaproject.core.R.color.keyboard_icon_color))
+        }
+        else -> Unit
+    }
+}
+
 internal class ShortcutIconColorState {
     var iconColor: Int? = null
         private set
@@ -150,12 +166,7 @@ class ShortcutAdapter : RecyclerView.Adapter<ShortcutAdapter.ViewHolder>() {
             return
         }
 
-        // ★追加: 色が設定されていれば適用し、なければ解除する
-        iconColorState.iconColor?.let { color ->
-            holder.imageView.setColorFilter(color, PorterDuff.Mode.SRC_IN)
-        } ?: run {
-            holder.imageView.clearColorFilter()
-        }
+        holder.imageView.applyShortcutTint(item, iconColorState.iconColor)
     }
 
     fun setKeyboardFont(snapshot: KeyboardFontSnapshot) {

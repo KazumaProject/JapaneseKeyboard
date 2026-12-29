@@ -588,6 +588,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -821,6 +822,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     )
 
     private var romajiConverter: RomajiKanaConverter? = null
+
+    // A hardware key can arrive before Room delivers the selected (possibly custom) map.
+    // Keep the whole sequence, including Enter/Delete, tied to its original editor.
+    private class PendingRomajiKeys(
+        val editor: InputConnection,
+        val session: Long,
+        val revision: Long,
+        val events: MutableList<KeyEvent>,
+    )
+
+    private var pendingRomajiKeys: PendingRomajiKeys? = null
     private var customRomajiScreenConverter: CustomRomajiScreenConverter? = null
     private var romajiMapSnapshotsById: Map<Long, RomajiMapEntity> = emptyMap()
     private var romajiEnginesByMapId: Map<Long, ResolvedCustomLayoutRomajiEngine> = emptyMap()
@@ -6079,6 +6091,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     override fun onCreate() {
         super.onCreate()
+        observeRomajiMaps()
         localFontScope.launch {
             runCatching { localFontRepository.loadIfNeeded() }
                 .onFailure { Timber.w(it, "Unable to restore the saved local keyboard font") }
@@ -6616,6 +6629,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun resetCursorInputSession() {
+        pendingRomajiKeys = null
         stopCursorInputGestures()
         cursorMovement.reset()
         cursorSynchronization.reset()
@@ -7100,6 +7114,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        shortcutMessageJob?.cancel()
+        // WebView can switch fields with restartInput and no intervening onFinishInputView.
+        // End the old panel before the new editor resolves its keyboard and candidate strip.
+        if (isShortcutIntegratedPanelShown()) closeShortcutIntegratedPanel(restoreKeyboard = false)
         val hadActiveComposingOnRestart = restarting && hasAnyActiveEditorComposing()
         val restartCommittedText = inputString.value
         val restartTail = stringInTail.get()
@@ -9879,10 +9897,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onStartInputView(editorInfo: EditorInfo?, restarting: Boolean) {
+        shortcutMessageJob?.cancel()
         lastAppliedUpdatingLayoutKey = null
         beginKeyboardTrial(editorInfo)
         stopSplitKeyboard()
         super.onStartInputView(editorInfo, restarting)
+        // A view-only restart can also skip onStartInput.
+        if (isShortcutIntegratedPanelShown()) closeShortcutIntegratedPanel(restoreKeyboard = false)
         flickInputPreviewCoordinator.cancel(restore = true)
         clearZeroQueryAllState(refresh = false)
         // The input view can restart without onStartInput() after returning from settings.
@@ -10291,6 +10312,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInput() {
+        shortcutMessageJob?.cancel()
         cancelActiveDeleteScrubber()
         clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = false)
@@ -10347,6 +10369,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        shortcutMessageJob?.cancel()
         cancelActiveDeleteScrubber()
         val hadActiveComposing = hasAnyActiveEditorComposing()
         clearClipboardPreviewSnapshotPending()
@@ -10454,6 +10477,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onWindowHidden() {
+        shortcutMessageJob?.cancel()
         cancelActiveDeleteScrubber()
         clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = false)
@@ -10696,6 +10720,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onDestroy() {
+        shortcutMessageJob?.cancel()
         // Flip serviceDestroyed atomically under candidateRerankerLock and cancel background
         // scopes/jobs BEFORE releasing native engines so in-flight startup warmup coroutines
         // cannot lazily construct or re-create CandidateReranker, KanaTypoCorrector,
@@ -12950,14 +12975,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            showToastMessage(getString(R.string.physical_toolbar_voice_permission_denied))
+            showShortcutMessage(getString(R.string.physical_toolbar_voice_permission_denied))
             return
         }
 
         val recognizerAvailable = speechRecognizer != null ||
             runCatching { SpeechRecognizer.isRecognitionAvailable(this) }.getOrDefault(false)
         if (!recognizerAvailable) {
-            showToastMessage(getString(R.string.voice_input_error_unavailable))
+            showShortcutMessage(getString(R.string.voice_input_error_unavailable))
             return
         }
 
@@ -15123,7 +15148,54 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         refreshReconversionUi()
     }
 
+    // Observe once per service. Recreating the input view must not reset a pending consonant.
+    private fun observeRomajiMaps() = ioScope.launch(Dispatchers.Main.immediate) {
+        romajiMapRepository.getAllMaps()
+            .catch { error ->
+                Timber.e(error, "Could not read romaji maps")
+                if (romajiConverter == null) emit(emptyList())
+            }
+            .map { entities ->
+                // Per-layout changes still apply even if the physical rules are unchanged.
+                val active = syncRomajiMapsSnapshot(entities)
+                (active?.mapData ?: romajiMapRepository.getDefaultMapData()) to (active?.isDeletable == true)
+            }
+            .distinctUntilChanged()
+            .collect { (rules, custom) -> installPhysicalRomajiMap(rules, custom) }
+    }
+
+    private fun installPhysicalRomajiMap(rules: Map<String, Pair<String, Int>>, custom: Boolean) {
+        isDefaultRomajiHenkanMap = !custom
+        romajiConverter = RomajiKanaConverter(if (custom) rules else rules.mapKeys { it.key.toZenkaku() })
+
+        val pending = pendingRomajiKeys ?: return
+        pendingRomajiKeys = null
+        if (!editorMutationRevision.isCurrent(pending.revision) ||
+            currentInputModeForSession != InputMode.ModeJapanese ||
+            physicalKeyboardInputMode != PhysicalKeyboardInputMode.ROMAJI
+        ) return
+        for (key in pending.events) {
+            if (serviceDestroyed || pending.session != flickPreviewEditorSessionId ||
+                pending.editor !== currentInputConnection || mainLayoutBinding == null
+            ) return
+            val handled = when (key.action) {
+                KeyEvent.ACTION_DOWN -> onKeyDown(key.keyCode, key)
+                KeyEvent.ACTION_UP -> onKeyUp(key.keyCode, key)
+                else -> false
+            }
+            if (!handled) pending.editor.sendKeyEvent(key)
+        }
+    }
+
+    private fun enqueueWhileAwaitingRomajiMap(event: KeyEvent?): Boolean {
+        val pending = pendingRomajiKeys ?: return false
+        if (event == null || event.isSystem) return false
+        pending.events.add(KeyEvent(event))
+        return true
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (enqueueWhileAwaitingRomajiMap(event)) return true
         if ((event?.isPrintingKey == true && !event.isCtrlPressed) || keyCode in intArrayOf(
                 KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_TAB)) endCursorSelectionForInput()
         val queuedEvent = event?.let { KeyEvent(it) }
@@ -16221,6 +16293,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             // A real Shift+arrow sends a separate Shift event before the arrow. It must
             // not implicitly commit text or tear down the bunsetsu session.
             if (KeyEvent.isModifierKey(keyCode)) return super.onKeyDown(keyCode, e)
+            if (romajiConverter == null && physicalKeyboardInputMode == PhysicalKeyboardInputMode.ROMAJI &&
+                !hasPhysicalTextShortcutModifier(e) && e.unicodeChar != 0
+            ) {
+                val editor = currentInputConnection ?: return super.onKeyDown(keyCode, e)
+                pendingRomajiKeys = PendingRomajiKeys(
+                    editor, flickPreviewEditorSessionId, editorMutationRevision.current(), mutableListOf(KeyEvent(e))
+                )
+                return true
+            }
             scope.launch {
                 // A queued duplicate mode notification resets conversion/highlight state.
                 // Check here so several character events queued before Space only enable once.
@@ -16613,6 +16694,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (enqueueWhileAwaitingRomajiMap(event)) return true
         val queuedEvent = event?.let { KeyEvent(it) }
         if (deferCursorInput { if (!onKeyUp(keyCode, queuedEvent) && queuedEvent != null) currentInputConnection?.sendKeyEvent(queuedEvent) }) return true
         if (imeSwitchPopupConsumedKeyUps.remove(keyCode)) return true
@@ -23406,7 +23488,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             customLayoutDefaultOrNull?.takeIf { it !== except }?.isVisible = false
             gemmaHandwritingKeyboardOrNull?.takeIf { it !== except }?.isVisible = false
             keyboardSymbolViewOrNull?.takeIf { it !== except }?.isVisible = false
-            shortcutIntegratedPanelOrNull?.takeIf { it !== except }?.isVisible = false
+            if (isShortcutIntegratedPanelShown() && (except == null || shortcutIntegratedPanelOrNull !== except)) {
+                closeShortcutIntegratedPanel(restoreKeyboard = false)
+            }
             candidatesRowView.isVisible = false
         }
     }
@@ -30131,26 +30215,6 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 clipboardFloat?.updateItems(uiItems)
                 mainView.keyboardSymbolViewOrNull?.updateClipboardItems(uiItems)
                 updateFloatingClipboardItems(uiItems)
-            }
-        }
-
-        launch {
-            romajiMapRepository.getAllMaps().map { entities ->
-                // Update per-layout and active software settings atomically before
-                // distinctUntilChanged. A settings-only update must not recreate/reset
-                // the existing physical keyboard converter.
-                val activeEntity = syncRomajiMapsSnapshot(entities)
-                activeEntity?.let {
-                    Pair(it.mapData, it.isDeletable)
-                } ?: Pair(romajiMapRepository.getDefaultMapData(), false)
-            }.distinctUntilChanged().collectLatest { (activeMapData, isDeletable) ->
-                val converterMap = if (!isDeletable) {
-                    activeMapData.mapKeys { (key, _) -> key.toZenkaku() }
-                } else {
-                    activeMapData
-                }
-                isDefaultRomajiHenkanMap = !isDeletable
-                romajiConverter = RomajiKanaConverter(converterMap)
             }
         }
 
@@ -37793,7 +37857,49 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
+    private var shortcutMessageJob: Job? = null
+
+    // Android can suppress an IME's toast when another app owns the focused editor.
+    // Keep the explanation inside the keyboard without taking focus or consuming touches.
+    private fun showShortcutMessage(message: String) {
+        val host = when {
+            splitController != null -> activeSplitSlot?.let { splitInputs[it]?.binding?.floatingKeyboardContainer }
+            isKeyboardFloatingMode == true -> floatingKeyboardBinding?.floatingKeyboardContainer
+            else -> keyboardContainer
+        }
+        if (host == null || !host.isShown || !host.isAttachedToWindow) {
+            showToastMessage(message)
+            return
+        }
+        shortcutMessageJob?.cancel()
+        shortcutMessageJob = scope.launch(Dispatchers.Main.immediate) {
+            val palette = resolveVoiceInputPalette()
+            val notice = TextView(host.context).apply {
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                gravity = Gravity.CENTER
+                setTextColor(palette.primaryButtonText)
+                background = GradientDrawable().apply {
+                    cornerRadius = host.dpToPx(16).toFloat()
+                    setColor(palette.primaryButtonBg)
+                }
+                setPadding(dpToPx(14), dpToPx(8), dpToPx(14), dpToPx(8))
+                text = message
+            }
+            val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+            host.addView(notice, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER).apply {
+                val margin = host.dpToPx(8)
+                setMargins(margin, 0, margin, 0)
+            })
+            try {
+                delay(2500L)
+            } finally {
+                host.removeView(notice)
+            }
+        }
+    }
+
     private fun handleShortcutAction(type: ShortcutType, mainView: MainLayoutBinding) {
+        shortcutMessageJob?.cancel()
         // Some actions only open a popup and never trigger another strip update.
         clearZeroQueryAllState(refresh = true)
         when (type) {
@@ -38040,7 +38146,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun launchGemmaImageAction() {
         if (!gemmaTranslationManager.supportsMedia(com.kazumaproject.markdownhelperkeyboard.gemma.runtime.GemmaMediaType.IMAGE)) {
-            showToastMessage(getString(R.string.gemma_handwriting_unavailable))
+            showShortcutMessage(getString(R.string.gemma_handwriting_unavailable))
             return
         }
         prepareForGemmaMediaPanel()
@@ -38049,7 +38155,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun launchGemmaAudioAction() {
         if (!gemmaTranslationManager.supportsMedia(com.kazumaproject.markdownhelperkeyboard.gemma.runtime.GemmaMediaType.AUDIO)) {
-            showToastMessage(getString(R.string.ai_audio_model_required))
+            showShortcutMessage(getString(R.string.ai_audio_model_required))
             return
         }
         prepareForGemmaMediaPanel()
@@ -38063,7 +38169,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             return
         }
         if (gemmaTranslationManager.imageInputCapability() !is GemmaImageCapability.Available) {
-            showToastMessage(getString(R.string.gemma_handwriting_unavailable))
+            showShortcutMessage(getString(R.string.gemma_handwriting_unavailable))
             return
         }
         prepareForGemmaHandwriting()

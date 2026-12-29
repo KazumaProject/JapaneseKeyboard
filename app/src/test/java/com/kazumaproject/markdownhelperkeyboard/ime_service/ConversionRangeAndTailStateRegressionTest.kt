@@ -357,6 +357,60 @@ class ConversionRangeAndTailStateRegressionTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
+    private fun prepareColdPhysicalInput() {
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(service)
+        Reflect.setField(service, "runtimeInputSharedPreferences", prefs)
+        Reflect.setField(service, "cursorSettings\$delegate", lazyOf(FloatingCursorSettings(prefs)))
+        Reflect.setField(service, "bunsetsuSeparation", false)
+        Reflect.getField<MutableSharedFlow<Boolean>>(service, "_physicalKeyboardEnable").tryEmit(true)
+        startImmediateInputCollector()
+    }
+
+    private fun pressPhysicalKey(code: Int) {
+        assertTrue(service.onKeyDown(code, KeyEvent(KeyEvent.ACTION_DOWN, code)))
+        service.onKeyUp(code, KeyEvent(KeyEvent.ACTION_UP, code))
+    }
+
+    private fun deliverInitialMap(rules: Map<String, Pair<String, Int>>? = null) {
+        Reflect.callInstanceMethod<Unit>(
+            service, "installPhysicalRomajiMap",
+            ClassParameter.from(Map::class.java, rules ?: RomajiMapRepository(mock()).getDefaultMapData()),
+            ClassParameter.from(Boolean::class.javaPrimitiveType, rules != null),
+        )
+    }
+
+    @Test
+    fun firstPhysicalConsonantSurvivesDelayedRomajiMap() {
+        prepareColdPhysicalInput()
+        pressPhysicalKey(KeyEvent.KEYCODE_S)
+        deliverInitialMap()
+        for (c in "ensea") pressPhysicalKey(KeyEvent.KEYCODE_A + (c - 'a'))
+        assertEquals("せんせあ", inputFlow.value)
+        assertEquals("せんせあ", editorState.fullText())
+    }
+
+    @Test
+    fun physicalKeysAndEnterBeforeMapUseTheSelectedCustomRulesInOrder() {
+        prepareColdPhysicalInput()
+        pressPhysicalKey(KeyEvent.KEYCODE_S)
+        pressPhysicalKey(KeyEvent.KEYCODE_E)
+        pressPhysicalKey(KeyEvent.KEYCODE_ENTER)
+        deliverInitialMap(mapOf("se" to ("そ" to 2)))
+        assertEquals("そ", editorState.beforeCursor)
+        assertEquals("", inputFlow.value)
+    }
+
+    @Test
+    fun lateRomajiMapCannotReplayKeysAfterAnEditorRestart() {
+        prepareColdPhysicalInput()
+        pressPhysicalKey(KeyEvent.KEYCODE_S)
+        Reflect.getField<EditorMutationRevision>(service, "editorMutationRevision").restart()
+        deliverInitialMap()
+        pressPhysicalKey(KeyEvent.KEYCODE_E)
+        assertEquals("え", inputFlow.value)
+        assertEquals("え", editorState.fullText())
+    }
+
     @Test
     fun physicalSpacePreservesMappedFullWidthNButFlushesPendingAsciiN() {
         val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(service)

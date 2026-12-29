@@ -21,7 +21,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.children
@@ -50,6 +49,7 @@ internal class ShortcutMenuView(
     private val close = ImageView(context)
     private val save = ImageView(context)
     private val hint = TextView(context)
+    private val resetHint = Runnable { hint.setText(R.string.shortcut_menu_hint) }
     private val grid = LinearLayout(context)
     private val scroll = ScrollView(context)
     private val columns = (widthPx / dp(148)).coerceIn(1, 5)
@@ -79,6 +79,7 @@ internal class ShortcutMenuView(
         save.isVisible = false
         save.setOnClickListener { onSave(order.shortcuts) }
         hint.apply {
+            accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
             setText(R.string.shortcut_menu_hint)
             gravity = Gravity.CENTER
             setTextColor(colors.text)
@@ -389,7 +390,14 @@ internal class ShortcutMenuView(
         gridItems = emptyList()
     }
 
+    private fun showEditError(message: Int) {
+        hint.removeCallbacks(resetHint)
+        hint.setText(message)
+        hint.postDelayed(resetHint, 3500L)
+    }
+
     override fun onDetachedFromWindow() {
+        hint.removeCallbacks(resetHint)
         clearPreview()
         super.onDetachedFromWindow()
     }
@@ -415,14 +423,16 @@ internal class ShortcutMenuView(
             if (type !in order.shortcuts && (type == ShortcutType.VOICE_INPUT || type == ShortcutType.GEMMA_AUDIO) &&
                 context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
             ) {
-                Toast.makeText(context, R.string.shortcut_toolbar_voice_permission_denied, Toast.LENGTH_SHORT).show()
+                showEditError(R.string.shortcut_toolbar_voice_permission_denied)
                 return
             }
             order.place(type, slot.index)
         } else if (!order.placeInGrid(type, slot.index)) {
-            Toast.makeText(context, R.string.shortcut_toolbar_cannot_remove_last, Toast.LENGTH_SHORT).show()
+            showEditError(R.string.shortcut_toolbar_cannot_remove_last)
             return
         }
+        hint.removeCallbacks(resetHint)
+        resetHint.run()
         renderStrip()
         renderGrid()
         val parent = if (slot.inStrip) strip else grid

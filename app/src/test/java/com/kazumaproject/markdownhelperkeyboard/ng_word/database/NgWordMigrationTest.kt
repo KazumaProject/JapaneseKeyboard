@@ -1,12 +1,12 @@
 package com.kazumaproject.markdownhelperkeyboard.ng_word.database
 
 import android.content.Context
-import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase
+import com.kazumaproject.markdownhelperkeyboard.database.verifyAppDatabaseMigration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,14 +24,11 @@ class NgWordMigrationTest {
     fun migration46To47PreservesExistingTextInputBehavior() = verifyMigration(46)
 
     @Test
+    @Config(application = android.app.Application::class)
     fun migrated46DatabasePassesRoomSchemaValidation() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val name = "ng-word-room-validation-${System.nanoTime()}.db"
-        try {
-            // Build the unchanged tables from Room, then reconstruct the historical NG table.
-            val initial = Room.databaseBuilder(context, AppDatabase::class.java, name)
-                .allowMainThreadQueries().build()
-            try {
+        verifyAppDatabaseMigration(
+            fromVersion = 46,
+            prepare = { initial ->
                 val db = initial.openHelper.writableDatabase
                 db.execSQL("DROP TABLE ng_word")
                 db.execSQL("CREATE TABLE ng_word (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, yomi TEXT NOT NULL, tango TEXT NOT NULL)")
@@ -42,28 +39,15 @@ class NgWordMigrationTest {
                 db.execSQL("ALTER TABLE key_definitions DROP COLUMN qwertyConfigJson")
                 db.execSQL("ALTER TABLE key_definitions DROP COLUMN popupMapConfigJson")
                 db.execSQL("ALTER TABLE key_definitions DROP COLUMN longPressAction")
-                db.execSQL("PRAGMA user_version = 46")
-            } finally {
-                initial.close()
-            }
-            val migrated = Room.databaseBuilder(context, AppDatabase::class.java, name)
-                .addMigrations(AppDatabase.MIGRATION_46_47, AppDatabase.MIGRATION_47_48,
-                    AppDatabase.MIGRATION_48_49, AppDatabase.MIGRATION_49_50, AppDatabase.MIGRATION_50_51,
-                    AppDatabase.MIGRATION_51_52)
-                .allowMainThreadQueries().build()
-            try {
+            },
+            verify = { migrated ->
                 val db = migrated.openHelper.writableDatabase
-                assertEquals(52, db.version)
                 db.query("SELECT matchMode FROM ng_word").use { cursor ->
                     assertTrue(cursor.moveToFirst())
                     assertEquals("PARTIAL", cursor.getString(0))
                 }
-            } finally {
-                migrated.close()
-            }
-        } finally {
-            context.deleteDatabase(name)
-        }
+            },
+        )
     }
 
     private fun verifyMigration(startVersion: Int) {

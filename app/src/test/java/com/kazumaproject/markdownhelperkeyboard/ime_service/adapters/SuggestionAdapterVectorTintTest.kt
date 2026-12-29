@@ -42,7 +42,11 @@ class SuggestionAdapterVectorTintTest {
         val ctx = ContextThemeWrapper(ApplicationProvider.getApplicationContext<Context>(),
             com.kazumaproject.markdownhelperkeyboard.R.style.Theme_MarkdownKeyboard)
         val expectedColor = ContextCompat.getColor(ctx, com.kazumaproject.core.R.color.keyboard_icon_color)
-        val shortcuts = listOf(ShortcutType.SETTINGS, ShortcutType.MUSHROOM, ShortcutType.CLIP_BOARD)
+        val shortcuts = listOf(
+            ShortcutType.SETTINGS, ShortcutType.MUSHROOM, ShortcutType.CLIP_BOARD,
+            ShortcutType.GEMMA_AUDIO, ShortcutType.GEMMA_IMAGE, ShortcutType.GEMMA_HANDWRITING,
+            ShortcutType.KEYBOARD_FLOATING_TOGGLE, ShortcutType.KEYBOARD_LAYOUT_EDIT,
+        )
         val toolbar = ShortcutAdapter()
         toolbar.submitList(shortcuts)
         repeat(100) { if (toolbar.itemCount != shortcuts.size) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) } }
@@ -55,6 +59,12 @@ class SuggestionAdapterVectorTintTest {
             toolbar.onBindViewHolder(holder, index)
             assertContainsSolidColor(holder.imageView, Color.MAGENTA)
             toolbar.setIconColor(null)
+            if (shortcuts[index].activeIconResId != null) {
+                toolbar.setActiveShortcutTypes(setOf(shortcuts[index]))
+                toolbar.onBindViewHolder(holder, index)
+                assertContainsSolidColor(holder.imageView, expectedColor)
+                toolbar.setActiveShortcutTypes(emptySet())
+            }
         }
 
         val integrated = SuggestionAdapter()
@@ -76,6 +86,12 @@ class SuggestionAdapterVectorTintTest {
             integrated.onBindViewHolder(holder, index)
             assertContainsSolidColor(holder.imageView, Color.MAGENTA)
             integrated.setShortcutIconColor(null)
+            if (shortcuts[index].activeIconResId != null) {
+                integrated.setActiveShortcutTypes(setOf(shortcuts[index]))
+                integrated.onBindViewHolder(holder, index)
+                assertContainsSolidColor(holder.imageView, expectedColor)
+                integrated.setActiveShortcutTypes(emptySet())
+            }
         }
         integrated.release()
     }

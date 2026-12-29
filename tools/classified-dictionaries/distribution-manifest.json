@@ -2006,9 +2006,6 @@
     "app/src/main/assets/emoticon/tango_emoticon.dat": "e83bb733fd4b4cb3fd239c9378b15336aa52b552ac63e8228e18cefe6333a9aa",
     "app/src/main/assets/emoticon/token_emoticon.dat": "f22d3beef81c1ade3c9cfd0af1de5b2a9e4e1f0f868d1fe2dd379ec661a57647",
     "app/src/main/assets/emoticon/yomi_emoticon.dat": "71f6466077a2852f2c8dee1ebe745b2b8f14102b5598b9cc932430bcdd2a4e5f",
-    "app/src/main/assets/english_reading/tango.dat.zip": "2735787c9a3fb7a9fce5b804c33d7c4e638ebda3714fca1b250a7dcf3bd8f0b8",
-    "app/src/main/assets/english_reading/token.dat.zip": "180e02d5f14cb6ffbfb0e259f375ceb4e253a949181e8e29ef7b18db0331edde",
-    "app/src/main/assets/english_reading/yomi.dat.zip": "9e491024dbf546218c6470bb80b7e38e1ecc16772c1dd6e8c5a507e144c04e0f",
     "app/src/main/assets/id.def": "07a05a268c3783b7e02b36e4aa591555a2dd19a1f3c93891576740761c154f2d",
     "app/src/main/assets/kotowaza/tango_kotowaza.dat": "7d5210497c53d9601a9254c6e9b1ec8116849419c5cd6f04d3300d8d1f2ee6ab",
     "app/src/main/assets/kotowaza/token_kotowaza.dat": "54650c816fb7473662d1979b11e444f24c3e77adc7e336a46669846ccfee5802",
@@ -2049,9 +2046,12 @@
       "app/src/main/assets/english/qwerty_glide_index.dat": "76882e4be7b0ea3ce4cdbdc74315fc40954fff2998d97521bf2dc3fbb0f9afe3",
       "app/src/main/assets/english/grammar/categories.erol": "de5d9a15c9b4a67a4c35cdf4a11e80736042a3945ac80b78b50de9619af7794d",
       "app/src/main/assets/licenses/english.html": "5a1afc759a6c445a6315393ad9a83a6e13d7a4657fd01f628ff5cb8e5ddb5445",
-      "app/src/main/assets/english/grammar/verb-forms.tsv": "fc767d5e091304fb4fabcd86e5eb4b60be125a2c88191b5251d51bb8f2a1d77b"
+      "app/src/main/assets/english/grammar/verb-forms.tsv": "fc767d5e091304fb4fabcd86e5eb4b60be125a2c88191b5251d51bb8f2a1d77b",
+      "app/src/main/assets/english_reading/tango.dat.zip": "024df8589e99bd5aa48a940077eafbcef57cdfeb46c16f17066bd46806cacc77",
+      "app/src/main/assets/english_reading/token.dat.zip": "4ca1b48220461904b89331f089cbbe9a487ed945e81a1346b1fe0282de965b4b",
+      "app/src/main/assets/english_reading/yomi.dat.zip": "cd81e7901be20d3f0e437b85cf3870112b9328f59f7439fbdebe624df6a36035"
     },
     "distributionRevision": "6088b9310594420144309fdb4b68a30512018030"
   },
-  "licensePagesSha256": "692525fda1693e34140afae8c88ec65e84a4c8156438ad33f94846a7e9847714"
+  "licensePagesSha256": "379c4c23e9a61f9067f721d7c845e37d464201788b249cae81b3f98ecf17c453"
 }

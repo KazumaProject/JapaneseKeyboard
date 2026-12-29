@@ -25,8 +25,18 @@ class SystemNgramAssetInstrumentedTest {
     fun allThreeAssetsLoadAndMatchOnPhysicalDevice() {
         val dictionary = SystemNgramAssetLoader.load(context)
 
-        assertEquals(1_715 + 472 + 5, dictionary.ruleCount)
-        assertEquals(57_376 + 15_207 + 3_885, dictionary.storageBytes)
+        val tables = dictionary.rawPackedTables()
+        assertEquals(3, tables.size)
+        fun assertLoaded(path: String, standalone: Boolean) {
+            val bytes = context.assets.open(path).use { it.readBytes() }
+            val table = tables.single { (data, _) -> bytes.contentEquals(data) }
+            assertEquals(path, standalone, table.second)
+        }
+        assertLoaded("ngram/system_ngram.dat", standalone = false)
+        assertLoaded("ngram/system_ngram_unigram.dat", standalone = false)
+        assertLoaded("ngram/system_ngram_standalone_unigram.dat", standalone = true)
+        assertEquals(1_715 + 471 + 9, dictionary.ruleCount)
+        assertEquals(57_376 + 15_191 + 3_955, dictionary.storageBytes)
         assertTrue(dictionary.matchesSingleNode(node("カワボ")))
         assertFalse(dictionary.matchesSingleNode(node("存在しない表記")))
     }

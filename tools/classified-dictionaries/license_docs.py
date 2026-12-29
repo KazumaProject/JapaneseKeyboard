@@ -81,8 +81,8 @@ def update_license_doc(root, manifest, evidence, snapshots, reviewed, update):
     blocks = {
         'release': (
             f'配布版は [`{version}`]({release_url})、配布コミットは `{revision}` です。'
-            f'[配布マニフェスト](../../tools/classified-dictionaries/distribution-manifest.json) に英単語辞書を除く{len(manifest["assets"]):,}同梱ファイル、'
-            f'{len(categories):,}カテゴリの{total:,}レコード、および英単語辞書の配布情報を記録しています。'
+            f'[配布マニフェスト](../../tools/classified-dictionaries/distribution-manifest.json) にこの配布版から採用した{len(manifest["assets"]):,}ファイル、'
+            f'{len(categories):,}カテゴリの{total:,}レコード、および英語辞書の配布情報を記録しています。'
             f'語が収録されているカテゴリは{populated:,}件です。'
         ),
         'categories': '\n'.join(category_table),
@@ -102,8 +102,8 @@ def update_license_doc(root, manifest, evidence, snapshots, reviewed, update):
         ),
         'release-review': review_text,
         'english': (
-            f'英語読み辞書の採用件数は{english_readings:,}組です。英単語辞書の配布版は `{english["version"]}`、'
-            f'生成コミットは `{english["revision"]}` です。'
+            f'英語読み辞書の採用件数は{english_readings:,}組です。英語読み辞書と英単語辞書の配布版は `{english["version"]}`、'
+            f'英単語辞書の生成コミットは `{english["revision"]}` です。'
             f'[出典・語彙台帳]({english["catalogUrl"]})と[動詞訂正表の入力原本]({english["reviewedGrammarSourceUrl"]})を参照できます。'
         ),
         'notices': '\n'.join(notice_table) + '\n\n'
