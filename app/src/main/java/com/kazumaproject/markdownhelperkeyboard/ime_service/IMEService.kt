@@ -7114,6 +7114,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        // WebView can switch fields with restartInput and no intervening onFinishInputView.
+        // End the old panel before the new editor resolves its keyboard and candidate strip.
+        if (isShortcutIntegratedPanelShown()) closeShortcutIntegratedPanel(restoreKeyboard = false)
         val hadActiveComposingOnRestart = restarting && hasAnyActiveEditorComposing()
         val restartCommittedText = inputString.value
         val restartTail = stringInTail.get()
@@ -9897,6 +9900,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         beginKeyboardTrial(editorInfo)
         stopSplitKeyboard()
         super.onStartInputView(editorInfo, restarting)
+        // A view-only restart can also skip onStartInput.
+        if (isShortcutIntegratedPanelShown()) closeShortcutIntegratedPanel(restoreKeyboard = false)
         flickInputPreviewCoordinator.cancel(restore = true)
         clearZeroQueryAllState(refresh = false)
         // The input view can restart without onStartInput() after returning from settings.
@@ -23477,7 +23482,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             customLayoutDefaultOrNull?.takeIf { it !== except }?.isVisible = false
             gemmaHandwritingKeyboardOrNull?.takeIf { it !== except }?.isVisible = false
             keyboardSymbolViewOrNull?.takeIf { it !== except }?.isVisible = false
-            shortcutIntegratedPanelOrNull?.takeIf { it !== except }?.isVisible = false
+            if (isShortcutIntegratedPanelShown() && (except == null || shortcutIntegratedPanelOrNull !== except)) {
+                closeShortcutIntegratedPanel(restoreKeyboard = false)
+            }
             candidatesRowView.isVisible = false
         }
     }
