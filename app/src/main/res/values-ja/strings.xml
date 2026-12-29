@@ -2484,4 +2484,10 @@ ABC abc 0123456789　ＡＢＣ　１２３４５
     <string name="fit_report_metric_tilt">平均フリック／キー傾き</string>
     <string name="fit_report_metric_expanded">大きく調整されたキー</string>
     <string name="fit_report_count_unit">%1$d 回</string>
+    <string name="shortcut_popup_title_template">定型文</string>
+    <string name="shortcut_popup_title_date">日付</string>
+    <string name="shortcut_popup_title_text_macro">動的定型文</string>
+    <string name="shortcut_popup_title_keyboard_switch">キーボード切替</string>
+    <string name="shortcut_popup_title_voice_language">音声入力の言語</string>
+    <string name="shortcut_popup_count">%1$d件</string>
 </resources>

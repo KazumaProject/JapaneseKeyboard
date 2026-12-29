@@ -13016,6 +13016,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             items = items,
             source = "voice_language_picker",
             maxVisibleItems = 6,
+            title = getString(R.string.shortcut_popup_title_voice_language),
         ) { position ->
             if (position == entries.size) {
                 cancelVoiceInput(discardActiveSegment = false, reason = "openVoiceSettingsFromPicker")
@@ -13140,7 +13141,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val palette = KeyboardSkinRegistry.find(keyboardSkinId)?.palette
         val glass = isGlassThemeEnabled()
         val custom = keyboardThemeMode == "custom"
-        val hasTheme = if (floating) palette != null else custom
+        val hasTheme = palette != null || custom
         if (!glass && !hasTheme) {
             view.restoreDefaultKeyboardTheme()
             return
@@ -13152,7 +13153,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             skinId = keyboardSkinId,
             backgroundColor = palette?.background ?: manipulateColor(keyColor, 1.2f),
             iconColor = palette?.specialText ?: textColor,
-            selectedIconColor = palette?.selectionText ?: manipulateColor(textColor, 0.6f),
+            selectedIconColor = palette?.selection ?: manipulateColor(textColor, 0.6f),
             keyBackgroundColor = palette?.specialKey ?: keyColor,
             liquidGlassEnable = glass,
             keyAlpha = appPreference.liquid_glass_key_alpha,
@@ -20660,6 +20661,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         keyboardSelectionPopupBackKeyTarget = null
         keyboardSelectionPopupWindow?.dismiss()
         keyboardSelectionPopupWindow = null
+        ngWordRegistrationPopup = null
+        ngWordRegistrationEditors = emptySet()
         clipboardEditorPopup = null
         clipboardEditorField = null
         imeSwitchPopupWindow = null
@@ -20682,21 +20685,112 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainLayoutBinding === request.mainView && currentInputConnection === request.connection &&
             editorMutationRevision.isCurrent(request.revision)
 
+    private fun resolveSelectionPopupColors(context: Context): ImeSelectionPopupColors {
+        val skin = KeyboardSkinRegistry.find(keyboardSkinId)
+        val panelColors = if (skin != null) {
+            com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors.resolve(
+                context = context,
+                skin = skin.palette,
+                custom = null,
+                cupertinoClassic = keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC,
+            )
+        } else if (keyboardThemeMode == "custom") {
+            val baseBg = customThemeBgColor ?: Color.WHITE
+            val keyColor = customThemeKeyColor ?: Color.WHITE
+            val textColor = customThemeCandidateTextColor ?: customThemeKeyTextColor ?: Color.BLACK
+            val pressedColor = customThemeCandidateItemPressedBgColor
+                ?: androidx.core.content.ContextCompat.getColor(
+                    context,
+                    com.kazumaproject.core.R.color.qwety_key_bg_color,
+                )
+            val specialBg = customThemeSpecialKeyColor ?: Color.GRAY
+            val specialText = customThemeSpecialKeyTextColor ?: textColor
+            com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors(
+                background = baseBg,
+                candidate = keyColor,
+                text = textColor,
+                pressed = pressedColor,
+                selection = specialBg,
+                selectionText = specialText,
+                icon = customThemeShortcutIconColor ?: specialText,
+            )
+        } else {
+            com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors.resolve(
+                context = context,
+                skin = null,
+                custom = null,
+                cupertinoClassic = false,
+            )
+        }
+        val density = context.resources.displayMetrics.density
+        val customBorderEnabled = keyboardThemeMode == "custom" && skin == null &&
+            ::appPreference.isInitialized && runCatching { appPreference.custom_theme_border_enable }.getOrDefault(false)
+        val customBorderColor = if (customBorderEnabled) {
+            runCatching { appPreference.custom_theme_border_color }.getOrNull()
+        } else {
+            null
+        }
+        val customBorderWidthPx = if (customBorderEnabled) {
+            ((runCatching { appPreference.custom_theme_border_width }.getOrDefault(1)) * density).toInt().coerceAtLeast(1)
+        } else {
+            (1f * density).toInt().coerceAtLeast(1)
+        }
+        val glassEnabled = ::appPreference.isInitialized && runCatching { isGlassThemeEnabled() }.getOrDefault(false)
+        val glassAlpha = if (glassEnabled) {
+            runCatching { appPreference.liquid_glass_blur_radius }.getOrDefault(235)
+        } else {
+            255
+        }
+        return ImeSelectionPopupTheme.resolve(
+            panelColors = panelColors,
+            customBorderEnabled = customBorderEnabled,
+            customBorderColor = customBorderColor,
+            customBorderWidthPx = customBorderWidthPx,
+            liquidGlassEnabled = glassEnabled,
+            glassAlpha = glassAlpha,
+        )
+    }
+
+    private fun currentPopupFontSnapshot(): KeyboardFontSnapshot =
+        if (::localFontRepository.isInitialized) {
+            localFontRepository.state.value.snapshot
+        } else {
+            KeyboardFontApplicator.processSnapshot
+        }
+
     private fun showKeyboardSelectionList(
         request: KeyboardPopupRequest,
         items: List<String>,
         source: String,
         maxVisibleItems: Int = 5,
+        title: String? = null,
         onSelected: (Int) -> Unit,
     ): Boolean {
         if (!isKeyboardPopupRequestCurrent(request)) return false
-        val popupView = layoutInflater.inflate(R.layout.popup_list_layout, request.mainView.root, false)
+        val popupContext = request.mainView.root.context
+        val popupColors = resolveSelectionPopupColors(popupContext)
+        val popupView = LayoutInflater.from(popupContext).inflate(R.layout.popup_list_layout, request.mainView.root, false)
+        ImeSelectionPopupStyler.styleListPopupContainer(
+            popupView = popupView,
+            colors = popupColors,
+            title = title,
+            itemCount = items.size,
+            fontSnapshot = currentPopupFontSnapshot(),
+        )
         val list = popupView.findViewById<ListView>(R.id.popup_listview).apply {
             choiceMode = ListView.CHOICE_MODE_SINGLE
-            adapter = createKeyboardFontArrayAdapter(this@IMEService, R.layout.list_item_layout, items)
+            adapter = object : ArrayAdapter<String>(popupContext, R.layout.list_item_layout, items) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                    super.getView(position, convertView, parent).also { row ->
+                        row.findViewById<TextView>(android.R.id.text1)?.let { textView ->
+                            ImeSelectionPopupStyler.styleListRow(row, textView, popupColors, checked = false)
+                        }
+                        applyLocalFontToPopupContent(row)
+                    }
+            }
         }
         val popup = ImeSelectionPopupWindow(
-            this, popupView, ImeSelectionPopupPlacement.KEYBOARD_CENTER,
+            popupContext, popupView, ImeSelectionPopupPlacement.KEYBOARD_CENTER,
             maxVisibleItems = maxVisibleItems,
             referenceViews = resolveKeyboardSelectionReferenceViews(request.mainView),
         )
@@ -20781,6 +20875,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     val next = (current + delta).coerceIn(0, itemCount - 1)
                     listView.setItemChecked(next, true)
                     listView.setSelection(next)
+                    listView.invalidateViews()
                 }
                 true
             }
@@ -20937,7 +21032,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         }
 
-        showKeyboardSelectionList(request, items, "candidate long press") { position ->
+        showKeyboardSelectionList(request, items, "candidate long press", title = candidate.string) { position ->
             val selectedAction = actions.getOrNull(position)
             when (selectedAction) {
                 CandidateLongPressAction.ForgetLearnedEntry -> {
@@ -21045,12 +21140,31 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val request = beginKeyboardPopupRequest() ?: return false
         val mainView = request.mainView
         val anchor = resolveShowListPopupAnchor(mainView) ?: return false
-        val popupView = LayoutInflater.from(mainView.root.context).inflate(
+        val popupContext = mainView.root.context
+        val popupColors = resolveSelectionPopupColors(popupContext)
+        val popupView = LayoutInflater.from(popupContext).inflate(
             R.layout.popup_ng_word_registration, mainView.root, false,
         )
+        ImeSelectionPopupStyler.styleFormPopupContainer(popupView, popupColors)
+        val titleView = popupView.findViewById<TextView>(R.id.text_ng_word_registration_title)
+        val yomiLayout = popupView.findViewById<com.google.android.material.textfield.TextInputLayout>(R.id.input_layout_ng_word_yomi)
+        val tangoLayout = popupView.findViewById<com.google.android.material.textfield.TextInputLayout>(R.id.input_layout_ng_word_tango)
         val yomi = popupView.findViewById<ImeLocalTextInputEditText>(R.id.edit_text_ng_word_yomi_registration)
         val tango = popupView.findViewById<ImeLocalTextInputEditText>(R.id.edit_text_ng_word_tango_registration)
+        val matchModeTitle = popupView.findViewById<TextView>(R.id.text_ng_word_match_mode_title)
         val modes = popupView.findViewById<RadioGroup>(R.id.ng_word_match_mode_registration)
+        val partialRadio = popupView.findViewById<android.widget.RadioButton>(R.id.ng_word_match_partial)
+        val exactRadio = popupView.findViewById<android.widget.RadioButton>(R.id.ng_word_match_exact)
+        val cancelButton = popupView.findViewById<TextView>(R.id.button_ng_word_registration_cancel)
+        val saveButton = popupView.findViewById<TextView>(R.id.button_ng_word_registration_save)
+        titleView.setTextColor(popupColors.textPrimary)
+        ImeSelectionPopupStyler.styleTextInputLayout(yomiLayout, yomi, popupColors)
+        ImeSelectionPopupStyler.styleTextInputLayout(tangoLayout, tango, popupColors)
+        matchModeTitle.setTextColor(popupColors.textSecondary)
+        ImeSelectionPopupStyler.styleRadioButton(partialRadio, popupColors)
+        ImeSelectionPopupStyler.styleRadioButton(exactRadio, popupColors)
+        ImeSelectionPopupStyler.styleSecondaryButton(cancelButton, popupColors)
+        ImeSelectionPopupStyler.stylePrimaryButton(saveButton, popupColors)
         yomi.setText(insertString)
         tango.setText(candidate.string)
         modes.check(R.id.ng_word_match_partial)
@@ -21088,7 +21202,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             View.MeasureSpec.makeMeasureSpec(available.height(), View.MeasureSpec.AT_MOST),
         )
         val popup = PopupWindow(popupView, formWidth, popupView.measuredHeight, false).apply {
-            setBackgroundDrawable(popupView.background)
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            elevation = 10f * resources.displayMetrics.density
             isOutsideTouchable = false
             inputMethodMode = PopupWindow.INPUT_METHOD_NEEDED
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setIsLaidOutInScreen(true)
@@ -21888,12 +22003,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (beginKeyboardPopupRequest() == null) return
 
         mainLayoutBinding?.let { mainView ->
-            val inflater = getSystemService(Context.LAYOUT_INFLATER_SERVICE) as LayoutInflater
-            val popupView = inflater.inflate(R.layout.popup_list_layout, mainView.root, false)
-
-            when (keyboardThemeMode) {
-                "custom" -> popupView.setDrawableSolidColor(customThemeKeyColor ?: Color.WHITE)
-            }
+            val popupContext = mainView.root.context
+            val popupColors = resolveSelectionPopupColors(popupContext)
+            val popupView = LayoutInflater.from(popupContext).inflate(R.layout.popup_list_layout, mainView.root, false)
 
             val listView = popupView.findViewById<ListView>(R.id.popup_listview)
             listView.choiceMode = ListView.CHOICE_MODE_SINGLE
@@ -21913,12 +22025,20 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             val rows: List<RowItem> = internalRows + externalRows
             val internalCount = internalRows.size
 
+            ImeSelectionPopupStyler.styleListPopupContainer(
+                popupView = popupView,
+                colors = popupColors,
+                title = getString(R.string.shortcut_popup_title_keyboard_switch),
+                itemCount = rows.size,
+                fontSnapshot = currentPopupFontSnapshot(),
+            )
+
             Timber.d("Popup rows size=${rows.size}, internalCount=$internalCount")
             Timber.d("get all IME list: [${listEnabledImeItems()}]")
 
-            // --- 2) 2行表示アダプタ ---
+            // --- 2) 行表示アダプタ ---
             val adapter = object : ArrayAdapter<RowItem>(
-                this@IMEService,
+                popupContext,
                 R.layout.list_item_keyboard_switch_popup,
                 android.R.id.text1,
                 rows
@@ -21926,6 +22046,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                     val view = super.getView(position, convertView, parent)
                     val text1 = view.findViewById<TextView>(android.R.id.text1)
+                    val checkIcon = view.findViewById<ImageView>(R.id.popup_item_check)
 
                     when (val item = getItem(position)!!) {
                         is RowItem.Internal -> {
@@ -21937,24 +22058,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
                     }
 
-                    // --- custom テーマ対応（選択色・文字色） ---
-                    if (keyboardThemeMode == "custom") {
-                        val baseBg = customThemeKeyColor ?: Color.WHITE
-                        val baseText = customThemeKeyTextColor ?: Color.BLACK
-
-                        val listParent = parent as ListView
-                        val checked = listParent.isItemChecked(position)
-
-                        if (checked) {
-                            val highlightColor =
-                                manipulateColor(customThemeSpecialKeyColor ?: Color.LTGRAY, 1.2f)
-                            view.setBackgroundColor(highlightColor)
-                            text1.setTextColor(customThemeSpecialKeyTextColor ?: baseText)
-                        } else {
-                            view.setBackgroundColor(baseBg)
-                            text1.setTextColor(baseText)
-                        }
-                    }
+                    val checked = (parent as? ListView)?.isItemChecked(position) == true
+                    ImeSelectionPopupStyler.styleListRow(
+                        rowView = view,
+                        textView = text1,
+                        colors = popupColors,
+                        checked = checked,
+                        checkView = checkIcon,
+                    )
 
                     applyLocalFontToPopupContent(view)
                     return view
@@ -21962,17 +22073,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
             listView.adapter = adapter
-            val popupWindow = ImeSelectionPopupWindow(this, popupView,
+            // 既存の「内部キーボードの選択状態」を復元（範囲チェック必須）
+            if (currentKeyboardOrder in 0 until internalCount) {
+                listView.setItemChecked(currentKeyboardOrder, true)
+            }
+            val popupWindow = ImeSelectionPopupWindow(popupContext, popupView,
                 ImeSelectionPopupPlacement.KEYBOARD_CENTER, requireActiveKeyboardSurface()?.rootView ?: mainView.root,
                 referenceViews = resolveKeyboardSelectionReferenceViews(mainView))
             replaceKeyboardSelectionPopupWindow(popupWindow)
             imeSwitchPopupWindow = popupWindow
             onKeyboardSwitchLongPressUp = true
-
-            // 既存の「内部キーボードの選択状態」を復元（範囲チェック必須）
-            if (currentKeyboardOrder in 0 until internalCount) {
-                listView.setItemChecked(currentKeyboardOrder, true)
-            }
 
             // --- 4) クリック処理（内部→今まで通り / 外部→IME切替） ---
             listView.setOnItemClickListener { _, _, position, _ ->
@@ -22141,7 +22251,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         showToastMessage(getString(R.string.ime_no_templates_registered))
                         return@withContext
                     }
-                    showKeyboardSelectionList(request, templates.map { it.word }, "templates") { position ->
+                    showKeyboardSelectionList(
+                        request,
+                        templates.map { it.word },
+                        "templates",
+                        title = getString(R.string.shortcut_popup_title_template),
+                    ) { position ->
                         commitText(templates[position].word, 1)
                     }
                 }
@@ -22157,7 +22272,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) return
         val request = beginKeyboardPopupRequest() ?: return
         val dates = createDateStrings(Calendar.getInstance())
-        showKeyboardSelectionList(request, dates, "dates") { position -> commitText(dates[position], 1) }
+        showKeyboardSelectionList(
+            request,
+            dates,
+            "dates",
+            title = getString(R.string.shortcut_popup_title_date),
+        ) { position -> commitText(dates[position], 1) }
     }
 
     private fun createDateStrings(calendar: Calendar): List<String> {
@@ -26707,51 +26827,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val cancelButton = popupView.findViewById<TextView>(R.id.button_clipboard_editor_cancel)
         val saveButton = popupView.findViewById<TextView>(R.id.button_clipboard_editor_save)
 
-        val isNight = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        val uiColors = if (isNight) {
-            com.kazumaproject.symbol_keyboard.ClipboardUiColors.defaultDark()
-        } else {
-            com.kazumaproject.symbol_keyboard.ClipboardUiColors.defaultLight()
-        }
+        val popupColors = resolveSelectionPopupColors(mainView.root.context)
         val density = resources.displayMetrics.density
-        popupView.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 16f * density
-            setColor(uiColors.popoverBackground)
-            setStroke((1f * density).toInt().coerceAtLeast(1), uiColors.popoverBorder)
-        }
-        titleView.setTextColor(uiColors.textPrimary)
-        inputLayout.boxStrokeColor = uiColors.accent
-        inputLayout.defaultHintTextColor = ColorStateList.valueOf(uiColors.textSecondary)
-        inputLayout.hintTextColor = ColorStateList.valueOf(uiColors.accent)
-        editor.setTextColor(uiColors.textPrimary)
-        errorView.setTextColor(uiColors.dangerText)
-        pinCheckbox.setTextColor(uiColors.textPrimary)
-        pinCheckbox.buttonTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf(-android.R.attr.state_checked)),
-            intArrayOf(uiColors.accent, uiColors.iconMuted),
-        )
-        cancelButton.setTextColor(uiColors.textPrimary)
-        cancelButton.background = android.graphics.drawable.RippleDrawable(
-            ColorStateList.valueOf(uiColors.rippleColor),
-            GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 999f * density
-                setColor(uiColors.keySurface)
-            },
-            null,
-        )
-        saveButton.setTextColor(uiColors.onAccent)
-        saveButton.background = android.graphics.drawable.RippleDrawable(
-            ColorStateList.valueOf(uiColors.rippleColor),
-            GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 999f * density
-                setColor(uiColors.accent)
-            },
-            null,
-        )
+        ImeSelectionPopupStyler.styleFormPopupContainer(popupView, popupColors)
+        titleView.setTextColor(popupColors.textPrimary)
+        ImeSelectionPopupStyler.styleTextInputLayout(inputLayout, editor, popupColors)
+        errorView.setTextColor(popupColors.dangerText)
+        ImeSelectionPopupStyler.styleCheckBox(pinCheckbox, popupColors)
+        ImeSelectionPopupStyler.styleSecondaryButton(cancelButton, popupColors)
+        ImeSelectionPopupStyler.stylePrimaryButton(saveButton, popupColors)
 
         titleView.setText(
             if (existingId == null) R.string.clipboard_editor_add_title
@@ -43269,7 +43353,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         showToastMessage(getString(R.string.text_macro_context_unavailable))
                         return@withContext
                     }
-                    showKeyboardSelectionList(request, macros.map { it.name }, "text macros", maxVisibleItems = 8) { position ->
+                    showKeyboardSelectionList(
+                        request,
+                        macros.map { it.name },
+                        "text macros",
+                        maxVisibleItems = 8,
+                        title = getString(R.string.shortcut_popup_title_text_macro),
+                    ) { position ->
                         executeTextMacro(macros[position].id)
                     }
                 }
