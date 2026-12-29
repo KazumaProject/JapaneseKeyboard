@@ -277,6 +277,33 @@ class ImeSelectionPopupThemeTest {
     }
 
     @Test
+    fun dpadNavigationHighlightsTheDateThatEnterCommits() {
+        val skin = requireNotNull(KeyboardSkinRegistry.find(KeyboardSkinId.NIGHT_SAKURA))
+        ReflectionHelpers.setField(service, "keyboardSkinId", KeyboardSkinId.NIGHT_SAKURA)
+        ReflectionHelpers.callInstanceMethod<Unit>(service, "showCurrentDateListPopup")
+        val list = requireNotNull(popup).contentView.findViewById<ListView>(R.id.popup_listview)
+        fun press(keyCode: Int) {
+            assertTrue(ReflectionHelpers.callInstanceMethod<Boolean>(
+                service,
+                "handleImeSwitchPopupKeyDown",
+                ClassParameter.from(Int::class.javaPrimitiveType, keyCode),
+            ))
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+
+        press(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(1, list.checkedItemPosition)
+        val selected = list.adapter.getView(1, null, list) as TextView
+        assertEquals(skin.palette.selectionText, selected.currentTextColor)
+        val value = selected.text.toString()
+        val recycled = list.adapter.getView(0, selected, list) as TextView
+        assertEquals(skin.palette.text, recycled.currentTextColor)
+        press(android.view.KeyEvent.KEYCODE_ENTER)
+        assertEquals("hello$value", appEditor.text.toString())
+        assertNull(popup)
+    }
+
+    @Test
     fun dpadNavigationUpdatesKeyboardSwitchHighlightAndCheckmark() {
         val customAccent = Color.parseColor("#4FD1C5")
         val customOnAccent = Color.parseColor("#0C201E")
