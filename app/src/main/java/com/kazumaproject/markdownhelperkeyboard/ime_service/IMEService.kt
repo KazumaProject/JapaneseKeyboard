@@ -20783,7 +20783,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
                     super.getView(position, convertView, parent).also { row ->
                         row.findViewById<TextView>(android.R.id.text1)?.let { textView ->
-                            ImeSelectionPopupStyler.styleListRow(row, textView, popupColors, checked = false)
+                            ImeSelectionPopupStyler.styleListRow(
+                                row, textView, popupColors,
+                                checked = (parent as? ListView)?.isItemChecked(position) == true,
+                            )
                         }
                         applyLocalFontToPopupContent(row)
                     }
