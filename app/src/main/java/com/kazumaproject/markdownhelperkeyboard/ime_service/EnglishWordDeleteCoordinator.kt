@@ -19,10 +19,12 @@ internal class EnglishWordDeleteCoordinator(
     private val connection: () -> InputConnection?,
     private val session: () -> Long,
     private val revision: () -> Long,
+    private val selectionRevision: () -> Long = { 0L },
     private val canDeleteCommittedWord: () -> Boolean,
     private val readEditorState: suspend (InputConnection) -> EditorSnapshot,
+    private val previousGraphemeLength: (String) -> Int = { text -> if (text.isEmpty()) 0 else 1 },
     private val deleteSurrounding: (count: Int, deletedText: String) -> Boolean,
-    private val fallbackSingleDelete: () -> Unit,
+    private val fallbackSingleDelete: (hasSelection: Boolean) -> Unit,
 ) {
     internal data class EditorSnapshot(
         val hasSelection: Boolean,
@@ -57,36 +59,49 @@ internal class EnglishWordDeleteCoordinator(
                     val currentEditor = connection() ?: break
                     if (!isRequestCurrent(request, token, currentEditor)) break
                     val beforeRev = revision()
+                    val beforeSelectionRev = selectionRevision()
                     val snapshot = withContext(readDispatcher) {
                         readEditorState(currentEditor)
                     }
                     val postReadEditor = connection() ?: break
                     if (!isRequestCurrent(request, token, postReadEditor)) break
-                    if (revision() != beforeRev) break
+                    if (revision() != beforeRev || selectionRevision() != beforeSelectionRev) break
 
                     if (snapshot.hasSelection) {
-                        fallbackSingleDelete()
+                        fallbackSingleDelete(true)
                         continue
                     }
 
-                    var deleteCount =
-                        QwertyEnglishWordDeletePolicy.computeTrailingWordWithOptionalSingleSpaceLength(
-                            snapshot.textBeforeCursor
-                        )
-                    if (deleteCount == snapshot.textBeforeCursor.length &&
-                        deleteCount > 0 &&
-                        Character.isLowSurrogate(snapshot.textBeforeCursor[0])
-                    ) {
-                        deleteCount -= 1
-                    }
-                    if (deleteCount > 0) {
-                        val deletedText = snapshot.textBeforeCursor.takeLast(deleteCount)
-                        if (!deleteSurrounding(deleteCount, deletedText)) {
-                            fallbackSingleDelete()
+                    val wordDeleteCount = clampSurrogateBoundary(
+                        text = snapshot.textBeforeCursor,
+                        deleteCount = QwertyEnglishWordDeletePolicy
+                            .computeTrailingWordWithOptionalSingleSpaceLength(
+                                snapshot.textBeforeCursor
+                            ),
+                    )
+                    if (wordDeleteCount > 0) {
+                        val deletedText = snapshot.textBeforeCursor.takeLast(wordDeleteCount)
+                        if (!deleteSurrounding(wordDeleteCount, deletedText)) {
+                            fallbackSingleDelete(false)
                         }
-                    } else {
-                        fallbackSingleDelete()
+                        continue
                     }
+
+                    if (snapshot.textBeforeCursor.isNotEmpty()) {
+                        val graphemeCount = clampSurrogateBoundary(
+                            text = snapshot.textBeforeCursor,
+                            deleteCount = previousGraphemeLength(snapshot.textBeforeCursor),
+                        )
+                        if (graphemeCount > 0) {
+                            val deletedText = snapshot.textBeforeCursor.takeLast(graphemeCount)
+                            if (!deleteSurrounding(graphemeCount, deletedText)) {
+                                fallbackSingleDelete(false)
+                            }
+                            continue
+                        }
+                    }
+
+                    fallbackSingleDelete(false)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -97,6 +112,18 @@ internal class EnglishWordDeleteCoordinator(
             }
         }
     }
+
+    private fun clampSurrogateBoundary(text: String, deleteCount: Int): Int {
+        var clamped = deleteCount.coerceIn(0, text.length)
+        if (clamped == text.length && clamped > 0 && Character.isLowSurrogate(text[0])) {
+            clamped -= 1
+        }
+        return clamped
+    }
+
+    internal fun isActiveForTest(): Boolean = worker?.isActive == true
+
+    internal fun pendingCountForTest(): Int = pending.size
 
     fun cancel() {
         generation += 1L

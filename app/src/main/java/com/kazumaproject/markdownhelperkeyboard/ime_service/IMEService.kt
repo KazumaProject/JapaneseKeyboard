@@ -1353,6 +1353,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             connection = { currentInputConnection },
             session = { flickPreviewEditorSessionId },
             revision = { editorMutationRevision.current() },
+            selectionRevision = { horizontalCursorSelectionRevision.get() },
             canDeleteCommittedWord = {
                 isEnglishQwertyWordDeleteEligible(fromQwertyDeleteKey = true) &&
                     !hasCursorPreedit() &&
@@ -1376,9 +1377,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     )
                 }
             },
+            previousGraphemeLength = { text ->
+                if (text.isEmpty()) 0 else (text.length - previousGraphemeOffset(text, text.length))
+            },
             deleteSurrounding = { count, deletedText ->
                 val deleted = deleteSurroundingText(count, 0)
                 if (deleted) {
+                    invalidateZeroQueryForEditorMutation()
                     synchronized(lastLearnedCommitGuard) {
                         lastLearnedCommitGuard.onDeletion(count)
                     }
@@ -1389,19 +1394,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
                 deleted
             },
-            fallbackSingleDelete = {
-                if (isConfiguredDeleteUndoAvailable() && !hasCursorPreedit()) {
-                    backspaceHistoryCoordinator.enqueue()
-                } else {
-                    if (!selectMode.value && isDeleteHistoryRecordingEnabled()) {
-                        val beforeChar = captureDeletedTextFromConnection(currentInputConnection)
-                        if (beforeChar.isNotEmpty()) {
-                            pushEditHistoryEntry(EditHistoryEntry.DeleteCommittedText(beforeChar))
-                        }
+            fallbackSingleDelete = { hasSelection ->
+                if (!hasSelection && !selectMode.value && isDeleteHistoryRecordingEnabled()) {
+                    val beforeChar = captureDeletedTextFromConnection(currentInputConnection)
+                    if (beforeChar.isNotEmpty()) {
+                        pushEditHistoryEntry(EditHistoryEntry.DeleteCommittedText(beforeChar))
                     }
-                    if (!dispatchDirectBackspaceIfNeeded()) {
-                        deleteLastGraphemeOrSelection()
-                    }
+                }
+                if (!dispatchDirectBackspaceIfNeeded()) {
+                    deleteLastGraphemeOrSelection()
                 }
             },
         )
@@ -44025,7 +44026,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             inputBehavior = currentInputBehavior,
             isQwertyEnglishDirectInputForced = isQwertyEnglishDirectInputForced(),
             inputType = currentInputType,
-            isSymbolKeyboardShown = _keyboardSymbolViewState.value.isShown,
+            isSymbolKeyboardShown = _keyboardSymbolViewState.value.isShown ||
+                floatingKeyboardBinding?.floatingSymbolKeyboard?.isVisible == true,
         )
 
     private fun handleDeleteKeyTap(insertString: String, suggestions: List<Candidate>) =

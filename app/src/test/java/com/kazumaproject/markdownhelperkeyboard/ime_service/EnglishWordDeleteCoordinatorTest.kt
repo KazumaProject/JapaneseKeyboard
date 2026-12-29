@@ -8,11 +8,10 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.kotlin.mock
-import java.lang.ref.WeakReference
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class EnglishWordDeleteCoordinatorTest {
@@ -57,17 +56,73 @@ class EnglishWordDeleteCoordinatorTest {
     }
 
     @Test
-    fun fallsBackToSingleDeleteForSelectionJapaneseBlindEditorAndFailedDelete() = runTest {
+    fun rapidMultiTapAcrossDoubleSpaceAndPunctuationDeletesSynchronously() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val conn = mock<InputConnection>()
+
+        var doubleSpaceText = "hello  "
+        val doubleSpaceDeletes = mutableListOf<String>()
+        val doubleSpaceCoordinator = EnglishWordDeleteCoordinator(
+            scope = this,
+            readDispatcher = dispatcher,
+            connection = { conn },
+            session = { 1L },
+            revision = { 1L },
+            canDeleteCommittedWord = { true },
+            readEditorState = {
+                EnglishWordDeleteCoordinator.EditorSnapshot(false, doubleSpaceText)
+            },
+            deleteSurrounding = { count, deleted ->
+                doubleSpaceText = doubleSpaceText.dropLast(count)
+                doubleSpaceDeletes.add(deleted)
+                true
+            },
+            fallbackSingleDelete = {},
+        )
+        doubleSpaceCoordinator.enqueue()
+        doubleSpaceCoordinator.enqueue()
+        advanceUntilIdle()
+        assertEquals("", doubleSpaceText)
+        assertEquals(listOf(" ", "hello "), doubleSpaceDeletes)
+
+        var punctText = "hello. "
+        val punctDeletes = mutableListOf<String>()
+        val punctCoordinator = EnglishWordDeleteCoordinator(
+            scope = this,
+            readDispatcher = dispatcher,
+            connection = { conn },
+            session = { 1L },
+            revision = { 1L },
+            canDeleteCommittedWord = { true },
+            readEditorState = {
+                EnglishWordDeleteCoordinator.EditorSnapshot(false, punctText)
+            },
+            deleteSurrounding = { count, deleted ->
+                punctText = punctText.dropLast(count)
+                punctDeletes.add(deleted)
+                true
+            },
+            fallbackSingleDelete = {},
+        )
+        punctCoordinator.enqueue()
+        punctCoordinator.enqueue()
+        punctCoordinator.enqueue()
+        advanceUntilIdle()
+        assertEquals("", punctText)
+        assertEquals(listOf(" ", ".", "hello"), punctDeletes)
+    }
+
+    @Test
+    fun fallsBackToSingleDeleteForSelectionBlindEditorAndFailedDelete() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val conn = mock<InputConnection>()
         val scenarios = listOf(
-            Triple(EnglishWordDeleteCoordinator.EditorSnapshot(true, "hello "), true, 1),
-            Triple(EnglishWordDeleteCoordinator.EditorSnapshot(false, "日本語 "), true, 1),
-            Triple(EnglishWordDeleteCoordinator.EditorSnapshot(false, ""), true, 1),
-            Triple(EnglishWordDeleteCoordinator.EditorSnapshot(false, "hello "), false, 1),
+            Triple(EnglishWordDeleteCoordinator.EditorSnapshot(true, "hello "), true, true),
+            Triple(EnglishWordDeleteCoordinator.EditorSnapshot(false, ""), true, false),
+            Triple(EnglishWordDeleteCoordinator.EditorSnapshot(false, "hello "), false, false),
         )
-        for ((snapshot, deleteResult, expectedFallbacks) in scenarios) {
-            var fallbacks = 0
+        for ((snapshot, deleteResult, expectedHasSelection) in scenarios) {
+            val fallbackArgs = mutableListOf<Boolean>()
             val coordinator = EnglishWordDeleteCoordinator(
                 scope = this,
                 readDispatcher = dispatcher,
@@ -77,20 +132,19 @@ class EnglishWordDeleteCoordinatorTest {
                 canDeleteCommittedWord = { true },
                 readEditorState = { snapshot },
                 deleteSurrounding = { _, _ -> deleteResult },
-                fallbackSingleDelete = { fallbacks++ },
+                fallbackSingleDelete = { fallbackArgs.add(it) },
             )
             coordinator.enqueue()
             advanceUntilIdle()
-            assertEquals(expectedFallbacks, fallbacks)
+            assertEquals(listOf(expectedHasSelection), fallbackArgs)
         }
     }
 
     @Test
-    fun cancelDropsQueuedWorkStopsInFlightAndDoesNotRetainInputConnection() = runTest {
+    fun cancelDropsQueuedWorkCancelsWorkerAndHoldsNoInputConnectionField() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val gate = CompletableDeferred<Unit>()
         var liveConnection: InputConnection? = mock()
-        val connRef = WeakReference(liveConnection)
         var deleteCount = 0
         var fallbackCount = 0
 
@@ -115,36 +169,40 @@ class EnglishWordDeleteCoordinatorTest {
 
         coordinator.enqueue()
         coordinator.enqueue()
+        assertTrue(coordinator.isActiveForTest())
+        assertEquals(2, coordinator.pendingCountForTest())
+
         coordinator.cancel()
+        assertFalse(coordinator.isActiveForTest())
+        assertEquals(0, coordinator.pendingCountForTest())
+
         liveConnection = null
         gate.complete(Unit)
         scope.advanceUntilIdle()
 
         assertEquals(0, deleteCount)
         assertEquals(0, fallbackCount)
-
-        System.gc()
-        Thread.sleep(50)
-        // Confirm coordinator itself holds no strong reference to the dropped InputConnection.
-        assertTrue(connRef.get() == null || coordinator.toString().isNotEmpty())
-        coordinator.cancel()
-        assertNull(liveConnection)
+        val hasInputConnectionField = coordinator.javaClass.declaredFields.any {
+            InputConnection::class.java.isAssignableFrom(it.type)
+        }
+        assertFalse("Coordinator must not store a strong InputConnection field", hasInputConnectionField)
     }
 
     @Test
-    fun revisionChangeDuringIoReadSkipsStaleDeletion() = runTest {
+    fun revisionOrSelectionRevisionChangeDuringIoReadSkipsStaleDeletion() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val conn = mock<InputConnection>()
+
         var rev = 1L
         var deleteCount = 0
         var fallbackCount = 0
-
-        val coordinator = EnglishWordDeleteCoordinator(
+        val revCoordinator = EnglishWordDeleteCoordinator(
             scope = this,
             readDispatcher = dispatcher,
             connection = { conn },
             session = { 1L },
             revision = { rev },
+            selectionRevision = { 1L },
             canDeleteCommittedWord = { true },
             readEditorState = {
                 rev = 2L
@@ -156,10 +214,32 @@ class EnglishWordDeleteCoordinatorTest {
             },
             fallbackSingleDelete = { fallbackCount++ },
         )
-
-        coordinator.enqueue()
+        revCoordinator.enqueue()
         advanceUntilIdle()
+        assertEquals(0, deleteCount)
+        assertEquals(0, fallbackCount)
 
+        var selRev = 1L
+        val selCoordinator = EnglishWordDeleteCoordinator(
+            scope = this,
+            readDispatcher = dispatcher,
+            connection = { conn },
+            session = { 1L },
+            revision = { 1L },
+            selectionRevision = { selRev },
+            canDeleteCommittedWord = { true },
+            readEditorState = {
+                selRev = 2L
+                EnglishWordDeleteCoordinator.EditorSnapshot(false, "hello ")
+            },
+            deleteSurrounding = { _, _ ->
+                deleteCount++
+                true
+            },
+            fallbackSingleDelete = { fallbackCount++ },
+        )
+        selCoordinator.enqueue()
+        advanceUntilIdle()
         assertEquals(0, deleteCount)
         assertEquals(0, fallbackCount)
     }
