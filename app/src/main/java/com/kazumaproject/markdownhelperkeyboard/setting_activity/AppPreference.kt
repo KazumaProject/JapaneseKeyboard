@@ -29,6 +29,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.utility.Precision
 import com.kazumaproject.markdownhelperkeyboard.converter.utility.RegionalUnitProfile
 import com.kazumaproject.markdownhelperkeyboard.converter.utility.UnitTargetSettingsJsonCodec
 import com.kazumaproject.markdownhelperkeyboard.converter.utility.UtilityCandidateConfig
+import com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuEditBarConfig
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.CinematicWaveSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.KeyboardTouchEffectQuality
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
@@ -938,6 +939,8 @@ object AppPreference {
     const val CONVERSION_CURSOR_RESIZE_RANGE_KEY = "conversion_cursor_resize_range_preference"
 
     const val BUNSETSU_EDIT_BAR_KEY = "bunsetsu_edit_bar_preference"
+    const val BUNSETSU_EDIT_BAR_FLOATING_KEY = "bunsetsu_edit_bar_floating_preference"
+    const val BUNSETSU_EDIT_BAR_TEXT_SIZE_KEY = "bunsetsu_edit_bar_text_size_preference"
     const val BUNSETSU_EDIT_BAR_HIRAGANA_KEY = "bunsetsu_edit_bar_hiragana_preference"
     const val BUNSETSU_EDIT_BAR_TAP_TO_SPLIT_KEY = "bunsetsu_edit_bar_tap_to_split_preference"
     const val BUNSETSU_EDIT_BAR_HIDE_CANDIDATES_KEY = "bunsetsu_edit_bar_hide_candidates_preference"
@@ -4879,6 +4882,20 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(BUNSETSU_EDIT_BAR_PREFERENCE.first, value)
+        }
+
+    var bunsetsu_edit_bar_floating_preference: Boolean
+        get() = preferences.getBoolean(BUNSETSU_EDIT_BAR_FLOATING_KEY, false)
+        set(value) = preferences.edit { it.putBoolean(BUNSETSU_EDIT_BAR_FLOATING_KEY, value) }
+
+    var bunsetsu_edit_bar_text_size_preference: Int
+        get() = readIntPreference(BUNSETSU_EDIT_BAR_TEXT_SIZE_KEY, BunsetsuEditBarConfig.DEFAULT_TEXT_SIZE_SP)
+            .coerceIn(BunsetsuEditBarConfig.MIN_TEXT_SIZE_SP, BunsetsuEditBarConfig.MAX_TEXT_SIZE_SP)
+        set(value) = preferences.edit {
+            it.putInt(
+                BUNSETSU_EDIT_BAR_TEXT_SIZE_KEY,
+                value.coerceIn(BunsetsuEditBarConfig.MIN_TEXT_SIZE_SP, BunsetsuEditBarConfig.MAX_TEXT_SIZE_SP),
+            )
         }
 
     var bunsetsu_edit_bar_hiragana_preference: Boolean

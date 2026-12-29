@@ -1,6 +1,9 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide
 
+import android.app.Activity
 import android.content.Context
+import android.graphics.Rect
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import androidx.preference.PreferenceManager
@@ -9,7 +12,9 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.*
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -42,6 +47,38 @@ class ComposingGuideControllerTest {
             verify(windows.getValue(GuideProfile.TEXT), never()).stop()
             verify(windows.getValue(GuideProfile.TEXT), never()).start(any(), any())
         } finally { controller.destroy() }
+    }
+
+    @Test fun readingGuideMovesClearOfEditBarAndReturnsToItsSavedPosition() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { activity ->
+            val context = activity.get()
+            var bar: Rect? = null
+            val guide = ComposingGuideWindow(
+                context, { true }, {}, { CandidatePanelColors.resolve(context) }, { 48 },
+                profile = GuideProfile.TEXT, profileAllowed = { true }, editBarBounds = { bar },
+            )
+            try {
+                val host = context.window.decorView
+                val width = host.width
+                val height = host.height
+                host.layout(0, 0, 0, height)
+                guide.start(host, ComposingGuideContent("今日", "きょう", true))
+                assertNull(guide.currentBounds())
+                host.layout(0, 0, width, height)
+                host.viewTreeObserver.dispatchOnGlobalLayout()
+                shadowOf(Looper.getMainLooper()).idle()
+                val initial = requireNotNull(guide.currentBounds())
+                val overlappingBar = Rect(0, initial.bottom - 20, initial.right, initial.bottom + 20)
+                bar = overlappingBar
+                guide.refresh()
+                assertTrue(requireNotNull(guide.currentBounds()).bottom <= overlappingBar.top)
+                bar = null
+                guide.refresh()
+                assertEquals(initial, guide.currentBounds())
+            } finally {
+                guide.destroy()
+            }
+        }
     }
 
     @Test fun frontTextPanelCapturesTransferredGestureThroughDismissal() {

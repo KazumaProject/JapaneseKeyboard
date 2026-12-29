@@ -18,9 +18,11 @@ import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.allViews
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.android.flexbox.FlexboxLayout
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.core.ui.skin.KeyboardSkinRegistry
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuEditBarConfig
 import com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -178,6 +180,28 @@ class BunsetsuEditBarViewLeakAndInteractionTest {
             assertEquals(0, selections.last())
             assertEquals(1, edits.size)
         }
+    }
+
+    @Test
+    fun resizingUnchangedSegmentsUpdatesReadingsAndRuby() {
+        val bar = createBar()
+        val items = listOf(BunsetsuBandItem("学校", "がっこう"))
+        fun assertSize(text: String, sp: Float) {
+            val label = bar.allViews.filterIsInstance<TextView>().single { it.text.toString() == text }
+            val px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, bar.resources.displayMetrics)
+            assertEquals(px, label.textSize, 0.01f)
+        }
+
+        bar.render(items, 0, -1, textSizeSp = 12)
+        assertSize("がっこう", 12f)
+        bar.render(items, 0, -1, textSizeSp = 24)
+        assertSize("がっこう", 24f)
+        bar.render(items, 0, -1, showHiragana = false)
+        assertSize("学校", 14f)
+        assertSize("がっこう", 9f)
+        bar.render(items, 0, -1, showHiragana = false, textSizeSp = 24)
+        assertSize("学校", 21f)
+        assertSize("がっこう", 13.5f)
     }
 
     @Test
@@ -369,6 +393,7 @@ class BunsetsuEditBarViewLeakAndInteractionTest {
             val bar = BunsetsuEditBarView(activity)
             var committed: BoundaryEditOutcome? = null
             bar.listener = object : BunsetsuEditBarView.Listener {
+                override fun popupAnchor(): View = activity.window.decorView
                 override fun onSegmentTapped(segmentIndex: Int) = Unit
                 override fun onBoundaryTapJoin(rightSegmentIndex: Int) = Unit
                 override fun onBoundaryEditCommitted(outcome: BoundaryEditOutcome) { committed = outcome }
@@ -385,6 +410,7 @@ class BunsetsuEditBarViewLeakAndInteractionTest {
                 maxLines = 1,
                 highlightUncertain = true,
                 undoRemainingMs = 4_000L,
+                textSizeSp = 24,
             )
             bar.measure(
                 View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
@@ -401,9 +427,23 @@ class BunsetsuEditBarViewLeakAndInteractionTest {
             boundary.dispatchTouchEvent(MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 200f, 10f, 0))
             boundary.dispatchTouchEvent(MotionEvent.obtain(now, now + 30, MotionEvent.ACTION_MOVE, 120f, 10f, 0))
             assertTrue(bar.isDragPopupShowing())
+            val preview = requireNotNull(shadowOf(activity.application).latestPopupWindow).contentView
+            val previewLabel = preview.allViews.filterIsInstance<TextView>().first()
+            val enlargedSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 22.5f, bar.resources.displayMetrics)
+            assertEquals(enlargedSize, previewLabel.textSize, 0.01f)
             boundary.dispatchTouchEvent(MotionEvent.obtain(now, now + 60, MotionEvent.ACTION_CANCEL, 120f, 10f, 0))
             assertFalse(bar.isDragPopupShowing())
             assertNull(committed)
+
+            // Drag by two enlarged kana. The old fixed step would move three instead.
+            val delta = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 24f, bar.resources.displayMetrics) * 2
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP)) {
+                val x = if (action == MotionEvent.ACTION_DOWN) delta else 0f
+                val event = MotionEvent.obtain(now, now + 80, action, x, 10f, 0)
+                try { boundary.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            assertEquals(ResegmentClause.Forced("ここ"), committed?.clauses?.first())
+            assertFalse(bar.isDragPopupShowing())
 
             // Visibility GONE cancels undo timer and dismisses popup.
             bar.visibility = View.GONE
@@ -554,8 +594,31 @@ class BunsetsuEditBarViewLeakAndInteractionTest {
             val child = wrapBand.getChildAt(i) as ViewGroup
             assertEquals(2, child.childCount)
         }
-        assertTrue(bar.hasPendingWrapResize())
         bar.release()
-        assertFalse(bar.hasPendingWrapResize())
+        assertEquals(0, wrapBand.childCount)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun twoRowViewportFitsEnlargedRubyOnFirstMeasureAndAfterResize() {
+        val bar = createBar()
+        val items = List(5) { BunsetsuBandItem("学校", "がっこう") }
+        val band = bar.findViewById<FlexboxLayout>(R.id.bunsetsu_bar_band_wrap)
+        val viewport = bar.findViewById<View>(R.id.bunsetsu_bar_wrap_scroll)
+        val width = (190 * bar.resources.displayMetrics.density).toInt()
+        for (size in listOf(24, 12, 24)) {
+            val config = BunsetsuEditBarConfig(maxLines = 2, showHiragana = false, textSizeSp = size)
+            bar.render(items, -1, -1, maxLines = 2, showHiragana = false, textSizeSp = size)
+            bar.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            val lines = band.flexLines
+            assertTrue(lines.size > 2)
+            assertEquals(lines[0].crossSize + lines[1].crossSize, viewport.measuredHeight)
+            val budget = BunsetsuEditBarView.maxHeightPx(bar.context, config)
+            val labelHeights = bar.allViews.filterIsInstance<TextView>().map { it.measuredHeight }.toList()
+            assertTrue("size=$size, height=${bar.measuredHeight}, budget=$budget, labels=$labelHeights", bar.measuredHeight <= budget)
+        }
     }
 }
