@@ -2,6 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
@@ -857,6 +858,8 @@ class CandidateStripZeroFlickerRegressionTest {
                 .putBoolean(ComposingGuideSettings.TEXT_ENABLED, true).apply()
             val integrated = BunsetsuEditBarConfig(enabled = true, textSizeSp = 24)
             display(integrated)
+            fun guideExclusion() = ReflectionHelpers.callInstanceMethod<Rect?>(service, "bunsetsuEditBarBounds")
+            val beforeFirstSegment = requireNotNull(guideExclusion())
             val guideHostHeight = harness.container.layoutParams.height
             assertEquals(heightWithoutBar, binding.root.height)
             assertTrue(guideHostHeight > heightWithoutBar)
@@ -872,6 +875,7 @@ class CandidateStripZeroFlickerRegressionTest {
 
             display(integrated)
             assertEquals(guideHostHeight, harness.container.layoutParams.height)
+            assertEquals(beforeFirstSegment, guideExclusion())
             assertFalse(panel.isShowing)
             assertNull(panel.bar.parent)
             assertTrue(binding.bunsetsuEditBarContainer.isShown)

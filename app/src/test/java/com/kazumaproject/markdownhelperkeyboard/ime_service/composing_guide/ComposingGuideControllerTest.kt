@@ -58,7 +58,14 @@ class ComposingGuideControllerTest {
                 profile = GuideProfile.TEXT, profileAllowed = { true }, editBarBounds = { bar },
             )
             try {
-                guide.start(context.window.decorView, ComposingGuideContent("今日", "きょう", true))
+                val host = context.window.decorView
+                val width = host.width
+                val height = host.height
+                host.layout(0, 0, 0, height)
+                guide.start(host, ComposingGuideContent("今日", "きょう", true))
+                assertNull(guide.currentBounds())
+                host.layout(0, 0, width, height)
+                host.viewTreeObserver.dispatchOnGlobalLayout()
                 shadowOf(Looper.getMainLooper()).idle()
                 val initial = requireNotNull(guide.currentBounds())
                 val overlappingBar = Rect(0, initial.bottom - 20, initial.right, initial.bottom + 20)

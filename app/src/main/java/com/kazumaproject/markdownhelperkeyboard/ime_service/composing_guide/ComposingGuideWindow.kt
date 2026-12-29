@@ -203,8 +203,11 @@ internal class ComposingGuideWindow(
             if (profile == GuideProfile.TEXT && !settings.usesScreenCoordinates(landscape, profile)) {
                 val reference = candidateBounds() ?: run {
                     val referenceArea = if (settings.usesScreenCoordinates(landscape, GuideProfile.CANDIDATES)) area else legacyAvailableArea(host)
+                    // The keyboard can still be unmeasured on first attach. Let the next
+                    // global layout supply its width instead of saving a one-pixel guide.
+                    if (referenceArea.width() <= 0) return
                     settings.load(landscape, GuideProfile.CANDIDATES).resolve(
-                        referenceArea.left, referenceArea.top, referenceArea.width().coerceAtLeast(1),
+                        referenceArea.left, referenceArea.top, referenceArea.width(),
                         (referenceArea.height() - dp(ComposingGuideView.MOVE_BAND_DP)).coerceAtLeast(1), density)
                         .let { it.copy(height = it.height + dp(ComposingGuideView.MOVE_BAND_DP)) }
                 }

@@ -33540,9 +33540,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun bunsetsuEditBarBounds(): Rect? {
         bunsetsuBarWindow?.screenBounds?.let { return it }
-        val bar = mainBunsetsuEditBarView?.takeIf { it.isShown } ?: return null
-        val location = IntArray(2).also(bar::getLocationOnScreen)
-        return Rect(location[0], location[1], location[0] + bar.width, location[1] + bar.height)
+        // Position the guide when preedit starts. Waiting for the first candidate and
+        // measuring the newly inflated bar leaves the two windows out of sync for a frame.
+        if (bunsetsuEditBarConfig.floating || !dockedCandidateContainerActive ||
+            !canDisplayBunsetsuEditBar()
+        ) return null
+        val host = keyboardContainer?.takeIf { it.isShown } ?: return null
+        val location = IntArray(2).also(host::getLocationOnScreen)
+        val height = BunsetsuEditBarView.maxHeightPx(this, bunsetsuEditBarConfig)
+        return Rect(location[0], location[1], location[0] + host.width, location[1] + height)
     }
 
     private fun shouldHideBottomCandidatesForBunsetsuBar(): Boolean =
