@@ -15725,7 +15725,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                     var startedNewComposing = false
                     newInput?.let { text ->
-                        if (!dispatchDirectTextIfNeeded(text)) {
+                        if (tryAutoCloseOpeningBracket(text)) {
+                            // Bracket pair committed directly without starting composing.
+                        } else if (!dispatchDirectTextIfNeeded(text)) {
                             if (physicalKeyboardInputMode != PhysicalKeyboardInputMode.KANA) {
                                 composingRomajiTracker.recordTransition(
                                     beforeInput = "",
@@ -15801,7 +15803,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                     var startedNewComposing = false
                     newInput?.let { text ->
-                        if (!dispatchDirectTextIfNeeded(text)) {
+                        if (tryAutoCloseOpeningBracket(text)) {
+                            // Bracket pair committed directly without starting composing.
+                        } else if (!dispatchDirectTextIfNeeded(text)) {
                             if (physicalKeyboardInputMode != PhysicalKeyboardInputMode.KANA) {
                                 composingRomajiTracker.recordTransition(
                                     beforeInput = "",
@@ -15845,7 +15849,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                     var startedNewComposing = false
                     newInput?.let { text ->
-                        if (!dispatchDirectTextIfNeeded(text)) {
+                        if (tryAutoCloseOpeningBracket(text)) {
+                            // Bracket pair committed directly without starting composing.
+                        } else if (!dispatchDirectTextIfNeeded(text)) {
                             if (physicalKeyboardInputMode != PhysicalKeyboardInputMode.KANA) {
                                 composingRomajiTracker.recordTransition(
                                     beforeInput = "",
@@ -38557,9 +38563,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                                 converter,
                                                 charToAppend.toString()
                                             )
-                                            if (tryAutoCloseOpeningBracket(nextInput) ||
-                                                tryAutoCloseOpeningBracket(charToAppend.toString())
-                                            ) {
+                                            val targetBracket =
+                                                if (AutoCloseOpeningBracketPolicy.resolvePair(nextInput) != null) {
+                                                    nextInput
+                                                } else {
+                                                    charToAppend.toString()
+                                                }
+                                            if (tryAutoCloseOpeningBracket(targetBracket)) {
                                                 isContinuousTapInputEnabled.set(true)
                                                 lastFlickConvertedNextHiragana.set(true)
                                                 return
@@ -45968,6 +45978,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             finishActiveComposingAndClearPreedit(clearComposingAfterFinish = true)
         }
         if (stringInTail.get().isNotEmpty()) return false
+        romajiConverter?.clear()
         clearZeroQueryAllState(refresh = false)
         clearDeletedBuffer()
         resetFlagsSuggestionClick()
