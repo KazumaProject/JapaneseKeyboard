@@ -1037,6 +1037,10 @@
     <string name="qwerty_glide_commit_previous_candidate_on_new_glide_preference_summary">When starting a new glide while a glide candidate is composing, commit the current first candidate instead of replacing it.</string>
     <string name="qwerty_glide_insert_space_after_committing_previous_candidate_preference_title">Add space after committing previous glide candidate</string>
     <string name="qwerty_glide_insert_space_after_committing_previous_candidate_preference_summary">When committing the previous glide candidate before a new glide, insert a half-width space after it.</string>
+    <string name="qwerty_english_auto_space_after_commit_preference_title">Auto-insert space for tap input and after candidate commits</string>
+    <string name="qwerty_english_auto_space_after_commit_preference_summary">Automatically insert a half-width space between tapped words, glide words, and after committing candidates in English QWERTY (skipped before punctuation).</string>
+    <string name="qwerty_english_delete_by_word_preference_title">Delete previous word on Delete tap</string>
+    <string name="qwerty_english_delete_by_word_preference_summary">When tapping Delete in English QWERTY, delete the previous English word together with its trailing space.</string>
     <string name="qwerty_romaji_glide_category_title">Romaji Glide Input</string>
     <string name="qwerty_glide_trail_category_title">Glide Input Trail (Japanese &amp; English)</string>
     <string name="qwerty_romaji_glide_input_preference_title">Glide input for Japanese Romaji QWERTY</string>
@@ -1080,6 +1084,8 @@
     <string name="delete_key_flick_target_reset_message">Restore the default symbols: 。、！？「」『』ー.</string>
     <string name="cursor_move_target_pairs_title">Cursor move target pairs</string>
     <string name="cursor_move_target_pairs_summary">Configure the 2-character pairs that move the cursor between them after commit.</string>
+    <string name="auto_close_opening_bracket_preference_title">Auto-close opening brackets</string>
+    <string name="auto_close_opening_bracket_preference_summary">When typing an opening bracket such as ( [ { 「 『 &lt;, automatically insert its matching closing bracket and move the cursor inside.</string>
     <string name="cursor_move_target_pairs_summary_current">Current: %1$s</string>
     <string name="cursor_move_target_pairs_fragment_title">Cursor Move Target Pairs</string>
     <string name="cursor_move_target_pairs_description">If committed pre-edit text exactly matches one of these 2-character pairs, the cursor moves left once so it lands between them.</string>
@@ -1207,6 +1213,11 @@
     <string name="bunsetsu_edit_bar_title">Segment edit bar</string>
     <string name="bunsetsu_edit_bar_summary_off">Turn on the bar above the keyboard to split or join segments and choose a conversion for each one.</string>
     <string name="bunsetsu_edit_bar_summary_on">Tap a divider to join adjacent segments or drag it left or right to adjust their length.</string>
+    <string name="bunsetsu_edit_bar_floating_title">Float the segment edit bar</string>
+    <string name="bunsetsu_edit_bar_floating_summary_off">Keep the bar integrated with the keyboard.</string>
+    <string name="bunsetsu_edit_bar_floating_summary_on">Show the bar just above the keyboard without changing the keyboard height.</string>
+    <string name="bunsetsu_edit_bar_text_size_title">Segment edit bar text size (sp)</string>
+    <string name="bunsetsu_edit_bar_preview_candidates" translatable="false">雨が　　飴が　　あめが</string>
     <string name="bunsetsu_edit_bar_hiragana_title">Show segments in hiragana</string>
     <string name="bunsetsu_edit_bar_hiragana_summary_off">Show the converted text for each segment in the bar.</string>
     <string name="bunsetsu_edit_bar_hiragana_summary_on">Show the hiragana reading of each segment in the bar.</string>

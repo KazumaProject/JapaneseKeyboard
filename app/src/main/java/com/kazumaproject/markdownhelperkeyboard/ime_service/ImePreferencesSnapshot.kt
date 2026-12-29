@@ -30,7 +30,27 @@ data class BunsetsuEditBarConfig(
     val highlightUncertain: Boolean = true,
     val showHiragana: Boolean = true,
     val tapToSplit: Boolean = true,
-)
+    val floating: Boolean = false,
+    val textSizeSp: Int = DEFAULT_TEXT_SIZE_SP,
+) {
+    companion object {
+        const val MIN_TEXT_SIZE_SP = 12
+        const val DEFAULT_TEXT_SIZE_SP = 16
+        const val MAX_TEXT_SIZE_SP = 24
+
+        fun from(appPreference: AppPreference) = BunsetsuEditBarConfig(
+            enabled = appPreference.bunsetsu_edit_bar_preference,
+            hideCandidatesUntilFocus = appPreference.bunsetsu_edit_bar_hide_candidates_preference,
+            maxLines = appPreference.bunsetsu_edit_bar_max_lines_preference
+                .toIntOrNull()?.coerceIn(1, 2) ?: 1,
+            highlightUncertain = appPreference.bunsetsu_edit_bar_highlight_uncertain_preference,
+            showHiragana = appPreference.bunsetsu_edit_bar_hiragana_preference,
+            tapToSplit = appPreference.bunsetsu_edit_bar_tap_to_split_preference,
+            floating = appPreference.bunsetsu_edit_bar_floating_preference,
+            textSizeSp = appPreference.bunsetsu_edit_bar_text_size_preference,
+        )
+    }
+}
 
 /** Grouped configuration for underline-free committed-state live input. */
 data class CommittedPreeditConfig(
@@ -148,6 +168,8 @@ data class ImePreferencesSnapshot(
     val qwertyGlideTrailWidthDpPreference: Float,
     val qwertyGlideCommitPreviousCandidateOnNewGlidePreference: Boolean,
     val qwertyGlideInsertSpaceAfterCommittingPreviousCandidatePreference: Boolean,
+    val qwertyEnglishAutoSpaceAfterCommitPreference: Boolean,
+    val qwertyEnglishDeleteByWordPreference: Boolean,
     val qwertyShowPopupWindowPreference: Boolean,
     val tenkeySpaceFlickPreference: Boolean,
     val qwertyRomajiSpaceFlickPreference: Boolean,
@@ -243,6 +265,7 @@ data class ImePreferencesSnapshot(
     val isDeleteUpFlickPreference: Boolean,
     val isDeleteDownFlickPreference: Boolean,
     val isDeleteLongPressScrubberPreference: Boolean = false,
+    val autoCloseOpeningBracketPreference: Boolean = false,
     val zenzDebounceTimePreference: Int,
     val zenzMaximumLetterSizePreference: Int,
     val zenzMaximumContextSizePreference: Int,
@@ -533,6 +556,10 @@ data class ImePreferencesSnapshot(
                     appPreference.qwerty_glide_commit_previous_candidate_on_new_glide_preference,
                 qwertyGlideInsertSpaceAfterCommittingPreviousCandidatePreference =
                     appPreference.qwerty_glide_insert_space_after_committing_previous_candidate_preference,
+                qwertyEnglishAutoSpaceAfterCommitPreference =
+                    appPreference.qwerty_english_auto_space_after_commit_preference,
+                qwertyEnglishDeleteByWordPreference =
+                    appPreference.qwerty_english_delete_by_word_preference,
                 qwertyShowPopupWindowPreference = appPreference.qwerty_show_popup_window ?: true,
                 tenkeySpaceFlickPreference = appPreference.tenkey_space_flick_preference,
                 qwertyRomajiSpaceFlickPreference = appPreference.qwerty_romaji_space_flick_preference,
@@ -650,15 +677,7 @@ data class ImePreferencesSnapshot(
                     appPreference.conversion_cursor_resize_range_preference,
                 keepComposingTextOnConversion =
                     appPreference.conversion_keep_composing_text_preference,
-                bunsetsuEditBarConfig = BunsetsuEditBarConfig(
-                    enabled = appPreference.bunsetsu_edit_bar_preference,
-                    hideCandidatesUntilFocus = appPreference.bunsetsu_edit_bar_hide_candidates_preference,
-                    maxLines = appPreference.bunsetsu_edit_bar_max_lines_preference
-                        .toIntOrNull()?.coerceIn(1, 2) ?: 1,
-                    highlightUncertain = appPreference.bunsetsu_edit_bar_highlight_uncertain_preference,
-                    showHiragana = appPreference.bunsetsu_edit_bar_hiragana_preference,
-                    tapToSplit = appPreference.bunsetsu_edit_bar_tap_to_split_preference,
-                ),
+                bunsetsuEditBarConfig = BunsetsuEditBarConfig.from(appPreference),
                 committedPreeditConfig = CommittedPreeditConfig(
                     enabled = appPreference.committed_preedit_input_preference,
                     enterBehavior = CommittedPreeditEnterBehavior.fromPreferenceValue(
@@ -691,6 +710,7 @@ data class ImePreferencesSnapshot(
                 isDeleteUpFlickPreference = appPreference.delete_key_up_flick_preference,
                 isDeleteDownFlickPreference = appPreference.delete_key_down_flick_preference,
                 isDeleteLongPressScrubberPreference = appPreference.delete_key_long_press_scrubber_preference,
+                autoCloseOpeningBracketPreference = appPreference.auto_close_opening_bracket_preference,
                 zenzDebounceTimePreference =
                     appPreference.zenz_debounce_time_preference ?: 300,
                 zenzMaximumLetterSizePreference =
