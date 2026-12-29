@@ -1,6 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.view.ContextThemeWrapper
@@ -108,6 +109,56 @@ class MemoryLeakCleanupRegressionTest {
             Thread.sleep(20)
         }
         assertNull("TabLayout must be garbage-collectable while cached in CupertinoClassicCandidateChrome", ref.get())
+    }
+
+    @Test
+    fun destroyDetachesKeyboardFromHostRetainedByInputMethodService() {
+        val ctx = themedContext
+        val service = IMEService()
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service, "attachBaseContext", ClassParameter.from(Context::class.java, ctx),
+        )
+        val keyboard = View(ctx)
+        val container = FrameLayout(ctx).apply { addView(keyboard) }
+        val host = FrameLayout(ctx).apply { addView(container) }
+        val inputFrame = FrameLayout(ctx)
+        ReflectionHelpers.setField(service, "mInputFrame", inputFrame)
+        service.setInputView(host)
+        val atMost = View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.AT_MOST)
+        inputFrame.measure(atMost, atMost)
+        val measuredChildren = ReflectionHelpers.getField<List<View>>(inputFrame, "mMatchParentChildren")
+        assertTrue(host in measuredChildren)
+        ReflectionHelpers.setField(service, "keyboardContainer", container)
+        ReflectionHelpers.setField(service, "feverWindowHost", host)
+
+        // Keep both the service and its input host alive, like a pending system back callback.
+        ReflectionHelpers.callInstanceMethod<Unit>(service, "actionInDestroy")
+
+        assertNull(keyboard.parent)
+        assertNull(container.parent)
+        assertNull(host.parent)
+        assertFalse(host in measuredChildren)
+        assertFalse(ReflectionHelpers.getField<View>(service, "mInputView") === host)
+        assertNull(ReflectionHelpers.getField<View?>(service, "keyboardContainer"))
+        assertNull(ReflectionHelpers.getField<View?>(service, "feverWindowHost"))
+    }
+
+    @Test
+    fun inFlightPreferenceSnapshotCannotNotifyDisposedOwner() {
+        val preferences = mock(SharedPreferences::class.java)
+        val changes = mutableListOf<String?>()
+        val listener = ImePreferenceListener { _, key -> changes += key }
+        val snapshot: SharedPreferences.OnSharedPreferenceChangeListener = listener
+        snapshot.onSharedPreferenceChanged(preferences, "keyboard_skin_preference")
+        snapshot.onSharedPreferenceChanged(preferences, null)
+
+        listener.dispose(preferences)
+        verify(preferences).unregisterOnSharedPreferenceChangeListener(listener)
+        snapshot.onSharedPreferenceChanged(preferences, "late")
+        snapshot.onSharedPreferenceChanged(preferences, null)
+
+        assertEquals(listOf("keyboard_skin_preference", null), changes)
+        assertNull(ReflectionHelpers.getField<Any?>(snapshot, "callback"))
     }
 
     @Test
