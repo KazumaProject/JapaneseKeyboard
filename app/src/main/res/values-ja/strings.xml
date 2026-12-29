@@ -995,6 +995,8 @@
     <string name="qwerty_glide_insert_space_after_committing_previous_candidate_preference_summary">次のグライド開始前に前の候補を確定するとき、後ろに半角スペースを追加します。</string>
     <string name="qwerty_english_auto_space_after_commit_preference_title">タップ入力や候補確定後にも自動で半角スペースを追加</string>
     <string name="qwerty_english_auto_space_after_commit_preference_summary">英語 QWERTY で 1 文字単語・タップ入力とグライド入力の間や候補確定後の次の単語入力時に半角スペースを自動追加します（句読点などの前は追加しません）。</string>
+    <string name="qwerty_english_delete_by_word_preference_title">削除タップで直前の英単語をまとめて削除</string>
+    <string name="qwerty_english_delete_by_word_preference_summary">英語 QWERTY で削除キーをタップしたとき、直前の英単語と後ろの半角スペースをまとめて削除します。</string>
     <string name="qwerty_romaji_glide_category_title">ローマ字グライド入力</string>
     <string name="qwerty_glide_trail_category_title">グライド入力の軌跡（日本語・英語共通）</string>
     <string name="qwerty_romaji_glide_input_preference_title">日本語ローマ字 QWERTY でグライド入力を使う</string>

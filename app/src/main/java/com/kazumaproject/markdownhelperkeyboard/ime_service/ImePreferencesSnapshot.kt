@@ -169,6 +169,7 @@ data class ImePreferencesSnapshot(
     val qwertyGlideCommitPreviousCandidateOnNewGlidePreference: Boolean,
     val qwertyGlideInsertSpaceAfterCommittingPreviousCandidatePreference: Boolean,
     val qwertyEnglishAutoSpaceAfterCommitPreference: Boolean,
+    val qwertyEnglishDeleteByWordPreference: Boolean,
     val qwertyShowPopupWindowPreference: Boolean,
     val tenkeySpaceFlickPreference: Boolean,
     val qwertyRomajiSpaceFlickPreference: Boolean,
@@ -552,6 +553,8 @@ data class ImePreferencesSnapshot(
                     appPreference.qwerty_glide_insert_space_after_committing_previous_candidate_preference,
                 qwertyEnglishAutoSpaceAfterCommitPreference =
                     appPreference.qwerty_english_auto_space_after_commit_preference,
+                qwertyEnglishDeleteByWordPreference =
+                    appPreference.qwerty_english_delete_by_word_preference,
                 qwertyShowPopupWindowPreference = appPreference.qwerty_show_popup_window ?: true,
                 tenkeySpaceFlickPreference = appPreference.tenkey_space_flick_preference,
                 qwertyRomajiSpaceFlickPreference = appPreference.qwerty_romaji_space_flick_preference,

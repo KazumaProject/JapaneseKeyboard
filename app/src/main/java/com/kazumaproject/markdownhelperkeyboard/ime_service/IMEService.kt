@@ -1349,6 +1349,66 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             },
         )
     }
+    private val englishWordDeleteCoordinator by lazy {
+        EnglishWordDeleteCoordinator(
+            scope = scope,
+            connection = { currentInputConnection },
+            session = { flickPreviewEditorSessionId },
+            revision = { editorMutationRevision.current() },
+            selectionRevision = { horizontalCursorSelectionRevision.get() },
+            canDeleteCommittedWord = {
+                isEnglishQwertyWordDeleteEligible(fromQwertyDeleteKey = true) &&
+                    !hasCursorPreedit() &&
+                    !selectMode.value
+            },
+            readEditorState = { inputConnection ->
+                editorConnectionReadMutex.withLock {
+                    val hasSelection = runCatching {
+                        !inputConnection.getSelectedText(0).isNullOrEmpty()
+                    }.getOrDefault(false)
+                    val textBefore = if (hasSelection) {
+                        ""
+                    } else {
+                        runCatching {
+                            inputConnection.getTextBeforeCursor(100, 0)?.toString().orEmpty()
+                        }.getOrDefault("")
+                    }
+                    EnglishWordDeleteCoordinator.EditorSnapshot(
+                        hasSelection = hasSelection,
+                        textBeforeCursor = textBefore,
+                    )
+                }
+            },
+            previousGraphemeLength = { text ->
+                if (text.isEmpty()) 0 else (text.length - previousGraphemeOffset(text, text.length))
+            },
+            deleteSurrounding = { count, deletedText ->
+                val deleted = deleteSurroundingText(count, 0)
+                if (deleted) {
+                    invalidateZeroQueryForEditorMutation()
+                    synchronized(lastLearnedCommitGuard) {
+                        lastLearnedCommitGuard.onDeletion(count)
+                    }
+                    if (isDeleteHistoryRecordingEnabled() && deletedText.isNotEmpty()) {
+                        pushEditHistoryEntry(EditHistoryEntry.DeleteCommittedText(deletedText))
+                    }
+                    resetEditorSelectionSnapshot()
+                }
+                deleted
+            },
+            fallbackSingleDelete = { hasSelection ->
+                if (!hasSelection && !selectMode.value && isDeleteHistoryRecordingEnabled()) {
+                    val beforeChar = captureDeletedTextFromConnection(currentInputConnection)
+                    if (beforeChar.isNotEmpty()) {
+                        pushEditHistoryEntry(EditHistoryEntry.DeleteCommittedText(beforeChar))
+                    }
+                }
+                if (!dispatchDirectBackspaceIfNeeded()) {
+                    deleteLastGraphemeOrSelection()
+                }
+            },
+        )
+    }
     private var nextBackspaceHistoryGroup = 0L
 
     private val kanaKanjiConversionDispatcher = Executors.newSingleThreadExecutor { runnable ->
@@ -4113,6 +4173,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var qwertyGlideCommitPreviousCandidateOnNewGlidePreference: Boolean = true
     private var qwertyGlideInsertSpaceAfterCommittingPreviousCandidatePreference: Boolean = true
     private var qwertyEnglishAutoSpaceAfterCommitPreference: Boolean = false
+    private var qwertyEnglishDeleteByWordPreference: Boolean = false
     private var qwertyShowCursorButtonsPreference: Boolean? = false
     private var qwertyShowNumberButtonsPreference: Boolean? = false
     private var qwertyShowSwitchRomajiEnglishPreference: Boolean? = false
@@ -7035,6 +7096,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearEnglishCorrection()
         clearPendingEnglishAutoSpace()
         backspaceHistoryCoordinator.cancel()
+        englishWordDeleteCoordinator.cancel()
         deletedBuffer.clear()
         if (!restarting) resetSoftwareModifiers()
         resetEnglish12KeyShiftStates(syncPresentation = false)
@@ -7857,6 +7919,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             preferences.qwertyEnglishAutoSpaceAfterCommitPreference
         if (autoSpacePreferenceChanged && !qwertyEnglishAutoSpaceAfterCommitPreference) {
             clearPendingEnglishAutoSpace()
+        }
+        val englishWordDeleteChanged =
+            qwertyEnglishDeleteByWordPreference != preferences.qwertyEnglishDeleteByWordPreference
+        qwertyEnglishDeleteByWordPreference = preferences.qwertyEnglishDeleteByWordPreference
+        if (englishWordDeleteChanged && !qwertyEnglishDeleteByWordPreference) {
+            englishWordDeleteCoordinator.cancel()
         }
         if (qwertyGlidePreferenceChanged) {
             qwertyGlideInputCoordinator?.cancelPending()
@@ -10196,6 +10264,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearEnglishCorrection()
         clearPendingEnglishAutoSpace()
         backspaceHistoryCoordinator.cancel()
+        englishWordDeleteCoordinator.cancel()
         deletedBuffer.clear()
         resetSoftwareModifiers()
         resetEnglish12KeyShiftStates(syncPresentation = false)
@@ -10251,6 +10320,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearEnglishCorrection()
         clearPendingEnglishAutoSpace()
         backspaceHistoryCoordinator.cancel()
+        englishWordDeleteCoordinator.cancel()
         resetSoftwareModifiers()
         resetEnglish12KeyShiftStates(syncPresentation = false)
         cancelMorseInputs(clearPattern = true)
@@ -10828,6 +10898,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         qwertyGlideTrailWidthDpPreference = 7.5f
         qwertyEnglishAutoSpaceAfterCommitPreference = false
         clearPendingEnglishAutoSpace()
+        qwertyEnglishDeleteByWordPreference = false
+        englishWordDeleteCoordinator.cancel()
         romajiGlideSegmentTracker.clear()
         synchronized(romajiGlideLock) {
             romajiGlideNativeEngine?.close()
@@ -22459,6 +22531,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun handleDeleteLongPress(scrubberSurface: View? = null) {
         if (isKeyboardLayoutEditModeActive()) return
+        englishWordDeleteCoordinator.cancel()
         notifyVoiceSessionOfUserEdit()
         clearPendingEnglishAutoSpace()
         if (isHenkan.get()) {
@@ -27359,6 +27432,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun handleLeftCursor(gestureType: GestureType, insertString: String) {
         notifyVoiceSessionOfUserEdit()
         clearPendingEnglishAutoSpace()
+        englishWordDeleteCoordinator.cancel()
         feverCursor(CursorDirection.LEFT)
         if (selectMode.value && insertString.isEmpty() && stringInTail.get().isEmpty()) {
             extendOrShrinkLeftOneChar()
@@ -38062,6 +38136,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
                     },
                     onGlideStarted = {
+                        englishWordDeleteCoordinator.cancel()
                         activeGlideQwertyView?.let(::activateSplitView)
                         endCursorSelectionForInput()
                         if (!currentQwertyRomajiModeForSession) {
@@ -38179,6 +38254,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     Timber.d("Pressed Key: $qwertyKey")
                     handleKeyPressFeedback(getKeySoundType(qwertyKey))
                     if (qwertyKey != QWERTYKey.QWERTYKeyDelete) {
+                        englishWordDeleteCoordinator.cancel()
                         stopDeleteLongPress()
                     }
                 }
@@ -38221,6 +38297,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     val sb = StringBuilder()
                     val suggestionList = suggestionAdapter?.suggestions ?: emptyList()
                     if (qwertyKey != QWERTYKey.QWERTYKeyDelete) {
+                        englishWordDeleteCoordinator.cancel()
                         clearDeletedBuffer()
                         shouldRefreshEditHistory = true
                     }
@@ -38232,7 +38309,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
                         QWERTYKey.QWERTYKeyDelete -> {
                             if (!deleteKeyLongKeyPressed.get()) {
-                                handleDeleteKeyTap(insertString, suggestionList)
+                                handleDeleteKeyTap(
+                                    insertString = insertString,
+                                    suggestions = suggestionList,
+                                    fromQwertyDeleteKey = true,
+                                )
                             }
                             stopDeleteLongPress()
                             if (isDefaultRomajiHenkanMap) {
@@ -39281,6 +39362,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         position: Int,
         displayedCandidates: List<Candidate>
     ) {
+        englishWordDeleteCoordinator.cancel()
         Timber.d("setCandidateClick: $candidate")
         if (candidate.isZenzLiveLoadingSlot(insertString)) {
             Timber.d("Zenz live loading slot click ignored: input=%s", insertString)
@@ -40181,6 +40263,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun undoLastHistoryEntry() {
+        englishWordDeleteCoordinator.cancel()
         notifyVoiceSessionOfUserEdit()
         clearZeroQueryAllState(refresh = false)
         clearPendingEnglishAutoSpace()
@@ -40992,6 +41075,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun resetAllFlags() = resetAllFlags(preserveNumberMode = false)
 
     private fun resetAllFlags(preserveNumberMode: Boolean) {
+        englishWordDeleteCoordinator.cancel()
         Timber.d("onUpdate resetAllFlags called")
         clearSelectionActionSession(clearSuggestions = true)
         cancelActiveCandidateTranslation()
@@ -41081,6 +41165,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun clearDirectCommitCompositionState(reason: String) {
+        englishWordDeleteCoordinator.cancel()
         clearPhysicalCandidateCompositionSession(reason)
         clearZeroQueryAllState(refresh = false)
         clearPendingEnglishAutoSpace()
@@ -41183,6 +41268,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun actionInDestroy() {
         clearPendingEnglishAutoSpace()
+        englishWordDeleteCoordinator.cancel()
         cancelPrelaunchedCoreQuery()
         cancelAllNumberKeyboardRenderJobs()
         cachedNumberCustomLayout = null
@@ -43806,6 +43892,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * - カーソル直前の文字がそれ以外の場合：その単語を末尾まで削除します。
      */
     private fun deleteWordOrSymbolsBeforeCursor(insertString: String) {
+        englishWordDeleteCoordinator.cancel()
         fever.noteCue(FeverCue.DELETE)
         invalidateZeroQueryForEditorMutation()
         clearPendingEnglishAutoSpace()
@@ -43882,6 +43969,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
      * - PreEdit / stringInTail がある場合は committed text を消さず、stringInTail を削除します。
      */
     private fun deleteWordOrSymbolsAfterCursor(insertString: String) {
+        englishWordDeleteCoordinator.cancel()
         fever.noteCue(FeverCue.DELETE)
         invalidateZeroQueryForEditorMutation()
         val inputConnection = currentInputConnection ?: return
@@ -44200,11 +44288,45 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
-    private fun handleDeleteKeyTap(insertString: String, suggestions: List<Candidate>) {
+    private fun isEnglishQwertyWordDeleteEligible(fromQwertyDeleteKey: Boolean): Boolean =
+        QwertyEnglishWordDeletePolicy.isEligibleContext(
+            preferenceEnabled = qwertyEnglishDeleteByWordPreference,
+            fromQwertyDeleteKey = fromQwertyDeleteKey,
+            qwertyMode = qwertyMode.value,
+            inputMode = currentInputModeForSession,
+            currentQwertyRomajiModeForSession = currentQwertyRomajiModeForSession,
+            inputBehavior = currentInputBehavior,
+            isQwertyEnglishDirectInputForced = isQwertyEnglishDirectInputForced(),
+            inputType = currentInputType,
+            isSymbolKeyboardShown = _keyboardSymbolViewState.value.isShown ||
+                floatingKeyboardBinding?.floatingSymbolKeyboard?.isVisible == true,
+        )
+
+    private fun handleDeleteKeyTap(insertString: String, suggestions: List<Candidate>) =
+        handleDeleteKeyTap(
+            insertString = insertString,
+            suggestions = suggestions,
+            fromQwertyDeleteKey = false,
+        )
+
+    private fun handleDeleteKeyTap(
+        insertString: String,
+        suggestions: List<Candidate>,
+        fromQwertyDeleteKey: Boolean,
+    ) {
         notifyVoiceSessionOfUserEdit()
         fever.noteCue(FeverCue.DELETE)
         clearZeroQueryAllState(refresh = false)
         clearPendingEnglishAutoSpace()
+        val useEnglishWordDelete = isEnglishQwertyWordDeleteEligible(fromQwertyDeleteKey)
+        if (useEnglishWordDelete && !hasCursorPreedit() && !selectMode.value) {
+            forwardDeleteCoordinator.cancel()
+            backspaceHistoryCoordinator.flushPendingAndCancel()
+            englishWordDeleteCoordinator.enqueue()
+            stopDeleteLongPress()
+            return
+        }
+        englishWordDeleteCoordinator.cancel()
         if (isConfiguredDeleteUndoAvailable() && !hasCursorPreedit()) {
             forwardDeleteCoordinator.cancel()
             backspaceHistoryCoordinator.enqueue()
@@ -44232,7 +44354,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     val recordUndo = isConfiguredDeleteUndoAvailable()
                     val beforeLiterals = if (recordUndo) customRomajiLiterals.snapshot() else null
                     val beforeRomajiSpans = if (recordUndo) composingRomajiTracker.snapshot() else null
-                    deleteStringCommon(insertString)
+                    deleteStringCommon(insertString, fromQwertyDeleteKey = fromQwertyDeleteKey)
                     resetFlagsDeleteKey()
                     if (recordUndo) {
                         createCompositionHistoryEntry(
@@ -45869,6 +45991,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun actionInRightKeyPressed(gestureType: GestureType, insertString: String) {
+        englishWordDeleteCoordinator.cancel()
         notifyVoiceSessionOfUserEdit()
         feverCursor(CursorDirection.RIGHT)
         clearZeroQueryCommittedContext()
@@ -45888,6 +46011,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun actionInRightKeyPressed(insertString: String) {
+        englishWordDeleteCoordinator.cancel()
         notifyVoiceSessionOfUserEdit()
         feverCursor(CursorDirection.RIGHT)
         clearZeroQueryCommittedContext()
@@ -46000,11 +46124,46 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             isLiveConversionEnable == true &&
             (committedPreeditCoordinator.isOpen || shouldUseCommittedPreeditForSession())
 
-    private fun deleteStringCommon(insertString: String) {
+    private fun deleteStringCommon(insertString: String) =
+        deleteStringCommon(insertString = insertString, fromQwertyDeleteKey = false)
+
+    private fun deleteStringCommon(
+        insertString: String,
+        fromQwertyDeleteKey: Boolean,
+    ) {
         fever.noteCue(FeverCue.DELETE)
         invalidateZeroQueryForEditorMutation()
         clearFunctionKeyConversionSource()
         currentQwertyGlideCompositionText = null
+        if (isEnglishQwertyWordDeleteEligible(fromQwertyDeleteKey) &&
+            stringInTail.get().isEmpty()
+        ) {
+            val deleteCount = QwertyEnglishWordDeletePolicy.computeComposingDeleteLength(insertString)
+            if (deleteCount > 0) {
+                val remaining = insertString.dropLast(deleteCount)
+                val wasDeferredOnly =
+                    remaining.isEmpty() &&
+                        deferredLiveComposingInput == insertString &&
+                        !composingTextArbiter.hasCanonicalText() &&
+                        !composingTextArbiter.isPreviewVisible()
+                if (remaining.isNotEmpty() && shouldArmCommittedPreeditDeleteHold()) {
+                    committedPreeditDeleteHoldActive = true
+                    preserveCommittedPreeditDeleteHoldOnNextProcessInput = true
+                } else {
+                    committedPreeditDeleteHoldActive = false
+                    preserveCommittedPreeditDeleteHoldOnNextProcessInput = false
+                }
+                _inputString.update { remaining }
+                if (remaining.isEmpty()) {
+                    if (wasDeferredOnly) {
+                        deferredLiveComposingInput = null
+                    } else {
+                        setComposingText("", 0)
+                    }
+                }
+                return
+            }
+        }
         if (currentQwertyRomajiModeForSession && qwertyRomajiGlideDeleteByWordPreference) {
             val poppedSegment = romajiGlideSegmentTracker.popTrailingSegmentIfMatches(insertString)
             if (poppedSegment != null) {

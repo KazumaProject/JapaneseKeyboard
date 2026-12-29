@@ -1039,6 +1039,8 @@
     <string name="qwerty_glide_insert_space_after_committing_previous_candidate_preference_summary">When committing the previous glide candidate before a new glide, insert a half-width space after it.</string>
     <string name="qwerty_english_auto_space_after_commit_preference_title">Auto-insert space for tap input and after candidate commits</string>
     <string name="qwerty_english_auto_space_after_commit_preference_summary">Automatically insert a half-width space between tapped words, glide words, and after committing candidates in English QWERTY (skipped before punctuation).</string>
+    <string name="qwerty_english_delete_by_word_preference_title">Delete previous word on Delete tap</string>
+    <string name="qwerty_english_delete_by_word_preference_summary">When tapping Delete in English QWERTY, delete the previous English word together with its trailing space.</string>
     <string name="qwerty_romaji_glide_category_title">Romaji Glide Input</string>
     <string name="qwerty_glide_trail_category_title">Glide Input Trail (Japanese &amp; English)</string>
     <string name="qwerty_romaji_glide_input_preference_title">Glide input for Japanese Romaji QWERTY</string>
