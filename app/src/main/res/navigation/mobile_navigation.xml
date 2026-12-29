@@ -223,6 +223,11 @@
         android:label="@string/date_candidate_settings_title" />
 
     <fragment
+        android:id="@+id/calendarDateFormatSettingsFragment"
+        android:name="com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.CalendarDateFormatSettingsFragment"
+        android:label="@string/calendar_date_format_settings_title" />
+
+    <fragment
         android:id="@+id/aiConversionPreferenceFragment"
         android:name="com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.AiConversionPreferenceFragment"
         android:label="@string/setting_category_ai_conversion_title" />

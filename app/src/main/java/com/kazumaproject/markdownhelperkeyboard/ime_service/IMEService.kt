@@ -1,6 +1,13 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BoundaryEditOutcome
+import com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.CalendarDateFormatConfig
+import com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.CalendarDateFormatter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.ShortcutIntegratedPanelView
+import com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.ShortcutMacroClassifier
+import com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.ShortcutPanelColors
+import com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.ShortcutPanelMode
+import com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.ShortcutPanelState
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.ResegmentClause
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarSessionController
 import com.kazumaproject.markdownhelperkeyboard.ime_service.bunsetsu_bar.BunsetsuEditBarUiState
@@ -599,7 +606,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.text.BreakIterator
-import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.BitSet
 import java.util.Calendar
@@ -4007,6 +4013,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private val _keyboardSymbolViewState = MutableStateFlow(SymbolKeyboardState())
     private val keyboardSymbolViewState: StateFlow<SymbolKeyboardState> =
         _keyboardSymbolViewState.asStateFlow()
+    private val _shortcutPanelState = MutableStateFlow(ShortcutPanelState())
+    private val shortcutPanelState: StateFlow<ShortcutPanelState> =
+        _shortcutPanelState.asStateFlow()
+    private var shortcutPanelLoadGeneration: Long = 0L
+    private var consumeShortcutPanelBackKeyUp: Boolean = false
+    private var shortcutPanelBackDispatcher: OnBackInvokedDispatcher? = null
+    private var shortcutPanelBackCallback: OnBackInvokedCallback? = null
+    private fun isShortcutIntegratedPanelShown(): Boolean = shortcutPanelState.value.mode != null
+    private fun isSymbolOrShortcutPanelShown(): Boolean =
+        keyboardSymbolViewState.value.isShown || isShortcutIntegratedPanelShown()
     private val _keyboardLayoutEditState =
         MutableStateFlow<KeyboardLayoutEditState>(KeyboardLayoutEditState.Disabled)
     private val keyboardLayoutEditState: StateFlow<KeyboardLayoutEditState> =
@@ -4194,6 +4210,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var landscapeForceQwertyRomajiPreference: Boolean? = false
     private var shortcutTollbarVisibility: Boolean? = false
     private var shortcutToolbarIntegratedInSuggestion: Boolean? = false
+    private var shortcutToolbarIntegratedPanel: Boolean = true
+    private var shortcutPanelAutoReturn: Boolean = false
+    private var calendarDateFormatConfig: CalendarDateFormatConfig = CalendarDateFormatConfig()
     private var shortcutToolbarHeightDp: Int = AppPreference.SHORTCUT_TOOLBAR_HEIGHT_DEFAULT_DP
     private var shortcutToolbarIconSizeDp: Int =
         AppPreference.SHORTCUT_TOOLBAR_ICON_SIZE_DEFAULT_DP
@@ -8099,6 +8118,22 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         landscapeForceQwertyRomajiPreference = preferences.landscapeForceQwertyRomajiPreference
         shortcutTollbarVisibility = preferences.shortcutTollbarVisibility
         shortcutToolbarIntegratedInSuggestion = preferences.shortcutToolbarIntegratedInSuggestion
+        shortcutToolbarIntegratedPanel = preferences.shortcutToolbarIntegratedPanel
+        shortcutPanelAutoReturn = preferences.shortcutPanelAutoReturn
+        calendarDateFormatConfig = preferences.calendarDateFormatConfig
+        if (isShortcutIntegratedPanelShown()) {
+            if (!shortcutToolbarIntegratedPanel) {
+                closeShortcutIntegratedPanel(restoreKeyboard = true)
+            } else {
+                mainLayoutBinding?.let { mainView ->
+                    val currentMode = shortcutPanelState.value.mode
+                    mainView.shortcutIntegratedPanelOrNull?.updateCalendarFormats(calendarDateFormatConfig)
+                    if (currentMode == ShortcutPanelMode.TEMPLATE || currentMode == ShortcutPanelMode.TEXT_MACRO) {
+                        loadShortcutPanelData(currentMode, mainView)
+                    }
+                }
+            }
+        }
         shortcutToolbarHeightDp = preferences.shortcutToolbarHeightDp
         shortcutToolbarIconSizeDp = preferences.shortcutToolbarIconSizeDp
         mainLayoutBinding?.let {
@@ -10383,6 +10418,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         restoreFloatingModeAfterGemmaPanel = false
         gemmaMediaPanelController?.onInputViewHidden()
         gemmaHandwritingController?.onInputViewHidden()
+        closeShortcutIntegratedPanel(restoreKeyboard = false)
         cancelPrelaunchedCoreQuery()
         candidateRequestTracker.invalidate()
         candidateRefreshCoordinator.invalidate { propagateCancelRevision(it.cancelRevision) }
@@ -10486,6 +10522,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         restoreFloatingModeAfterGemmaPanel = false
         gemmaMediaPanelController?.onInputViewHidden()
         gemmaHandwritingController?.onInputViewHidden()
+        closeShortcutIntegratedPanel(restoreKeyboard = false)
         clearAndPauseSuminagashiInkEffects()
         super.onWindowHidden()
         scheduleIdleMemoryRelease()
@@ -10748,6 +10785,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainHandler.removeCallbacksAndMessages(null)
         updateGemmaBackInvokedCallback(registered = false)
         updateKeyboardSelectionPopupBackInvokedCallback(registered = false)
+        unregisterShortcutPanelBackCallback()
         aiVoiceInputController?.destroy()
         aiVoiceInputController = null
         systemVoiceInputSessionController?.cancel(reason = "actionInDestroy")
@@ -10786,6 +10824,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         mainLayoutBinding?.apply {
             keyboardViewOrNull?.cancelTenKeyScope()
             keyboardSymbolViewOrNull?.release()
+            shortcutPanelLoadGeneration += 1L
+            _shortcutPanelState.value = ShortcutPanelState(null)
+            shortcutIntegratedPanelOrNull?.release()
         }
         floatingKeyboardBinding?.apply {
             keyboardViewFloating.cancelTenKeyScope()
@@ -10922,6 +10963,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         landscapeForceQwertyRomajiPreference = null
         shortcutTollbarVisibility = null
         shortcutToolbarIntegratedInSuggestion = null
+        shortcutToolbarIntegratedPanel = true
+        shortcutPanelAutoReturn = false
+        calendarDateFormatConfig = CalendarDateFormatConfig()
+        shortcutPanelLoadGeneration += 1L
+        _shortcutPanelState.value = ShortcutPanelState(null)
+        consumeShortcutPanelBackKeyUp = false
         shortcutToolbarHeightDp = AppPreference.SHORTCUT_TOOLBAR_HEIGHT_DEFAULT_DP
         shortcutToolbarIconSizeDp = AppPreference.SHORTCUT_TOOLBAR_ICON_SIZE_DEFAULT_DP
         shortcutToolbarHiddenForCandidates = false
@@ -13246,8 +13293,64 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
+    private fun resolveShortcutPanelColors(context: Context): ShortcutPanelColors {
+        val skin = KeyboardSkinRegistry.find(keyboardSkinId)
+        val palette = skin?.palette
+        val glass = isGlassThemeEnabled()
+        val custom = keyboardThemeMode == "custom"
+        val panelColors = if (palette != null) {
+            com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors.resolve(
+                context = context,
+                skin = palette,
+                custom = null,
+                cupertinoClassic = keyboardSkinId == KeyboardSkinId.CUPERTINO_CLASSIC,
+            )
+        } else if (custom) {
+            val baseBg = customThemeBgColor ?: Color.WHITE
+            val keyColor = customThemeKeyColor ?: Color.WHITE
+            val textColor = customThemeCandidateTextColor ?: customThemeKeyTextColor ?: Color.BLACK
+            val pressedColor = customThemeCandidateItemPressedBgColor
+                ?: androidx.core.content.ContextCompat.getColor(
+                    context,
+                    com.kazumaproject.core.R.color.qwety_key_bg_color,
+                )
+            val specialBg = customThemeSpecialKeyColor ?: Color.GRAY
+            val specialText = customThemeSpecialKeyTextColor ?: textColor
+            com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidatePanelColors(
+                background = baseBg,
+                candidate = keyColor,
+                text = textColor,
+                pressed = pressedColor,
+                selection = specialBg,
+                selectionText = specialText,
+                icon = customThemeShortcutIconColor ?: specialText,
+            )
+        } else {
+            resolveCandidatePanelColors()
+        }
+        val keyAlpha = if (::appPreference.isInitialized) {
+            runCatching { appPreference.liquid_glass_key_alpha }.getOrDefault(255)
+        } else {
+            255
+        }
+        return ShortcutPanelColors.resolve(
+            context = context,
+            panelColors = panelColors,
+            hasExplicitTheme = palette != null || custom,
+            liquidGlassEnabled = glass,
+            keyAlpha = keyAlpha,
+        )
+    }
+
+    private fun applyShortcutIntegratedPanelAppearance() {
+        mainLayoutBinding?.shortcutIntegratedPanelOrNull?.let { panel ->
+            panel.applyColors(resolveShortcutPanelColors(panel.context))
+        }
+    }
+
     private fun applySymbolKeyboardAppearance() {
         mainLayoutBinding?.keyboardSymbolViewOrNull?.let { applySymbolKeyboardAppearance(it, floating = false) }
+        applyShortcutIntegratedPanelAppearance()
         (listOfNotNull(floatingKeyboardBinding?.floatingSymbolKeyboard) +
             splitInputs.values.map { it.binding.floatingSymbolKeyboard }).distinct()
             .forEach(::applyFloatingSymbolKeyboardAppearance)
@@ -13493,6 +13596,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             binding.qwertyViewOrNull?.let { KeyboardFontApplicator.applyToKeyboardViews(it, snapshot) }
             binding.customLayoutDefaultOrNull?.let { KeyboardFontApplicator.applyToKeyboardViews(it, snapshot) }
             binding.keyboardSymbolViewOrNull?.let { KeyboardFontApplicator.applyToKeyboardViews(it, snapshot) }
+            binding.shortcutIntegratedPanelOrNull?.let { KeyboardFontApplicator.applyToKeyboardViews(it, snapshot) }
             listOfNotNull(suggestionAdapter, suggestionAdapterFull).forEach { it.setKeyboardFont(snapshot) }
         }
         floatingKeyboardBinding?.let { binding ->
@@ -13549,6 +13653,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         releaseKeyboardBackgroundVideoPlayer()
         releaseFloatingKeyboardBackgroundVideoPlayer()
         main?.apply {
+            unregisterShortcutPanelBackCallback()
             suggestionRecyclerView.adapter = null
             suggestionRecyclerView.layoutManager = null
             candidatesRowView.adapter = null
@@ -13559,6 +13664,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 .CupertinoClassicCandidateChrome.restoreTabs(candidateTabLayout)
             keyboardViewOrNull?.cancelTenKeyScope()
             keyboardSymbolViewOrNull?.release()
+            shortcutPanelLoadGeneration += 1L
+            _shortcutPanelState.value = ShortcutPanelState(null)
+            shortcutIntegratedPanelOrNull?.release()
             voiceViewOrNull?.listener = null
             morseViewOrNull?.clearCallbacks()
             adaptiveTenKeyViewOrNull?.releaseResources()
@@ -13915,7 +14023,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val isPortrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
         val keyboardMarginBottom = (keyboardMarginBottomPref * density).toInt()
         val heightPx = when {
-            keyboardSymbolViewState.value.isShown -> {
+            isSymbolOrShortcutPanelShown() -> {
                 val height = if (isPortrait) 320 else 220
                 (height * density).toInt()
             }
@@ -14213,6 +14321,307 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (isKeyboardFloatingMode != true) setKeyboardSizeSwitchKeyboard(mainView)
         }
         return view
+    }
+
+    private fun ensureMainShortcutIntegratedPanel(mainView: MainLayoutBinding): ShortcutIntegratedPanelView {
+        val view = mainView.inflateShortcutIntegratedPanel()
+        val holder = mainView.lazyHolderOrNull()
+        if (holder == null || !holder.shortcutIntegratedPanelInitialized) {
+            holder?.shortcutIntegratedPanelInitialized = true
+            view.applyColors(resolveShortcutPanelColors(view.context))
+            if (::localFontRepository.isInitialized) {
+                KeyboardFontApplicator.applyToKeyboardViews(view, localFontRepository.state.value.snapshot)
+            }
+            view.setCallbacks(
+                onTemplateSelected = { template ->
+                    vibrate()
+                    finishComposingForPanelInsertion()
+                    commitText(template.word, 1)
+                    if (shortcutPanelAutoReturn) {
+                        closeShortcutIntegratedPanel(restoreKeyboard = true)
+                    }
+                },
+                onToggleTemplatePin = { templateId ->
+                    if (::appPreference.isInitialized) {
+                        val key = templateId.toString()
+                        val updated = appPreference.shortcut_template_pinned_ids_preference.toMutableSet()
+                        if (!updated.add(key)) {
+                            updated.remove(key)
+                        }
+                        appPreference.shortcut_template_pinned_ids_preference = updated
+                        loadShortcutPanelData(ShortcutPanelMode.TEMPLATE, mainView)
+                    }
+                },
+                onOpenTemplateSettings = {
+                    closeShortcutIntegratedPanel(restoreKeyboard = true)
+                    requestHideSelf(0)
+                    launchSettingsActivity("user_template_fragment_request")
+                },
+                onMacroSelected = { macroId ->
+                    vibrate()
+                    executeTextMacro(macroId)
+                    if (shortcutPanelAutoReturn) {
+                        closeShortcutIntegratedPanel(restoreKeyboard = true)
+                    }
+                },
+                onOpenMacroSettings = {
+                    closeShortcutIntegratedPanel(restoreKeyboard = true)
+                    requestHideSelf(0)
+                    launchSettingsActivity("text_macro_fragment_request")
+                },
+                onDateTextSelected = { dateText ->
+                    vibrate()
+                    finishComposingForPanelInsertion()
+                    commitText(dateText, 1)
+                    if (shortcutPanelAutoReturn) {
+                        closeShortcutIntegratedPanel(restoreKeyboard = true)
+                    }
+                },
+                onOpenCalendarFormatSettings = {
+                    closeShortcutIntegratedPanel(restoreKeyboard = true)
+                    requestHideSelf(0)
+                    launchSettingsActivity("calendar_date_format_settings_request")
+                },
+                onSwitchMode = { mode ->
+                    _shortcutPanelState.value = ShortcutPanelState(mode)
+                    loadShortcutPanelData(mode, mainView)
+                },
+                onSwitchToClipboard = {
+                    vibrate()
+                    closeShortcutIntegratedPanel(restoreKeyboard = false)
+                    _keyboardSymbolViewState.value = SymbolKeyboardState(
+                        isShown = true,
+                        mode = SymbolMode.CLIPBOARD,
+                    )
+                },
+                onReturnRequested = {
+                    vibrate()
+                    closeShortcutIntegratedPanel(restoreKeyboard = true)
+                },
+                onBackspaceRequested = {
+                    vibrate()
+                    if (inputString.value.isNotEmpty() ||
+                        stringInTail.get().isNotEmpty() ||
+                        isHenkan.get() ||
+                        isBunsetsuCursorMoveSessionActive()
+                    ) {
+                        handleDeleteKeyTap(
+                            inputString.value,
+                            suggestionAdapter?.suggestions ?: emptyList(),
+                        )
+                    } else {
+                        sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+                    }
+                },
+            )
+            lastKeyboardLayoutRootView = null
+            if (isKeyboardFloatingMode != true) setKeyboardSizeSwitchKeyboard(mainView)
+        }
+        return view
+    }
+
+    private fun finishComposingForPanelInsertion() {
+        if (isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
+            commitCurrentHenkanForNewInput(suppressNextSelectionCleanup = false)
+        } else if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) {
+            finishActiveComposingAndClearPreedit(clearComposingAfterFinish = false)
+        }
+    }
+
+    private fun hideVisibleBaseKeyboardViews(mainView: MainLayoutBinding) {
+        mainView.apply {
+            when {
+                customLayoutDefaultOrNull?.isVisible == true -> customLayoutDefaultOrNull?.visibility = View.INVISIBLE
+                gojuonViewOrNull?.isVisible == true && isGojuonSurface() -> gojuonViewOrNull?.visibility = View.INVISIBLE
+                keyboardViewOrNull?.isVisible == true -> keyboardViewOrNull?.visibility = View.INVISIBLE
+                adaptiveTenKeyViewOrNull?.isVisible == true -> adaptiveTenKeyViewOrNull?.visibility = View.INVISIBLE
+                adaptiveQwertyViewOrNull?.isVisible == true -> adaptiveQwertyViewOrNull?.visibility = View.INVISIBLE
+                qwertyViewOrNull?.isVisible == true -> qwertyViewOrNull?.visibility = View.INVISIBLE
+                morseViewOrNull?.isVisible == true -> morseViewOrNull?.visibility = View.INVISIBLE
+                voiceViewOrNull?.isVisible == true -> voiceViewOrNull?.visibility = View.INVISIBLE
+            }
+        }
+    }
+
+    private fun restoreInvisibleBaseKeyboardViews(mainView: MainLayoutBinding) {
+        mainView.apply {
+            if (isGojuonSurface()) {
+                when {
+                    gojuonViewOrNull?.isInvisible == true -> gojuonViewOrNull?.isVisible = true
+                    adaptiveTenKeyViewOrNull?.isInvisible == true -> adaptiveTenKeyViewOrNull?.isVisible = true
+                    adaptiveQwertyViewOrNull?.isInvisible == true -> adaptiveQwertyViewOrNull?.isVisible = true
+                    qwertyViewOrNull?.isInvisible == true -> qwertyViewOrNull?.isVisible = true
+                    customLayoutDefaultOrNull?.isInvisible == true -> customLayoutDefaultOrNull?.isVisible = true
+                    morseViewOrNull?.isInvisible == true -> morseViewOrNull?.isVisible = true
+                    voiceViewOrNull?.isInvisible == true -> voiceViewOrNull?.isVisible = true
+                }
+            } else {
+                when {
+                    keyboardViewOrNull?.isInvisible == true -> keyboardViewOrNull?.isVisible = true
+                    adaptiveTenKeyViewOrNull?.isInvisible == true -> adaptiveTenKeyViewOrNull?.isVisible = true
+                    adaptiveQwertyViewOrNull?.isInvisible == true -> adaptiveQwertyViewOrNull?.isVisible = true
+                    qwertyViewOrNull?.isInvisible == true -> qwertyViewOrNull?.isVisible = true
+                    customLayoutDefaultOrNull?.isInvisible == true -> customLayoutDefaultOrNull?.isVisible = true
+                    morseViewOrNull?.isInvisible == true -> morseViewOrNull?.isVisible = true
+                    voiceViewOrNull?.isInvisible == true -> voiceViewOrNull?.isVisible = true
+                }
+            }
+            customLayoutDefaultOrNull?.let {
+                if (it.isInvisible) it.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun openShortcutIntegratedPanel(mode: ShortcutPanelMode, mainView: MainLayoutBinding) {
+        if (isKeyboardFloatingMode == true || splitController != null) {
+            when (mode) {
+                ShortcutPanelMode.TEMPLATE -> showUserTemplateListPopup()
+                ShortcutPanelMode.TEXT_MACRO -> showTextMacroListPopup()
+                ShortcutPanelMode.DATE_PICKER -> showCurrentDateListPopup()
+            }
+            return
+        }
+        if (_shortcutPanelState.value.mode == mode) {
+            closeShortcutIntegratedPanel(restoreKeyboard = true)
+            return
+        }
+        vibrate()
+        dismissKeyboardSelectionPopups()
+        if (gemmaHandwritingController?.isActive == true) {
+            gemmaHandwritingController?.close()
+        }
+        mainView.gemmaHandwritingKeyboardOrNull?.isVisible = false
+        _shortcutPanelState.value = ShortcutPanelState(mode)
+        if (_keyboardSymbolViewState.value.isShown) {
+            _keyboardSymbolViewState.value = SymbolKeyboardState(isShown = false)
+        }
+        hideVisibleBaseKeyboardViews(mainView)
+        mainView.keyboardSymbolViewOrNull?.isVisible = false
+        mainView.suggestionRecyclerView.isVisible = false
+        val panel = ensureMainShortcutIntegratedPanel(mainView)
+        panel.applyColors(resolveShortcutPanelColors(panel.context))
+        if (::appPreference.isInitialized) {
+            calendarDateFormatConfig = appPreference.calendar_date_format_config
+        }
+        panel.updateCalendarFormats(calendarDateFormatConfig)
+        panel.setMode(mode)
+        if (mode == ShortcutPanelMode.DATE_PICKER) {
+            panel.resetCalendarToToday()
+        }
+        panel.isVisible = true
+        registerShortcutPanelBackCallback()
+        updateKeyboardLayout(mainView, isSymbolOverride = true)
+        refreshCandidateStripContent()
+        loadShortcutPanelData(mode, mainView)
+    }
+
+    private fun registerShortcutPanelBackCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val dispatcher = window.window?.onBackInvokedDispatcher ?: return
+        if (shortcutPanelBackDispatcher === dispatcher) return
+        unregisterShortcutPanelBackCallback()
+        val callback = object : OnBackInvokedCallback {
+            override fun onBackInvoked() {
+                if (shortcutPanelBackCallback !== this || !isShortcutIntegratedPanelShown()) return
+                closeShortcutIntegratedPanel(restoreKeyboard = true)
+            }
+        }
+        dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
+        shortcutPanelBackDispatcher = dispatcher
+        shortcutPanelBackCallback = callback
+    }
+
+    private fun unregisterShortcutPanelBackCallback() {
+        consumeShortcutPanelBackKeyUp = false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val callback = shortcutPanelBackCallback ?: return
+        shortcutPanelBackCallback = null
+        shortcutPanelBackDispatcher?.unregisterOnBackInvokedCallback(callback)
+        shortcutPanelBackDispatcher = null
+    }
+
+    private fun closeShortcutIntegratedPanel(restoreKeyboard: Boolean) {
+        unregisterShortcutPanelBackCallback()
+        shortcutPanelLoadGeneration += 1L
+        val mainView = mainLayoutBinding
+        mainView?.shortcutIntegratedPanelOrNull?.let { panel ->
+            panel.dismissPopups()
+            panel.isVisible = false
+        }
+        if (_shortcutPanelState.value.mode == null) return
+        _shortcutPanelState.value = ShortcutPanelState(null)
+        if (restoreKeyboard && mainView != null) {
+            restoreInvisibleBaseKeyboardViews(mainView)
+            updateKeyboardLayout(mainView, isSymbolOverride = false)
+            refreshCandidateStripContent()
+            syncVoiceBarSuggestionVisibility()
+        }
+    }
+
+    private fun loadShortcutPanelData(mode: ShortcutPanelMode, mainView: MainLayoutBinding) {
+        val generation = ++shortcutPanelLoadGeneration
+        val panel = mainView.shortcutIntegratedPanelOrNull ?: return
+        when (mode) {
+            ShortcutPanelMode.DATE_PICKER -> {
+                if (::appPreference.isInitialized) {
+                    calendarDateFormatConfig = appPreference.calendar_date_format_config
+                }
+                panel.updateCalendarFormats(calendarDateFormatConfig)
+            }
+            ShortcutPanelMode.TEMPLATE -> {
+                ioScope.launch {
+                    try {
+                        val templates = userTemplateRepository.allTemplatesSuspend()
+                        val pinnedIds = if (::appPreference.isInitialized) {
+                            appPreference.shortcut_template_pinned_ids_preference
+                        } else {
+                            emptySet()
+                        }
+                        withContext(Dispatchers.Main.immediate) {
+                            if (generation != shortcutPanelLoadGeneration ||
+                                shortcutPanelState.value.mode != ShortcutPanelMode.TEMPLATE ||
+                                mainLayoutBinding !== mainView
+                            ) {
+                                return@withContext
+                            }
+                            mainView.shortcutIntegratedPanelOrNull?.updateTemplates(templates, pinnedIds)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.w(e, "Failed to load templates for integrated shortcut panel")
+                    }
+                }
+            }
+            ShortcutPanelMode.TEXT_MACRO -> {
+                ioScope.launch {
+                    try {
+                        val macros = textMacroRepository.getAllEnabled()
+                        val entries = macros.map { macro ->
+                            ShortcutMacroClassifier.classify(
+                                id = macro.id,
+                                name = macro.name,
+                                reading = macro.reading,
+                                body = macro.body,
+                            )
+                        }
+                        withContext(Dispatchers.Main.immediate) {
+                            if (generation != shortcutPanelLoadGeneration ||
+                                shortcutPanelState.value.mode != ShortcutPanelMode.TEXT_MACRO ||
+                                mainLayoutBinding !== mainView
+                            ) {
+                                return@withContext
+                            }
+                            mainView.shortcutIntegratedPanelOrNull?.updateMacros(entries)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.w(e, "Failed to load text macros for integrated shortcut panel")
+                    }
+                }
+            }
+        }
     }
 
     private fun ensureMainSymbolKeyboard(mainView: MainLayoutBinding): CustomSymbolKeyboardView {
@@ -14767,6 +15176,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) {
             gemmaHandwritingController?.close()
             consumeGemmaBackKeyUp = true
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK && isShortcutIntegratedPanelShown()) {
+            // Keep the overlay registered through key-up so this Back cannot also hide the IME.
+            consumeShortcutPanelBackKeyUp = true
             return true
         }
         mainLayoutBinding?.let { mainView ->
@@ -16210,6 +16624,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (keyCode == KeyEvent.KEYCODE_BACK && consumeGemmaBackKeyUp) {
             consumeGemmaBackKeyUp = false
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK && consumeShortcutPanelBackKeyUp) {
+            consumeShortcutPanelBackKeyUp = false
+            if (event?.isCanceled != true && isShortcutIntegratedPanelShown()) {
+                closeShortcutIntegratedPanel(restoreKeyboard = true)
+            }
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_BACK && consumeKeyboardSelectionPopupBackKeyUp) {
@@ -22434,39 +22855,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun showCurrentDateListPopup() {
         if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty()) return
         val request = beginKeyboardPopupRequest() ?: return
-        val dates = createDateStrings(Calendar.getInstance())
+        val nowMillis = System.currentTimeMillis()
+        val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val dates = calendarDateFormatConfig.enabledItems
+            .map { CalendarDateFormatter.format(it.pattern, nowCal, nowMillis) }
         showKeyboardSelectionList(
             request,
-            dates,
+            dates.ifEmpty { listOf(getString(R.string.shortcut_panel_empty_formats)) },
             "dates",
             title = getString(R.string.shortcut_popup_title_date),
-        ) { position -> commitText(dates[position], 1) }
-    }
-
-    private fun createDateStrings(calendar: Calendar): List<String> {
-        val formatter1 = SimpleDateFormat("M/d", Locale.getDefault())
-        val formatter2 = SimpleDateFormat("yyyy/MM/dd", Locale.getDefault())
-        val formatter3 = SimpleDateFormat("M月d日(EEE)", Locale.getDefault())
-        val formatterReiwa =
-            "令和${calendar.get(Calendar.YEAR) - 2018}年${calendar.get(Calendar.MONTH) + 1}月${
-                calendar.get(Calendar.DAY_OF_MONTH)
-            }日"
-        val formatterR06 = "R${calendar.get(Calendar.YEAR) - 2018}/${
-            String.format(
-                Locale.getDefault(), "%02d", calendar.get(Calendar.MONTH) + 1
-            )
-        }/${String.format(Locale.getDefault(), "%02d", calendar.get(Calendar.DAY_OF_MONTH))}"
-        val dayOfWeek = SimpleDateFormat("EEEE", Locale.getDefault()).format(calendar.time)
-
-        // Candidateオブジェクトを作成せず、文字列を直接リストにして返す
-        return listOf(
-            formatter1.format(calendar.time),  // M/d
-            formatter2.format(calendar.time),  // yyyy/MM/dd
-            formatter3.format(calendar.time),  // M月d日(EEE)
-            formatterReiwa,                    // 令和n年M月d日
-            formatterR06,                      // Rxx/MM/dd
-            dayOfWeek                          // EEEE (曜日)
-        )
+        ) { position ->
+            if (dates.isEmpty()) {
+                requestHideSelf(0)
+                launchSettingsActivity("calendar_date_format_settings_request")
+            } else {
+                commitText(dates[position], 1)
+            }
+        }
     }
 
     private fun createDeleteScrubberListener(sourceView: View): DeleteScrubberListener {
@@ -23001,6 +23406,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             customLayoutDefaultOrNull?.takeIf { it !== except }?.isVisible = false
             gemmaHandwritingKeyboardOrNull?.takeIf { it !== except }?.isVisible = false
             keyboardSymbolViewOrNull?.takeIf { it !== except }?.isVisible = false
+            shortcutIntegratedPanelOrNull?.takeIf { it !== except }?.isVisible = false
             candidatesRowView.isVisible = false
         }
     }
@@ -24273,8 +24679,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // Create the Intent to launch your MainActivity
         val intent = Intent(this, MainActivity::class.java)
 
-        // Add the flag required to start an Activity from a Service
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // Add the flags required to start from a Service and deliver onNewIntent to an existing task
+        intent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP,
+        )
 
         // Add the specific request as an extra
         intent.putExtra("openSettingActivity", navigationRequest)
@@ -29448,6 +29858,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
                 clearZeroQueryAllState(refresh = false)
                 if (isSymbolKeyboardShow.isShown) {
+                    closeShortcutIntegratedPanel(restoreKeyboard = false)
                     if (gemmaHandwritingController?.isActive == true) {
                         gemmaHandwritingController?.close()
                     }
@@ -29529,6 +29940,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             setSymbols(mainView)
                         }
                     } else {
+                        if (isShortcutIntegratedPanelShown()) {
+                            keyboardSymbolViewOrNull?.let { animateViewVisibility(it, false) }
+                            return@collectLatest
+                        }
                         if (isGojuonSurface()) {
                             when {
                                 gojuonViewOrNull?.isInvisible == true -> {
@@ -31625,7 +32040,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val isPortrait = orientation == Configuration.ORIENTATION_PORTRAIT
         val density = resources.displayMetrics.density
         val containerOuterWidth = resolveImeContainerOuterWidthPx()
-        val isSymbol = isSymbolOverride ?: keyboardSymbolViewState.value.isShown
+        val isSymbol = isSymbolOverride ?: isSymbolOrShortcutPanelShown()
         val forceFullLayout = !addCandidateTabHeight && (
             lastKeyboardLayoutRootView !== mainView.root ||
                 lastKeyboardLayoutOrientation != orientation ||
@@ -31928,6 +32343,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     symbolView.layoutParams = param
                 }
             }
+            mainView.shortcutIntegratedPanelOrNull?.let { panel ->
+                (panel.layoutParams as? FrameLayout.LayoutParams)?.let { param ->
+                    param.height = contentKeyboardHeight.coerceAtLeast(0)
+                    param.width = finalKeyboardWidth
+                    panel.layoutParams = param
+                }
+            }
         }
 
         // 5. 個別処理
@@ -32214,7 +32636,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         val heightPx = when {
-            keyboardSymbolViewState.value.isShown -> {
+            isSymbolOrShortcutPanelShown() -> {
                 val height = if (isPortrait) 320 else 220
                 (height * density).toInt()
             }
@@ -32257,11 +32679,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         val keyboardHeight = if (isPortrait) {
-            if (keyboardSymbolViewState.value.isShown) heightPx + applicationContext.dpToPx(50) else heightPx + applicationContext.dpToPx(
+            if (isSymbolOrShortcutPanelShown()) heightPx + applicationContext.dpToPx(50) else heightPx + applicationContext.dpToPx(
                 suggestionHeightInDp
             )
         } else {
-            if (keyboardSymbolViewState.value.isShown) heightPx else heightPx + applicationContext.dpToPx(
+            if (isSymbolOrShortcutPanelShown()) heightPx else heightPx + applicationContext.dpToPx(
                 suggestionHeightInDp
             )
         }
@@ -37135,7 +37557,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         candidatesShown: Boolean = shortcutToolbarHiddenForCandidates,
         resetCandidateTabSelection: Boolean = false,
         content: CandidateStripContent = currentCandidateStripContent,
-        symbolKeyboardShown: Boolean = keyboardSymbolViewState.value.isShown,
+        symbolKeyboardShown: Boolean = isSymbolOrShortcutPanelShown(),
     ): CandidateStripPresentation {
         val voiceBarActive = isSystemVoiceBarActive()
         return CandidateStripPresentationPolicy.resolve(
@@ -37198,7 +37620,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             hasActiveVoiceBarCandidates = hasVoiceBarCandidates,
         )
         val showMainSuggestionRow = shouldShowSuggestionRecyclerView(
-            symbolKeyboardShown = keyboardSymbolViewState.value.isShown,
+            symbolKeyboardShown = isSymbolOrShortcutPanelShown(),
             voiceBarActive = voiceBarActive,
             hasActiveVoiceBarCandidates = hasVoiceBarCandidates,
         )
@@ -37309,7 +37731,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun showShortcutMenu(launcher: View) {
         if (!launcher.isShown || shortcutTollbarVisibility != true || isSystemVoiceBarActive() ||
-            keyboardSymbolViewState.value.isShown || configuredShortcutItems.isEmpty()
+            isSymbolOrShortcutPanelShown() || configuredShortcutItems.isEmpty()
         ) return
         val request = beginKeyboardPopupRequest() ?: return
         val pane = splitInputs.values.firstOrNull { it.binding.suggestionRecyclerView === launcher.parent }
@@ -37381,6 +37803,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             ShortcutType.EMOJI -> {
                 vibrate()
+                closeShortcutIntegratedPanel(restoreKeyboard = false)
                 _keyboardSymbolViewState.value = SymbolKeyboardState(
                     isShown = !_keyboardSymbolViewState.value.isShown
                 )
@@ -37394,11 +37817,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             ShortcutType.FLOATING_CURSOR -> { cursorSettings.enabled = !cursorSettings.enabled }
 
             ShortcutType.TEMPLATE -> {
-                showUserTemplateListPopup()
+                if (shortcutToolbarIntegratedPanel && isKeyboardFloatingMode != true && splitController == null) {
+                    openShortcutIntegratedPanel(ShortcutPanelMode.TEMPLATE, mainView)
+                } else {
+                    showUserTemplateListPopup()
+                }
             }
 
             ShortcutType.TEXT_MACRO -> {
-                showTextMacroListPopup()
+                if (shortcutToolbarIntegratedPanel && isKeyboardFloatingMode != true && splitController == null) {
+                    openShortcutIntegratedPanel(ShortcutPanelMode.TEXT_MACRO, mainView)
+                } else {
+                    showTextMacroListPopup()
+                }
             }
 
             ShortcutType.KEYBOARD_PICKER -> {
@@ -37440,7 +37871,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             ShortcutType.MUSHROOM -> launchMushroom()
 
             ShortcutType.DATE_PICKER -> {
-                showCurrentDateListPopup()
+                if (shortcutToolbarIntegratedPanel && isKeyboardFloatingMode != true && splitController == null) {
+                    openShortcutIntegratedPanel(ShortcutPanelMode.DATE_PICKER, mainView)
+                } else {
+                    showCurrentDateListPopup()
+                }
             }
 
             ShortcutType.VOICE_INPUT -> {
@@ -37463,6 +37898,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             ShortcutType.CLIP_BOARD -> {
                 vibrate()
+                closeShortcutIntegratedPanel(restoreKeyboard = false)
                 _keyboardSymbolViewState.value = SymbolKeyboardState(
                     isShown = true,
                     mode = SymbolMode.CLIPBOARD

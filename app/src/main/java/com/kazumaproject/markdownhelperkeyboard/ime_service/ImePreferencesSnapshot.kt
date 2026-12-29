@@ -257,6 +257,8 @@ data class ImePreferencesSnapshot(
     val landscapeForceQwertyRomajiPreference: Boolean,
     val shortcutTollbarVisibility: Boolean,
     val shortcutToolbarIntegratedInSuggestion: Boolean,
+    val shortcutToolbarIntegratedPanel: Boolean = true,
+    val shortcutPanelAutoReturn: Boolean = false,
     val shortcutToolbarHeightDp: Int,
     val shortcutToolbarIconSizeDp: Int,
     val isDeleteLeftFlickPreference: Boolean,
@@ -336,6 +338,8 @@ data class ImePreferencesSnapshot(
     val enableGemmaTranslationPreference: Boolean,
     val utilityCandidateConfig: UtilityCandidateConfig,
     val dateCandidateConfig: DateCandidateConfig,
+    val calendarDateFormatConfig: com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.CalendarDateFormatConfig =
+        com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.CalendarDateFormatConfig(),
     val voiceInputSettings: VoiceInputSettings = VoiceInputSettings(),
     val keyboardSkin: KeyboardSkinId = KeyboardSkinId.DEFAULT,
 ) {
@@ -694,6 +698,10 @@ data class ImePreferencesSnapshot(
                     appPreference.shortcut_toolbar_visibility_preference,
                 shortcutToolbarIntegratedInSuggestion =
                     appPreference.shortcut_toolbar_integrated_in_suggestion_preference,
+                shortcutToolbarIntegratedPanel =
+                    appPreference.shortcut_toolbar_integrated_panel_preference,
+                shortcutPanelAutoReturn =
+                    appPreference.shortcut_panel_auto_return_preference,
                 shortcutToolbarHeightDp =
                     appPreference.shortcut_toolbar_height_dp_preference,
                 shortcutToolbarIconSizeDp =
@@ -909,6 +917,7 @@ data class ImePreferencesSnapshot(
                     AppVariantConfig.hasGemma && appPreference.enable_gemma_translation_preference,
                 utilityCandidateConfig = appPreference.utility_candidate_config,
                 dateCandidateConfig = appPreference.date_candidate_config,
+                calendarDateFormatConfig = appPreference.calendar_date_format_config,
                 voiceInputSettings = appPreference.voice_input_settings,
             )
         }

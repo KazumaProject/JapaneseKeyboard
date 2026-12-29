@@ -627,6 +627,9 @@ object SettingDestinations {
         "clipboard_preview_enable_preference",
         "shortcut_toolbar_visibility_preference",
         "shortcut_toolbar_integrated_in_suggestion_preference",
+        "shortcut_toolbar_integrated_panel_preference",
+        "shortcut_panel_auto_return_preference",
+        "calendar_date_format_settings_preference",
         "shortcut_toolbar_item_preference",
         "shortcut_toolbar_size_setting_fragment_preference",
         "symbol_mode_preference",
@@ -1157,6 +1160,7 @@ object SettingDestinations {
             "candidate_tab_order_preference" -> R.id.candidateTabOrderFragment
             "candidate_indicator_style_settings" -> R.id.candidateIndicatorPreferenceFragment
             "date_candidate_settings_preference" -> R.id.dateCandidateSettingsFragment
+            "calendar_date_format_settings_preference" -> R.id.calendarDateFormatSettingsFragment
             "keyboard_selection_preference" -> R.id.keyboardSelectionFragment
             "keyboard_key_letter_size_fragment_preference" -> R.id.candidateDisplayPreferenceFragment
             "keyboard_screen_landscape_preference" -> R.id.keyboardSizeLandscapeFragment

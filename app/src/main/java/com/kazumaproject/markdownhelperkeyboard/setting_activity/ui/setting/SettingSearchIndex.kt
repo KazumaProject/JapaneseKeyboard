@@ -67,6 +67,9 @@ object SettingSearchIndex {
         "qwerty_show_number_keys_buttons_preference" to "数字キー",
         "reading_correction_prediction_enable_preference" to "読み補正辞書",
         "shortcut_toolbar_integrated_in_suggestion_preference" to "ショートカットを候補欄に統合",
+        "shortcut_toolbar_integrated_panel_preference" to "ショートカットパネルをキーボード内に統合",
+        "shortcut_panel_auto_return_preference" to "挿入後に自動でキーボードに戻る",
+        "calendar_date_format_settings_preference" to "カレンダーの日付・時刻フォーマット",
         "shortcut_toolbar_visibility_preference" to "ショートカットツールバー",
         "show_learned_candidates_in_incognito_preference" to "シークレットモード中の学習済み候補",
         "sumire_english_shift_mode_preference" to "英語入力のシフトキー",
@@ -737,8 +740,13 @@ object SettingSearchIndex {
 
     private fun legacyRelatedKeys(key: String, dependencyKey: String?): List<String> =
         buildList {
-            if (key == "shortcut_toolbar_integrated_in_suggestion_preference") {
+            if (key == "shortcut_toolbar_integrated_in_suggestion_preference" ||
+                key == "shortcut_toolbar_integrated_panel_preference"
+            ) {
                 add("shortcut_toolbar_visibility_preference")
+            }
+            if (key == "shortcut_panel_auto_return_preference") {
+                add("shortcut_toolbar_integrated_panel_preference")
             }
             if (key == AppPreference.CONVERSION_CURSOR_RESIZE_RANGE_KEY) {
                 add(ConversionCursorRangePreviewPreference.KEY)

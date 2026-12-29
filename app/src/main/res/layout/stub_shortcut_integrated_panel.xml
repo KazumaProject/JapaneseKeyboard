@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.ShortcutIntegratedPanelView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/shortcut_integrated_panel"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_gravity="bottom"
+    android:visibility="gone" />

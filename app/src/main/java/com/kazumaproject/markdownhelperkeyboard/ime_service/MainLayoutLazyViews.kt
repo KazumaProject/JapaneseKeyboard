@@ -38,6 +38,7 @@ internal class MainLayoutLazyHolder {
     var customLayoutDefault: FlickKeyboardView? = null
     var gemmaHandwritingKeyboard: GemmaHandwritingKeyboardView? = null
     var keyboardSymbolView: CustomSymbolKeyboardView? = null
+    var shortcutIntegratedPanel: com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.ShortcutIntegratedPanelView? = null
     var keyboardBackgroundVideo: PlayerView? = null
     var suminagashiInkView: SuminagashiInkView? = null
     var liquidRippleEffectView: LiquidRippleEffectView? = null
@@ -51,6 +52,7 @@ internal class MainLayoutLazyHolder {
     var customInitialized: Boolean = false
     var gemmaHandwritingInitialized: Boolean = false
     var symbolKeyboardInitialized: Boolean = false
+    var shortcutIntegratedPanelInitialized: Boolean = false
 }
 
 internal fun MainLayoutBinding.lazyHolderOrNull(): MainLayoutLazyHolder? {
@@ -134,6 +136,9 @@ internal val MainLayoutBinding.gemmaHandwritingKeyboardOrNull: GemmaHandwritingK
 internal val MainLayoutBinding.keyboardSymbolViewOrNull: CustomSymbolKeyboardView?
     get() = findInflated(lazyHolderOrNull()?.keyboardSymbolView, R.id.keyboard_symbol_view) { h, v -> h.keyboardSymbolView = v }
 
+internal val MainLayoutBinding.shortcutIntegratedPanelOrNull: com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.ShortcutIntegratedPanelView?
+    get() = findInflated(lazyHolderOrNull()?.shortcutIntegratedPanel, R.id.shortcut_integrated_panel) { h, v -> h.shortcutIntegratedPanel = v }
+
 internal val MainLayoutBinding.keyboardBackgroundVideoOrNull: PlayerView?
     get() = findInflated(lazyHolderOrNull()?.keyboardBackgroundVideo, R.id.keyboard_background_video) { h, v -> h.keyboardBackgroundVideo = v }
 
@@ -183,6 +188,9 @@ internal fun MainLayoutBinding.inflateGemmaHandwritingKeyboard(): GemmaHandwriti
 
 internal fun MainLayoutBinding.inflateKeyboardSymbolView(): CustomSymbolKeyboardView =
     inflateStub(keyboardSymbolViewStub, lazyHolderOrNull()?.keyboardSymbolView, R.id.keyboard_symbol_view) { h, v -> h.keyboardSymbolView = v }
+
+internal fun MainLayoutBinding.inflateShortcutIntegratedPanel(): com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.ShortcutIntegratedPanelView =
+    inflateStub(shortcutIntegratedPanelStub, lazyHolderOrNull()?.shortcutIntegratedPanel, R.id.shortcut_integrated_panel) { h, v -> h.shortcutIntegratedPanel = v }
 
 internal fun MainLayoutBinding.inflateKeyboardBackgroundVideo(): PlayerView =
     inflateStub(keyboardBackgroundVideoStub, lazyHolderOrNull()?.keyboardBackgroundVideo, R.id.keyboard_background_video) { h, v -> h.keyboardBackgroundVideo = v }

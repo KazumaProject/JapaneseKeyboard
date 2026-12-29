@@ -764,6 +764,14 @@ object AppPreference {
         Pair("shortcut_toolbar_visibility_preference", false)
     private val SHORTCUT_TOOLBAR_INTEGRATED_IN_SUGGESTION_PREFERENCE =
         Pair("shortcut_toolbar_integrated_in_suggestion_preference", false)
+    private val SHORTCUT_TOOLBAR_INTEGRATED_PANEL_PREFERENCE =
+        Pair("shortcut_toolbar_integrated_panel_preference", true)
+    private val SHORTCUT_PANEL_AUTO_RETURN_PREFERENCE =
+        Pair("shortcut_panel_auto_return_preference", false)
+    private val SHORTCUT_TEMPLATE_PINNED_IDS_KEY =
+        "shortcut_template_pinned_ids_preference"
+    private val CALENDAR_DATE_FORMAT_CONFIG_KEY =
+        "calendar_date_format_config"
     private val SHORTCUT_TOOLBAR_HEIGHT_DP_PREFERENCE =
         Pair("shortcut_toolbar_height_dp_preference", SHORTCUT_TOOLBAR_HEIGHT_DEFAULT_DP)
     private val SHORTCUT_TOOLBAR_ICON_SIZE_DP_PREFERENCE =
@@ -4048,6 +4056,40 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(SHORTCUT_TOOLBAR_INTEGRATED_IN_SUGGESTION_PREFERENCE.first, value)
+        }
+
+    var shortcut_toolbar_integrated_panel_preference: Boolean
+        get() = preferences.getBoolean(
+            SHORTCUT_TOOLBAR_INTEGRATED_PANEL_PREFERENCE.first,
+            SHORTCUT_TOOLBAR_INTEGRATED_PANEL_PREFERENCE.second,
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(SHORTCUT_TOOLBAR_INTEGRATED_PANEL_PREFERENCE.first, value)
+        }
+
+    var shortcut_panel_auto_return_preference: Boolean
+        get() = preferences.getBoolean(
+            SHORTCUT_PANEL_AUTO_RETURN_PREFERENCE.first,
+            SHORTCUT_PANEL_AUTO_RETURN_PREFERENCE.second,
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(SHORTCUT_PANEL_AUTO_RETURN_PREFERENCE.first, value)
+        }
+
+    var shortcut_template_pinned_ids_preference: Set<String>
+        get() = preferences.getStringSet(SHORTCUT_TEMPLATE_PINNED_IDS_KEY, emptySet())
+            ?.toSet()
+            .orEmpty()
+        set(value) = preferences.edit {
+            it.putStringSet(SHORTCUT_TEMPLATE_PINNED_IDS_KEY, value.toSet())
+        }
+
+    var calendar_date_format_config: com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.CalendarDateFormatConfig
+        get() = com.kazumaproject.markdownhelperkeyboard.ime_service.shortcut_panel.CalendarDateFormatConfig.fromJson(
+            preferences.getString(CALENDAR_DATE_FORMAT_CONFIG_KEY, null),
+        )
+        set(value) = preferences.edit {
+            it.putString(CALENDAR_DATE_FORMAT_CONFIG_KEY, value.toJson())
         }
 
     var stabilize_candidate_strip_height_preference: Boolean

@@ -35,4 +35,6 @@
     <item name="conversion_cursor_preview_confirm" type="id" />
     <item name="conversion_cursor_preview_feedback" type="id" />
     <item name="conversion_cursor_preview_try_real" type="id" />
+    <item name="calendar_date_format_action_move_up" type="id" />
+    <item name="calendar_date_format_action_move_down" type="id" />
 </resources>
