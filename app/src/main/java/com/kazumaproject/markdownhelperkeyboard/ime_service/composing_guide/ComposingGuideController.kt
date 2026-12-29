@@ -6,7 +6,7 @@ import android.view.View
 import android.widget.LinearLayout
 import androidx.preference.PreferenceManager
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
-import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferenceListener
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.DisposablePreferenceListener
 
 /** Coordinates mutually exclusive hosts of the single candidate surface. */
 internal class ComposingGuideController(
@@ -25,7 +25,7 @@ internal class ComposingGuideController(
     private var refreshing = false
     private var touchOwner: ComposingGuideWindow? = null
     private val windows = mutableMapOf<GuideProfile, ComposingGuideWindow>()
-    private val listener = ImePreferenceListener { _, key ->
+    private val listener = DisposablePreferenceListener { _, key ->
         if (key == null || key.startsWith("composing_guide_")) anchor?.post { refresh(); onStateChanged() }
     }
 

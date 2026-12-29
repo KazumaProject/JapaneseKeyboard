@@ -498,6 +498,7 @@ import com.kazumaproject.markdownhelperkeyboard.text_macro.ExpandedMacro
 import com.kazumaproject.markdownhelperkeyboard.text_macro.TextMacroInputConnectionExecutor
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.ModeKeySizing
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.DisposablePreferenceListener
 import com.kazumaproject.markdownhelperkeyboard.converter.reverse.JapaneseReadingEstimator
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceInputPhase
 import com.kazumaproject.markdownhelperkeyboard.ime_service.voice_input.SystemVoiceInputSessionController
@@ -1514,7 +1515,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         AppPreference.DATE_CANDIDATE_ENABLED_FORMATS_KEY,
     )
     private val runtimeInputPreferenceListener =
-        ImePreferenceListener { preferences, key ->
+        DisposablePreferenceListener { preferences, key ->
             imePreferenceChangeVersion.incrementAndGet()
             if (key == null || key.startsWith("custom_qwerty_") || key == "custom_keyboard_show_key_preview") {
                 runOnMainThread {

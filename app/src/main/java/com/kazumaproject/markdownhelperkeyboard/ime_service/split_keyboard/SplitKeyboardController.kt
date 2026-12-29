@@ -13,7 +13,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.kazumaproject.core.ui.font.KeyboardFontApplicator
 import com.kazumaproject.core.ui.font.KeyboardFontSnapshot
 import com.kazumaproject.markdownhelperkeyboard.R
-import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferenceListener
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.DisposablePreferenceListener
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.*
 import kotlin.math.roundToInt
@@ -33,7 +33,7 @@ internal class SplitKeyboardController(
     private val manager = context.getSystemService(WindowManager::class.java)
     private val preferences = PreferenceManager.getDefaultSharedPreferences(context)
     private val settings = SplitKeyboardSettings(preferences)
-    private val preferenceListener = ImePreferenceListener { _, key ->
+    private val preferenceListener = DisposablePreferenceListener { _, key ->
         if (key == SplitKeyboardSettings.CANDIDATES || key == SplitKeyboardSettings.EDIT_PLACEMENT) anchor.post { refresh() }
     }
     private val density get() = context.resources.displayMetrics.density

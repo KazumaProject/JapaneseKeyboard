@@ -1,7 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.setting_activity
 
 import android.content.Intent
-import android.content.SharedPreferences
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.GravityCompat
 import androidx.drawerlayout.widget.DrawerLayout
@@ -73,7 +72,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var appBarConfiguration: AppBarConfiguration
     private var bottomDrag: SettingsBottomDrag? = null
     private var restoredNavigationState: Bundle? = null
-    private val navigationPreferencesListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+    private val navigationPreferencesListener = DisposablePreferenceListener { _, key ->
         if (key == SettingsNavigationStore.KEY && ::navigationStore.isInitialized) runOnUiThread { renderBottomNavigation() }
     }
     private val drawerBack = object : OnBackPressedCallback(true) {
@@ -638,8 +637,11 @@ class MainActivity : AppCompatActivity() {
         bottomDrag?.release()
         bottomDrag = null
         bottomNavigationView = null
-        if (::navigationStore.isInitialized) androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
-            .unregisterOnSharedPreferenceChangeListener(navigationPreferencesListener)
+        if (::navigationStore.isInitialized) {
+            navigationPreferencesListener.dispose(
+                androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+            )
+        }
         super.onDestroy()
     }
 
