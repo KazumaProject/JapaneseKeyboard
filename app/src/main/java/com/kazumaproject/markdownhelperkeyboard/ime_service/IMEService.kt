@@ -38993,7 +38993,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             currentInputConnection?.getTextBeforeCursor(1, 0)?.toString()
         }.getOrNull()
         if (beforeChar?.lastOrNull()?.isWhitespace() == true) return
-        commitText(" ", 1)
+        commitEnglishTextWithSelectionGuard(" ")
     }
 
     private fun armPendingEnglishAutoSpaceAfterCommit(
@@ -39036,13 +39036,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
     }
 
+    private fun commitEnglishTextWithSelectionGuard(text: String): Boolean {
+        // A delayed selection update for this commit can arrive after the next tap
+        // or glide has already started composing at the commit end.
+        armStaleCommitSelectionSuppression(requireMatchingCaret = true)
+        val committed = commitText(text, 1)
+        if (!committed) clearStaleCommitSelectionSuppression()
+        return committed
+    }
+
     private fun commitEnglishWordBeforeNextInput(text: String) {
         clearPendingEnglishAutoSpace()
-        // Replace the composing span in a single edit. Its delayed selection update can
-        // arrive after the next tap or glide has started composing at the commit end.
-        armStaleCommitSelectionSuppression(requireMatchingCaret = true)
         clearPreeditAndConversionState()
-        if (!commitText(text, 1)) clearStaleCommitSelectionSuppression()
+        commitEnglishTextWithSelectionGuard(text)
         currentQwertyGlideCompositionText = null
         resetFlagsSuggestionClick()
     }
@@ -40583,21 +40589,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val preCommitSelectionEnd = cursorNativeSelectionEnd
         val rawInputLength = inputString.value.length
         clearPreeditAndConversionState()
-        var committed = false
-        beginBatchEdit()
-        try {
-            setComposingText("", 0)
-            finishComposingText()
-            committed = commitText(candidate.commitText, 1)
-            if (committed) {
-                rememberZeroQueryKeyAfterCommit(candidate.string, null)
-            } else {
-                clearZeroQueryRetentionGrace()
-            }
-        } finally {
-            endBatchEdit()
-        }
-        if (committed) {
+        if (commitEnglishTextWithSelectionGuard(candidate.commitText)) {
+            rememberZeroQueryKeyAfterCommit(candidate.string, null)
             armPendingEnglishAutoSpaceAfterCommit(
                 committedText = candidate.commitText,
                 preCommitComposingStart = preCommitComposingStart,
@@ -40606,6 +40599,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 rawInputLength = rawInputLength,
             )
         } else {
+            clearZeroQueryRetentionGrace()
             clearPendingEnglishAutoSpace()
         }
         currentQwertyGlideCompositionText = null
