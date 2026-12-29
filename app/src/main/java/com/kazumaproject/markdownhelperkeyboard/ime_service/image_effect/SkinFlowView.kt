@@ -3,7 +3,10 @@ package com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.graphics.Region
+import android.os.Build
 import android.os.SystemClock
+import android.view.View
 import android.widget.FrameLayout
 import androidx.core.graphics.withSave
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
@@ -12,10 +15,12 @@ import com.kazumaproject.core.domain.skin.KeyboardSkinId
 internal class SkinFlowView(
     context: Context,
     val settings: SkinFlowSettings,
+    private var bunsetsuBar: View? = null,
     private val onEmpty: () -> Unit = {}
 ) : FrameLayout(context) {
     private val board = Rect()
     private val screen = Rect()
+    private val editPanel = Rect()
     private val location = IntArray(2)
     private val motifs: SkinMotifs?
     private val ink: SkinInkField?
@@ -71,7 +76,21 @@ internal class SkinFlowView(
 
     override fun onDetachedFromWindow() {
         removeCallbacks(nextFrame)
+        bunsetsuBar = null
         super.onDetachedFromWindow()
+    }
+
+    // The bar and its candidate row share a parent on docked and floating keyboards.
+    // It can appear, resize or disappear while particles from an earlier tap are moving.
+    private fun excludeEditPanel(canvas: Canvas) {
+        val bar = bunsetsuBar ?: return
+        if (!bar.isShown) return
+        val panel = bar.parent as? View ?: return
+        if (!panel.getGlobalVisibleRect(editPanel)) return
+        panel.rootView.getLocationOnScreen(location)
+        editPanel.offset(location[0], location[1])
+        if (Build.VERSION.SDK_INT >= 26) canvas.clipOutRect(editPanel)
+        else @Suppress("DEPRECATION") canvas.clipRect(editPanel, Region.Op.DIFFERENCE)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -85,6 +104,7 @@ internal class SkinFlowView(
             translate(-screen.left.toFloat(), -screen.top.toFloat())
             active = if (motifs != null) {
                 clipRect(board.left, screen.top, board.right, board.bottom)
+                excludeEditPanel(this)
                 motifs.draw(this, board, now)
             } else {
                 clipRect(
