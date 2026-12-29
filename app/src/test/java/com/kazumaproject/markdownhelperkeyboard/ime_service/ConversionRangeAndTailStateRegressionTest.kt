@@ -5734,4 +5734,39 @@ class ConversionRangeAndTailStateRegressionTest {
         service.onUpdateSelection(4, 4, 1, 1, -1, -1)
         assertEquals("", inputFlow.value)
     }
+
+    private fun selectHaveGlideCandidate() {
+        prepareEnglishAutoSpace()
+        glideEnglishWord("have")
+        service.onUpdateSelection(0, 0, 4, 4, 0, 4)
+        editorState.composingHistory.clear()
+        val candidate = Candidate("have", QWERTY_GLIDE_CANDIDATE_TYPE, 4.toUByte(), 0)
+        Reflect.callInstanceMethod<Unit>(
+            service, "setCandidateClick",
+            ClassParameter.from(Candidate::class.java, candidate),
+            ClassParameter.from(String::class.java, "have"),
+            ClassParameter.from(InputMode::class.java, InputMode.ModeEnglish),
+            ClassParameter.from(Int::class.javaPrimitiveType, 0),
+            ClassParameter.from(List::class.java, listOf(candidate)),
+        )
+        assertEquals("have", editorState.beforeCursor)
+        service.onUpdateSelection(4, 4, 4, 4, -1, -1)
+    }
+
+    @Test
+    fun englishAutoSpaceAfterCandidateSurvivesDelayedSpaceSelection() {
+        selectHaveGlideCandidate()
+        tapEnglishCharacter('a')
+        assertEquals("have a", editorState.fullText())
+        service.onUpdateSelection(4, 4, 5, 5, -1, -1)
+        service.onUpdateSelection(5, 5, 6, 6, 5, 6)
+        glideEnglishWord("pen")
+        assertEquals("have a pen", editorState.fullText())
+    }
+
+    @Test
+    fun englishGlideCandidateCommitsWithoutErasingTheWord() {
+        selectHaveGlideCandidate()
+        assertFalse(editorState.composingHistory.contains(""))
+    }
 }
