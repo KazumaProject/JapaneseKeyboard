@@ -16,19 +16,23 @@ import com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts
 import com.kazumaproject.custom_keyboard.view.TfbiFlickDirection
 import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.adaptive.AdaptivePreferences
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_layout_edit.KeyboardLayoutEditTarget
 import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.SplitKeyboardController
 import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.SplitKeyboardSelection
 import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.SplitSlot
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.KeyboardType
+import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewSelection
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -98,6 +102,80 @@ class IMEServiceSumireFlickRotationTest {
 
 
 
+
+    @Test
+    fun switchingBetweenSumireAndFitKeepsTheFlickMapAndChangesOnlyTheFitSurface() {
+        preferences.edit().putString(AdaptivePreferences.KEY_INPUT_METHOD, "sumire").commit()
+        val (main, floating) = installSumireSurfaces()
+        val docked = main.inflateCustomLayoutDefault()
+        ReflectionHelpers.setField(service, "runtimeInputSharedPreferences", preferences)
+        ReflectionHelpers.setField(service, "isKeyboardFloatingMode", true)
+        ReflectionHelpers.setField(service, "keyboardOrder", listOf(KeyboardType.SUMIRE, KeyboardType.ADAPTIVE_TENKEY))
+        fun sizeTarget() = ReflectionHelpers.callInstanceMethod<KeyboardLayoutEditTarget>(
+            service, "sizeEditTarget", ClassParameter.from(TenKeyQWERTYMode::class.java, TenKeyQWERTYMode.Sumire))
+
+        service.switchNextKeyboard()
+        assertEquals(KeyboardType.ADAPTIVE_TENKEY, KeyboardPreviewSelection.current.value?.type)
+        assertEquals(KeyboardLayoutEditTarget.AdaptiveTenKey, sizeTarget())
+        assertNotNull(docked.keySurface)
+        assertNotNull(floating.customLayoutFloating.keySurface)
+        AppPreference.sumire_flick_rotation_preference = TfbiFlickRotation.CLOCKWISE
+        notifyPreferenceChanged()
+        assertKaIColumn(docked, TfbiFlickDirection.UP_LEFT)
+        assertKaIColumn(floating.customLayoutFloating, TfbiFlickDirection.UP_LEFT)
+
+        service.switchNextKeyboard()
+        assertEquals(KeyboardType.SUMIRE, KeyboardPreviewSelection.current.value?.type)
+        assertEquals(KeyboardLayoutEditTarget.Sumire, sizeTarget())
+        assertNull(docked.keySurface)
+        assertNull(floating.customLayoutFloating.keySurface)
+        assertKaIColumn(docked, TfbiFlickDirection.UP_LEFT)
+    }
+
+    @Test
+    fun splitRotationRefreshKeepsFitGeometryOnJustTheSelectedPane() {
+        preferences.edit().putString(AdaptivePreferences.KEY_INPUT_METHOD, "sumire").commit()
+        val (main, fit) = installSumireSurfaces()
+        val themed = main.root.context
+        val regular = FloatingKeyboardLayoutBinding.inflate(LayoutInflater.from(themed))
+        ReflectionHelpers.setField(service, "splitController",
+            SplitKeyboardController(themed, View(themed), {}, {}, {}))
+        installSplitInput(SplitSlot.MAIN, fit, KeyboardType.ADAPTIVE_TENKEY)
+        installSplitInput(SplitSlot.SUB, regular, KeyboardType.SUMIRE)
+        ReflectionHelpers.setField(service, "activeSplitSlot", SplitSlot.MAIN)
+
+        AppPreference.sumire_flick_rotation_preference = TfbiFlickRotation.CLOCKWISE
+        notifyPreferenceChanged()
+        assertKaIColumn(fit.customLayoutFloating, TfbiFlickDirection.UP_LEFT)
+        assertKaIColumn(regular.customLayoutFloating, TfbiFlickDirection.UP_LEFT)
+        assertNotNull(fit.customLayoutFloating.keySurface)
+        assertNull(regular.customLayoutFloating.keySurface)
+    }
+
+    @Test
+    fun fitRestartUsesOnlyTheSelectedInputMethodsSavedMode() {
+        val fit = KeyboardType.ADAPTIVE_TENKEY
+        ReflectionHelpers.setField(service, "keyboardOrder", listOf(fit))
+        ReflectionHelpers.setField(service, "tenkeyRestoreInputModeOnRestart", true)
+        ReflectionHelpers.setField(service, "sumireRestoreInputModeOnRestart", true)
+        AppPreference.tenkey_restore_input_mode_on_restart_preference = true
+        AppPreference.sumire_restore_input_mode_on_restart_preference = true
+        AppPreference.tenkey_last_input_mode_preference = "english"
+        AppPreference.sumire_last_input_mode_preference = "number"
+        fun restored() = ReflectionHelpers.callInstanceMethod<RestartInputModeState>(
+            service, "resolveRestoredRestartInputModeState", ClassParameter.from(KeyboardType::class.java, fit))
+
+        assertEquals(InputMode.ModeEnglish, restored().inputMode)
+        preferences.edit().putString(AdaptivePreferences.KEY_INPUT_METHOD, "sumire").commit()
+        assertEquals(InputMode.ModeNumber, restored().inputMode)
+        setPresentedMode(TenKeyQWERTYMode.Sumire)
+        ReflectionHelpers.setField(service, "currentInputModeForSession", InputMode.ModeJapanese)
+        ReflectionHelpers.callInstanceMethod<Unit>(service, "persistCurrentTenkeyOrSumireInputModeIfEnabled")
+        assertEquals("japanese", AppPreference.sumire_last_input_mode_preference)
+        assertEquals("english", AppPreference.tenkey_last_input_mode_preference)
+        preferences.edit().putString(AdaptivePreferences.KEY_INPUT_METHOD, "tenkey").commit()
+        assertEquals(InputMode.ModeEnglish, restored().inputMode)
+    }
 
     @Test
     fun changingRotationOnFloatingSumireAlsoUpdatesCachedDockedLayout() {

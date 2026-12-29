@@ -7,6 +7,7 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.adaptive.AdaptivePreferences
 import com.kazumaproject.markdownhelperkeyboard.databinding.ItemSettingSearchResultBinding
 
 class SettingSearchAdapter(
@@ -24,6 +25,12 @@ class SettingSearchAdapter(
     }
 
     fun notifyDestinationChanged(destination: SettingDestination) {
+        if (destination.key == AdaptivePreferences.KEY_INPUT_METHOD) {
+            currentList.forEachIndexed { index, item ->
+                if (item.key.startsWith("fit_tenkey_")) notifyItemChanged(index)
+            }
+            return
+        }
         val index = currentList.indexOfFirst {
             it.key == destination.key && it.destination == destination.destination
         }

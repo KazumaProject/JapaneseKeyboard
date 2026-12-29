@@ -30,6 +30,9 @@ import com.kazumaproject.custom_keyboard.data.*
 import com.kazumaproject.custom_keyboard.view.KeyHitTestMode
 import com.kazumaproject.custom_keyboard.layout.KeyboardDefaultLayouts
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveSurfaceKey
+import com.kazumaproject.markdownhelperkeyboard.adaptive.AdaptivePreferences
+import com.kazumaproject.markdownhelperkeyboard.adaptive.applyFitSumire
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardInputModeState
 import com.kazumaproject.markdownhelperkeyboard.custom_keyboard.data.CustomKeyboardLayout
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
@@ -241,14 +244,16 @@ internal class KeyboardPreviewView(
         val skin = KeyboardSkinRegistry.find(style.skin)
         val binding = MainLayoutBinding.inflate(LayoutInflater.from(ctx))
         val root = binding.root
-        val restored = if (respectSavedInputMode && forcedSize == null) KeyboardRestartPresentation.resolve(target.type) else null
+        val fitSumire = target.type == KeyboardType.ADAPTIVE_TENKEY && AdaptivePreferences(ctx).isFitSumire
+        val inputType = if (fitSumire) KeyboardType.SUMIRE else target.type
+        val restored = if (respectSavedInputMode && forcedSize == null) KeyboardRestartPresentation.resolve(inputType) else null
         val inputMode = target.inputMode ?: restored?.inputMode ?: InputMode.ModeJapanese
         val flickMode = when (inputMode) {
             InputMode.ModeEnglish -> KeyboardInputMode.ENGLISH
             InputMode.ModeNumber -> KeyboardInputMode.SYMBOLS
             else -> KeyboardInputMode.HIRAGANA
         }
-        val englishProxy = inputMode == InputMode.ModeEnglish && when (target.type) {
+        val englishProxy = inputMode == InputMode.ModeEnglish && when (inputType) {
             KeyboardType.TENKEY, KeyboardType.ADAPTIVE_TENKEY, KeyboardType.GOJUON -> TenkeyEnglishQwertySwitchResolver.shouldSwitchEnglishToQwerty(
                 ctx.resources.getBoolean(com.kazumaproject.core.R.bool.isTablet), AppPreference.tablet_tenkey_qwerty_switch_english_layout,
                 AppPreference.tenkey_qwerty_switch_number_layout == true)
@@ -256,7 +261,7 @@ internal class KeyboardPreviewView(
                 else restored?.presentation == RestartInputModePresentation.SumireQwertyProxy)
             else -> false
         }
-        val numberProxy = if (target.inputMode != null) target.presentation == com.kazumaproject.markdownhelperkeyboard.ime_service.RestartInputModePreference.TENKEY_QWERTY_NUMBER_PROXY
+        val numberProxy = !fitSumire && if (target.inputMode != null) target.presentation == com.kazumaproject.markdownhelperkeyboard.ime_service.RestartInputModePreference.TENKEY_QWERTY_NUMBER_PROXY
             else restored?.presentation == RestartInputModePresentation.TenkeyQwertyNumberProxy
         val bodyType = if (englishProxy || numberProxy) KeyboardType.QWERTY else target.type
         previewInputMode = when (bodyType) {
@@ -283,7 +288,8 @@ internal class KeyboardPreviewView(
             SideCandidateSizing.width(surfaceWidth, density, geometry.sideCandidateWidthPercent) else 0
         val keyboardWidth = surfaceWidth - sideWidth
         val keyboardLeft = if (sideWidth > 0 && geometry.candidates == GeometryCandidatePlacement.LEFT) sideWidth else 0
-        val actualBody: View = when (bodyType) {
+        // Keep Fit sizing and preview identity even though the input view belongs to Sumire.
+        val actualBody: View = when (if (englishProxy || numberProxy) KeyboardType.QWERTY else inputType) {
             KeyboardType.TENKEY -> binding.inflateKeyboardView().apply {
                 style.apply(this); KeyboardKeyPresentation.tenkey(this)
                 setEnglishShiftState(
@@ -313,7 +319,7 @@ internal class KeyboardPreviewView(
             }
             KeyboardType.SUMIRE, KeyboardType.CUSTOM -> binding.inflateCustomLayoutDefault().apply {
                 style.apply(this)
-                val sumire = bodyType == KeyboardType.SUMIRE
+                val sumire = inputType == KeyboardType.SUMIRE
                 setPopupMapOptions(com.kazumaproject.markdownhelperkeyboard.sumire_popup.FreeFlickPreferences.read(ctx,
                     if (sumire) com.kazumaproject.markdownhelperkeyboard.sumire_popup.FreeFlickPreferences.Scope.SUMIRE
                     else com.kazumaproject.markdownhelperkeyboard.sumire_popup.FreeFlickPreferences.Scope.CUSTOM))
@@ -333,10 +339,19 @@ internal class KeyboardPreviewView(
                 setKeyCharacterCase(
                     if (sumireEnglishShiftPreview) KeyCharacterCase.LOWERCASE else KeyCharacterCase.AS_DEFINED
                 )
+                if (fitSumire) {
+                    val surface = when {
+                        forcedSize != null -> AdaptiveSurfaceKey.FLOATING
+                        landscape -> AdaptiveSurfaceKey.LANDSCAPE
+                        else -> AdaptiveSurfaceKey.PORTRAIT
+                    }
+                    applyFitSumire(this, surface, style)
+                }
                 setKeyboard(layout, if (sumire) KeyHitTestMode.NEAREST_KEY else KeyHitTestMode.KEY_BOUNDS,
                     if (sumire) KeyboardLayoutOrigin.BUILT_IN else KeyboardLayoutOrigin.CUSTOM)
-                if (sumire) setSumireGeometry(geometry.geometry, height, onGeometryHeight)
-                else {
+                if (sumire) {
+                    if (!fitSumire) setSumireGeometry(geometry.geometry, height, onGeometryHeight)
+                } else {
                     val row = data.layouts.firstOrNull(target::matches)
                     val savedMode = row?.let { data.savedInputModes[it.layoutId] }
                     renderCustomKeyboardToggles(this, CustomKeyboardShiftState.OFF,

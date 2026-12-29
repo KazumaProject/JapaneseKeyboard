@@ -50,6 +50,7 @@ import com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
 import com.kazumaproject.adaptive_keyboard.view.BaseAdaptiveKeyboardView
 import com.kazumaproject.markdownhelperkeyboard.adaptive.AdaptivePreferences
+import com.kazumaproject.markdownhelperkeyboard.adaptive.applyFitSumire
 import com.kazumaproject.morse_keyboard.*
 import com.kazumaproject.markdownhelperkeyboard.morse.MorsePreferences
 import com.kazumaproject.custom_keyboard.data.copyWithKeys
@@ -4900,6 +4901,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var previousTenKeyQWERTYMode: TenKeyQWERTYMode? = null
 
     private var currentKeyboardOrder = 0
+
+    // The order, profile and dimensions belong to Fit even when Sumire handles its input.
+    private var fitSumireSelected = false
+
+    private fun KeyboardType.inputLayoutType(): KeyboardType =
+        if (this == KeyboardType.ADAPTIVE_TENKEY && AdaptivePreferences(this@IMEService).isFitSumire) {
+            KeyboardType.SUMIRE
+        } else this
+
     private var keyboardTrialTarget: com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewTarget? = null
     private data class TrialSelection(val type: KeyboardType?, val custom: String?, val customIndex: Int, val mode: InputMode)
     private var beforeKeyboardTrial: TrialSelection? = null
@@ -4937,7 +4947,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         _tenKeyQWERTYMode.value = TenKeyQWERTYMode.Default
         val restored = target.inputMode?.let { mode ->
             setCurrentInputModeForSession(mode)
-            RestartInputModeState(target.type, mode, RestartInputModePreference.presentationFromPreferenceValue(target.presentation ?: "native"))
+            RestartInputModeState(target.type.inputLayoutType(), mode,
+                RestartInputModePreference.presentationFromPreferenceValue(target.presentation ?: "native"))
         } ?: restoreInputModeForKeyboardRestartIfEnabled(target.type)
         showKeyboard(target.type, source = "settingsTrial")
         restored?.let(::restoreRestartInputModeState)
@@ -5172,7 +5183,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         SplitKeyboardSettings(androidx.preference.PreferenceManager.getDefaultSharedPreferences(this))
     }
 
-    private fun splitMode(type: KeyboardType): TenKeyQWERTYMode = when (type) {
+    private fun initialKeyboardMode(type: KeyboardType): TenKeyQWERTYMode = when (type.inputLayoutType()) {
         KeyboardType.TENKEY, KeyboardType.SPLIT -> TenKeyQWERTYMode.Default
         KeyboardType.ADAPTIVE_TENKEY -> TenKeyQWERTYMode.AdaptiveTenKey
         KeyboardType.ADAPTIVE_QWERTY -> TenKeyQWERTYMode.AdaptiveQwerty
@@ -5355,7 +5366,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     val initialMode = when {
                         forcedNumber -> TenKeyQWERTYMode.Number
                         forcedPasswordQwerty -> TenKeyQWERTYMode.TenKeyQWERTY
-                        else -> splitMode(selection.type)
+                        else -> initialKeyboardMode(selection.type)
                     }
                     val selectedCustomLayout = if (selection.type == KeyboardType.CUSTOM) {
                         layouts.firstOrNull { it.stableId == selection.customStableId }
@@ -5392,7 +5403,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     when {
                         forcedNumber -> setNumberLayoutTo(binding.customLayoutFloating)
                         forcedPasswordQwerty -> Unit
-                        selection.type == KeyboardType.SUMIRE -> setSumireLayoutTo(binding.customLayoutFloating)
+                        initialMode == TenKeyQWERTYMode.Sumire -> setSumireLayoutTo(binding.customLayoutFloating)
                         selection.type == KeyboardType.CUSTOM -> {
                             val selected = selectedCustomLayout ?: layouts.first { it.stableId == selection.customStableId }
                             val layout = withContext(Dispatchers.IO) {
@@ -9852,7 +9863,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 currentInputModeForSession = InputMode.ModeEnglish
                 setCurrentQwertyRomajiModeForSession(false)
                 setQwertySwitchNumberKeyReturnSource(
-                    RestartInputModeQwertyReturnSource.TenKeyDefault
+                    if (fitSumireSelected) RestartInputModeQwertyReturnSource.Sumire
+                    else RestartInputModeQwertyReturnSource.TenKeyDefault
                 )
                 _tenKeyQWERTYMode.update { TenKeyQWERTYMode.TenKeyQWERTY }
                 val passwordEnterLabel = editorEnterLabel(japanese = false)
@@ -16721,6 +16733,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             applyNormalKeyboardChrome(mainView)
             applyKeyboardBackgroundIfNeeded(mainView, skipForFloatingMode = false)
             setupSuminagashiInkEffect(mainView, floatingKeyboardBinding)
+            if (fitSumireSelected && qwertyMode.value == TenKeyQWERTYMode.Sumire) {
+                setSumireLayoutTo(ensureMainCustomLayout(mainView))
+            }
             // isKeyboardFloatingMode は既に false にセット済みなので、
             // renderCurrentKeyboardStateOnActiveSurface() は main surface に対して動作する。
             // renderKeyboardMode 単体ではなく、本関数を呼ぶことで:
@@ -17371,9 +17386,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun isTenkeyThreeStateQwertyNumberProxyActive(): Boolean {
-        if ((activeSplitSlot?.let(splitInputs::get)?.selection?.type ?: keyboardOrder.getOrNull(currentKeyboardOrder)) !in
-            setOf(KeyboardType.TENKEY, KeyboardType.ADAPTIVE_TENKEY, KeyboardType.GOJUON)
-        ) return false
+        val type = activeSplitSlot?.let(splitInputs::get)?.selection?.type ?: keyboardOrder.getOrNull(currentKeyboardOrder)
+        if (type?.inputLayoutType() !in setOf(KeyboardType.TENKEY, KeyboardType.ADAPTIVE_TENKEY, KeyboardType.GOJUON)) return false
         if (!tenkeyUseThreeStateKeyboard) return false
         if (currentInputModeForSession != InputMode.ModeNumber) return false
         val qwertyView = getActiveKeyboardSurface()?.qwertyView ?: return false
@@ -17450,13 +17464,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun refreshSumireLayouts(hiraganaOnly: Boolean) {
         if (splitController != null) {
             splitInputs.values.filter {
-                it.selection.type == KeyboardType.SUMIRE &&
+                it.selection.type.inputLayoutType() == KeyboardType.SUMIRE &&
                         it.presentedMode == TenKeyQWERTYMode.Sumire &&
                         (!hiraganaOnly || it.customMode == KeyboardInputMode.HIRAGANA)
             }.forEach { state ->
                 val apply = {
                     if (splitInputs[state.slot] === state &&
-                        state.selection.type == KeyboardType.SUMIRE &&
+                        state.selection.type.inputLayoutType() == KeyboardType.SUMIRE &&
                         state.presentedMode == TenKeyQWERTYMode.Sumire &&
                         (!hiraganaOnly || state.customMode == KeyboardInputMode.HIRAGANA)
                     ) {
@@ -17549,6 +17563,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         layout: KeyboardLayout,
         isUserDefinedCustomLayout: Boolean = false
     ) {
+        applyFitSumire(flickView, null)
         flickView.clearSumireSpecialKeyActionResolver()
         flickView.setKeyPopupVisibility(showFlickPopup = true, showLongPressPopup = true)
         flickView.applyKeySizing(
@@ -17689,6 +17704,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             layoutType = layoutType,
             inputMode = mode.name
         )
+        val fit = splitInputForView(flickView)?.let { it.selection.type == KeyboardType.ADAPTIVE_TENKEY }
+            ?: fitSumireSelected
+        if (fit) {
+            applyFitSumire(flickView, currentAdaptiveSurfaceKey(flickView)) { inputString.value.lastOrNull() }
+        } else {
+            applyFitSumire(flickView, null)
+        }
         flickView.setKeyboard(
             createSumireKeyboardLayout(mode, useEnglishShiftKey = shiftModeActive),
             KeyHitTestMode.NEAREST_KEY,
@@ -18721,7 +18743,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun currentAdaptiveSurfaceKey(view: View): AdaptiveSurfaceKey {
-        val isFloating = view === floatingKeyboardBinding?.adaptiveTenkeyViewFloating ||
+        val isFloating = view === floatingKeyboardBinding?.customLayoutFloating ||
+            view === floatingKeyboardBinding?.adaptiveTenkeyViewFloating ||
             view === floatingKeyboardBinding?.adaptiveQwertyViewFloating ||
             splitInputForView(view) != null
         return when {
@@ -21967,20 +21990,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
                         val nextType = row.type
                         if (qwertyMode.value == TenKeyQWERTYMode.Number) {
-                            val targetMode = when (nextType) {
-                                KeyboardType.TENKEY -> TenKeyQWERTYMode.Default
-                                KeyboardType.ADAPTIVE_TENKEY -> TenKeyQWERTYMode.AdaptiveTenKey
-                                KeyboardType.ADAPTIVE_QWERTY -> TenKeyQWERTYMode.AdaptiveQwerty
-                                KeyboardType.MORSE -> TenKeyQWERTYMode.Morse
-                                KeyboardType.GOJUON -> TenKeyQWERTYMode.Gojuon
-                                KeyboardType.SUMIRE -> TenKeyQWERTYMode.Sumire
-                                KeyboardType.QWERTY -> TenKeyQWERTYMode.TenKeyQWERTY
-                                KeyboardType.ROMAJI -> TenKeyQWERTYMode.TenKeyQWERTYRomaji
-                                KeyboardType.CUSTOM -> TenKeyQWERTYMode.Custom
-                                KeyboardType.SPLIT -> TenKeyQWERTYMode.Default
-                                KeyboardType.VOICE -> TenKeyQWERTYMode.Voice
-                            }
-                            _tenKeyQWERTYMode.update { targetMode }
+                            _tenKeyQWERTYMode.update { initialKeyboardMode(nextType) }
                         }
                         when (nextType) {
                             KeyboardType.MORSE,
@@ -22805,13 +22815,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         if (effectiveType != KeyboardType.CUSTOM) customKeyboardRenderJob?.cancel()
         if (qwertyMode.value != TenKeyQWERTYMode.Number) cancelAllNumberKeyboardRenderJobs()
+        val inputLayout = effectiveType.inputLayoutType()
+        val wasFitSumire = fitSumireSelected
+        fitSumireSelected = effectiveType == KeyboardType.ADAPTIVE_TENKEY && inputLayout == KeyboardType.SUMIRE
         if (effectiveType == KeyboardType.SPLIT) { startSplitKeyboard(); return }
         stopSplitKeyboard(restoreSurface = true)
         if (qwertyMode.value == TenKeyQWERTYMode.Custom) resetCustomToggleState()
         hideAllKeyboards()
         Timber.d("showKeyboard called: resolved=$effectiveType")
         mainLayoutBinding?.apply {
-            when (effectiveType) {
+            when (inputLayout) {
                 KeyboardType.SPLIT -> Unit
                 KeyboardType.VOICE -> {
                     clearQwertySwitchNumberKeyReturnSource()
@@ -22970,6 +22983,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
 
                 KeyboardType.SUMIRE -> {
+                    if (fitSumireSelected) qwertyNumberOpenedFromTenkeyTwoStateNumberKey = false
                     Timber.d("showKeyboard keyboard: $currentInputModeForSession [$customKeyboardMode]")
                     customKeyboardMode = currentInputModeForSession.toSumireKeyboardInputMode()
                     if (sumireEnglishQwertyPreference == true && currentInputModeForSession == InputMode.ModeEnglish) {
@@ -23073,6 +23087,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             suggestionRecyclerView.isVisible = true
             syncFloatingKeyboardContentForMode(qwertyMode.value)
             renderCurrentKeyboardStateOnActiveSurface()
+            // A switch between the two Sumire surfaces does not emit a new qwertyMode.
+            if (wasFitSumire != fitSumireSelected && qwertyMode.value == TenKeyQWERTYMode.Sumire) {
+                updateFloatingKeyboardSizeForMode(qwertyMode.value)
+            }
             refreshBaselineInputBehaviorForCurrentKeyboard("keyboard layout change")
             if (effectiveType != KeyboardType.CUSTOM) publishKeyboardPreviewSelection(effectiveType)
         }
@@ -23080,7 +23098,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun publishKeyboardPreviewSelection(type: KeyboardType, custom: CustomKeyboardLayout? = null) {
         if (keyboardTrialTarget != null) return
-        val restart = resolveCurrentRestartInputModeState()?.takeIf { it.keyboardType == type }
+        val restart = resolveCurrentRestartInputModeState()?.takeIf { it.keyboardType == type.inputLayoutType() }
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewSelection.publish(
             com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardPreviewTarget(
                 type, custom?.stableId?.takeIf(String::isNotBlank), custom?.layoutId,
@@ -23560,7 +23578,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun resolveCurrentRestartInputModePersistenceTarget(): KeyboardType? {
         return RestartInputModePreference.resolvePersistenceTarget(
-            currentKeyboardType = keyboardOrder.getOrNull(currentKeyboardOrder),
+            currentKeyboardType = keyboardOrder.getOrNull(currentKeyboardOrder)?.inputLayoutType(),
             activeTenKeyQwertyMode = qwertyMode.value,
             previousTenKeyQWERTYMode = previousTenKeyQWERTYMode,
             qwertyReturnSource = qwertySwitchNumberKeyReturnSource
@@ -23570,7 +23588,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun resolveCurrentRestartInputModeState(): RestartInputModeState? {
         val qwertyView = getActiveKeyboardSurface()?.qwertyView
         return RestartInputModePreference.resolveStateForPersistence(
-            currentKeyboardType = keyboardOrder.getOrNull(currentKeyboardOrder),
+            currentKeyboardType = keyboardOrder.getOrNull(currentKeyboardOrder)?.inputLayoutType(),
             activeTenKeyQwertyMode = qwertyMode.value,
             previousTenKeyQWERTYMode = previousTenKeyQWERTYMode,
             qwertyReturnSource = qwertySwitchNumberKeyReturnSource,
@@ -27148,7 +27166,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun resolveRestoredRestartInputModeState(type: KeyboardType): RestartInputModeState? =
-        com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardRestartPresentation.resolve(type)
+        com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardRestartPresentation.resolve(type.inputLayoutType())
 
     private fun restoreInputModeForKeyboardRestartIfEnabled(
         type: KeyboardType
@@ -31114,7 +31132,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun sizeEditTarget(mode: TenKeyQWERTYMode): KeyboardLayoutEditTarget =
-        KeyboardLayoutEditTarget.from(mode, mode == TenKeyQWERTYMode.Number && numberUsageCustomKeyboardLayoutOrNull() != null)
+        if (mode == TenKeyQWERTYMode.Sumire && fitSumireSelected) KeyboardLayoutEditTarget.AdaptiveTenKey
+        else KeyboardLayoutEditTarget.from(mode, mode == TenKeyQWERTYMode.Number && numberUsageCustomKeyboardLayoutOrNull() != null)
 
     private fun independentSizeTarget(target: KeyboardLayoutEditTarget): IndependentKeyboardSizeTarget? = when (target) {
         KeyboardLayoutEditTarget.Gojuon -> IndependentKeyboardSizeTarget.GOJUON
@@ -31242,7 +31261,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     private fun geometryKeyboardForMode(mode: TenKeyQWERTYMode): GeometryKeyboard? = when (mode) {
         TenKeyQWERTYMode.Default -> GeometryKeyboard.TENKEY
-        TenKeyQWERTYMode.Sumire -> GeometryKeyboard.SUMIRE
+        TenKeyQWERTYMode.Sumire -> if (fitSumireSelected) null else GeometryKeyboard.SUMIRE
         TenKeyQWERTYMode.TenKeyQWERTY, TenKeyQWERTYMode.TenKeyQWERTYRomaji -> GeometryKeyboard.QWERTY
         else -> null
     }
@@ -35454,19 +35473,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             source = "setFirstKeyboardType",
             applyOrientation = false
         ).resolvedKeyboard
-        when (firstItem) {
-            KeyboardType.TENKEY -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Default }
-            KeyboardType.ADAPTIVE_TENKEY -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.AdaptiveTenKey }
-            KeyboardType.ADAPTIVE_QWERTY -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.AdaptiveQwerty }
-            KeyboardType.MORSE -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Morse }
-            KeyboardType.GOJUON -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Gojuon }
-            KeyboardType.SUMIRE -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Sumire }
-            KeyboardType.QWERTY -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.TenKeyQWERTY }
-            KeyboardType.ROMAJI -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.TenKeyQWERTYRomaji }
-            KeyboardType.CUSTOM -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Custom }
-            KeyboardType.SPLIT -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Default }
-            KeyboardType.VOICE -> _tenKeyQWERTYMode.update { TenKeyQWERTYMode.Voice }
-        }
+        _tenKeyQWERTYMode.update { initialKeyboardMode(firstItem) }
     }
 
     private fun setTabsToTabLayout(
@@ -46095,20 +46102,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val nextType = nextResolution.resolvedKeyboard
 
         if (qwertyMode.value == TenKeyQWERTYMode.Number) {
-            val type = when (nextType) {
-                KeyboardType.TENKEY -> TenKeyQWERTYMode.Default
-                KeyboardType.ADAPTIVE_TENKEY -> TenKeyQWERTYMode.AdaptiveTenKey
-                KeyboardType.ADAPTIVE_QWERTY -> TenKeyQWERTYMode.AdaptiveQwerty
-                KeyboardType.MORSE -> TenKeyQWERTYMode.Morse
-                KeyboardType.GOJUON -> TenKeyQWERTYMode.Gojuon
-                KeyboardType.SUMIRE -> TenKeyQWERTYMode.Sumire
-                KeyboardType.QWERTY -> TenKeyQWERTYMode.TenKeyQWERTY
-                KeyboardType.ROMAJI -> TenKeyQWERTYMode.TenKeyQWERTYRomaji
-                KeyboardType.CUSTOM -> TenKeyQWERTYMode.Custom
-                KeyboardType.SPLIT -> TenKeyQWERTYMode.Default
-                KeyboardType.VOICE -> TenKeyQWERTYMode.Voice
-            }
-            _tenKeyQWERTYMode.update { type }
+            _tenKeyQWERTYMode.update { initialKeyboardMode(nextType) }
         }
 
         when (nextType) {
@@ -46142,12 +46136,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         // 統一された showKeyboard 関数を呼び出す
+        currentKeyboardOrder = nextResolution.resolvedIndex ?: 0
         showKeyboard(nextType, source = "switchNextKeyboard.display")
         if (nextType == KeyboardType.VOICE) {
             maybeAutoStartVoiceKeyboard()
         }
 
-        currentKeyboardOrder = nextResolution.resolvedIndex ?: 0
         if (keyboardTrialTarget == null && enableShowLastShownKeyboardInRestart == true) {
             nextResolution.resolvedIndex?.let { resolvedIndex ->
                 appPreference.save_last_used_keyboard_position_preference = resolvedIndex

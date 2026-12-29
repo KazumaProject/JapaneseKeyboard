@@ -18,8 +18,10 @@ import com.kazumaproject.adaptive_keyboard.view.AdaptiveHabitReportView
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting.ResponsiveSettingsLayout
+import com.kazumaproject.markdownhelperkeyboard.sumire_special_key.SumireSpecialKeyRepository
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
+import javax.inject.Inject
 import kotlin.math.roundToInt
 
 /**
@@ -31,6 +33,7 @@ import kotlin.math.roundToInt
 @AndroidEntryPoint
 class FitHabitReportFragment : Fragment() {
 
+    @Inject lateinit var sumireKeys: SumireSpecialKeyRepository
     private lateinit var layoutKind: AdaptiveLayoutKind
     private var contentContainer: View? = null
     private var reportView: AdaptiveHabitReportView? = null
@@ -46,11 +49,22 @@ class FitHabitReportFragment : Fragment() {
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?,
-    ): View {
+    ): View = ScrollView(requireContext())
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        val root = view as ScrollView
+        val prefs = AdaptivePreferences(requireContext())
+        if (layoutKind == AdaptiveLayoutKind.TENKEY && prefs.isFitSumire) {
+            loadFitSumireGuide(sumireKeys, root) { bindReport(root, prefs, it) }
+        } else bindReport(root, prefs, null)
+    }
+
+    private fun bindReport(root: ScrollView, prefs: AdaptivePreferences, guide: FitSumireGuide?) {
         val ctx = requireContext()
-        val prefs = AdaptivePreferences(ctx)
         val surface = AdaptivePreferences.currentOrientationSurface(ctx)
-        val profile = prefs.activeProfile(layoutKind, surface)
+        val active = prefs.activeProfile(layoutKind, surface)
+        val profile = guide?.display(active) ?: active
         val settings = prefs.settings(layoutKind)
         val keyboardContext = KeyboardPresentationContext.create(ctx)
         val theme = KeyboardVisualStyle.read(keyboardContext).adaptiveTheme(keyboardContext, layoutKind)
@@ -79,12 +93,14 @@ class FitHabitReportFragment : Fragment() {
         content.addView(privacyNote)
 
         val heatmap = AdaptiveHabitReportView(ctx).apply {
-            keyAppearance = when (layoutKind) {
-                AdaptiveLayoutKind.TENKEY -> KeyboardKeyPresentation.adaptiveTenkeyAppearance(
+            keyAppearance = when {
+                guide != null -> fitSumireAppearance()
+                layoutKind == AdaptiveLayoutKind.TENKEY -> KeyboardKeyPresentation.adaptiveTenkeyAppearance(
                     fitGuide = settings.showFlickGuide,
                 )
-                AdaptiveLayoutKind.QWERTY -> KeyboardKeyPresentation.adaptiveQwertyAppearance()
+                else -> KeyboardKeyPresentation.adaptiveQwertyAppearance()
             }
+            if (guide != null) iconResolver = guide::icon
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(236f),
@@ -100,7 +116,7 @@ class FitHabitReportFragment : Fragment() {
             .sortedByDescending { it.sizeWeight }
             .take(3)
             .joinToString(" / ") {
-                val label = heatmap.keyAppearance.previewLabel(ctx, layoutKind, it)
+                val label = if (guide != null) it.label else heatmap.keyAppearance.previewLabel(ctx, layoutKind, it)
                 "$label +${((it.sizeWeight - 1f) * 100f).roundToInt()}%"
             }
             .ifEmpty { getString(R.string.fit_report_no_expansion) }
@@ -142,10 +158,8 @@ class FitHabitReportFragment : Fragment() {
 
         contentContainer = content
         ResponsiveSettingsLayout.applyCenteredMaxWidth(content)
-        return ScrollView(ctx).apply {
-            setBackgroundColor(theme.fieldPalette.backgroundArgb)
-            addView(content)
-        }
+        root.setBackgroundColor(theme.fieldPalette.backgroundArgb)
+        root.addView(content)
     }
 
     override fun onDestroyView() {
