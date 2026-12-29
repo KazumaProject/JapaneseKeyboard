@@ -40456,6 +40456,35 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun commitSplitBunsetsuHead(output: String): Boolean {
+        if (!beginBatchEdit()) return commitTextWithTailPromotionTracking(output)
+        activeCommitBatchEditDepth++
+        try {
+            armStaleCommitSelectionSuppression()
+            if (!commitTextWithTailPromotionTracking(output)) {
+                clearStaleCommitSelectionSuppression()
+                return false
+            }
+            if (pendingTailPromotionAfterCommit && inputString.value.isEmpty()) {
+                val promoted = preeditState.promoteTail {
+                    pendingTailPromotionAfterCommit = false
+                    tailPromotedDuringCommit = true
+                }
+                // The immediate input collector can defer rendering until live ranking finishes.
+                // Keep the reading in the editor while waiting, without replacing a ready result.
+                if (promoted != null && inputString.value == promoted.input &&
+                    stringInTail.get().isEmpty() && !composingTextArbiter.hasCanonicalText()
+                ) {
+                    applyRawComposingFallback(promoted.input)
+                }
+            }
+            return true
+        } finally {
+            endBatchEdit()
+            activeCommitBatchEditDepth = (activeCommitBatchEditDepth - 1).coerceAtLeast(0)
+        }
+    }
+
     private fun commitCandidateWithZeroQuery(output: String, reading: String, candidate: Candidate?) {
         val complete = output.isNotBlank() && stringInTail.get().isEmpty()
         val context = if (complete && candidate != null) zeroQueryContextFor(output, reading, candidate) else null
@@ -40463,8 +40492,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (complete) {
             armZeroQueryRetentionGraceIfEligible(committedKey = output, allowNonEmptyInput = true)
         }
+        val batchSplitHead = henkanPressedWithBunsetsuDetect && bunsetsuSeparation == true &&
+            stringInTail.get().isNotEmpty() && canDisplayBunsetsuEditBar() &&
+            dictionaryInputConnection == null && !committedPreeditConfig.enabled &&
+            !committedPreeditCoordinator.isOpen && !isPhysicalFloatingCandidatePathActive()
         clearInputPreservingTailForCommit()
-        if (!commitTextWithTailPromotionTracking(output)) {
+        val committed = if (batchSplitHead) commitSplitBunsetsuHead(output)
+            else commitTextWithTailPromotionTracking(output)
+        if (!committed) {
             clearZeroQueryCommittedContext()
             clearZeroQueryAllState(refresh = false)
         } else if (complete) {
