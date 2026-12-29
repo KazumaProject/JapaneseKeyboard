@@ -14,6 +14,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import com.kazumaproject.android.flexbox.FlexboxLayoutManager
 import com.kazumaproject.core.data.floating_candidate.CandidateItem
+import com.kazumaproject.core.domain.extensions.toZenkaku
 import com.kazumaproject.core.domain.state.GestureType
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
@@ -28,8 +29,12 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionA
 import com.kazumaproject.markdownhelperkeyboard.ime_service.floating_cursor.FloatingCursorSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.CustomRomajiScreenConverter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
+import com.kazumaproject.markdownhelperkeyboard.repository.RomajiMapRepository
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
+import com.kazumaproject.morse_keyboard.MorseKeyboardView
+import com.kazumaproject.morse_keyboard.MorsePresets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -224,6 +229,51 @@ class ConversionRangeAndTailStateRegressionTest {
     fun tearDown() {
         collectorScope.cancel()
         listOf("scope", "ioScope").forEach { Reflect.getField<CoroutineScope>(service, it).cancel() }
+    }
+
+    private fun prepareBracketInput(mode: TenKeyQWERTYMode) {
+        Reflect.getField<MutableStateFlow<TenKeyQWERTYMode>>(service, "_tenKeyQWERTYMode").value = mode
+        Reflect.setField(service, "currentInputType", InputTypeForIME.Text)
+        Reflect.setField(service, "autoCloseOpeningBracketPreference", true)
+        Reflect.setField(service, "isDefaultRomajiHenkanMap", true)
+        val rules = RomajiMapRepository(mock()).getDefaultMapData().mapKeys { it.key.toZenkaku() }
+        Reflect.setField(service, "romajiConverter", RomajiKanaConverter(rules))
+        startImmediateInputCollector()
+    }
+
+    private fun assertAutoClosedParentheses() {
+        assertEquals("()", editorState.fullText())
+        assertEquals("(", editorState.beforeCursor)
+        assertEquals(")", editorState.afterCursor)
+        assertEquals("", inputFlow.value)
+    }
+
+    @Test
+    fun autoCloseOpeningBracketCustomDirectInput() {
+        prepareBracketInput(TenKeyQWERTYMode.Custom)
+        Reflect.setField(service, "isCustomLayoutDirectMode", true)
+        listener.onAction(KeyAction.Text("("), false)
+        assertAutoClosedParentheses()
+    }
+
+    @Test
+    fun autoCloseOpeningBracketCustomRomajiInput() {
+        prepareBracketInput(TenKeyQWERTYMode.Custom)
+        Reflect.setField(service, "isCustomLayoutRomajiMode", true)
+        listener.onAction(KeyAction.Text("("), false)
+        assertAutoClosedParentheses()
+    }
+
+    @Test
+    fun autoCloseOpeningBracketMorseRomajiInput() {
+        prepareBracketInput(TenKeyQWERTYMode.Morse)
+        val view = binding.inflateMorseView()
+        Reflect.callInstanceMethod<Unit>(
+            service, "configureMorseView", ClassParameter.from(MorseKeyboardView::class.java, view),
+        )
+        val map = MorsePresets.maps().single { it.id == MorsePresets.ROMAJI }
+        assertTrue(view.onOutput(requireNotNull(map.decode("-.--."))))
+        assertAutoClosedParentheses()
     }
 
     @Test
