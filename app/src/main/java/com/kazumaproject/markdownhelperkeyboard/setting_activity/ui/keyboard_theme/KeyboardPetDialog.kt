@@ -61,6 +61,17 @@ class KeyboardPetDialog : DialogFragment() {
 
     private lateinit var draft: PetSettings
     private var colorPicker: Dialog? = null
+    private val sideBySide get() = resources.configuration.run {
+        screenWidthDp >= 600 && screenHeightDp < 600
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (sideBySide) {
+            val width = minOf(resources.configuration.screenWidthDp, 720)
+            dialog?.window?.setLayout(requireContext().dpToPx(width), WRAP_CONTENT)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,30 +104,33 @@ class KeyboardPetDialog : DialogFragment() {
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val context = requireContext()
         fun dp(value: Int) = context.dpToPx(value)
-        val panel = LinearLayout(context).apply {
+        fun column() = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(4), dp(22), dp(4))
         }
+        val header = column()
+        val panel = if (sideBySide) column() else header
         fun label(@StringRes title: Int) = MaterialTextView(context).apply {
             setText(title)
             setTextAppearance(MaterialR.style.TextAppearance_Material3_TitleSmall)
             ViewCompat.setAccessibilityHeading(this, true)
         }
-        panel.addView(MaterialSwitch(context).apply {
+        header.addView(MaterialSwitch(context).apply {
             setText(R.string.keyboard_pet_enable)
             minimumHeight = dp(48)
             isChecked = draft.enabled
             setOnCheckedChangeListener { _, checked -> draft = draft.copy(enabled = checked) }
         }, MATCH_PARENT, WRAP_CONTENT)
-        panel.addView(MaterialTextView(context).apply {
-            setText(R.string.keyboard_pet_hint)
-            setPadding(0, 0, 0, dp(12))
-        })
+        if (!sideBySide) {
+            header.addView(MaterialTextView(context).apply {
+                setText(R.string.keyboard_pet_hint)
+                setPadding(0, 0, 0, dp(12))
+            })
+        }
 
         val pet = KeyboardPetView(context)
         val keyHeight = dp(48)
-        panel.addView(preview(context, pet, keyHeight), MATCH_PARENT, dp(136))
-        panel.addView(MaterialTextView(context).apply {
+        header.addView(preview(context, pet, keyHeight), MATCH_PARENT, dp(if (sideBySide) 118 else 136))
+        header.addView(MaterialTextView(context).apply {
             setText(R.string.keyboard_pet_try)
             setTextAppearance(MaterialR.style.TextAppearance_Material3_BodySmall)
             gravity = Gravity.CENTER
@@ -145,7 +159,7 @@ class KeyboardPetDialog : DialogFragment() {
         val palette = LinearLayout(context)
         panel.addView(palette, MATCH_PARENT, WRAP_CONTENT)
         panel.addView(label(R.string.keyboard_pet_pattern).apply {
-            setPadding(0, dp(10), 0, dp(4))
+            if (!sideBySide) setPadding(0, dp(10), 0, dp(4))
         })
         val patterns = choices(context, PetPattern.entries.map { it.titleRes })
         panel.addView(patterns, MATCH_PARENT, WRAP_CONTENT)
@@ -204,9 +218,24 @@ class KeyboardPetDialog : DialogFragment() {
             }
         }
         render()
+        // Keep the pet in view while scrolling the controls on short, wide displays.
+        fun scroll(content: View) = ScrollView(context).apply { addView(content) }
+        val content = if (sideBySide) {
+            LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(scroll(header), LinearLayout.LayoutParams(0, WRAP_CONTENT, 2f))
+                addView(scroll(panel), LinearLayout.LayoutParams(0, WRAP_CONTENT, 3f).apply {
+                    marginStart = dp(16)
+                })
+            }
+        } else {
+            scroll(panel)
+        }
+        val vertical = if (sideBySide) 0 else dp(4)
+        content.setPadding(dp(22), vertical, dp(22), vertical)
         return MaterialAlertDialogBuilder(context)
             .setTitle(R.string.keyboard_pet_title)
-            .setView(ScrollView(context).apply { addView(panel) })
+            .setView(content)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.ink_editor_apply) { _, _ ->
                 draft.save(context)

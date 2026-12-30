@@ -39,6 +39,11 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
     private val skinFlow = SkinFlowController(this)
     internal var keyboardPet: KeyboardPetView? = null
 
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        keyboardPet?.fitToStrip(MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight)
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
         skinFlow.drawKeyGestures(canvas)

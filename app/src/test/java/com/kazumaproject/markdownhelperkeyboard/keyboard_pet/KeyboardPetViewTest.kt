@@ -51,13 +51,13 @@ class KeyboardPetViewTest {
         layout()
     }
 
-    private fun layout() {
+    private fun layout(width: Int = 360) {
         val height = 60 + binding.keyboardTouchEffectContainer.layoutParams.height
         host.measure(
-            View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
         )
-        host.layout(0, 0, 360, height)
+        host.layout(0, 0, width, height)
     }
 
     @Test fun enablingReservesOnlyTheEndOfTheStripAndDisablingRestoresIt() {
@@ -87,6 +87,47 @@ class KeyboardPetViewTest {
         assertNull(host.keyboardPet)
         assertEquals(View.GONE, pet.visibility)
         assertEquals(originalWidth, row.width)
+    }
+
+    @Test fun resizingKeepsSpaceForCandidatesAndRestoresTheSamePet() {
+        enabled.save(context)
+        attach()
+        val fullWidth = pet.width
+        val row = binding.suggestionRecyclerView
+        val expand = binding.suggestionVisibility
+
+        layout(128) // Minimum keyboard width (32%) on a 400dp display.
+        assertEquals(View.GONE, pet.visibility)
+        assertEquals(host.width - expand.width, row.width)
+        assertEquals(host.width, expand.right)
+
+        layout(240)
+        assertEquals(View.VISIBLE, pet.visibility)
+        assertTrue(pet.width in 48 until fullWidth)
+        assertTrue(row.width >= 3 * 48)
+        assertEquals(expand.right, pet.left)
+
+        layout()
+        assertEquals(fullWidth, pet.width)
+        assertSame(pet, host.keyboardPet)
+    }
+
+    @Test fun expandingCandidatesReleasesThePetSlotUntilTheListCloses() {
+        enabled.save(context)
+        attach()
+        val row = binding.suggestionRecyclerView
+        val normalWidth = row.width
+        val petWidth = pet.width
+        binding.candidatesRowView.visibility = View.VISIBLE
+        layout()
+        assertEquals(View.GONE, pet.visibility)
+        assertEquals(normalWidth + petWidth, row.width)
+        assertEquals(host.width, binding.suggestionVisibility.right)
+
+        binding.candidatesRowView.visibility = View.GONE
+        layout()
+        assertEquals(View.VISIBLE, pet.visibility)
+        assertEquals(normalWidth, row.width)
     }
 
     @Test fun themeGalleryPreviewWithoutKeyAreaDoesNotReserveSpaceOrDraw() {

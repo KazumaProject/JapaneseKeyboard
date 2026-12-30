@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.core.graphics.withSave
 import androidx.preference.PreferenceManager
+import com.kazumaproject.core.domain.extensions.dpToPx
 import com.kazumaproject.core.ui.skin.GestureKeySurface
 import com.kazumaproject.custom_keyboard.view.FlickKeyboardView
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -39,6 +40,7 @@ internal class KeyboardPetView @JvmOverloads constructor(
     private var pet: PetAppearance? = null
     private var motion: PetMotion? = null
     private val painter by lazy { KeyboardPetPainter() }
+    private val normalWidth by lazy { layoutParams.width }
     private var previewKeys = 0
     private val board = Rect()
     private val bounds = Rect()
@@ -135,6 +137,26 @@ internal class KeyboardPetView @JvmOverloads constructor(
         board.set(0, rim, width, height)
         originX = width * .46f
         drawPet(canvas, minOf(width / 86f, rim / 63f))
+    }
+
+    /** Reserve the expand button and three candidate touch targets before measuring the row. */
+    internal fun fitToStrip(availableWidth: Int) {
+        val strip = parent as? ViewGroup ?: return
+        val expand = strip.findViewById<View>(R.id.suggestion_visibility) ?: return
+        val target = context.dpToPx(48)
+        // Reserve the button even when idle so the pet stays put on the first keystroke.
+        val remaining = availableWidth - strip.paddingLeft - strip.paddingRight -
+            expand.layoutParams.width - 3 * target
+        val show = remaining >= target &&
+            strip.findViewById<View>(R.id.suggestion_recycler_view)?.visibility == VISIBLE &&
+            host?.findViewById<View>(R.id.candidates_row_view)?.visibility != VISIBLE
+        visibility = if (show) VISIBLE else GONE
+        if (show) {
+            val slotWidth = minOf(normalWidth, remaining)
+            if (layoutParams.width != slotWidth) {
+                layoutParams = layoutParams.apply { width = slotWidth }
+            }
+        }
     }
 
     internal fun drawOnKeyboard(canvas: Canvas) {
