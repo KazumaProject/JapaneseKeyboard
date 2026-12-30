@@ -10,8 +10,10 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
+import com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidateSurfaceHost
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -128,6 +130,34 @@ class KeyboardPetViewTest {
         layout()
         assertEquals(View.VISIBLE, pet.visibility)
         assertEquals(normalWidth, row.width)
+    }
+
+    @Test fun floatingCandidatePanelReleasesThePetSlotAndDockingRestoresIt() {
+        enabled.save(context)
+        attach()
+        val row = binding.suggestionRecyclerView
+        val dockedWidth = row.width
+        val panel = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        parent.addView(panel)
+        val surface = CandidateSurfaceHost(
+            binding.shortcutToolbarRecyclerview, binding.candidateTabLayout,
+            binding.suggestionViewParent, row, binding.candidatesRowView,
+        )
+        surface.attach(panel)
+        panel.measure(
+            View.MeasureSpec.makeMeasureSpec(host.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY),
+        )
+        panel.layout(0, 0, host.width, 240)
+        assertNull(host.keyboardPet)
+        assertEquals(host.width - binding.suggestionVisibility.width, row.width)
+        assertEquals(View.GONE, pet.visibility)
+
+        surface.detach()
+        layout()
+        assertSame(pet, host.keyboardPet)
+        assertEquals(View.VISIBLE, pet.visibility)
+        assertEquals(dockedWidth, row.width)
     }
 
     @Test fun themeGalleryPreviewWithoutKeyAreaDoesNotReserveSpaceOrDraw() {

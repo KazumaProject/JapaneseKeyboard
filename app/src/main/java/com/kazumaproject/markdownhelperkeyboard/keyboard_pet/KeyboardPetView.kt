@@ -91,6 +91,8 @@ internal class KeyboardPetView @JvmOverloads constructor(
         host?.let {
             if (it.keyboardPet === this) it.keyboardPet = null
             pet = null
+            // The candidate strip can be attached to its own panel without a keyboard.
+            visibility = GONE
         }
         host = null
         keyArea = null
