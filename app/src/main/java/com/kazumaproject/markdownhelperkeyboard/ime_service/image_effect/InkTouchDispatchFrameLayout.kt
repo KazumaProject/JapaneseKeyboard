@@ -9,6 +9,7 @@ import android.widget.FrameLayout
 import com.kazumaproject.core.domain.extensions.dpToPx
 import com.kazumaproject.core.ui.skin.KeyboardSceneHost
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.keyboard_pet.KeyboardPetView
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import timber.log.Timber
 
@@ -36,10 +37,12 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
         }
 
     private val skinFlow = SkinFlowController(this)
+    internal var keyboardPet: KeyboardPetView? = null
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
         skinFlow.drawKeyGestures(canvas)
+        keyboardPet?.drawOnKeyboard(canvas)
     }
 
     override fun onDetachedFromWindow() {
@@ -193,7 +196,10 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
         }
 
         val handledNormally = super.dispatchTouchEvent(ev)
-        if (handledNormally || ev.actionMasked != MotionEvent.ACTION_DOWN) skinFlow.observeKeys(ev)
+        if (handledNormally || ev.actionMasked != MotionEvent.ACTION_DOWN) {
+            skinFlow.observeKeys(ev)
+            keyboardPet?.observeKeys(ev)
+        }
         if (handledNormally) {
             if (target != null && isInsideCurrentTarget) {
                 rememberStableTarget(
@@ -235,6 +241,7 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
             target.dispatchTouchEvent(transformed).also { accepted ->
                 if (accepted || source.actionMasked != MotionEvent.ACTION_DOWN) {
                     skinFlow.observeKeys(transformed, target)
+                    keyboardPet?.observeKeys(transformed, target)
                 }
             }
         } finally {

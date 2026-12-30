@@ -19,7 +19,7 @@ internal fun showKeyboardThemeColorPicker(
     onReset: (() -> Unit)? = null,
     allowTransparent: Boolean = true,
     onColorSelected: (Int) -> Unit,
-) {
+): MaterialDialog {
     val palette = intArrayOf(
         if (allowTransparent) Color.TRANSPARENT else 0xffdd305f.toInt(),
         ContextCompat.getColor(context, com.kazumaproject.core.R.color.blue),
@@ -40,7 +40,7 @@ internal fun showKeyboardThemeColorPicker(
         Color.WHITE, Color.BLACK, Color.DKGRAY, Color.LTGRAY,
         "#1C1C1E".toColorInt(), "#1E2022".toColorInt(),
     )
-    MaterialDialog(context).show {
+    return MaterialDialog(context).show {
         title(text = context.getString(R.string.keyboard_theme_dialog_title_2))
         colorChooser(colors = palette, initialSelection = initialColor, allowCustomArgb = true) { _, color -> onColorSelected(color) }
         positiveButton(android.R.string.ok)

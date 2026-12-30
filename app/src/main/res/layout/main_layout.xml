@@ -158,8 +158,17 @@
             android:tint="@color/keyboard_icon_color"
             android:visibility="gone"
             app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintEnd_toStartOf="@+id/keyboard_pet"
             app:layout_constraintTop_toBottomOf="@+id/bunsetsu_edit_bar_container" />
+
+        <com.kazumaproject.markdownhelperkeyboard.keyboard_pet.KeyboardPetView
+            android:id="@+id/keyboard_pet"
+            android:layout_width="86dp"
+            android:layout_height="0dp"
+            android:visibility="gone"
+            app:layout_constraintBottom_toBottomOf="@id/suggestion_recycler_view"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="@id/suggestion_recycler_view" />
     </androidx.constraintlayout.widget.ConstraintLayout>
 
     <com.google.android.material.tabs.TabLayout

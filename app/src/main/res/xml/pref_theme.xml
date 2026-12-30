@@ -9,6 +9,12 @@
 
         <Preference android:key="keyboard_skin_preference" android:title="@string/keyboard_skin_choose" />
 
+        <Preference
+            android:key="keyboard_pet_settings"
+            android:persistent="false"
+            android:title="@string/keyboard_pet_title"
+            android:summary="@string/keyboard_pet_summary" />
+
         <Preference android:key="theme_default" android:title="@string/theme_default" />
 
         <Preference android:key="theme_custom" android:title="@string/theme_custom" />
