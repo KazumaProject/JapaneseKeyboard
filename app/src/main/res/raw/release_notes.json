@@ -1,5 +1,26 @@
 [
   {
+    "versionName": "1.7.212",
+    "versionCode": 1029,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.212",
+    "summary": "Add Susu the cat or Mugi the dog to your current keyboard theme.",
+    "items": [
+      {
+        "type": "feature",
+        "text": "Open Keyboard pet in the theme settings and turn on Show on keyboard. Your pet will sit at the edge of the suggestion bar."
+      },
+      {
+        "type": "feature",
+        "text": "Your pet reaches for the keys you tap on kana and QWERTY keyboards. Tap your pet to see a heart."
+      },
+      {
+        "type": "feature",
+        "text": "Choose a coat color and pattern for each pet. Try a solid color, stripes, patches or spots in the interactive preview."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.211",
     "versionCode": 1026,
     "date": "2026-12",
@@ -58,23 +79,6 @@
       {
         "type": "fix",
         "text": "Fixed a memory leak after using Gemma or Zenz in the Full edition."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.209",
-    "versionCode": 1020,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.209",
-    "summary": "Sumire now frees memory used by closed screens more reliably. The Full edition also makes fewer unwanted corrections during Japanese flick input with Nazuna.",
-    "items": [
-      {
-        "type": "fix",
-        "text": "In the Full edition, using Nazuna with Japanese flick typo correction is less likely to change a typed ending, such as turning 修正して。 into 修正した。 You can still select other candidates."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed an issue that could keep the settings screen in memory after you closed it, or retain the input guide, floating keyboard, or split keyboard when you switched keyboards during a settings change."
       }
     ]
   }
