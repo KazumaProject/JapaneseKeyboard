@@ -24,6 +24,7 @@ import com.google.android.material.color.DynamicColors
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.SkinFlowSettings
+import com.kazumaproject.markdownhelperkeyboard.keyboard_pet.PetSettings
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.InkThemePreferences
 import dagger.hilt.android.AndroidEntryPoint
@@ -536,6 +537,23 @@ class KeyboardThemeFragment : CommonPreferenceFragment() {
         super.onPreferencesReady(savedInstanceState, rootKey)
         updateCheckStates(appPreference.theme_mode)
         updateCustomColorsVisibility(appPreference.theme_mode == MODE_CUSTOM)
+        findPreference<Preference>(KeyboardPetDialog.KEY)?.apply {
+            fun refreshPetSummary() {
+                val pets = PetSettings.read(context)
+                summary = if (pets.enabled) {
+                    getString(R.string.keyboard_pet_active, getString(pets.selected.titleRes),
+                        getString(pets.appearance.pattern.titleRes))
+                } else getString(R.string.keyboard_pet_summary)
+            }
+            refreshPetSummary()
+            childFragmentManager.setFragmentResultListener(KeyboardPetDialog.KEY, viewLifecycleOwner) { _, _ ->
+                refreshPetSummary()
+            }
+            setOnPreferenceClickListener {
+                KeyboardPetDialog().show(childFragmentManager, KeyboardPetDialog.KEY)
+                true
+            }
+        }
         findPreference<Preference>(PREF_KEY_EXPORT_THEME)?.setOnPreferenceClickListener {
             exportThemeLauncher.launch("sumire_custom_theme.json")
             true
