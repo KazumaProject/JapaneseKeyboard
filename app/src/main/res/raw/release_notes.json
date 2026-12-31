@@ -1,5 +1,30 @@
 [
   {
+    "versionName": "1.7.213",
+    "versionCode": 1032,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.213",
+    "summary": "Susu and Mugi follow your fingers as you type. Tap your pet to see more suggestions.",
+    "items": [
+      {
+        "type": "feature",
+        "text": "When suggestions are available, tap your pet to open the full list. Tap again to return to the keyboard."
+      },
+      {
+        "type": "improvement",
+        "text": "Hold a key and slide your finger. Your pet follows until you lift your finger, even when you use two fingers at once."
+      },
+      {
+        "type": "fix",
+        "text": "Your pet stays the same size when you start typing and stays visible when you move the cursor to the start of unconfirmed text."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed a crash that could occur when typing with two fingers on the kana keypad."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.212",
     "versionCode": 1029,
     "date": "2026-12",
@@ -46,39 +71,6 @@
       {
         "type": "improvement",
         "text": "English glide typing now filters candidates faster."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.210",
-    "versionCode": 1023,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.210",
-    "summary": "Use templates and the calendar right on the keyboard. New settings let you customize the segment edit bar, English input and bracket pairing.",
-    "items": [
-      {
-        "type": "feature",
-        "text": "Open templates, text macros and the calendar from the shortcut toolbar without leaving the keyboard. Add and reorder date and time formats, or switch back to dialogs in settings."
-      },
-      {
-        "type": "improvement",
-        "text": "Float the segment edit bar above the keyboard and preview its text size as you adjust it. A fill and an outline now distinguish the two segments as you drag a divider."
-      },
-      {
-        "type": "feature",
-        "text": "English QWERTY has two new options. Add spaces between words when mixing taps and glides, or delete the previous word with one tap of Backspace. Turn them on separately in settings."
-      },
-      {
-        "type": "feature",
-        "text": "An optional setting inserts the matching closing bracket and places the cursor inside the pair. It is off by default."
-      },
-      {
-        "type": "fix",
-        "text": "Shortcut dialogs, the keyboard switcher and other popups now use the colors of your selected theme or skin."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed a memory leak after using Gemma or Zenz in the Full edition."
       }
     ]
   }
