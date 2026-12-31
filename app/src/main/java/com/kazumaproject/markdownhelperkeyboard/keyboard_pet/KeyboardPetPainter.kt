@@ -308,15 +308,14 @@ internal class KeyboardPetPainter {
         val x = -1.65f + pose.gx * pose.lean * (if (dog) 3f else 4.8f) +
             look * 1.68f + .91f * pose.tilt + .68f * jiggle
         val height = if (dog) {
-            -17.1f - 8.6f * pose.rise + swell * .29f + pose.sniff * .49f + pose.nod * 3.46f
+            -17.1f - 2f * pose.rise + swell * .29f + pose.sniff * .49f + pose.nod * 1.6f
         } else {
             -23.1f + pose.nod * 2.06f + pose.gy * pose.lean * .81f - .57f * look + swell * .67f
         }
         val y = height - pose.cuddle * 1.61f - pose.rush * .54f + (if (pose.deleting) 1.2f else 0f)
         val roll = (if (dog) .034f else -.05f) + .185f * pose.tilt + .067f * pose.glance +
             (if (dog) .096f else .21f) * pose.gx * pose.lean + jiggle * .051f
-        val spring = pose.nod * (if (dog) .145f else .07f) + .062f * pose.cuddle +
-            .019f * jiggle + (if (dog) .09f * (1f - pose.rise) else 0f)
+        val spring = .062f * pose.cuddle + (if (dog) .09f else 0f)
         val sx = (if (dog) .97f else .94f) + spring * .65f
         val sy = (if (dog) .98f else 1.026f) - spring
         local(x, y, roll, sx, sy) {

@@ -29,6 +29,7 @@ import com.kazumaproject.markdownhelperkeyboard.gemma.floating.GemmaFloatingCoor
 import com.kazumaproject.markdownhelperkeyboard.gemma.floating.GemmaFloatingWindow
 import com.kazumaproject.markdownhelperkeyboard.ime_service.split_keyboard.*
 import com.kazumaproject.tenkey.TenKeyEnglishShiftState
+import com.kazumaproject.markdownhelperkeyboard.keyboard_pet.KeyboardPetView
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardKeyPresentation
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.GeometryKeyboard
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.GeometryCandidatePlacement
@@ -32442,10 +32443,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
         // 5. 個別処理
         if (addCandidateTabHeight) {
-            val params = mainView.suggestionVisibility.layoutParams as ConstraintLayout.LayoutParams
+            val params = mainView.suggestionVisibilitySlot.layoutParams as ConstraintLayout.LayoutParams
             if (params.bottomToBottom != ConstraintLayout.LayoutParams.UNSET) {
                 params.bottomToBottom = ConstraintLayout.LayoutParams.UNSET
-                mainView.suggestionVisibility.layoutParams = params
+                mainView.suggestionVisibilitySlot.layoutParams = params
             }
         }
 
@@ -32867,9 +32868,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         // Adjust suggestion view constraints since it's no longer attached to the parent bottom
-        val params = mainView.suggestionVisibility.layoutParams as ConstraintLayout.LayoutParams
+        val params = mainView.suggestionVisibilitySlot.layoutParams as ConstraintLayout.LayoutParams
         params.bottomToBottom = ConstraintLayout.LayoutParams.UNSET
-        mainView.suggestionVisibility.layoutParams = params
+        mainView.suggestionVisibilitySlot.layoutParams = params
 
         mainView.root.setPadding(0, 0, 0, systemBottomInset)
     }
@@ -33148,7 +33149,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             button.isEnabled = !holdingRow
         }
-        if (holdingRow) return
+        if (holdingRow) {
+            mainLayoutBinding?.keyboardPet?.cancelPendingInputEvents()
+            mainLayoutBinding?.keyboardPet?.isPressed = false
+            floatingKeyboardBinding?.keyboardPet?.cancelPendingInputEvents()
+            floatingKeyboardBinding?.keyboardPet?.isPressed = false
+            return
+        }
         if ((!effectiveCandidatesShown || awaitingCandidates) && !hasExpandableCandidateStripContent()) {
             mainLayoutBinding?.suggestionVisibility?.takeIf { it.visibility != View.GONE }?.let { button ->
                 animateSuggestionImageViewVisibility(button, false)
@@ -36683,12 +36690,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             mainView.candidatesRowView.layoutManager = flexboxLayoutManagerRow
             floatingKeyboardBinding?.let(::configureFloatingSuggestionViews)
         }
-        mainView.suggestionVisibility.setOnClickListener {
-            if (!candidateFullscreenButtonVisibility || !it.isEnabled ||
-                currentCandidateStripContent is CandidateStripContent.AwaitingCandidates
-            ) return@setOnClickListener
-            _suggestionViewStatus.update { !it }
-        }
+        bindCandidateToggle(mainView.suggestionVisibility, mainView.keyboardPet)
     }
 
     private fun configureFloatingSuggestionViews(
@@ -36710,11 +36712,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     justifyContent = JustifyContent.FLEX_START
                 }
         }
-        floatingKeyboardLayoutBinding.suggestionVisibility.setOnClickListener {
+        bindCandidateToggle(
+            floatingKeyboardLayoutBinding.suggestionVisibility,
+            floatingKeyboardLayoutBinding.keyboardPet,
+        )
+    }
+
+    private fun bindCandidateToggle(button: View, pet: KeyboardPetView) {
+        button.setOnClickListener {
             if (!candidateFullscreenButtonVisibility || !it.isEnabled ||
                 currentCandidateStripContent is CandidateStripContent.AwaitingCandidates
             ) return@setOnClickListener
             _suggestionViewStatus.update { !it }
+        }
+        pet.toggleCandidates = {
+            // The button preference controls the arrow only. Never expand a
+            // retained row, or the empty strip when the reading is all in the tail.
+            val canExpand = button.isEnabled && !floatingCandidateSurfaceActive &&
+                !suppressSuggestions && inputString.value.isNotEmpty() &&
+                currentCandidateStripContent is CandidateStripContent.Candidates &&
+                hasExpandableCandidateStripContent()
+            val toggle = !suggestionViewStatus.value || canExpand
+            if (toggle) _suggestionViewStatus.update { !it }
+            toggle
         }
     }
 
