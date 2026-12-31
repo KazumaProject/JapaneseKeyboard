@@ -446,6 +446,12 @@
             app:summary="@string/enable_typo_correction_japanese_flick_keyboard_offset_score_preference_summary" />
 
         <SwitchPreferenceCompat
+            android:key="enable_typo_correction_qwerty_romaji_keyboard_preference"
+            android:title="@string/enable_typo_correction_qwerty_romaji_keyboard_preference_title"
+            app:defaultValue="true"
+            app:summary="@string/enable_typo_correction_qwerty_romaji_keyboard_preference_summary" />
+
+        <SwitchPreferenceCompat
             android:key="enable_typo_correction_qwerty_english_keyboard_preference"
             android:title="@string/enable_typo_correction_qwerty_english_keyboard_preference_title"
             app:defaultValue="false"

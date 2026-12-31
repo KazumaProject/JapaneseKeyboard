@@ -37,6 +37,7 @@ object SettingSearchIndex {
         "emoji_candidate_enable_preference" to "絵文字の変換候補",
         "emoticon_candidate_enable_preference" to "顔文字の変換候補",
         "enable_typo_correction_japanese_flick_keyboard_preference" to "フリック（日本語）",
+        "enable_typo_correction_qwerty_romaji_keyboard_preference" to "QWERTY（ローマ字）",
         "enable_typo_correction_qwerty_english_keyboard_preference" to "QWERTY（英語）",
         "english_prediction_enable_preference" to "英語の予測変換",
         "english_reading_dictionary_enable_preference" to "英語読み辞書",
@@ -818,6 +819,7 @@ object SettingSearchIndex {
     private fun isVisibleInCurrentVariant(key: String): Boolean =
         when (key) {
             "setting_route_nazuna_preferences",
+            "enable_typo_correction_qwerty_romaji_keyboard_preference",
             "enable_joint_ime_reranker_preference",
             "joint_ime_reranker_style_preference",
             "joint_ime_reranker_threads_preference",

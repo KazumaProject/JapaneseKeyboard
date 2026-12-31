@@ -25,6 +25,7 @@ class RomajiGlideSegmentTracker {
 
     private val segments = ArrayDeque<Segment>()
 
+    @Synchronized
     fun recordAppendedSegment(
         prefixLength: Int,
         text: String,
@@ -49,6 +50,7 @@ class RomajiGlideSegmentTracker {
      * If [currentInput] ends with the most recently recorded glided segment (length >= 2),
      * pops and returns that segment so the caller can delete it in a single Backspace tap.
      */
+    @Synchronized
     fun popTrailingSegmentIfMatches(currentInput: String): Segment? {
         syncWithInput(currentInput)
         val last = segments.lastOrNull() ?: return null
@@ -61,6 +63,7 @@ class RomajiGlideSegmentTracker {
         return null
     }
 
+    @Synchronized
     fun trailingAlternativesFor(currentInput: String): List<String> {
         syncWithInput(currentInput)
         val last = segments.lastOrNull() ?: return emptyList()
@@ -75,6 +78,7 @@ class RomajiGlideSegmentTracker {
      * Returns dual-hit English words (e.g. ["make"]) when [currentInput] is a standalone
      * glided Hiragana word (e.g. "まけ") that also strongly matched a high-frequency English word.
      */
+    @Synchronized
     fun englishAlternativesFor(currentInput: String): List<String> {
         syncWithInput(currentInput)
         val last = segments.lastOrNull() ?: return emptyList()
@@ -140,6 +144,20 @@ class RomajiGlideSegmentTracker {
         return merged
     }
 
+    /**
+     * Non-mutating check indicating whether [currentInput] still contains any recorded
+     * Glide-produced segment verbatim (including ASCII words emitted by Romaji Glide).
+     */
+    @Synchronized
+    fun hasActiveSegmentFor(currentInput: String): Boolean {
+        if (currentInput.isEmpty() || segments.isEmpty()) return false
+        return segments.any { seg ->
+            seg.endOffset <= currentInput.length &&
+                currentInput.regionMatches(seg.startOffset, seg.text, 0, seg.text.length)
+        }
+    }
+
+    @Synchronized
     fun syncWithInput(currentInput: String) {
         if (currentInput.isEmpty()) {
             segments.clear()
@@ -154,6 +172,7 @@ class RomajiGlideSegmentTracker {
         }
     }
 
+    @Synchronized
     fun clear() {
         segments.clear()
     }

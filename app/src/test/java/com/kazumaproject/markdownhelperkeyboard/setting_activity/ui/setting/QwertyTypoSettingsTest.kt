@@ -1,0 +1,121 @@
+package com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.setting
+
+import android.content.Context
+import android.content.res.Configuration
+import androidx.appcompat.view.ContextThemeWrapper
+import androidx.preference.PreferenceManager
+import androidx.preference.SwitchPreferenceCompat
+import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.ime_service.ImePreferencesSnapshot
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.util.Locale
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class QwertyTypoSettingsTest {
+
+    private lateinit var context: Context
+    private val roKey = "enable_typo_correction_qwerty_romaji_keyboard_preference"
+    private val enKey = "enable_typo_correction_qwerty_english_keyboard_preference"
+
+    @Before
+    fun setUp() {
+        context = ContextThemeWrapper(
+            ApplicationProvider.getApplicationContext<Context>(),
+            R.style.Theme_MarkdownKeyboard,
+        )
+        PreferenceManager.getDefaultSharedPreferences(context).edit().clear().commit()
+        AppPreference.init(context)
+    }
+
+    @Test
+    fun defaultsSnapshotAndBackupRoundTrip() {
+        assertTrue(AppPreference.enable_typo_correction_qwerty_romaji_keyboard_preference)
+        assertFalse(AppPreference.enable_typo_correction_qwerty_english_keyboard_preference)
+        val initialSnapshot = ImePreferencesSnapshot.from(AppPreference)
+        assertTrue(initialSnapshot.enableTypoCorrectionQwertyRomajiKeyboardPreference)
+        assertFalse(initialSnapshot.enableTypoCorrectionQwertyEnglishKeyboardPreference)
+
+        AppPreference.enable_typo_correction_qwerty_romaji_keyboard_preference = false
+        AppPreference.enable_typo_correction_qwerty_english_keyboard_preference = true
+        val backup = AppPreference.exportAllToJson()
+
+        AppPreference.enable_typo_correction_qwerty_romaji_keyboard_preference = true
+        AppPreference.enable_typo_correction_qwerty_english_keyboard_preference = false
+        AppPreference.importAllFromJson(backup)
+        assertFalse(AppPreference.enable_typo_correction_qwerty_romaji_keyboard_preference)
+        assertTrue(AppPreference.enable_typo_correction_qwerty_english_keyboard_preference)
+
+        AppPreference.importAllFromJson("{\"entries\":[]}")
+        assertTrue(AppPreference.enable_typo_correction_qwerty_romaji_keyboard_preference)
+        assertFalse(AppPreference.enable_typo_correction_qwerty_english_keyboard_preference)
+    }
+
+    @Test
+    fun togglesPresentInNewAndLegacySettingsXmls() {
+        fun inflate(xmlRes: Int) = PreferenceManager(context).run {
+            inflateFromResource(context, xmlRes, null).also {
+                setPreferences(it)
+                it.onAttached()
+            }
+        }
+
+        val opt = inflate(R.xml.pref_optimization)
+        assertNotNull(opt.findPreference<SwitchPreferenceCompat>(roKey))
+        assertNotNull(opt.findPreference<SwitchPreferenceCompat>(enKey))
+        assertTrue(opt.findPreference<SwitchPreferenceCompat>(roKey)!!.isChecked)
+        assertFalse(opt.findPreference<SwitchPreferenceCompat>(enKey)!!.isChecked)
+
+        val en = inflate(R.xml.pref_qwerty_english)
+        assertNotNull(en.findPreference<SwitchPreferenceCompat>(enKey))
+
+        val ro = inflate(R.xml.pref_qwerty_romaji)
+        assertNotNull(ro.findPreference<SwitchPreferenceCompat>(roKey))
+
+        val legacy = inflate(R.xml.pref_conversion_engine)
+        assertNotNull(legacy.findPreference<SwitchPreferenceCompat>(roKey))
+        assertNotNull(legacy.findPreference<SwitchPreferenceCompat>(enKey))
+    }
+
+    @Test
+    fun searchableInJapaneseAndEnglishAcrossNewAndLegacyScopes() {
+        val jaConfig = Configuration(context.resources.configuration).apply { setLocale(Locale.JAPANESE) }
+        val jaContext = context.createConfigurationContext(jaConfig)
+        for (scope in listOf(SettingSearchScope.NEW_HOME, SettingSearchScope.LEGACY_TABS)) {
+            val jaIndex = SettingSearchIndex.searchable(jaContext, scope)
+            assertEquals(
+                "Visibility mismatch for $roKey in $scope",
+                CandidateRerankerProvider.isSupported,
+                jaIndex.any { it.key == roKey },
+            )
+            assertTrue("Missing $enKey in $scope", jaIndex.any { it.key == enKey })
+            if (CandidateRerankerProvider.isSupported) {
+                assertTrue(SettingSearchIndex.search(jaContext, jaIndex, "QWERTY（ローマ字）").any { it.key == roKey })
+                assertTrue(SettingSearchIndex.search(jaContext, jaIndex, "ローマ字 QWERTY").any { it.key == roKey })
+            }
+            assertTrue(SettingSearchIndex.search(jaContext, jaIndex, "英語 QWERTY").any { it.key == enKey })
+        }
+        assertEquals(
+            CandidateRerankerProvider.isSupported,
+            SettingDestinations.frequentCandidates(context).any { it.key == roKey },
+        )
+        assertTrue(SettingDestinations.frequentCandidates(context).any { it.key == enKey })
+        if (CandidateRerankerProvider.isSupported) {
+            assertEquals(
+                "enable_typo_correction_qwerty_romaji_keyboard_preference",
+                SettingSearchIndex.searchable(jaContext, SettingSearchScope.NEW_HOME).first { it.key == roKey }.key,
+            )
+        }
+    }
+}

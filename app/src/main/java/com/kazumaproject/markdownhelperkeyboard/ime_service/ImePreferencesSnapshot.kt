@@ -334,6 +334,7 @@ data class ImePreferencesSnapshot(
     val omissionSearchOffsetScorePreference: Int,
     val enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference: Int,
     val enableTypoCorrectionJapaneseFlickKeyboardPreference: Boolean,
+    val enableTypoCorrectionQwertyRomajiKeyboardPreference: Boolean,
     val enableTypoCorrectionQwertyEnglishKeyboardPreference: Boolean,
     val enableGemmaTranslationPreference: Boolean,
     val utilityCandidateConfig: UtilityCandidateConfig,
@@ -911,6 +912,8 @@ data class ImePreferencesSnapshot(
                     appPreference.enable_typo_correction_japanese_flick_keyboard_offset_score_preference,
                 enableTypoCorrectionJapaneseFlickKeyboardPreference =
                     appPreference.enable_typo_correction_japanese_flick_keyboard_preference,
+                enableTypoCorrectionQwertyRomajiKeyboardPreference =
+                    appPreference.enable_typo_correction_qwerty_romaji_keyboard_preference,
                 enableTypoCorrectionQwertyEnglishKeyboardPreference =
                     appPreference.enable_typo_correction_qwerty_english_keyboard_preference,
                 enableGemmaTranslationPreference =

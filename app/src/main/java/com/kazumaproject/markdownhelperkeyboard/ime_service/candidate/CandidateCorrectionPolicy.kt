@@ -18,6 +18,7 @@ internal object CandidateCorrectionPolicy {
         japaneseFlickEnabled: Boolean,
         englishQwertyEnabled: Boolean,
         qwertyRomajiMode: Boolean,
+        suppressLegacyEnglishHeuristic: Boolean = false,
     ): CandidateCorrectionOptions {
         if (queryMode == CandidateQueryMode.EISUKANA) {
             return CandidateCorrectionOptions(false, false, false)
@@ -34,6 +35,7 @@ internal object CandidateCorrectionPolicy {
             omissionEnabled = omissionEnabled,
             japaneseFlickEnabled = japaneseFlickEnabled && japaneseKeyboard,
             englishQwertyEnabled = englishQwertyEnabled && englishKeyboard &&
+                !suppressLegacyEnglishHeuristic &&
                 queryMode != CandidateQueryMode.CONVERSION,
         )
     }

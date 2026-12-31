@@ -81,9 +81,10 @@ internal class UsabilityOnboardingApplier(
             tenkeyQwertySwitchEnglish = appPreference.tenkey_qwerty_switch_number_layout == true,
         )
         val flickOn = appPreference.enable_typo_correction_japanese_flick_keyboard_preference
+        val qwertyRoOn = isRerankerSupported && appPreference.enable_typo_correction_qwerty_romaji_keyboard_preference
         val omissionOn = appPreference.omission_search_preference != false
         val rerankOn = isRerankerSupported && appPreference.enable_joint_ime_reranker_preference
-        val smartCorrection = flickOn || omissionOn || rerankOn
+        val smartCorrection = flickOn || qwertyRoOn || omissionOn || rerankOn
 
         val selectedPacks = OnboardingDictionaryPack.entries.filter { pack ->
             pack.categories.all { dictionaryOverrideStore.isOptionalBundledEnabled(it) }
@@ -245,6 +246,7 @@ internal class UsabilityOnboardingApplier(
                     appPreference.enable_typo_correction_japanese_flick_keyboard_preference = draft.smartCorrection
                     appPreference.omission_search_preference = draft.smartCorrection
                     if (isRerankerSupported) {
+                        appPreference.enable_typo_correction_qwerty_romaji_keyboard_preference = draft.smartCorrection
                         appPreference.enable_joint_ime_reranker_preference = draft.smartCorrection
                     }
                 }

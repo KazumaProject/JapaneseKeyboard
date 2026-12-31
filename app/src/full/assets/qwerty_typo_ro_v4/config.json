@@ -1,0 +1,25 @@
+{
+  "model_type": "sumire_qwerty_ro_v4",
+  "task": "ro",
+  "vocab_size": 48,
+  "num_tags": 59,
+  "d_model": 192,
+  "n_heads": 6,
+  "num_layers": 5,
+  "d_ff": 768,
+  "max_len": 84,
+  "pad_id": 0,
+  "bos_id": 2,
+  "bos_ro_id": 2,
+  "bos_en_id": 3,
+  "sep_id": 4,
+  "keep_id": 0,
+  "num_params": 2261435,
+  "decoder_params_ro": {
+    "tau": 0.9,
+    "max_keep_prob": 0.16,
+    "del_tau": 0.86,
+    "two_axis_max_keep": 0.04,
+    "two_axis_min_top1": 0.42
+  }
+}

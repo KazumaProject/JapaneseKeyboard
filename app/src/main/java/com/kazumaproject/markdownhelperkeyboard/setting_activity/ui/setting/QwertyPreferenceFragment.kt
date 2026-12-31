@@ -7,6 +7,7 @@ import androidx.preference.Preference
 import androidx.preference.SeekBarPreference
 import com.kazumaproject.core.domain.flick.FlickThresholdShape
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.flick_sensitivity.FlickSensitivityPreviewPreference
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.ui.flick_sensitivity.FlickSensitivityStudioFragment
@@ -116,6 +117,12 @@ open class QwertyPreferenceFragment : AsyncPreferenceFragment() {
             summaryProvider = Preference.SummaryProvider<SeekBarPreference> { pref ->
                 String.format(Locale.US, "%.1f dp", pref.value / 10f)
             }
+        }
+
+        findPreference<androidx.preference.SwitchPreferenceCompat>(
+            "enable_typo_correction_qwerty_romaji_keyboard_preference"
+        )?.apply {
+            conditionVisible = CandidateRerankerProvider.isSupported
         }
 
         applyLegacySearchResultFilterIfNeeded()

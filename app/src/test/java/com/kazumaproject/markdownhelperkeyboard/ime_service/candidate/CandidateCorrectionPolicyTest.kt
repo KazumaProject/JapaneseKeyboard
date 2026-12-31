@@ -39,6 +39,20 @@ class CandidateCorrectionPolicyTest {
         }
     }
 
+    @Test fun suppressLegacyEnglishHeuristicDisablesOnlyLegacyEnglishFlag() {
+        val result = CandidateCorrectionPolicy.resolve(
+            queryMode = CandidateQueryMode.PREDICTION,
+            keyboardMode = TenKeyQWERTYMode.TenKeyQWERTY,
+            omissionEnabled = true,
+            japaneseFlickEnabled = true,
+            englishQwertyEnabled = true,
+            qwertyRomajiMode = false,
+            suppressLegacyEnglishHeuristic = true,
+        )
+        assertTrue(result.omissionEnabled)
+        assertFalse(result.englishQwertyEnabled)
+    }
+
     private fun resolve(mode: CandidateQueryMode, keyboard: TenKeyQWERTYMode, romaji: Boolean = false) =
         CandidateCorrectionPolicy.resolve(mode, keyboard, true, true, true, romaji)
 }

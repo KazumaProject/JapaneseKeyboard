@@ -565,6 +565,7 @@ object SettingDestinations {
         "zero_query_toggle_visibility_preference",
         "zero_query_include_particles_and_punctuation_preference",
         "enable_typo_correction_japanese_flick_keyboard_preference",
+        "enable_typo_correction_qwerty_romaji_keyboard_preference",
         "enable_typo_correction_qwerty_english_keyboard_preference",
         "omission_search_preference",
         "conversion_cursor_resize_range_preference",

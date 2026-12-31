@@ -1258,6 +1258,9 @@ object AppPreference {
     private val TYPO_CORRECTION_JA_FLICK =
         Pair("enable_typo_correction_japanese_flick_keyboard_preference", true)
 
+    private val TYPO_CORRECTION_RO_QWERTY =
+        Pair("enable_typo_correction_qwerty_romaji_keyboard_preference", true)
+
     private val TYPO_CORRECTION_EN_QWERTY =
         Pair("enable_typo_correction_qwerty_english_keyboard_preference", false)
 
@@ -1328,7 +1331,8 @@ object AppPreference {
             LIVE_CONVERSION_ENABLE.first, LIVE_CONVERSION_START_LENGTH.first,
             LIVE_CONVERSION_CANDIDATE_YOMI.first, CONVERSION_CURSOR_RESIZE_RANGE_KEY,
             ZERO_QUERY_SUGGESTION_PREFERENCE.first,
-            ENABLE_SMART_JAPANESE_CORRECTION.first, TYPO_CORRECTION_JA_FLICK.first, OMISSION_SEARCH.first,
+            ENABLE_SMART_JAPANESE_CORRECTION.first, TYPO_CORRECTION_JA_FLICK.first,
+            TYPO_CORRECTION_RO_QWERTY.first, TYPO_CORRECTION_EN_QWERTY.first, OMISSION_SEARCH.first,
             ENABLE_JOINT_IME_RERANKER.first, JOINT_IME_RERANKER_STYLE.first,
             CANDIDATE_COLUMN_PREFERENCE.first, CANDIDATE_TAB_PREFERENCE.first,
             SHORTCUT_TOOLBAR_VISIBILITY_PREFERENCE.first,
@@ -6244,6 +6248,15 @@ object AppPreference {
         )
         set(value) = preferences.edit {
             it.putBoolean(TYPO_CORRECTION_EN_QWERTY.first, value)
+        }
+
+    var enable_typo_correction_qwerty_romaji_keyboard_preference: Boolean
+        get() = preferences.getBoolean(
+            TYPO_CORRECTION_RO_QWERTY.first,
+            TYPO_CORRECTION_RO_QWERTY.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(TYPO_CORRECTION_RO_QWERTY.first, value)
         }
 
     var custom_romaji_zenkaku_conversion_enable_preference: Boolean

@@ -300,6 +300,9 @@ import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoDecodeConfig
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoMode
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoTopKResult
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoUserProtection
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.QwertyTypoCorrector
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.QwertyTypoDecoder
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.QwertyTypoTask
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.ShortWordDakutenRescue
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialTouchBuffer
@@ -3575,6 +3578,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var serviceDestroyed: Boolean = false
     @Volatile
     private var flickTypoCorrectorInstance: KanaTypoCorrector? = null
+    @Volatile
+    private var qwertyEnTypoCorrectorInstance: QwertyTypoCorrector? = null
+    @Volatile
+    private var qwertyRoTypoCorrectorInstance: QwertyTypoCorrector? = null
     private val candidateRerankerLock = Any()
     @Volatile
     private var candidateRerankerInstance: CandidateReranker? = null
@@ -3606,6 +3613,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var idlePrewarmJob: Job? = null
     @Volatile
     private var flickTypoPrewarmJob: Job? = null
+    @Volatile
+    private var qwertyEnTypoPrewarmJob: Job? = null
+    @Volatile
+    private var qwertyRoTypoPrewarmJob: Job? = null
     private var kanaTypoJob: Job? = null
     private val kanaTypoRequestId = AtomicLong(0L)
     private val kanaTypoCacheLock = Any()
@@ -3619,6 +3630,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         override fun removeEldestEntry(
             eldest: MutableMap.MutableEntry<Triple<KanaTypoMode, String, String>, CachedKanaTypoResult>?
         ): Boolean = size > 64
+    }
+    private val qwertyEnTypoCache = object : LinkedHashMap<Pair<String, String>, List<Candidate>>(32, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<Pair<String, String>, List<Candidate>>?
+        ): Boolean = size > 128
     }
 
     private var mainLayoutBinding: MainLayoutBinding? = null
@@ -4423,6 +4439,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var inputConversionTextColor: Int? = Color.WHITE
 
     private var enableTypoCorrectionJapaneseFlickKeyboardPreference: Boolean? = true
+    private var enableTypoCorrectionQwertyRomajiKeyboardPreference: Boolean? = true
     private var enableTypoCorrectionQwertyEnglishKeyboardPreference: Boolean? = false
 
     @Deprecated(
@@ -4494,6 +4511,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     )
 
     private var suppressNextQwertyGlideSuggestionRefresh: Boolean = false
+    @Volatile
     private var currentQwertyGlideCompositionText: String? = null
     private var pendingEnglishAutoSpace: PendingEnglishAutoSpace? = null
 
@@ -4930,6 +4948,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             japaneseFlickEnabled = enableTypoCorrectionJapaneseFlickKeyboardPreference == true,
             englishQwertyEnabled = enableTypoCorrectionQwertyEnglishKeyboardPreference == true,
             qwertyRomajiMode = currentQwertyRomajiModeForSession,
+            suppressLegacyEnglishHeuristic = isQwertyEnglishNeuralCorrectionActive(),
         ),
         keyboardMode = qwertyMode.value,
         romajiMode = currentQwertyRomajiModeForSession,
@@ -6042,6 +6061,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             englishEngine.warmUpDictionariesAsync(
                 includeGrammar = predictionConfig.englishPredictionEnabled,
             )
+        }
+        if (CandidateRerankerProvider.isSupported &&
+            enableTypoCorrectionQwertyEnglishKeyboardPreference == true
+        ) {
+            ensureQwertyEnTypoCorrectorPrewarmedAsync()
         }
     }
 
@@ -8330,6 +8354,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val spatialEnabled = enableTypoCorrectionJapaneseFlickKeyboardPreference == true
         mainLayoutBinding?.keyboardViewOrNull?.spatialTouchCollectionEnabled = spatialEnabled
         floatingKeyboardBinding?.keyboardViewFloating?.spatialTouchCollectionEnabled = spatialEnabled
+        enableTypoCorrectionQwertyRomajiKeyboardPreference =
+            preferences.enableTypoCorrectionQwertyRomajiKeyboardPreference
         enableTypoCorrectionQwertyEnglishKeyboardPreference =
             preferences.enableTypoCorrectionQwertyEnglishKeyboardPreference
 
@@ -10599,6 +10625,52 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun ensureQwertyEnTypoCorrectorPrewarmedAsync() {
+        if (serviceDestroyed ||
+            !CandidateRerankerProvider.isSupported ||
+            enableTypoCorrectionQwertyEnglishKeyboardPreference != true
+        ) {
+            return
+        }
+        if (qwertyEnTypoCorrectorInstance?.isInitialized == true ||
+            qwertyEnTypoPrewarmJob?.isActive == true
+        ) {
+            return
+        }
+        qwertyEnTypoPrewarmJob = ioScope.launch {
+            try {
+                if (serviceDestroyed) return@launch
+                getOrCreateQwertyEnTypoCorrector()?.prewarm()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun ensureQwertyRoTypoCorrectorPrewarmedAsync() {
+        if (serviceDestroyed ||
+            !CandidateRerankerProvider.isSupported ||
+            enableTypoCorrectionQwertyRomajiKeyboardPreference != true
+        ) {
+            return
+        }
+        if (qwertyRoTypoCorrectorInstance?.isInitialized == true ||
+            qwertyRoTypoPrewarmJob?.isActive == true
+        ) {
+            return
+        }
+        qwertyRoTypoPrewarmJob = ioScope.launch {
+            try {
+                if (serviceDestroyed) return@launch
+                getOrCreateQwertyRoTypoCorrector()?.prewarm()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun cancelIdleMemoryReleaseAndPrewarm() {
         idleMemoryReleaseJob?.cancel()
         idleMemoryReleaseJob = null
@@ -10644,6 +10716,34 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (serviceDestroyed) return@launch
             ensureActive()
             if (CandidateRerankerProvider.isSupported &&
+                enableTypoCorrectionQwertyRomajiKeyboardPreference == true &&
+                resolveKanaTypoMode() == KanaTypoMode.QWERTY &&
+                qwertyRoTypoCorrectorInstance?.isInitialized != true
+            ) {
+                try {
+                    getOrCreateQwertyRoTypoCorrector()?.prewarm()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
+            }
+            if (serviceDestroyed) return@launch
+            ensureActive()
+            if (CandidateRerankerProvider.isSupported &&
+                enableTypoCorrectionQwertyEnglishKeyboardPreference == true &&
+                isQwertyEnglishTypoSurface() &&
+                qwertyEnTypoCorrectorInstance?.isInitialized != true
+            ) {
+                try {
+                    getOrCreateQwertyEnTypoCorrector()?.prewarm()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
+            }
+            if (serviceDestroyed) return@launch
+            ensureActive()
+            if (CandidateRerankerProvider.isSupported &&
                 appPreference.enable_joint_ime_reranker_preference &&
                 !candidateReranker.isReady
             ) {
@@ -10667,6 +10767,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             flickTypoPrewarmJob = null
             job.cancelAndJoin()
         }
+        qwertyEnTypoPrewarmJob?.let { job ->
+            qwertyEnTypoPrewarmJob = null
+            job.cancelAndJoin()
+        }
+        qwertyRoTypoPrewarmJob?.let { job ->
+            qwertyRoTypoPrewarmJob = null
+            job.cancelAndJoin()
+        }
         if (CandidateRerankerProvider.isSupported) {
             candidateRerankerInstance?.let { reranker ->
                 runCatching { reranker.syncEnabled(false) }
@@ -10675,9 +10783,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         synchronized(kanaTypoCorrectorLock) {
             flickTypoCorrectorInstance?.close()
             flickTypoCorrectorInstance = null
+            qwertyEnTypoCorrectorInstance?.close()
+            qwertyEnTypoCorrectorInstance = null
+            qwertyRoTypoCorrectorInstance?.close()
+            qwertyRoTypoCorrectorInstance = null
         }
         synchronized(kanaTypoCacheLock) {
             kanaTypoCache.clear()
+            qwertyEnTypoCache.clear()
         }
         latestChunkLatticeSnapshot = null
         if (AppVariantConfig.hasZenz) {
@@ -10751,6 +10864,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         idlePrewarmJob = null
         flickTypoPrewarmJob?.cancel()
         flickTypoPrewarmJob = null
+        qwertyEnTypoPrewarmJob?.cancel()
+        qwertyEnTypoPrewarmJob = null
+        qwertyRoTypoPrewarmJob?.cancel()
+        qwertyRoTypoPrewarmJob = null
         cancelActiveDeleteScrubber()
         clearZeroQueryCommittedContext()
         clearZeroQueryAllState(refresh = false)
@@ -10830,6 +10947,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         synchronized(kanaTypoCorrectorLock) {
             flickTypoCorrectorInstance?.close()
             flickTypoCorrectorInstance = null
+            qwertyEnTypoCorrectorInstance?.close()
+            qwertyEnTypoCorrectorInstance = null
+            qwertyRoTypoCorrectorInstance?.close()
+            qwertyRoTypoCorrectorInstance = null
+        }
+        synchronized(kanaTypoCacheLock) {
+            kanaTypoCache.clear()
+            qwertyEnTypoCache.clear()
         }
         handwritingModeActive = false
         pendingGemmaPickedImagePath?.let { path ->
@@ -11202,6 +11327,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference = null
 
         enableTypoCorrectionJapaneseFlickKeyboardPreference = null
+        enableTypoCorrectionQwertyRomajiKeyboardPreference = null
         enableTypoCorrectionQwertyEnglishKeyboardPreference = null
 
         inputManager.unregisterInputDeviceListener(this)
@@ -30924,63 +31050,96 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
         val fullCandidates = composeUtilityCandidates(insertString, localCandidates)
 
-        val kanaTypoEligible =
+        val kanaTypoMode = if (
             currentInputModeForSession == InputMode.ModeJapanese &&
-                currentInputType !in passwordTypes &&
-                stringInTail.get().isEmpty() &&
+            currentInputType !in passwordTypes &&
+            stringInTail.get().isEmpty()
+        ) {
+            resolveKanaTypoMode()
+        } else {
+            null
+        }
+        val rawRomajiForQwerty = if (
+            kanaTypoMode == KanaTypoMode.QWERTY &&
+            !romajiGlideSegmentTracker.hasActiveSegmentFor(insertString)
+        ) {
+            composingRomajiTracker.rawRomajiFor(insertString)
+                ?.takeIf { QwertyTypoDecoder.isValidRomajiInput(it) }
+                ?: insertString.takeIf { QwertyTypoDecoder.isValidRomajiInput(it) }
+        } else {
+            null
+        }
+        val kanaTypoEligible = when (kanaTypoMode) {
+            KanaTypoMode.FLICK ->
                 insertString.length in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS
-        val kanaTypoMode = if (kanaTypoEligible) resolveKanaTypoMode() else null
-        val spatialPriors = if (kanaTypoMode != null) {
+            KanaTypoMode.QWERTY -> rawRomajiForQwerty != null
+            null -> false
+        }
+        val activeKanaTypoMode = if (kanaTypoEligible) kanaTypoMode else null
+        val spatialPriors = if (activeKanaTypoMode == KanaTypoMode.FLICK) {
             spatialTouchBuffer.buildPriorsForReading(
                 normalizedReading = KanaInputNormalizer.normalize(insertString),
-                mode = kanaTypoMode,
+                mode = KanaTypoMode.FLICK,
             )
         } else {
             null
         }
         val omissionEnabledForKanaTypo = appPreference.omission_search_preference == true
         val flickTypoEnabledForKanaTypo =
-            kanaTypoMode == KanaTypoMode.FLICK && enableTypoCorrectionJapaneseFlickKeyboardPreference == true
-        // Confirmed design rule: 12-key Flick specialist on Full edition only (Lite/F-Droid stays
-        // pure JVM with 0 native AI libs); when Flick typo preference is OFF, disable neural model.
+            activeKanaTypoMode == KanaTypoMode.FLICK && enableTypoCorrectionJapaneseFlickKeyboardPreference == true
+        val qwertyRoTypoEnabledForKanaTypo =
+            activeKanaTypoMode == KanaTypoMode.QWERTY && enableTypoCorrectionQwertyRomajiKeyboardPreference == true
+        // Full edition only (Lite/F-Droid stays pure JVM with 0 native AI libs).
         val neuralCorrectionActiveForMode =
             CandidateRerankerProvider.isSupported &&
-                kanaTypoMode == KanaTypoMode.FLICK &&
-                flickTypoEnabledForKanaTypo
-        val spatialSig = spatialTouchBuffer.spatialCacheSignature(spatialPriors) +
-            (if (omissionEnabledForKanaTypo) "|O1" else "|O0") +
-            (if (flickTypoEnabledForKanaTypo) "|F1" else "|F0") +
-            "|U${userDictionaryRepository.conversionRevision}|L${learnRepository.conversionRevision}"
+                (flickTypoEnabledForKanaTypo || qwertyRoTypoEnabledForKanaTypo)
+        val spatialSig = if (activeKanaTypoMode == KanaTypoMode.QWERTY) {
+            "R:${rawRomajiForQwerty.orEmpty()}" +
+                (if (omissionEnabledForKanaTypo) "|O1" else "|O0") +
+                "|U${userDictionaryRepository.conversionRevision}|L${learnRepository.conversionRevision}"
+        } else {
+            spatialTouchBuffer.spatialCacheSignature(spatialPriors) +
+                (if (omissionEnabledForKanaTypo) "|O1" else "|O0") +
+                (if (flickTypoEnabledForKanaTypo) "|F1" else "|F0") +
+                "|U${userDictionaryRepository.conversionRevision}|L${learnRepository.conversionRevision}"
+        }
         val jointRerankerEnabled = CandidateRerankerProvider.isSupported &&
             appPreference.enable_joint_ime_reranker_preference
         if (!jointRerankerEnabled) {
             candidateReranker.unload()
         }
 
-        val layerBReady = flickTypoCorrectorInstance?.isInitialized == true
-        if (neuralCorrectionActiveForMode && !layerBReady) {
-            // Warm up Layer B off the critical path so the first keystrokes after startup
-            // or 30s idle release never block candidate display waiting for 4.8MB model load.
-            ensureFlickTypoCorrectorPrewarmedAsync()
+        val layerBReady = when (activeKanaTypoMode) {
+            KanaTypoMode.FLICK -> flickTypoCorrectorInstance?.isInitialized == true
+            KanaTypoMode.QWERTY -> qwertyRoTypoCorrectorInstance?.isInitialized == true
+            null -> false
         }
-        val shouldRunLayerBInline = kanaTypoMode != null &&
+        if (neuralCorrectionActiveForMode && !layerBReady) {
+            if (activeKanaTypoMode == KanaTypoMode.QWERTY) {
+                ensureQwertyRoTypoCorrectorPrewarmedAsync()
+            } else {
+                ensureFlickTypoCorrectorPrewarmedAsync()
+            }
+        }
+        val shouldRunLayerBInline = activeKanaTypoMode != null &&
             !isHenkan.get() &&
             neuralCorrectionActiveForMode &&
             layerBReady &&
-            (!jointRerankerEnabled || insertString.length >= 3)
+            (!jointRerankerEnabled || insertString.length >= 3 || rawRomajiForQwerty != null)
 
-        val cachedResult = if (kanaTypoMode != null && neuralCorrectionActiveForMode) {
-            getCachedKanaTypoCorrections(kanaTypoMode, insertString, spatialSig)
+        val cachedResult = if (activeKanaTypoMode != null && neuralCorrectionActiveForMode) {
+            getCachedKanaTypoCorrections(activeKanaTypoMode, insertString, spatialSig)
         } else {
             null
         }
-        // True single-paint UX: resolve Layer B neural typo correction (e.g. `こんちは` -> `[校正] こんにちは`)
+        // True single-paint UX: resolve Layer B neural typo correction (Flick OR QWERTY Romaji)
         // INLINE BEFORE Nazuna and BEFORE painting the candidate strip so candidates NEVER lag or
         // get rewritten after display.
         val resolvedLayerB = cachedResult ?: if (shouldRunLayerBInline) {
             resolvePreConversionKanaTypoCorrectionInline(
                 insertString = insertString,
-                mode = kanaTypoMode!!,
+                mode = activeKanaTypoMode!!,
+                rawRomaji = rawRomajiForQwerty,
                 omissionSearchEnabled = omissionEnabledForKanaTypo,
                 flickTypoEnabled = flickTypoEnabledForKanaTypo,
                 spatialPriors = spatialPriors,
@@ -30997,7 +31156,28 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (cachedResult == null && shouldRunLayerBInline && !shouldApplyCandidateResult(insertString, token)) {
             return null
         }
-        val resolvedCorrections = resolvedLayerB?.corrections
+        val qwertyEnCorrections = if (
+            resolvedLayerB == null &&
+            !isHenkan.get() &&
+            CandidateRerankerProvider.isSupported &&
+            enableTypoCorrectionQwertyEnglishKeyboardPreference == true &&
+            isQwertyEnglishTypoSurface() &&
+            currentQwertyGlideCompositionText != insertString &&
+            stringInTail.get().isEmpty() &&
+            QwertyTypoDecoder.isValidEnglishWordInput(insertString)
+        ) {
+            resolveQwertyEnglishTypoCorrectionInline(
+                insertString = insertString,
+                token = token,
+                expectedRevision = expectedRevision,
+            )
+        } else {
+            emptyList()
+        }
+        if (qwertyEnCorrections.isNotEmpty() && !shouldApplyCandidateResult(insertString, token)) {
+            return null
+        }
+        val resolvedCorrections = resolvedLayerB?.corrections ?: qwertyEnCorrections.takeIf { it.isNotEmpty() }
         val resolvedVerified = resolvedLayerB?.verified.orEmpty()
 
         // When Layer C is active, avoid blindly pre-merging Layer B neural candidates at Rank #1
@@ -31369,7 +31549,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun getOrCreateKanaTypoCorrector(mode: KanaTypoMode): KanaTypoCorrector? {
-        check(mode == KanaTypoMode.FLICK) { "Only FLICK mode is enabled in pure-C++ v4 runtime" }
+        check(mode == KanaTypoMode.FLICK) { "Only FLICK mode is enabled in KanaTypoCorrector" }
         if (serviceDestroyed) return null
         flickTypoCorrectorInstance?.let { return it }
         return synchronized(kanaTypoCorrectorLock) {
@@ -31381,6 +31561,141 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 decodeConfig = KanaTypoDecodeConfig.v4FlickPreset(),
             ).also { flickTypoCorrectorInstance = it }
         }
+    }
+
+    private fun getOrCreateQwertyEnTypoCorrector(): QwertyTypoCorrector? {
+        if (serviceDestroyed || !CandidateRerankerProvider.isSupported) return null
+        qwertyEnTypoCorrectorInstance?.let { return it }
+        return synchronized(kanaTypoCorrectorLock) {
+            if (serviceDestroyed || !CandidateRerankerProvider.isSupported) return@synchronized null
+            qwertyEnTypoCorrectorInstance ?: QwertyTypoCorrector.fromContext(
+                context = applicationContext,
+                task = QwertyTypoTask.ENGLISH,
+                dispatcher = kanaTypoDispatcher,
+            ).also { qwertyEnTypoCorrectorInstance = it }
+        }
+    }
+
+    private fun getOrCreateQwertyRoTypoCorrector(): QwertyTypoCorrector? {
+        if (serviceDestroyed || !CandidateRerankerProvider.isSupported) return null
+        qwertyRoTypoCorrectorInstance?.let { return it }
+        return synchronized(kanaTypoCorrectorLock) {
+            if (serviceDestroyed || !CandidateRerankerProvider.isSupported) return@synchronized null
+            qwertyRoTypoCorrectorInstance ?: QwertyTypoCorrector.fromContext(
+                context = applicationContext,
+                task = QwertyTypoTask.ROMAJI,
+                dispatcher = kanaTypoDispatcher,
+            ).also { qwertyRoTypoCorrectorInstance = it }
+        }
+    }
+
+    private fun isQwertyEnglishTypoSurface(): Boolean =
+        currentInputModeForSession == InputMode.ModeEnglish &&
+            currentInputType !in passwordTypes &&
+            !isQwertyEnglishDirectInputForced() &&
+            (
+                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY ||
+                    (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji && !currentQwertyRomajiModeForSession) ||
+                    (qwertyMode.value == TenKeyQWERTYMode.AdaptiveQwerty && !currentQwertyRomajiModeForSession) ||
+                    (physicalKeyboardEnable.replayCache.firstOrNull() == true)
+                )
+
+    private fun isQwertyEnglishNeuralCorrectionActive(): Boolean =
+        CandidateRerankerProvider.isSupported &&
+            enableTypoCorrectionQwertyEnglishKeyboardPreference == true &&
+            qwertyEnTypoCorrectorInstance?.isInitialized == true
+
+    private suspend fun resolveQwertyEnglishTypoCorrectionInline(
+        insertString: String,
+        token: CandidateRequestToken?,
+        expectedRevision: Long = 0L,
+    ): List<Candidate> {
+        if (qwertyEnTypoCorrectorInstance?.isInitialized != true) {
+            ensureQwertyEnTypoCorrectorPrewarmedAsync()
+            return emptyList()
+        }
+        if (!::englishEngine.isInitialized || !englishEngine.isDictionaryWarm(includeGrammar = false)) {
+            if (::englishEngine.isInitialized) {
+                englishEngine.warmUpDictionariesAsync(includeGrammar = false)
+            }
+            return emptyList()
+        }
+        val protectedByUserOrLearned = withContext(Dispatchers.Default) {
+            try {
+                userDictionaryRepository.exactMatchesForConversion(insertString).isNotEmpty() ||
+                    (learnedRepositoryForSuggestion()?.findExactMatchesForConversion(insertString)?.isNotEmpty() == true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        if (protectedByUserOrLearned) return emptyList()
+
+        val rawBefore = runCatching {
+            currentInputConnection?.getTextBeforeCursor(
+                QwertyTypoDecoder.MAX_EN_LEFT_CTX_CHARS * 4 + insertString.length,
+                0,
+            )?.toString().orEmpty()
+        }.getOrDefault("")
+        val strippedBefore = if (rawBefore.endsWith(insertString, ignoreCase = true)) {
+            rawBefore.dropLast(insertString.length)
+        } else {
+            rawBefore
+        }
+        val normCtx = QwertyTypoDecoder.normalizeEnLeftContext(strippedBefore)
+        val ngWords = if (isNgWordEnable == true) ngWordsList.value else emptyList()
+        val cacheKey = (
+            "$normCtx|U${userDictionaryRepository.conversionRevision}" +
+                "|L${learnRepository.conversionRevision}" +
+                "|N${if (isNgWordEnable == true) ngWords.hashCode() else 0}"
+            ) to insertString
+        synchronized(kanaTypoCacheLock) { qwertyEnTypoCache[cacheKey] }?.let { return it }
+
+        val res = try {
+            getOrCreateQwertyEnTypoCorrector()?.correctEnglish(
+                word = insertString,
+                leftContext = normCtx,
+                isWordInVocab = { w ->
+                    englishEngine.containsExactWord(w) ||
+                        userDictionaryRepository.peekHasExactMatchForConversion(w)
+                },
+                isPrefixInVocab = { p -> englishEngine.hasPrefixInDictionary(p) },
+                expectedRevision = expectedRevision,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (error: Throwable) {
+            Timber.d(error, "QwertyEnTypoCorrector skipped")
+            null
+        } ?: return emptyList()
+
+        if (!shouldApplyCandidateResult(insertString, token)) return emptyList()
+
+        val candidateLength = insertString.length.coerceIn(0, UByte.MAX_VALUE.toInt()).toUByte()
+        val mapped = ArrayList<Candidate>(res.candidates.size)
+        val seen = HashSet<String>()
+        for (lowerCand in res.candidates) {
+            val canonical = englishEngine.canonicalDictionaryCasing(lowerCand)
+            val surface = QwertyTypoDecoder.applyInputCasing(insertString, lowerCand, canonical)
+            if (surface.equals(insertString, ignoreCase = false)) continue
+            if (NgWordMatcher.matchesAny(insertString, surface, ngWords)) continue
+            if (!seen.add(surface)) continue
+            mapped.add(
+                Candidate(
+                    string = surface,
+                    type = CANDIDATE_TYPE_KANA_TYPO_CORRECTION,
+                    length = candidateLength,
+                    score = KanaTypoCandidateMerger.SCORE_PRIMARY_CORRECTION_BASE + mapped.size,
+                    yomi = lowerCand,
+                )
+            )
+            if (mapped.size >= KanaTypoCandidateMerger.MAX_CORRECTION_CANDIDATES) break
+        }
+        synchronized(kanaTypoCacheLock) {
+            qwertyEnTypoCache[cacheKey] = mapped
+        }
+        return mapped
     }
 
     private fun resolveKanaTypoMode(): KanaTypoMode {
@@ -31519,6 +31834,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private suspend fun resolvePreConversionKanaTypoCorrectionInline(
         insertString: String,
         mode: KanaTypoMode,
+        rawRomaji: String? = null,
         omissionSearchEnabled: Boolean,
         flickTypoEnabled: Boolean,
         spatialPriors: List<SpatialCharPrior?>?,
@@ -31562,14 +31878,31 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
         } else {
             try {
-                getOrCreateKanaTypoCorrector(mode)?.correctTopK(
-                    rawReading = insertString,
-                    mode = mode,
-                    spatialPriors = spatialPriors,
-                    maxPass2Candidates = 1,
-                    maxReturnedCandidates = 3,
-                    expectedRevision = expectedRevision,
-                )
+                if (mode == KanaTypoMode.QWERTY) {
+                    val rm = rawRomaji ?: return null
+                    val roRes = getOrCreateQwertyRoTypoCorrector()?.correctRomaji(
+                        rawRomaji = rm,
+                        expectedRevision = expectedRevision,
+                    ) ?: return null
+                    KanaTypoTopKResult(
+                        mode = KanaTypoMode.QWERTY,
+                        originalInput = insertString,
+                        normalizedInput = KanaInputNormalizer.normalize(insertString),
+                        candidates = roRes.candidates,
+                        passesExecuted = roRes.passesExecuted,
+                        guardrailReverted = false,
+                        latencyMs = roRes.latencyMs,
+                    )
+                } else {
+                    getOrCreateKanaTypoCorrector(mode)?.correctTopK(
+                        rawReading = insertString,
+                        mode = mode,
+                        spatialPriors = spatialPriors,
+                        maxPass2Candidates = 1,
+                        maxReturnedCandidates = 3,
+                        expectedRevision = expectedRevision,
+                    )
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -33846,6 +34179,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // Lock-free cooperative cancellation into C++ Backward A*, Layer B, and Nazuna (~10 ns each)
         kanaKanjiConversionSession?.setCancelRevision(cancelRevision)
         flickTypoCorrectorInstance?.setCancelRevision(cancelRevision)
+        qwertyEnTypoCorrectorInstance?.setCancelRevision(cancelRevision)
+        qwertyRoTypoCorrectorInstance?.setCancelRevision(cancelRevision)
         candidateRerankerInstance?.setCancelRevision(cancelRevision)
     }
 
@@ -41541,7 +41876,26 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             CANDIDATE_TYPE_KANA_TYPO_CORRECTION.toInt() -> {
                 cancelKanaTypoTask()
-                commitUtilityCandidate(candidate.string)
+                if (currentInputMode == InputMode.ModeEnglish) {
+                    val preCommitComposingStart = cursorNativeComposingRange?.first
+                    val preCommitSelectionStart = cursorNativeSelectionStart
+                    val preCommitSelectionEnd = cursorNativeSelectionEnd
+                    val rawInputLength = insertString.length
+                    commitUtilityCandidate(candidate.string)
+                    if (!tailPromotedDuringCommit && stringInTail.get().isEmpty()) {
+                        armPendingEnglishAutoSpaceAfterCommit(
+                            committedText = candidate.string,
+                            preCommitComposingStart = preCommitComposingStart,
+                            preCommitSelectionStart = preCommitSelectionStart,
+                            preCommitSelectionEnd = preCommitSelectionEnd,
+                            rawInputLength = rawInputLength,
+                        )
+                    } else {
+                        clearPendingEnglishAutoSpace()
+                    }
+                } else {
+                    commitUtilityCandidate(candidate.string)
+                }
             }
 
             15 -> {
@@ -42884,11 +43238,23 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!lastCommittedTokenForBigram.isNullOrEmpty() && learningStrength.isEnabled) return false
         if (getUserTemplateCandidatesIfCached(insertString)?.isNotEmpty() == true) return false
         if (predictionConfig.japanesePredictionEnabled && insertString.length >= 2) return false
-        val layerBMayReorder = CandidateRerankerProvider.isSupported &&
-            enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
-            insertString.length in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS &&
-            resolveKanaTypoMode() == KanaTypoMode.FLICK &&
-            flickTypoCorrectorInstance?.isInitialized == true
+        val activeModeForFastPath = resolveKanaTypoMode()
+        val layerBMayReorder = CandidateRerankerProvider.isSupported && (
+            (
+                enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
+                    insertString.length in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS &&
+                    activeModeForFastPath == KanaTypoMode.FLICK &&
+                    flickTypoCorrectorInstance?.isInitialized == true
+                ) || (
+                enableTypoCorrectionQwertyRomajiKeyboardPreference == true &&
+                    activeModeForFastPath == KanaTypoMode.QWERTY &&
+                    !romajiGlideSegmentTracker.hasActiveSegmentFor(insertString) &&
+                    qwertyRoTypoCorrectorInstance?.isInitialized == true &&
+                    (composingRomajiTracker.rawRomajiFor(insertString) ?: insertString).let {
+                        QwertyTypoDecoder.isValidRomajiInput(it)
+                    }
+                )
+            )
         if (layerBMayReorder) return false
         val jointRerankerMayReorder = CandidateRerankerProvider.isSupported &&
             appPreference.enable_joint_ime_reranker_preference &&
@@ -42918,6 +43284,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             japaneseFlickEnabled = enableTypoCorrectionJapaneseFlickKeyboardPreference == true,
             englishQwertyEnabled = enableTypoCorrectionQwertyEnglishKeyboardPreference == true,
             qwertyRomajiMode = currentQwertyRomajiModeForSession,
+            suppressLegacyEnglishHeuristic = isQwertyEnglishNeuralCorrectionActive(),
         )
         val flickSpatialPriors = if (corrections.japaneseFlickEnabled) {
             spatialTouchBuffer.buildPriorsForReading(
@@ -42990,10 +43357,53 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             currentInputType in passwordTypes ||
             stringInTail.get().isNotEmpty() ||
             isHenkan.get() ||
-            !CandidateRerankerProvider.isSupported ||
+            !CandidateRerankerProvider.isSupported
+        ) {
+            return null
+        }
+        val mode = resolveKanaTypoMode()
+        if (mode == KanaTypoMode.QWERTY) {
+            if (enableTypoCorrectionQwertyRomajiKeyboardPreference != true) return null
+            if (romajiGlideSegmentTracker.hasActiveSegmentFor(insertString)) return null
+            val rm = composingRomajiTracker.rawRomajiFor(insertString)
+                ?.takeIf { QwertyTypoDecoder.isValidRomajiInput(it) }
+                ?: insertString.takeIf { QwertyTypoDecoder.isValidRomajiInput(it) }
+                ?: return null
+            if (qwertyRoTypoCorrectorInstance?.isInitialized != true) {
+                ensureQwertyRoTypoCorrectorPrewarmedAsync()
+                return null
+            }
+            val omissionOn = appPreference.omission_search_preference == true
+            val sig = "R:$rm" + (if (omissionOn) "|O1" else "|O0") +
+                "|U${userDictionaryRepository.conversionRevision}|L${learnRepository.conversionRevision}"
+            if (getCachedKanaTypoCorrections(KanaTypoMode.QWERTY, insertString, sig) != null) {
+                return null
+            }
+            return async(kanaTypoDispatcher) {
+                try {
+                    val roRes = getOrCreateQwertyRoTypoCorrector()?.correctRomaji(
+                        rawRomaji = rm,
+                        expectedRevision = expectedRevision,
+                    ) ?: return@async null
+                    KanaTypoTopKResult(
+                        mode = KanaTypoMode.QWERTY,
+                        originalInput = insertString,
+                        normalizedInput = KanaInputNormalizer.normalize(insertString),
+                        candidates = roRes.candidates,
+                        passesExecuted = roRes.passesExecuted,
+                        guardrailReverted = false,
+                        latencyMs = roRes.latencyMs,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+        }
+        if (
             enableTypoCorrectionJapaneseFlickKeyboardPreference != true ||
-            insertString.length !in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS ||
-            resolveKanaTypoMode() != KanaTypoMode.FLICK
+            insertString.length !in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS
         ) {
             return null
         }
@@ -44161,6 +44571,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             japaneseFlickEnabled = enableTypoCorrectionJapaneseFlickKeyboardPreference == true,
             englishQwertyEnabled = enableTypoCorrectionQwertyEnglishKeyboardPreference == true,
             qwertyRomajiMode = currentQwertyRomajiModeForSession,
+            suppressLegacyEnglishHeuristic = isQwertyEnglishNeuralCorrectionActive(),
         )
         val legacyInput = if (input.isAllEnglishLetters()) input else null
         val fallback = if (legacyInput == null) {
@@ -44238,6 +44649,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             japaneseFlickEnabled = enableTypoCorrectionJapaneseFlickKeyboardPreference == true,
             englishQwertyEnabled = enableTypoCorrectionQwertyEnglishKeyboardPreference == true,
             qwertyRomajiMode = currentQwertyRomajiModeForSession,
+            suppressLegacyEnglishHeuristic = isQwertyEnglishNeuralCorrectionActive(),
         )
         val flickSpatialPriors = if (corrections.japaneseFlickEnabled) {
             spatialTouchBuffer.buildPriorsForReading(

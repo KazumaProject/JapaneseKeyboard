@@ -405,6 +405,8 @@ class OptimizationPreferenceFragment : CommonPreferenceFragment() {
 
     private val optimizationListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "enable_typo_correction_japanese_flick_keyboard_preference" ||
+            key == "enable_typo_correction_qwerty_romaji_keyboard_preference" ||
+            key == "enable_typo_correction_qwerty_english_keyboard_preference" ||
             key == "omission_search_preference" ||
             key == "enable_joint_ime_reranker_preference"
         ) {
@@ -440,12 +442,14 @@ class OptimizationPreferenceFragment : CommonPreferenceFragment() {
                     putBoolean("enable_typo_correction_japanese_flick_keyboard_preference", enabled)
                     putBoolean("omission_search_preference", enabled)
                     if (CandidateRerankerProvider.isSupported) {
+                        putBoolean("enable_typo_correction_qwerty_romaji_keyboard_preference", enabled)
                         putBoolean("enable_joint_ime_reranker_preference", enabled)
                     }
                 }.apply()
                 findPreference<SwitchPreferenceCompat>("enable_typo_correction_japanese_flick_keyboard_preference")?.isChecked = enabled
                 findPreference<SwitchPreferenceCompat>("omission_search_preference")?.isChecked = enabled
                 if (CandidateRerankerProvider.isSupported) {
+                    findPreference<SwitchPreferenceCompat>("enable_typo_correction_qwerty_romaji_keyboard_preference")?.isChecked = enabled
                     findPreference<SwitchPreferenceCompat>("enable_joint_ime_reranker_preference")?.isChecked = enabled
                 }
                 true
@@ -456,12 +460,23 @@ class OptimizationPreferenceFragment : CommonPreferenceFragment() {
     private fun syncSmartCorrectionPreferences() {
         val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         val flickOn = preferences.getBoolean("enable_typo_correction_japanese_flick_keyboard_preference", true)
+        val qwertyRoOn = CandidateRerankerProvider.isSupported &&
+            preferences.getBoolean("enable_typo_correction_qwerty_romaji_keyboard_preference", true)
+        val qwertyEnOn = preferences.getBoolean("enable_typo_correction_qwerty_english_keyboard_preference", false)
         val omissionOn = preferences.getBoolean("omission_search_preference", true)
         val rerankOn = CandidateRerankerProvider.isSupported &&
             preferences.getBoolean("enable_joint_ime_reranker_preference", true)
         findPreference<SwitchPreferenceCompat>("enable_smart_japanese_correction_preference")?.isChecked =
-            flickOn || omissionOn || rerankOn
+            flickOn || qwertyRoOn || omissionOn || rerankOn
         findPreference<SwitchPreferenceCompat>("enable_typo_correction_japanese_flick_keyboard_preference")?.isChecked = flickOn
+        findPreference<SwitchPreferenceCompat>("enable_typo_correction_qwerty_romaji_keyboard_preference")?.apply {
+            val supported = CandidateRerankerProvider.isSupported
+            conditionVisible = supported
+            if (supported) {
+                isChecked = qwertyRoOn
+            }
+        }
+        findPreference<SwitchPreferenceCompat>("enable_typo_correction_qwerty_english_keyboard_preference")?.isChecked = qwertyEnOn
         findPreference<SwitchPreferenceCompat>("omission_search_preference")?.isChecked = omissionOn
         findPreference<SwitchPreferenceCompat>("enable_joint_ime_reranker_preference")?.apply {
             val supported = CandidateRerankerProvider.isSupported
@@ -520,12 +535,14 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
                     putBoolean("enable_typo_correction_japanese_flick_keyboard_preference", enabled)
                     putBoolean("omission_search_preference", enabled)
                     if (CandidateRerankerProvider.isSupported) {
+                        putBoolean("enable_typo_correction_qwerty_romaji_keyboard_preference", enabled)
                         putBoolean("enable_joint_ime_reranker_preference", enabled)
                     }
                 }.apply()
                 findPreference<SwitchPreferenceCompat>("enable_typo_correction_japanese_flick_keyboard_preference")?.isChecked = enabled
                 findPreference<SwitchPreferenceCompat>("omission_search_preference")?.isChecked = enabled
                 if (CandidateRerankerProvider.isSupported) {
+                    findPreference<SwitchPreferenceCompat>("enable_typo_correction_qwerty_romaji_keyboard_preference")?.isChecked = enabled
                     findPreference<SwitchPreferenceCompat>("enable_joint_ime_reranker_preference")?.isChecked = enabled
                 }
                 true
@@ -550,6 +567,8 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
             key == "learn_dictionary_preference" ||
             key == "user_dictionary_preference" ||
             key == "enable_typo_correction_japanese_flick_keyboard_preference" ||
+            key == "enable_typo_correction_qwerty_romaji_keyboard_preference" ||
+            key == "enable_typo_correction_qwerty_english_keyboard_preference" ||
             key == "omission_search_preference" ||
             key == "enable_joint_ime_reranker_preference" ||
             key == "enable_ai_conversion_zenz_preference" ||
@@ -597,11 +616,22 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
         findPreference<Preference>("settings_engine_enable_user_dictionary_link")?.conditionVisible = !userEnabled
         findPreference<SwitchPreferenceCompat>("enable_smart_japanese_correction_preference")?.apply {
             val flickOn = preferences.getBoolean("enable_typo_correction_japanese_flick_keyboard_preference", true)
+            val qwertyRoOn = CandidateRerankerProvider.isSupported &&
+                preferences.getBoolean("enable_typo_correction_qwerty_romaji_keyboard_preference", true)
             val omissionOn = preferences.getBoolean("omission_search_preference", true)
             val rerankOn = CandidateRerankerProvider.isSupported &&
                 preferences.getBoolean("enable_joint_ime_reranker_preference", true)
-            isChecked = flickOn || omissionOn || rerankOn
+            isChecked = flickOn || qwertyRoOn || omissionOn || rerankOn
         }
+        findPreference<SwitchPreferenceCompat>("enable_typo_correction_qwerty_romaji_keyboard_preference")?.apply {
+            val supported = CandidateRerankerProvider.isSupported
+            conditionVisible = supported
+            if (supported) {
+                isChecked = preferences.getBoolean("enable_typo_correction_qwerty_romaji_keyboard_preference", true)
+            }
+        }
+        findPreference<SwitchPreferenceCompat>("enable_typo_correction_qwerty_english_keyboard_preference")?.isChecked =
+            preferences.getBoolean("enable_typo_correction_qwerty_english_keyboard_preference", false)
         findPreference<Preference>("enable_joint_ime_reranker_preference")?.apply {
             val supported = CandidateRerankerProvider.isSupported
             conditionVisible = supported

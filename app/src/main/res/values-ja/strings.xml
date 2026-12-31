@@ -1407,8 +1407,10 @@
     <string name="typo_correction_title">タイピングミス補正</string>
     <string name="enable_typo_correction_japanese_flick_keyboard_preference_title">日本語フリックの入力ミスを補正</string>
     <string name="enable_typo_correction_japanese_flick_keyboard_preference_sumary">フリック入力でミスを検知した場合、補正した変換候補を表示します。</string>
+    <string name="enable_typo_correction_qwerty_romaji_keyboard_preference_title">ローマ字 QWERTY の入力ミスを補正</string>
+    <string name="enable_typo_correction_qwerty_romaji_keyboard_preference_summary">ローマ字 QWERTY 入力でミスを検知した場合、専用モデルで補正した候補を表示します。</string>
     <string name="enable_typo_correction_qwerty_english_keyboard_preference_title">英語 QWERTY の入力ミスを補正</string>
-    <string name="enable_typo_correction_qwerty_english_keyboard_preference_summary">QWERTY入力でミスを検知した場合、補正した候補を表示します。</string>
+    <string name="enable_typo_correction_qwerty_english_keyboard_preference_summary">英語 QWERTY 入力でミスを検知した場合、補正した候補を表示します。</string>
     <string name="back_up">設定のバックアップ</string>
     <string name="pref_backup_export_title">設定をエクスポート</string>
     <string name="pref_backup_export_summary">現在の設定をバックアップファイルとして保存します</string>
@@ -1464,7 +1466,7 @@
     <string name="joint_ime_reranker_max_candidates_16">16 件（推奨・バランス）</string>
     <string name="joint_ime_reranker_max_candidates_24">24 件（高精度）</string>
     <string name="joint_ime_reranker_max_candidates_32">32 件（最大）</string>
-    <string name="enable_smart_japanese_correction_preference_summary">フリック誤字補正・修飾キー省略入力・Nazuna（なずな）文脈変換を一括でオン／オフします。</string>
+    <string name="enable_smart_japanese_correction_preference_summary">フリック／ローマ字 QWERTY 誤字補正・修飾キー省略入力・Nazuna（なずな）文脈変換を一括でオン／オフします。</string>
     <string name="enable_smart_japanese_correction_preference_summary_lite">フリック誤字補正・修飾キー省略入力を一括でオン／オフします。</string>
     <string name="enable_joint_ime_reranker_preference_title">Nazuna（なずな）文脈変換</string>
     <string name="enable_joint_ime_reranker_preference_summary">端末内の超小型日本語モデル Nazuna（なずな）で上位候補の同音異義語・文脈を並べ替えます。</string>
