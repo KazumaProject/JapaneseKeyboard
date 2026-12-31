@@ -282,6 +282,43 @@ class KeyboardPetViewTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun secondPointerDownAlsoMovesTheHeldPawWithoutAnInterveningMove() {
+        enabled.save(context)
+        val keyboard = binding.keyboardViewStub.inflate().apply { visibility = View.VISIBLE }
+        attach()
+        val bitmap = Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)
+        pet.drawOnKeyboard(Canvas(bitmap))
+        val down = SystemClock.uptimeMillis()
+        val row = keyboard.top + keyboard.height * 3 / 8
+        fun send(action: Int, vararg positions: Float) {
+            val event = MotionEvent.obtain(
+                down, SystemClock.uptimeMillis(), action, positions.size,
+                Array(positions.size) { i -> MotionEvent.PointerProperties().apply { id = if (i == 0) 7 else 3 } },
+                Array(positions.size) { i -> MotionEvent.PointerCoords().apply { x = positions[i]; y = row.toFloat() } },
+                0, 0, 1f, 1f, 0, 0, 0, 0
+            )
+            try {
+                assertTrue(host.dispatchTouchEvent(event))
+            } finally {
+                event.recycle()
+            }
+        }
+        send(MotionEvent.ACTION_DOWN, 108f)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+        send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 175f, 263f)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+        bitmap.eraseColor(0)
+        pet.drawOnKeyboard(Canvas(bitmap))
+        assertTrue(bitmap.getPixel(263, row) != 0)
+        assertTrue(bitmap.getPixel(175, row) != 0)
+        assertEquals(0, bitmap.getPixel(108, row))
+        send(MotionEvent.ACTION_MOVE, 175f, 260f)
+        send(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 175f, 260f)
+        send(MotionEvent.ACTION_UP, 175f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun acceptedKeyPressDrawsAPawWithoutTakingTheTouchSequence() {
         enabled.save(context)
         val actions = mutableListOf<Int>()

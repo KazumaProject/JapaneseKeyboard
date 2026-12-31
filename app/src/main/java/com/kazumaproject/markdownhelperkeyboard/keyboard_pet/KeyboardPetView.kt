@@ -285,22 +285,26 @@ internal class KeyboardPetView @JvmOverloads constructor(
             dx = touchBounds.left.toFloat()
             dy = touchBounds.top.toFloat()
         }
-        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-            if (action == MotionEvent.ACTION_DOWN) active.release(now)
-            val i = event.actionIndex
-            val x = event.getX(i) + dx
-            val y = event.getY(i) + dy
-            if (!board.contains(x.toInt(), y.toInt())) return
-            active.reach(now, x - board.left, y - board.top, originX - board.left,
-                root != null && isDeleteAt(root, x, y), event.getPointerId(i))
+        if (action == MotionEvent.ACTION_DOWN) {
+            active.release(now)
         } else {
+            // A pointer going down or up can also carry new coordinates for the other finger.
             for (i in 0 until event.pointerCount) {
                 active.move(event.getPointerId(i), event.getX(i) + dx - board.left, event.getY(i) + dy - board.top)
             }
-            when (action) {
-                MotionEvent.ACTION_UP -> active.release(now)
-                MotionEvent.ACTION_POINTER_UP -> active.release(now, event.getPointerId(event.actionIndex))
+        }
+        when (action) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val i = event.actionIndex
+                val x = event.getX(i) + dx
+                val y = event.getY(i) + dy
+                if (board.contains(x.toInt(), y.toInt())) {
+                    active.reach(now, x - board.left, y - board.top, originX - board.left,
+                        root != null && isDeleteAt(root, x, y), event.getPointerId(i))
+                }
             }
+            MotionEvent.ACTION_UP -> active.release(now)
+            MotionEvent.ACTION_POINTER_UP -> active.release(now, event.getPointerId(event.actionIndex))
         }
         frame.run()
     }
