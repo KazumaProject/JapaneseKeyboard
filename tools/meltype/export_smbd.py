@@ -98,9 +98,9 @@ def serialize_tcn_crf_section(model: SmbdModel) -> bytes:
     # CRF effective params (with BIO legality mask baked in!)
     with torch.no_grad():
         s_t, e_t, tr_t = model.crf.effective_params()
-    buf.extend(s_t.cpu().numpy().astype("<f4").tobytes())
-    buf.extend(e_t.cpu().numpy().astype("<f4").tobytes())
-    buf.extend(tr_t.cpu().numpy().astype("<f4").tobytes())
+    buf.extend(s_t.detach().cpu().numpy().astype("<f4").tobytes())
+    buf.extend(e_t.detach().cpu().numpy().astype("<f4").tobytes())
+    buf.extend(tr_t.detach().cpu().numpy().astype("<f4").tobytes())
     return bytes(buf)
 
 
@@ -257,7 +257,7 @@ def _quantized_forward_from_model(
     with torch.no_grad():
         s_t, e_t, tr_t = model.crf.effective_params()
     return em.astype(np.float32), _viterbi_np(
-        em, s_t.cpu().numpy(), e_t.cpu().numpy(), tr_t.cpu().numpy()
+        em, s_t.detach().cpu().numpy(), e_t.detach().cpu().numpy(), tr_t.detach().cpu().numpy()
     )
 
 
@@ -299,7 +299,11 @@ def write_parity_vectors(
     """
     with torch.no_grad():
         s_t, e_t, tr_t = model.crf.effective_params()
-        s_np, e_np, tr_np = s_t.cpu().numpy(), e_t.cpu().numpy(), tr_t.cpu().numpy()
+        s_np, e_np, tr_np = (
+            s_t.detach().cpu().numpy(),
+            e_t.detach().cpu().numpy(),
+            tr_t.detach().cpu().numpy(),
+        )
 
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     buf = bytearray()

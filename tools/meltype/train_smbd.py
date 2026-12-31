@@ -252,7 +252,12 @@ def predict_model_tags(
             em, _ = _quantized_forward_from_model(model, ids, feats)
             with torch.no_grad():
                 s_t, e_t, tr_t = model.crf.effective_params()
-            return _viterbi_np(em[off:off + n], s_t.cpu().numpy(), e_t.cpu().numpy(), tr_t.cpu().numpy())
+            return _viterbi_np(
+                em[off:off + n],
+                s_t.detach().cpu().numpy(),
+                e_t.detach().cpu().numpy(),
+                tr_t.detach().cpu().numpy(),
+            )
         with torch.no_grad():
             ids_t = torch.from_numpy(ids).long().unsqueeze(0).to(device)
             feats_t = torch.from_numpy(feats).unsqueeze(0).to(device)
@@ -285,7 +290,12 @@ def predict_model_tags(
         pos += stride
     with torch.no_grad():
         s_t, e_t, tr_t = model.crf.effective_params()
-    return _viterbi_np(em_accum, s_t.cpu().numpy(), e_t.cpu().numpy(), tr_t.cpu().numpy())
+    return _viterbi_np(
+        em_accum,
+        s_t.detach().cpu().numpy(),
+        e_t.detach().cpu().numpy(),
+        tr_t.detach().cpu().numpy(),
+    )
 
 
 @torch.no_grad()
