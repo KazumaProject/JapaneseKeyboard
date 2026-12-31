@@ -173,7 +173,7 @@ def _compute_ja_lex_features(
                     if i + 1 < slen and sub[i + 1] not in VOWELS and sub[i + 1] != "y":
                         emitted = (HIRA_HATSUON_ID,)
                         step = 1
-            if emitted is None or step <= 0:
+            if not emitted or step <= 0:
                 break
             ok = True
             for hid in emitted:
@@ -250,7 +250,7 @@ def _compute_micro_lm_features(
                     elif p + 1 == slen:
                         emitted = (HIRA_HATSUON_ID,)
                         step = 1
-            if emitted is None or step <= 0:
+            if not emitted or step <= 0:
                 feats_cur[i + p, FEAT_JA_LM_SCORE] = 0.0
                 prev_h = HIRA_BOS_ID
                 p += 1
