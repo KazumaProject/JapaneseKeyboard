@@ -16,6 +16,9 @@
     <string name="keyboard_pet_cat">スス（猫）</string>
     <string name="keyboard_pet_dog">ムギ（犬）</string>
     <string name="keyboard_pet_chameleon">ライム（カメレオン）</string>
+    <string name="keyboard_pet_cat_choice">スス\n（猫）</string>
+    <string name="keyboard_pet_dog_choice">ムギ\n（犬）</string>
+    <string name="keyboard_pet_chameleon_choice">ライム\n（カメレオン）</string>
     <string name="keyboard_pet_color">色</string>
     <string name="keyboard_pet_color_custom">色を作る</string>
     <string name="keyboard_pet_pattern">模様</string>

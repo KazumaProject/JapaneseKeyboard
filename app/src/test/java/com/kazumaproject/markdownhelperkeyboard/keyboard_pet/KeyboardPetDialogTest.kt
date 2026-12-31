@@ -31,16 +31,23 @@ class KeyboardPetDialogTest {
             val manager = activity.supportFragmentManager
             val dialog = KeyboardPetDialog()
             dialog.showNow(manager, "pet")
+            shadowOf(Looper.getMainLooper()).idle()
             val views = dialog.requireDialog().window!!.decorView.allViews
+            for (kind in PetKind.entries) {
+                val label = views.filterIsInstance<TextView>().single { it.text == activity.getString(kind.choiceRes) }
+                assertEquals(kind.name, 2, label.lineCount)
+                assertEquals(kind.name, 0, label.layout.getEllipsisCount(1))
+                assertEquals(kind.name, label.text.length, label.layout.getLineEnd(1))
+            }
             fun select(title: Int) {
                 assertTrue(views.filterIsInstance<TextView>()
                     .single { it.text == activity.getString(title) }.performClick())
             }
-            select(R.string.keyboard_pet_chameleon)
+            select(R.string.keyboard_pet_chameleon_choice)
             select(R.string.keyboard_pet_spots)
             assertTrue(views.single { it.contentDescription == "#729AAF" }.performClick())
-            select(R.string.keyboard_pet_cat)
-            select(R.string.keyboard_pet_chameleon)
+            select(R.string.keyboard_pet_cat_choice)
+            select(R.string.keyboard_pet_chameleon_choice)
 
             val state = requireNotNull(manager.saveFragmentInstanceState(dialog))
             dialog.dismissNow()

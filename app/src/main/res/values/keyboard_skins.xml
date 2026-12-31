@@ -16,6 +16,9 @@
     <string name="keyboard_pet_cat">Susu (cat)</string>
     <string name="keyboard_pet_dog">Mugi (dog)</string>
     <string name="keyboard_pet_chameleon">Lime (chameleon)</string>
+    <string name="keyboard_pet_cat_choice">Susu\n(cat)</string>
+    <string name="keyboard_pet_dog_choice">Mugi\n(dog)</string>
+    <string name="keyboard_pet_chameleon_choice">Lime\n(chameleon)</string>
     <string name="keyboard_pet_color">Color</string>
     <string name="keyboard_pet_color_custom">Custom color</string>
     <string name="keyboard_pet_pattern">Pattern</string>

@@ -133,7 +133,7 @@ class KeyboardPetDialog : DialogFragment() {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, dp(6))
         }, MATCH_PARENT, WRAP_CONTENT)
-        val animals = choices(context, PetKind.entries.map { it.titleRes })
+        val animals = choices(context, PetKind.entries.map { it.choiceRes }, twoLines = true)
         panel.addView(animals, MATCH_PARENT, WRAP_CONTENT)
 
         val custom = MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
@@ -246,11 +246,11 @@ class KeyboardPetDialog : DialogFragment() {
         super.onDestroyView()
     }
 
-    private fun choices(context: Context, titles: List<Int>) = MaterialButtonToggleGroup(context).apply {
+    private fun choices(context: Context, titles: List<Int>, twoLines: Boolean = false) = MaterialButtonToggleGroup(context).apply {
         isSingleSelection = true
         isSelectionRequired = true
         for (title in titles) {
-            val weight = if (title == R.string.keyboard_pet_chameleon) 1.6f else 1f
+            val weight = if (title == R.string.keyboard_pet_chameleon_choice) 1.5f else 1f
             val button = MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
                 id = View.generateViewId()
                 setText(title)
@@ -259,9 +259,14 @@ class KeyboardPetDialog : DialogFragment() {
                 setPaddingRelative(context.dpToPx(2), 0, context.dpToPx(2), 0)
                 TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 11, 14, 1, TypedValue.COMPLEX_UNIT_SP)
             }
-            addView(button, LinearLayout.LayoutParams(0, WRAP_CONTENT, weight))
-            // The toggle group forces one line on insertion. Allow long pet names to wrap.
-            if (title == R.string.keyboard_pet_chameleon) button.maxLines = 2
+            val height = if (twoLines) context.dpToPx(60) else WRAP_CONTENT
+            addView(button, LinearLayout.LayoutParams(0, height, weight))
+            // MaterialButtonToggleGroup forces one line when the button is added.
+            if (twoLines) {
+                button.setSingleLine(false)
+                button.setLines(2)
+                button.gravity = Gravity.CENTER
+            }
         }
     }
 
