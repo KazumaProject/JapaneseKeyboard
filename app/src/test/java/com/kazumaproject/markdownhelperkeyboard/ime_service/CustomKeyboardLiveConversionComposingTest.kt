@@ -18,6 +18,7 @@ import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
+import com.google.android.material.tabs.TabLayout
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -774,12 +775,12 @@ class CustomKeyboardLiveConversionComposingTest {
         doReturn(enabled).`when`(preferences).enable_joint_ime_reranker_preference
     }
 
-    private fun confirm(service: IMEService) {
+    private fun confirm(service: IMEService, mode: InputMode = InputMode.ModeJapanese) {
         ReflectionHelpers.callInstanceMethod<Unit>(
             service, "confirmNonEmptyInput",
             ClassParameter.from(List::class.java, emptyList<Candidate>()),
             ClassParameter.from(String::class.java, inputFlow(service).value),
-            ClassParameter.from(InputMode::class.java, InputMode.ModeJapanese),
+            ClassParameter.from(InputMode::class.java, mode),
             ClassParameter.from(Boolean::class.javaPrimitiveType, true),
         )
     }
@@ -1067,6 +1068,136 @@ class CustomKeyboardLiveConversionComposingTest {
             confirm(service)
             assertEquals(surface, edit.text.toString())
             assertEquals(-1, BaseInputConnection.getComposingSpanStart(edit.text))
+        }
+    }
+
+    @Test
+    fun englishKeysKeepTheConvertedPrefixUntilTheRankedResultArrives() = forEachNazunaSetting { nazuna ->
+        val main = mock(MainLayoutBinding::class.java)
+        for (waitForResults in listOf(false, true)) {
+            val edit = EditText(context)
+            val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
+            configureNazuna(service, nazuna)
+            processInput(service, main, "てすと")
+            displayRankedCandidates(service, "てすと", listOf(Candidate("テスト", 1, 3u, 100)))
+            ReflectionHelpers.setField(service, "currentInputModeForSession", InputMode.ModeEnglish)
+
+            for (suffix in listOf("a", "ab", "abc")) {
+                val reading = "てすと$suffix"
+                val visible = "テスト$suffix"
+                val before = connection.setComposingTexts.size
+                processInput(service, main, reading)
+                assertEquals(listOf(visible), connection.setComposingTexts.drop(before))
+                assertEquals(visible, edit.text.toString())
+                assertEquals(reading, inputFlow(service).value)
+                if (waitForResults) {
+                    val length = reading.length.toUByte()
+                    val ranked = if (suffix == "abc") "テストABC" else visible
+                    val alternative = if (ranked == visible) reading else visible
+                    displayRankedCandidates(service, reading, listOf(
+                        Candidate(ranked, 1, length, 100), Candidate(alternative, 1, length, 200),
+                    ))
+                    assertEquals(ranked, edit.text.toString())
+                    val writes = if (ranked == visible) listOf(visible) else listOf(visible, ranked)
+                    assertEquals(writes, connection.setComposingTexts.drop(before))
+                }
+            }
+            confirm(service, InputMode.ModeEnglish)
+            assertEquals(if (waitForResults) "テストABC" else "テストabc", edit.text.toString())
+            assertEquals(-1, BaseInputConnection.getComposingSpanStart(edit.text))
+        }
+    }
+
+    @Test
+    fun interruptedRankingDoesNotReplaceTheReleasedFlickPreview() {
+        val main = mock(MainLayoutBinding::class.java)
+        val edit = EditText(context)
+        val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
+        configureNazuna(service)
+        ReflectionHelpers.setField(service, "shortcutToolbarHiddenForCandidates", true)
+        ReflectionHelpers.setField(service, "flickEditorPreviewPreference", true)
+        processInput(service, main, "てす")
+        pendingRanking(service, "てす", listOf(Candidate("です", 1, 2u, 100))).invoke()
+        val arbiter = ReflectionHelpers.getField<ComposingTextArbiter>(service, "composingTextArbiter")
+        assertTrue(arbiter.showPreview("てすと", 1))
+        arbiter.releasePreview(leaveDisplayedText = true)
+
+        processInput(service, main, "てすと")
+        assertEquals(listOf("てすと"), connection.setComposingTexts)
+        displayRankedCandidates(service, "てすと", listOf(Candidate("テスト", 1, 3u, 100)))
+        ReflectionHelpers.setField(service, "currentInputModeForSession", InputMode.ModeEnglish)
+        processInput(service, main, "てすとa")
+        assertEquals(listOf("てすと", "テスト", "テストa"), connection.setComposingTexts)
+        confirm(service, InputMode.ModeEnglish)
+        assertEquals("テストa", edit.text.toString())
+    }
+
+    @Test
+    fun mixedFlickPreviewUsesReadingOffsetsAndRestoresTheConvertedPrefixOnCancel() {
+        val main = mock(MainLayoutBinding::class.java)
+        val edit = EditText(context)
+        val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
+        processInput(service, main, "きょう")
+        displayRankedCandidates(service, "きょう", listOf(
+            Candidate("今日", 1, 3u, 100, conversionSegments = listOf(CandidateConversionSegment(0, 3, "今日"))),
+        ))
+        ReflectionHelpers.setField(service, "currentInputModeForSession", InputMode.ModeEnglish)
+        val arbiter = ReflectionHelpers.getField<ComposingTextArbiter>(service, "composingTextArbiter")
+        fun preview(reading: String) {
+            val text = ReflectionHelpers.callInstanceMethod<CharSequence>(
+                service, "createFlickPreviewComposingText",
+                ClassParameter.from(String::class.java, reading),
+                ClassParameter.from(String::class.java, ""),
+            )
+            assertTrue(arbiter.showPreview(text, 1))
+        }
+
+        preview("きょうa")
+        assertEquals("今日a", edit.text.toString())
+        assertTrue(arbiter.cancelPreviewAndRestore())
+        assertEquals("今日", edit.text.toString())
+        preview("きょうa")
+        preview("きょうb")
+        assertEquals("今日b", edit.text.toString())
+        arbiter.releasePreview(leaveDisplayedText = true)
+        processInput(service, main, "きょうb")
+        confirm(service, InputMode.ModeEnglish)
+        assertEquals("今日b", edit.text.toString())
+        assertTrue(connection.setComposingTexts.none { it.startsWith("きょう") })
+    }
+
+    @Test
+    fun englishKeyDoesNotCarryAnUntypedPredictionIntoTheNextReading() {
+        val main = mock(MainLayoutBinding::class.java)
+        for (prediction in listOf(
+            Candidate("行きました", 1, 3u, 90, correctionMask = ConversionCorrection.TAIL_PREDICTION),
+            Candidate("行きました", CANDIDATE_TYPE_PREDICTION, 5u, 90),
+        )) {
+            val edit = EditText(context)
+            val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default)
+            processInput(service, main, "いきま")
+            displayRankedCandidates(service, "いきま", listOf(prediction))
+            ReflectionHelpers.setField(service, "currentInputModeForSession", InputMode.ModeEnglish)
+            processInput(service, main, "いきまa")
+            assertEquals(listOf("行きました", "いきまa"), connection.setComposingTexts)
+            confirm(service, InputMode.ModeEnglish)
+            assertEquals("いきまa", edit.text.toString())
+        }
+    }
+
+    @Test
+    fun pureEnglishAndLiveOffMixedInputStillShowEveryKeystrokeImmediately() {
+        val main = mock(MainLayoutBinding::class.java)
+        ReflectionHelpers.setField(main, "candidateTabLayout", mock(TabLayout::class.java))
+        for (live in listOf(true, false)) {
+            val (service, connection) = createHarness(EditText(context), TenKeyQWERTYMode.Default, liveConversion = live)
+            val prefix = if (live) "" else "てすと"
+            if (prefix.isNotEmpty()) processInput(service, main, prefix)
+            ReflectionHelpers.setField(service, "currentInputModeForSession", InputMode.ModeEnglish)
+            connection.setComposingTexts.clear()
+            val readings = listOf("a", "ab", "abc").map { prefix + it }
+            for (reading in readings) processInput(service, main, reading)
+            assertEquals(readings, connection.setComposingTexts)
         }
     }
 

@@ -274,6 +274,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.BunsetsuCand
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_ERA
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CALCULATION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PREDICTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FORMULA_TEX
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_FORMULA_UNICODE
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_LEARNED_DICTIONARY
@@ -6520,6 +6521,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val reading: String,
         val text: String,
         val segments: List<CandidateConversionSegment>,
+        val canExtendWithLatin: Boolean,
+        val isLatinExtension: Boolean = false,
     )
     private var liveConversionDisplay: LiveConversionDisplay? = null
     private var followPreeditBoundary = false
@@ -30808,6 +30811,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             (bunsetsuSeparation == true && bunsetusMultipleDetect) ||
             zenzEnableStatePreference == true || composingTextArbiter.isPreviewVisible()
         ) return
+        // On finger-up the preview has been released, but the editor already shows the
+        // next reading. Do not replace it with a provisional result for the previous key.
+        if (flickEditorPreviewPreference && cursorWrittenComposing?.text == next) return
         val top = candidateForAutomaticApplication(current, candidates) ?: return
         // The next key is already here. Keep the last matching row and composing text
         // together instead of flashing an unranked completion or a different fallback.
@@ -33446,10 +33452,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
             showInitialEnglishCaseCandidates(string, mainView)
             val previousPublish = candidatePublishVersion
+            val extension = mixedLatinExtension(string)
             if (activeCommitBatchEditDepth > 0 && tailPromotedDuringCommit &&
                 stringInTail.get().isEmpty() && cursorWrittenComposing?.text == string
             ) {
                 // The split tail is already visible. Rank it normally without rendering it again.
+                requestCandidateRefresh(CandidateShowFlag.Updating, string, typing = true)
+            } else if (extension != null) {
+                captureRerankerAnchorIfIdle()
+                // Keep the reading for ranking, but never flash it over the converted prefix.
+                if (setComposingText(styledPreEditText(extension.text, ""), 1)) {
+                    liveConversionDisplay = extension
+                    lastCandidate = extension.text
+                } else {
+                    deferredLiveComposingInput = string
+                }
                 requestCandidateRefresh(CandidateShowFlag.Updating, string, typing = true)
             } else if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY) {
                 handleTenKeyQwertyInput(string)
@@ -33749,6 +33766,33 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (isCustomRomajiPendingLatinInput(input)) return false
         if (JapaneseReadingEstimator.containsKanji(input)) return false
         return isLiveConversionEnable == true && input.length >= liveConversionStartLength
+    }
+
+    private fun mixedLatinExtension(input: String): LiveConversionDisplay? {
+        if (currentInputModeForSession != InputMode.ModeEnglish) return null
+        val previous = liveConversionDisplay ?: return null
+        if (!previous.canExtendWithLatin || !shouldStartLiveConversion(input) ||
+            currentInputBehavior != ResolvedInputBehavior.COMPOSING_TEXT ||
+            qwertyMode.value == TenKeyQWERTYMode.Custom || hasHardwareKeyboardConnected == true ||
+            currentInputType.isPassword() || currentInputType in numberTypes ||
+            hasConvertedKatakana || suppressSuggestions || suggestionClickNum > 0 || isHenkan.get() ||
+            stringInTail.get().isNotEmpty() || candidateRefreshRequests.value.input != previous.reading
+        ) return null
+
+        val base = previous.reading
+        if (!input.startsWith(base) || base.none { it.isHiragana() || it in 'ァ'..'ヺ' }) return null
+        val added = input.substring(base.length)
+        if (!added.isAllEnglishLetters()) return null
+        val text = previous.text + added
+        val written = cursorWrittenComposing ?: return null
+        // A touch preview can already be showing the new text when the finger lifts.
+        if (!composingTextArbiter.isPreviewVisible() &&
+            (written.caretOffset != written.text.length || (written.text != previous.text && written.text != text))
+        ) return null
+        val segments = if (previous.segments.isEmpty()) emptyList() else {
+            previous.segments + CandidateConversionSegment(base.length, input.length, added)
+        }
+        return previous.copy(reading = input, text = text, segments = segments, isLatinExtension = true)
     }
 
     private fun shouldDeferComposingForLiveConversion(input: String): Boolean {
@@ -34099,10 +34143,34 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val commitString = liveCandidateCommitString(input, candidate)
         // Once a candidate owns the composing display, an old toggle timer must not restore kana.
         if (qwertyMode.value == TenKeyQWERTYMode.Custom) resetCustomToggleState()
-        beginBatchEdit()
-        lastCandidate = commitString
-        val newSpannable = createSpannableWithTail(commitString)
         val previousWrite = cursorWrittenComposing
+        val matchingExtension = liveConversionDisplay?.takeIf {
+            it.isLatinExtension && it.reading == input && it.text == commitString &&
+                previousWrite?.text == commitString && previousWrite.caretOffset == commitString.length &&
+                stringInTail.get().isEmpty() && !composingTextArbiter.isPreviewVisible()
+        }
+        val display = if (shouldStartLiveConversion(input) && commitString != input) {
+            val segments = when {
+                candidate.effectiveLength != input.length -> emptyList()
+                candidate.conversionSegments.isNotEmpty() -> candidate.conversionSegments
+                latestCandidateSegmentInput == input -> latestCandidateSegmentsByString[commitString].orEmpty()
+                else -> emptyList()
+            }
+            LiveConversionDisplay(
+                input, commitString, segments.ifEmpty { matchingExtension?.segments.orEmpty() },
+                canExtendWithLatin = candidate.effectiveLength == input.length &&
+                    candidate.type != CANDIDATE_TYPE_PREDICTION &&
+                    (candidate.correctionMask and ConversionCorrection.TAIL_PREDICTION) == 0,
+            )
+        } else null
+        lastCandidate = commitString
+        // Flick-only input already has the final styling. Still adopt the ranked candidate's metadata.
+        if (matchingExtension != null && isFlickOnlyMode == true) {
+            liveConversionDisplay = display
+            return
+        }
+        beginBatchEdit()
+        val newSpannable = createSpannableWithTail(commitString)
         applyingLiveConversionComposingWrite = true
         try {
             setComposingTextAfterEdit(
@@ -34124,17 +34192,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             applyingLiveConversionComposingWrite = false
         }
         if (cursorWrittenComposing !== previousWrite || composingTextArbiter.isPreviewVisible()) {
-            val resolvedSegments = when {
-                candidate.effectiveLength != input.length -> emptyList()
-                candidate.conversionSegments.isNotEmpty() -> candidate.conversionSegments
-                latestCandidateSegmentInput == input -> latestCandidateSegmentsByString[commitString].orEmpty()
-                else -> emptyList()
-            }
-            liveConversionDisplay = if (shouldStartLiveConversion(input) && commitString != input) {
-                LiveConversionDisplay(input, commitString, resolvedSegments)
-            } else {
-                null
-            }
+            liveConversionDisplay = display
         }
         endBatchEdit()
     }
@@ -42177,6 +42235,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         text: String,
         composingTail: String,
     ): CharSequence {
+        val extension = if (composingTail.isEmpty()) mixedLatinExtension(text) else null
+        return styledPreEditText(extension?.text ?: text, composingTail)
+    }
+
+    private fun styledPreEditText(text: String, composingTail: String): CharSequence {
         return applyPreEditComposingSpans(
             spannableString = SpannableString(text + composingTail),
             inputLength = text.length,
