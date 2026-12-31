@@ -125,33 +125,38 @@
             android:clipToPadding="false"
             android:visibility="visible"
             app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toStartOf="@+id/suggestion_visibility"
+            app:layout_constraintEnd_toStartOf="@+id/suggestion_visibility_slot"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@+id/bunsetsu_edit_bar_container" />
 
         <!-- Visibility Toggle Button -->
-        <com.google.android.material.imageview.ShapeableImageView
-            android:id="@+id/suggestion_visibility"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+        <FrameLayout
+            android:id="@+id/suggestion_visibility_slot"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:background="@drawable/recyclerview_size_button_bg"
-            android:scaleType="center"
-            android:src="@drawable/outline_arrow_drop_down_24"
-            android:tint="@color/keyboard_icon_color"
-            android:visibility="gone"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toStartOf="@+id/keyboard_pet"
-            app:layout_constraintTop_toBottomOf="@+id/bunsetsu_edit_bar_container" />
+            app:layout_constraintTop_toBottomOf="@+id/bunsetsu_edit_bar_container">
+
+            <com.google.android.material.imageview.ShapeableImageView
+                android:id="@+id/suggestion_visibility"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="@drawable/recyclerview_size_button_bg"
+                android:scaleType="center"
+                android:src="@drawable/outline_arrow_drop_down_24"
+                android:tint="@color/keyboard_icon_color"
+                android:visibility="gone" />
+        </FrameLayout>
 
         <com.kazumaproject.markdownhelperkeyboard.keyboard_pet.KeyboardPetView
             android:id="@+id/keyboard_pet"
             android:layout_width="86dp"
             android:layout_height="0dp"
             android:visibility="gone"
-            app:layout_constraintBottom_toBottomOf="@id/suggestion_recycler_view"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintTop_toTopOf="@id/suggestion_recycler_view" />
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 

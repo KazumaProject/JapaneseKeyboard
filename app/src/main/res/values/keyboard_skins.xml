@@ -11,7 +11,7 @@
     <string name="keyboard_pet_summary">Add a cat or dog to your current theme. Choose a coat color and pattern.</string>
     <string name="keyboard_pet_active">Showing %1$s · %2$s</string>
     <string name="keyboard_pet_enable">Show on keyboard</string>
-    <string name="keyboard_pet_hint">Your pet appears on top of your current theme.</string>
+    <string name="keyboard_pet_hint">Add a pet to your current theme. Tap it while typing to open or close the full list of conversion candidates.</string>
     <string name="keyboard_pet_try">Try tapping the pet or the keys</string>
     <string name="keyboard_pet_cat">Susu (cat)</string>
     <string name="keyboard_pet_dog">Mugi (dog)</string>

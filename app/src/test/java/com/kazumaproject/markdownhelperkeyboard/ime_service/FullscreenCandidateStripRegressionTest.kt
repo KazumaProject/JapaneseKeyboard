@@ -22,6 +22,7 @@ import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
+import com.kazumaproject.markdownhelperkeyboard.keyboard_pet.PetSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateStripContent
@@ -186,6 +187,43 @@ class FullscreenCandidateStripRegressionTest {
             layoutContainer(harness.container, harness.binding)
         } else {
             shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test
+    fun petTogglesFullscreenWithOrWithoutTheArrowPreference() {
+        Robolectric.buildActivity(Activity::class.java).setup().use { activity ->
+            val harness = createHarness(candidateTabVisible = true, shortcutToolbarIntegrated = false)
+            val (service, container, binding) = harness
+            PetSettings(enabled = true).save(activity.get())
+            activity.get().setContentView(container)
+            invokeMethod(service, "setSuggestionRecyclerView", binding, binding.candidatesRowView.layoutManager)
+            layoutContainer(container, binding)
+            val pet = binding.keyboardPet
+            val collapsed = getField(service, "_suggestionViewStatus") as MutableStateFlow<*>
+            val idleHeight = pet.height
+            assertTrue(pet.isShown && idleHeight > 0)
+            pet.performClick()
+            assertEquals(true, collapsed.value)
+            publishComposingCandidates(harness)
+            assertEquals(idleHeight, pet.height)
+            assertFalse(binding.suggestionVisibility.isShown)
+            assertEquals(binding.suggestionRecyclerView.right, pet.left)
+            binding.suggestionVisibility.isEnabled = false
+            pet.performClick()
+            assertEquals(true, collapsed.value)
+            binding.suggestionVisibility.isEnabled = true
+            for (showArrow in listOf(true, false)) {
+                invokeMethod(service, "applyCandidateFullscreenButtonVisibility", showArrow)
+                pet.performClick()
+                assertEquals(false, collapsed.value)
+                setFullscreenExpanded(harness, true)
+                assertFalse(binding.suggestionVisibility.isShown)
+                assertTrue(pet.isShown)
+                pet.performClick()
+                assertEquals(true, collapsed.value)
+                setFullscreenExpanded(harness, false)
+            }
         }
     }
 

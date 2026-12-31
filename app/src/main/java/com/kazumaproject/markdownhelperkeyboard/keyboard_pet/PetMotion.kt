@@ -9,13 +9,25 @@ internal class PetMotion {
         var y = 0f
         var start = PAST
         var deleting = false
+        var pointerId = NO_POINTER
+        var released = PAST
+        val held get() = pointerId != NO_POINTER
+
+        fun release(now: Long) {
+            if (!held) return
+            pointerId = NO_POINTER
+            released = now
+        }
 
         fun extend(now: Long, dog: Boolean): Float {
             val age = now - start
             val lead = if (dog) 8 else 22
             val travel = if (dog) 106 else 77
             val t = ((age - lead) / travel.toFloat()).coerceIn(0f, 1f)
-            return (1 - (1 - t) * (1 - t)) * (1 - smooth((age - 174) / 174f))
+            val amount = 1 - (1 - t) * (1 - t)
+            // Let a quick tap land, but never start returning during a long press.
+            if (held) return amount
+            return amount * (1 - smooth((now - maxOf(start + 174L, released)) / 174f))
         }
     }
 
@@ -32,18 +44,42 @@ internal class PetMotion {
     private var raised = 0f
     private var braced = 0f
 
-    fun reach(now: Long, x: Float, y: Float, anchorX: Float, deleting: Boolean) {
+    fun reach(now: Long, x: Float, y: Float, anchorX: Float, deleting: Boolean, pointerId: Int = NO_POINTER) {
+        if (left.held && right.held) return
         val gap = now - hit
         streak = if (gap < 225) streak + 1 else 1
-        lastPaw = if (gap < 268) {
-            if (lastPaw === left) right else left
-        } else if (x > anchorX) right else left
+        lastPaw = when {
+            left.held -> right
+            right.held -> left
+            gap < 268 -> if (lastPaw === left) right else left
+            x > anchorX -> right
+            else -> left
+        }
+        lastPaw.pointerId = pointerId
+        lastPaw.released = now
         lastPaw.x = x
         lastPaw.y = y
         lastPaw.start = now
         lastPaw.deleting = deleting
         hit = now
         stroked = PAST
+    }
+
+    fun move(pointerId: Int, x: Float, y: Float) {
+        val paw = when (pointerId) {
+            left.pointerId -> left
+            right.pointerId -> right
+            else -> return
+        }
+        paw.x = x
+        paw.y = y
+    }
+
+    fun release(now: Long, pointerId: Int = NO_POINTER) {
+        if (pointerId == NO_POINTER || left.pointerId == pointerId) left.release(now)
+        if (pointerId == NO_POINTER || right.pointerId == pointerId) right.release(now)
+        if (left.held) lastPaw = left
+        if (right.held) lastPaw = right
     }
 
     fun pat(now: Long) {
@@ -62,9 +98,10 @@ internal class PetMotion {
         val age = now - hit
         val patAge = patAge(now)
         val idle = now % 4800
-        val resting = age > 1000 && patAge > 1250
+        val contactAge = if (left.held || right.held) 0L else now - maxOf(left.released, right.released)
+        val resting = contactAge > 1000 && patAge > 1250
         val glance = if (resting) pulse(idle, 270, 499, 970, 1400) else 0f
-        val follow = 1f - smooth((age - if (dog) 375 else 640) / if (dog) 460f else 230f)
+        val follow = 1f - smooth((contactAge - if (dog) 375 else 640) / if (dog) 460f else 230f)
         val lean = pulse(age, 30, 138, 240, 490)
         val pop = if (dog) pulse(age, 0, 48, 63, 125) else 0f
         val pat = pulse(patAge, 0, 115, 741, 1110)
@@ -107,13 +144,14 @@ internal class PetMotion {
             rightPhase = ((now - right.start) / 165f).coerceAtMost(2f)
         }
         return when {
-            age < 390 || patAge < 650 -> 16L
+            age < 390 || (!left.held && !right.held && contactAge < 200) || patAge < 650 -> 16L
             !resting || idle < 1660 -> 34L
             else -> 4800L - idle
         }
     }
 
     private companion object {
+        const val NO_POINTER = -1
         const val PAST = -10_000L
         fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
         fun smooth(value: Float): Float {

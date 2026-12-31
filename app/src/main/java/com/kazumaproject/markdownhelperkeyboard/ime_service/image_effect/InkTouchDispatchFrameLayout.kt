@@ -25,6 +25,11 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
             val body = findViewById<View>(R.id.keyboard_touch_effect_container) ?: return 0
             val bodyHeight = body.layoutParams.height
             if (bodyHeight <= 0) return 0
+            return bodyHeight + paddingBottom + stableStripHeight
+        }
+
+    internal val stableStripHeight: Int
+        get() {
             val portrait = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
             val stripDp = if (portrait) {
                 minOf(AppPreference.candidate_view_empty_height_dp ?: 60,
@@ -33,7 +38,7 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
                 minOf(AppPreference.candidate_view_empty_height_dp_landscape ?: 60,
                     AppPreference.candidate_view_height_dp_landscape ?: 60)
             }
-            return bodyHeight + paddingBottom + context.dpToPx(stripDp)
+            return context.dpToPx(stripDp)
         }
 
     private val skinFlow = SkinFlowController(this)
@@ -101,6 +106,10 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
         }
 
     var suppressTouchEffectMotionEvents: Boolean = false
+        set(value) {
+            if (value) keyboardPet?.releaseTouches()
+            field = value
+        }
 
     var inputDispatchObserver: ((MotionEvent, Boolean) -> Unit)? = null
 
@@ -233,6 +242,7 @@ class InkTouchDispatchFrameLayout @JvmOverloads constructor(
 
     private fun dispatchToFallbackTarget(target: View, source: MotionEvent): Boolean {
         if (!target.isAttachedToWindow) {
+            keyboardPet?.releaseTouches()
             clearFallbackTarget()
             return true
         }

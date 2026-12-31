@@ -39,6 +39,7 @@ internal class KeyboardPetView @JvmOverloads constructor(
     private var listener: DisposablePreferenceListener? = null
     private var pet: PetAppearance? = null
     private var motion: PetMotion? = null
+    internal var toggleCandidates: (() -> Boolean)? = null
     private val painter by lazy { KeyboardPetPainter() }
     private val normalWidth by lazy { layoutParams.width }
     private var previewKeys = 0
@@ -67,7 +68,9 @@ internal class KeyboardPetView @JvmOverloads constructor(
         listener = DisposablePreferenceListener { _, key ->
             if (key == null || key.startsWith(PetSettings.PREFIX)) applySettings()
         }.also { prefs.registerOnSharedPreferenceChangeListener(it) }
-        setOnClickListener { pat() }
+        setOnClickListener {
+            if (toggleCandidates?.invoke() != true) pat()
+        }
         applySettings()
     }
 
@@ -78,6 +81,7 @@ internal class KeyboardPetView @JvmOverloads constructor(
         pet = appearance
         host?.keyboardPet = if (appearance == null) null else this
         visibility = if (appearance == null) GONE else VISIBLE
+        if (appearance == null) restoreButton()
         contentDescription = context.getString(
             if (settings.selected == PetKind.CAT) R.string.keyboard_pet_cat else R.string.keyboard_pet_dog
         )
@@ -89,6 +93,7 @@ internal class KeyboardPetView @JvmOverloads constructor(
         listener?.dispose(PreferenceManager.getDefaultSharedPreferences(context))
         listener = null
         host?.let {
+            restoreButton()
             if (it.keyboardPet === this) it.keyboardPet = null
             pet = null
             // The candidate strip can be attached to its own panel without a keyboard.
@@ -141,22 +146,33 @@ internal class KeyboardPetView @JvmOverloads constructor(
         drawPet(canvas, minOf(width / 86f, rim / 63f))
     }
 
-    /** Reserve the expand button and three candidate touch targets before measuring the row. */
+    private fun restoreButton() {
+        (parent as? ViewGroup)?.findViewById<View>(R.id.suggestion_visibility_slot)?.visibility = VISIBLE
+    }
+
+    /** The pet replaces the expand button while leaving room for three candidates. */
     internal fun fitToStrip(availableWidth: Int) {
         val strip = parent as? ViewGroup ?: return
-        val expand = strip.findViewById<View>(R.id.suggestion_visibility) ?: return
+        val root = host ?: return
+        val slot = strip.findViewById<View>(R.id.suggestion_visibility_slot) ?: return
+        val row = strip.findViewById<View>(R.id.suggestion_recycler_view) ?: return
         val target = context.dpToPx(48)
-        // Reserve the button even when idle so the pet stays put on the first keystroke.
-        val remaining = availableWidth - strip.paddingLeft - strip.paddingRight -
-            expand.layoutParams.width - 3 * target
-        val show = remaining >= target &&
-            strip.findViewById<View>(R.id.suggestion_recycler_view)?.visibility == VISIBLE &&
-            host?.findViewById<View>(R.id.candidates_row_view)?.visibility != VISIBLE
+        val remaining = availableWidth - strip.paddingLeft - strip.paddingRight - 3 * target
+        val show = remaining >= target && row.visibility == VISIBLE
+        slot.visibility = if (show) GONE else VISIBLE
         visibility = if (show) VISIBLE else GONE
         if (show) {
             val slotWidth = minOf(normalWidth, remaining)
-            if (layoutParams.width != slotWidth) {
-                layoutParams = layoutParams.apply { width = slotWidth }
+            // At the start of a preedit the entire reading can be in the tail, with
+            // a zero-height candidate list. Keep a separate, tappable perch.
+            val slotHeight = if (keyArea?.id == R.id.floating_keyboard_touch_effect_container) {
+                row.layoutParams.height
+            } else root.stableStripHeight
+            if (layoutParams.width != slotWidth || layoutParams.height != slotHeight) {
+                layoutParams = layoutParams.apply {
+                    width = slotWidth
+                    height = slotHeight
+                }
             }
         }
     }
@@ -167,7 +183,6 @@ internal class KeyboardPetView @JvmOverloads constructor(
         val row = strip.findViewById<View>(R.id.suggestion_recycler_view)
         val keys = keyArea ?: return
         if (!isShown || width == 0 || height == 0 || row?.isShown != true || keys.parent == null ||
-            root.findViewById<View>(R.id.candidates_row_view)?.isShown == true ||
             strip.findViewById<View>(R.id.delete_scrubber_preview_bar)?.isShown == true
         ) {
             if (motion != null) resetMotion()
@@ -177,13 +192,7 @@ internal class KeyboardPetView @JvmOverloads constructor(
         root.offsetDescendantRectToMyCoords(keys, board)
         getDrawingRect(bounds)
         root.offsetDescendantRectToMyCoords(this, bounds)
-        // The candidate list may be shorter than the strip. Keep feet on the key edge.
-        val separateBar = root.findViewById<View>(R.id.candidate_tab_layout)?.isShown == true ||
-            root.findViewById<View>(R.id.shortcut_toolbar_recyclerview)?.isShown == true ||
-            strip.findViewById<View>(R.id.bunsetsu_edit_bar_container)?.isShown == true ||
-            strip.findViewById<View>(R.id.voice_input_bar_container)?.isShown == true
-        val top = if (separateBar) bounds.top else root.paddingTop
-        val scale = minOf(width / 88f, (board.top - top) / 62f)
+        val scale = minOf(width / 88f, height / 62f)
         originX = bounds.exactCenterX() - scale * 4f
         drawPet(canvas, scale)
     }
@@ -226,9 +235,9 @@ internal class KeyboardPetView @JvmOverloads constructor(
     }
 
     private fun drawPrint(canvas: Canvas, paw: PetMotion.Paw, now: Long, scale: Float, color: Int) {
-        val age = now - paw.start
-        if (paw.deleting || age !in 130L..535L) return
-        val t = (age - 130) / 405f
+        val age = now - maxOf(paw.start + 130L, paw.released)
+        if (paw.held || paw.deleting || age !in 0L..405L) return
+        val t = age / 405f
         paint.color = color
         paint.alpha = (185 * (1 - t)).toInt()
         canvas.withSave {
@@ -242,24 +251,62 @@ internal class KeyboardPetView @JvmOverloads constructor(
         }
     }
 
+    // The settings preview sits over its sample keys. Keep their click listeners for
+    // keyboard and accessibility activation; use actual touch positions for gestures.
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (previewKeys == 0 || motion == null) return super.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && event.y < board.top) return false
+        observeKeys(event)
+        return true
+    }
+
+    internal fun releaseTouches() {
+        motion?.release(SystemClock.uptimeMillis())
+    }
+
     /** Called after normal or fallback dispatch. Never retains an event or reads text. */
     internal fun observeKeys(event: MotionEvent, target: View? = null) {
-        val root = host ?: return
-        if (motion == null || root.suppressTouchEffectMotionEvents) return
-        if (event.actionMasked != MotionEvent.ACTION_DOWN &&
-            event.actionMasked != MotionEvent.ACTION_POINTER_DOWN) return
-        val index = event.actionIndex
-        var x = event.getX(index)
-        var y = event.getY(index)
-        if (target != null) {
+        val active = motion ?: return
+        val root = host
+        val action = event.actionMasked
+        if (action == MotionEvent.ACTION_CANCEL || root?.suppressTouchEffectMotionEvents == true ||
+            root?.findViewById<View>(R.id.candidates_row_view)?.isShown == true ||
+            !animationsEnabled() || getCurrentInputTypeForIME2(editor?.currentInputEditorInfo).isPassword()
+        ) {
+            releaseTouches()
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        var dx = 0f
+        var dy = 0f
+        if (target != null && root != null) {
             target.getDrawingRect(touchBounds)
             root.offsetDescendantRectToMyCoords(target, touchBounds)
-            x += touchBounds.left
-            y += touchBounds.top
+            dx = touchBounds.left.toFloat()
+            dy = touchBounds.top.toFloat()
         }
-        if (!board.contains(x.toInt(), y.toInt())) return
-        if (getCurrentInputTypeForIME2(editor?.currentInputEditorInfo).isPassword()) return
-        reach(x, y, isDeleteAt(root, x, y))
+        if (action == MotionEvent.ACTION_DOWN) {
+            active.release(now)
+        } else {
+            // A pointer going down or up can also carry new coordinates for the other finger.
+            for (i in 0 until event.pointerCount) {
+                active.move(event.getPointerId(i), event.getX(i) + dx - board.left, event.getY(i) + dy - board.top)
+            }
+        }
+        when (action) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val i = event.actionIndex
+                val x = event.getX(i) + dx
+                val y = event.getY(i) + dy
+                if (board.contains(x.toInt(), y.toInt())) {
+                    active.reach(now, x - board.left, y - board.top, originX - board.left,
+                        root != null && isDeleteAt(root, x, y), event.getPointerId(i))
+                }
+            }
+            MotionEvent.ACTION_UP -> active.release(now)
+            MotionEvent.ACTION_POINTER_UP -> active.release(now, event.getPointerId(event.actionIndex))
+        }
+        frame.run()
     }
 
     private fun isDeleteAt(group: ViewGroup, x: Float, y: Float): Boolean {

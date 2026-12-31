@@ -11,7 +11,7 @@
     <string name="keyboard_pet_summary">今のテーマに猫や犬を追加。毛色と模様を選べます。</string>
     <string name="keyboard_pet_active">%1$sを表示中 · %2$s</string>
     <string name="keyboard_pet_enable">キーボードに表示</string>
-    <string name="keyboard_pet_hint">テーマはそのまま、ペットだけを追加します。</string>
+    <string name="keyboard_pet_hint">今のテーマにペットを追加します。変換候補があるときは、ペットをタップして候補一覧を開閉できます。</string>
     <string name="keyboard_pet_try">ペットやキーをタップしてみよう</string>
     <string name="keyboard_pet_cat">スス（猫）</string>
     <string name="keyboard_pet_dog">ムギ（犬）</string>

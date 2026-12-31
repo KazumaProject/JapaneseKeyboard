@@ -56,17 +56,26 @@ class IndependentKeyboardTouchTest {
         val dispatch: (MotionEvent) -> Unit
     )
 
-    @Test fun legacyGojuonAcceptsANonzeroFirstPointerId() {
-        val k = keyboard(Kind.GOJUON, enabled = false)
+    @Test fun legacyGojuonAcceptsANonzeroFirstPointerId() = checkNonzeroFirstPointer(Kind.GOJUON)
+    @Test fun legacyTenKeyAcceptsANonzeroFirstPointerId() = checkNonzeroFirstPointer(Kind.TENKEY)
+
+    private fun checkNonzeroFirstPointer(kind: Kind) {
+        val k = keyboard(kind, enabled = false)
         val a = pointer(3, k.keys[0])
         send(k, MotionEvent.ACTION_DOWN, 0, a, realDispatch = true)
         send(k, MotionEvent.ACTION_UP, 0, a, realDispatch = true)
         assertEquals(k.names.take(1), k.committed)
     }
 
-    @Test fun legacyGojuonTracksSparsePointerIdsWhenIndicesAndReleaseOrderChange() {
+    @Test fun legacyGojuonTracksSparsePointerIdsWhenIndicesAndReleaseOrderChange() =
+        checkSparsePointerIds(Kind.GOJUON)
+
+    @Test fun legacyTenKeyTracksSparsePointerIdsWhenIndicesAndReleaseOrderChange() =
+        checkSparsePointerIds(Kind.TENKEY)
+
+    private fun checkSparsePointerIds(kind: Kind) {
         for (secondFirst in listOf(false, true)) {
-            val k = keyboard(Kind.GOJUON, enabled = false)
+            val k = keyboard(kind, enabled = false)
             val a = pointer(3, k.keys[0])
             val ka = pointer(9, k.keys[1])
             send(k, MotionEvent.ACTION_DOWN, 0, a, realDispatch = true)

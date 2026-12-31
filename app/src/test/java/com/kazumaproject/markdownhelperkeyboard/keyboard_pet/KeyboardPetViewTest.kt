@@ -14,6 +14,7 @@ import android.widget.LinearLayout
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.ime_service.composing_guide.CandidateSurfaceHost
+import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,6 +45,7 @@ class KeyboardPetViewTest {
     @After fun tearDown() = owner.close()
 
     private fun attach() {
+        AppPreference.init(context)
         binding.candidateTabLayout.visibility = View.GONE
         binding.shortcutToolbarRecyclerview.visibility = View.GONE
         binding.suggestionRecyclerView.layoutParams.height = 60
@@ -53,8 +55,8 @@ class KeyboardPetViewTest {
         layout()
     }
 
-    private fun layout(width: Int = 360) {
-        val height = 60 + binding.keyboardTouchEffectContainer.layoutParams.height
+    private fun layout(width: Int = 360, stripHeight: Int = 60) {
+        val height = stripHeight + binding.keyboardTouchEffectContainer.layoutParams.height
         host.measure(
             View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
@@ -65,7 +67,7 @@ class KeyboardPetViewTest {
     @Test fun enablingReservesOnlyTheEndOfTheStripAndDisablingRestoresIt() {
         attach()
         val row = binding.suggestionRecyclerView
-        val expand = binding.suggestionVisibility
+        val expand = binding.suggestionVisibilitySlot
         val originalWidth = row.width
         assertEquals(View.GONE, pet.visibility)
         assertNull(host.keyboardPet)
@@ -77,9 +79,9 @@ class KeyboardPetViewTest {
         assertEquals(View.VISIBLE, pet.visibility)
         assertTrue(pet.width > 0)
         assertEquals(row.height, pet.height)
-        assertEquals(originalWidth - pet.width, row.width)
-        assertEquals(row.right, expand.left)
-        assertEquals(expand.right, pet.left)
+        assertEquals(View.GONE, expand.visibility)
+        assertEquals(host.width - pet.width, row.width)
+        assertEquals(row.right, pet.left)
         assertEquals(host.width, pet.right)
 
         enabled.copy(selected = PetKind.DOG).save(context)
@@ -96,35 +98,35 @@ class KeyboardPetViewTest {
         attach()
         val fullWidth = pet.width
         val row = binding.suggestionRecyclerView
-        val expand = binding.suggestionVisibility
+        val expand = binding.suggestionVisibilitySlot
 
         layout(128) // Minimum keyboard width (32%) on a 400dp display.
         assertEquals(View.GONE, pet.visibility)
         assertEquals(host.width - expand.width, row.width)
         assertEquals(host.width, expand.right)
 
-        layout(240)
+        layout(204)
         assertEquals(View.VISIBLE, pet.visibility)
         assertTrue(pet.width in 48 until fullWidth)
         assertTrue(row.width >= 3 * 48)
-        assertEquals(expand.right, pet.left)
+        assertEquals(View.GONE, expand.visibility)
+        assertEquals(row.right, pet.left)
 
         layout()
         assertEquals(fullWidth, pet.width)
         assertSame(pet, host.keyboardPet)
     }
 
-    @Test fun expandingCandidatesReleasesThePetSlotUntilTheListCloses() {
+    @Test fun expandingCandidatesKeepsThePetInPlaceToCloseTheList() {
         enabled.save(context)
         attach()
         val row = binding.suggestionRecyclerView
         val normalWidth = row.width
-        val petWidth = pet.width
         binding.candidatesRowView.visibility = View.VISIBLE
         layout()
-        assertEquals(View.GONE, pet.visibility)
-        assertEquals(normalWidth + petWidth, row.width)
-        assertEquals(host.width, binding.suggestionVisibility.right)
+        assertEquals(View.VISIBLE, pet.visibility)
+        assertEquals(normalWidth, row.width)
+        assertFalse(binding.suggestionVisibility.isShown)
 
         binding.candidatesRowView.visibility = View.GONE
         layout()
@@ -137,6 +139,7 @@ class KeyboardPetViewTest {
         attach()
         val row = binding.suggestionRecyclerView
         val dockedWidth = row.width
+        val arrowWidth = binding.suggestionVisibility.layoutParams.width
         val panel = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         parent.addView(panel)
         val surface = CandidateSurfaceHost(
@@ -150,7 +153,7 @@ class KeyboardPetViewTest {
         )
         panel.layout(0, 0, host.width, 240)
         assertNull(host.keyboardPet)
-        assertEquals(host.width - binding.suggestionVisibility.width, row.width)
+        assertEquals(host.width - arrowWidth, row.width)
         assertEquals(View.GONE, pet.visibility)
 
         surface.detach()
@@ -181,7 +184,137 @@ class KeyboardPetViewTest {
         layout()
         assertNull(host.keyboardPet)
         assertEquals(View.GONE, pet.visibility)
-        assertEquals(host.width, binding.suggestionVisibility.right)
+        assertEquals(host.width, binding.suggestionVisibilitySlot.right)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun changingCandidateHeightKeepsTheSamePetAtTheKeyEdge() {
+        enabled.save(context)
+        attach()
+        fun silhouette(stripHeight: Int): Pair<Int, Int> {
+            val row = binding.suggestionRecyclerView
+            row.layoutParams = row.layoutParams.apply { height = stripHeight }
+            layout(stripHeight = stripHeight)
+            assertEquals(stripHeight, row.height)
+            assertEquals(40, pet.height)
+            val bitmap = Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)
+            pet.drawOnKeyboard(Canvas(bitmap))
+            val rim = binding.keyboardTouchEffectContainer.top
+            val pixels = IntArray(pet.width * 48)
+            bitmap.getPixels(pixels, 0, pet.width, pet.left, rim - 40, pet.width, 48)
+            val opaque = pixels.indices.filter { pixels[it] ushr 24 > 127 }
+            assertTrue(opaque.isNotEmpty())
+            return opaque.first() / pet.width to opaque.last() / pet.width
+        }
+        for ((idle, typing) in listOf(40 to 80, 80 to 40)) {
+            AppPreference.candidate_view_empty_height_dp = idle
+            AppPreference.candidate_view_height_dp = typing
+            assertEquals(silhouette(idle), silhouette(typing))
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun emptyRowAtStartOfPreeditKeepsThePetVisibleAndTappable() {
+        enabled.save(context)
+        attach()
+        binding.suggestionVisibility.visibility = View.GONE
+        val row = binding.suggestionRecyclerView
+        row.layoutParams = row.layoutParams.apply { height = FrameLayout.LayoutParams.WRAP_CONTENT }
+        layout()
+        assertEquals(0, binding.suggestionRecyclerView.height)
+        assertEquals(60, pet.height)
+        assertTrue(pet.isShown)
+        assertTrue(pet.performClick())
+        val bitmap = Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)
+        pet.drawOnKeyboard(Canvas(bitmap))
+        val pixels = IntArray(pet.width * pet.height)
+        val top = binding.keyboardTouchEffectContainer.top - pet.height
+        bitmap.getPixels(pixels, 0, pet.width, pet.left, top, pet.width, pet.height)
+        assertTrue(pixels.any { it != 0 })
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun holdingAndSlidingMovesTheSamePawUntilReleaseOrCancel() {
+        enabled.save(context)
+        val actions = mutableListOf<Int>()
+        val key = object : View(context) {
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                actions.add(event.actionMasked)
+                return true
+            }
+        }
+        host.addView(key, FrameLayout.LayoutParams(240, 64, Gravity.BOTTOM or Gravity.START))
+        attach()
+        val bitmap = Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)
+        val y = key.top + 32
+        fun pawAt(x: Int): Boolean {
+            bitmap.eraseColor(0)
+            pet.drawOnKeyboard(Canvas(bitmap))
+            return bitmap.getPixel(x, y) != 0
+        }
+        assertFalse(pawAt(30))
+        for (end in listOf(MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL)) {
+            val down = SystemClock.uptimeMillis()
+            fun send(action: Int, x: Int) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x.toFloat(), y.toFloat(), 0)
+                try {
+                    assertTrue(host.dispatchTouchEvent(event))
+                } finally {
+                    event.recycle()
+                }
+            }
+            actions.clear()
+            send(MotionEvent.ACTION_DOWN, 30)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(1500))
+            assertTrue(pawAt(30))
+            send(MotionEvent.ACTION_MOVE, 196)
+            assertFalse(pawAt(30))
+            assertTrue(pawAt(196))
+            send(end, 196)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(600))
+            assertFalse(pawAt(196))
+            assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, end), actions)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun secondPointerDownAlsoMovesTheHeldPawWithoutAnInterveningMove() {
+        enabled.save(context)
+        val keyboard = binding.keyboardViewStub.inflate().apply { visibility = View.VISIBLE }
+        attach()
+        val bitmap = Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)
+        pet.drawOnKeyboard(Canvas(bitmap))
+        val down = SystemClock.uptimeMillis()
+        val row = keyboard.top + keyboard.height * 3 / 8
+        fun send(action: Int, vararg positions: Float) {
+            val event = MotionEvent.obtain(
+                down, SystemClock.uptimeMillis(), action, positions.size,
+                Array(positions.size) { i -> MotionEvent.PointerProperties().apply { id = if (i == 0) 7 else 3 } },
+                Array(positions.size) { i -> MotionEvent.PointerCoords().apply { x = positions[i]; y = row.toFloat() } },
+                0, 0, 1f, 1f, 0, 0, 0, 0
+            )
+            try {
+                assertTrue(host.dispatchTouchEvent(event))
+            } finally {
+                event.recycle()
+            }
+        }
+        send(MotionEvent.ACTION_DOWN, 108f)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+        send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 175f, 263f)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+        bitmap.eraseColor(0)
+        pet.drawOnKeyboard(Canvas(bitmap))
+        assertTrue(bitmap.getPixel(263, row) != 0)
+        assertTrue(bitmap.getPixel(175, row) != 0)
+        assertEquals(0, bitmap.getPixel(108, row))
+        send(MotionEvent.ACTION_MOVE, 175f, 260f)
+        send(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 175f, 260f)
+        send(MotionEvent.ACTION_UP, 175f)
     }
 
     @Test

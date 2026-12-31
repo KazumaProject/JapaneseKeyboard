@@ -1992,11 +1992,14 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                     if (popupSkinId != KeyboardSkinId.DEFAULT) hideAllPopWindow()
                     skinGuide?.dismiss()
                     clearLongPressPresentation()
-                    val key = pressedKeyByMotionEvent(event, 0)
+                    val key = pressedKeyByMotionEvent(event, event.actionIndex)
                     flickListener?.onFlick(GestureType.Down, key, null)
 
                     val (initialX, initialY) = getRawCoordinates(event, event.actionIndex)
-                    pressedKey = PressedKey(key = key, pointer = 0, initialX = initialX, initialY = initialY)
+                    pressedKey = PressedKey(
+                        key = key, pointer = event.getPointerId(event.actionIndex),
+                        initialX = initialX, initialY = initialY
+                    )
                     activeGestureTracker.reset(0f, 0f, event.eventTime)
 
                     if (isCursorMode) {
@@ -2067,21 +2070,15 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                 }
 
                 MotionEvent.ACTION_MOVE -> {
+                    // The ID survives a lift of another finger, but its index may change.
+                    val index = event.findPointerIndex(pressedKey.pointer)
+                    if (index < 0) return false
                     if (isCursorMode) {
-                        // sensitivity threshold in pixels
                         val threshold = 16f
-
-                        // 1) get the tracked pointer index
-                        val pointer = pressedKey.pointer
-
-                        // 2) read its current raw X–Y
-                        val (currentX, currentY) = getRawCoordinates(event, pointer)
-
-                        // 3) compute delta since last origin
+                        val (currentX, currentY) = getRawCoordinates(event, index)
                         val dx = currentX - pressedKey.initialX
                         val dy = currentY - pressedKey.initialY
 
-                        // 4) only handle if movement exceeds threshold and one axis dominates
                         if (abs(dx) > abs(dy) && abs(dx) > threshold) {
                             // horizontal move
                             if (dx < 0f) {
@@ -2117,11 +2114,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                         return true
                     }
 
-                    val gestureType = if (event.pointerCount == 1) {
-                        getGestureType(event, 0)
-                    } else {
-                        getGestureType(event, pressedKey.pointer)
-                    }
+                    val gestureType = getGestureType(event, index)
                     flickTextPreviewEmitter.update(
                         resolveTextSelection(pressedKey.key, gestureType)
                     )
@@ -2163,11 +2156,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                     }
                     if (event.pointerCount == 2) {
                         isLongPressed = false
-                        val pointer = event.getPointerId(event.actionIndex)
-                        val key = pressedKeyByMotionEvent(event, pointer)
-                        val gestureType2 = getGestureType(
-                            event, if (pointer == 0) 1 else 0, isRelease = true
-                        )
+                        val index = event.actionIndex
+                        val key = pressedKeyByMotionEvent(event, index)
+                        val gestureType2 = getGestureType(event, 1 - index, isRelease = true)
                         if (pressedKey.key == Key.KeyDakutenSmall && currentInputMode.value == InputMode.ModeNumber) {
                             setNumberSmallKeyPresentation()
                         }
@@ -2175,9 +2166,9 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                         (getButtonFromKey(pressedKey.key) as? AppCompatButton)?.let { button ->
                             setTextForMode(button, currentInputMode.value)
                         }
-                        val (initialX, initialY) = getRawCoordinates(event, event.actionIndex)
+                        val (initialX, initialY) = getRawCoordinates(event, index)
                         pressedKey = pressedKey.copy(
-                            key = key, pointer = pointer, initialX = initialX, initialY = initialY
+                            key = key, pointer = event.getPointerId(index), initialX = initialX, initialY = initialY
                         )
                         activeGestureTracker.reset(0f, 0f, event.eventTime)
                         setKeyPressed()
@@ -2206,7 +2197,7 @@ class TenKey(context: Context, attributeSet: AttributeSet) :
                             resetLongPressAction()
                             if (isCursorMode) return true
                             val gestureType = getGestureType(
-                                event, event.getPointerId(event.actionIndex), isRelease = true
+                                event, event.actionIndex, isRelease = true
                             )
                             Log.d("TenKey: ACTION_POINTER_UP", "called [${pressedKey.key}]")
                             dispatchResolvedGesture(pressedKey.key, gestureType)
