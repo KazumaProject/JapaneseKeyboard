@@ -1,10 +1,14 @@
 package com.kazumaproject.markdownhelperkeyboard.keyboard_pet
 
 import android.content.Context
+import androidx.annotation.StringRes
 import androidx.preference.PreferenceManager
+import com.kazumaproject.markdownhelperkeyboard.R
 
-internal enum class PetKind(val defaultColor: Int) {
-    CAT(0xff45465d.toInt()), DOG(0xffe79141.toInt()),
+internal enum class PetKind(val defaultColor: Int, @StringRes val titleRes: Int) {
+    CAT(0xff45465d.toInt(), R.string.keyboard_pet_cat),
+    DOG(0xffe79141.toInt(), R.string.keyboard_pet_dog),
+    CHAMELEON(0xff92ca4c.toInt(), R.string.keyboard_pet_chameleon),
 }
 
 internal enum class PetPattern { PLAIN, STRIPES, PATCHES, SPOTS }
@@ -20,20 +24,26 @@ internal data class PetSettings(
     val enabled: Boolean = false,
     val cat: PetAppearance = PetAppearance(PetKind.CAT),
     val dog: PetAppearance = PetAppearance(PetKind.DOG),
+    val chameleon: PetAppearance = PetAppearance(PetKind.CHAMELEON),
     val selected: PetKind = PetKind.CAT,
 ) {
-    val appearance get() = if (selected == PetKind.CAT) cat else dog
+    val appearance get() = when (selected) {
+        PetKind.CAT -> cat
+        PetKind.DOG -> dog
+        PetKind.CHAMELEON -> chameleon
+    }
 
     fun withAppearance(value: PetAppearance): PetSettings = when (value.kind) {
         PetKind.CAT -> copy(cat = value, selected = value.kind)
         PetKind.DOG -> copy(dog = value, selected = value.kind)
+        PetKind.CHAMELEON -> copy(chameleon = value, selected = value.kind)
     }
 
     fun save(context: Context) {
         val edit = PreferenceManager.getDefaultSharedPreferences(context).edit()
             .putBoolean(ENABLED, enabled)
             .putString(SELECTED, selected.name)
-        for (coat in listOf(cat, dog)) {
+        for (coat in listOf(cat, dog, chameleon)) {
             edit.putInt(colorKey(coat.kind), coat.color)
             edit.putString(patternKey(coat.kind), coat.pattern.name)
         }
@@ -59,8 +69,11 @@ internal data class PetSettings(
             }
             val selected = prefs.getString(SELECTED, null)
             return PetSettings(
-                prefs.getBoolean(ENABLED, false), coat(PetKind.CAT), coat(PetKind.DOG),
-                PetKind.entries.firstOrNull { it.name == selected } ?: PetKind.CAT,
+                enabled = prefs.getBoolean(ENABLED, false),
+                cat = coat(PetKind.CAT),
+                dog = coat(PetKind.DOG),
+                chameleon = coat(PetKind.CHAMELEON),
+                selected = PetKind.entries.firstOrNull { it.name == selected } ?: PetKind.CAT,
             )
         }
     }

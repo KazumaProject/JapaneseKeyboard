@@ -8,14 +8,15 @@
     <string name="keyboard_skin_summary">着せ替えの色・キー・ポップアップを使用します。既存の色や背景の設定は保存され、デフォルトに戻すと復元されます。</string>
     <string name="keyboard_skin_choose">テーマを選択</string>
     <string name="keyboard_pet_title">キーボードペット</string>
-    <string name="keyboard_pet_summary">今のテーマに猫や犬を追加。毛色と模様を選べます。</string>
+    <string name="keyboard_pet_summary">今のテーマに猫や犬、カメレオンを追加。色と模様を選べます。</string>
     <string name="keyboard_pet_active">%1$sを表示中 · %2$s</string>
     <string name="keyboard_pet_enable">キーボードに表示</string>
     <string name="keyboard_pet_hint">今のテーマにペットを追加します。変換候補があるときは、ペットをタップして候補一覧を開閉できます。</string>
     <string name="keyboard_pet_try">ペットやキーをタップしてみよう</string>
     <string name="keyboard_pet_cat">スス（猫）</string>
     <string name="keyboard_pet_dog">ムギ（犬）</string>
-    <string name="keyboard_pet_color">毛色</string>
+    <string name="keyboard_pet_chameleon">ライム（カメレオン）</string>
+    <string name="keyboard_pet_color">色</string>
     <string name="keyboard_pet_color_custom">色を作る</string>
     <string name="keyboard_pet_pattern">模様</string>
     <string name="keyboard_pet_plain">無地</string>

@@ -28,7 +28,7 @@ import com.kazumaproject.tenkey.R as TenKeyR
 
 /**
  * Only the small perch in the suggestion strip is a touch target. The keyboard root
- * draws the paws above its children, without a window or a touchable layer over keys.
+ * draws the pet above its children, without a window or a touchable layer over keys.
  * In settings the same view draws itself, including the trial key row.
  */
 internal class KeyboardPetView @JvmOverloads constructor(
@@ -82,9 +82,7 @@ internal class KeyboardPetView @JvmOverloads constructor(
         host?.keyboardPet = if (appearance == null) null else this
         visibility = if (appearance == null) GONE else VISIBLE
         if (appearance == null) restoreButton()
-        contentDescription = context.getString(
-            if (settings.selected == PetKind.CAT) R.string.keyboard_pet_cat else R.string.keyboard_pet_dog
-        )
+        contentDescription = context.getString(settings.selected.titleRes)
         resetMotion()
         host?.invalidate()
     }
@@ -203,11 +201,11 @@ internal class KeyboardPetView @JvmOverloads constructor(
         val active = motion ?: PetMotion().also { motion = it }
         val now = SystemClock.uptimeMillis()
         val animate = animationsEnabled()
-        val delay = active.update(if (animate) now else 0L, appearance.kind == PetKind.DOG, originX - board.left, scale)
+        val delay = active.update(if (animate) now else 0L, appearance.kind, originX - board.left, scale)
         canvas.withSave {
             translate(originX, board.top.toFloat())
             scale(scale, scale)
-            if (animate) {
+            if (animate && appearance.kind != PetKind.CHAMELEON) {
                 drawPrint(this, active.left, now, scale, appearance.color)
                 drawPrint(this, active.right, now, scale, appearance.color)
             }

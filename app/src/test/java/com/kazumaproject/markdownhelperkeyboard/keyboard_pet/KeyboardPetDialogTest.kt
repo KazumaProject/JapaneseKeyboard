@@ -21,6 +21,43 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w840dp-h360dp-land-mdpi")
 class KeyboardPetDialogTest {
+    @Test
+    @Config(qualifiers = "ja-w320dp-h640dp-port-mdpi")
+    fun chameleonStyleSurvivesDialogRecreationAndIsAppliedOnlyOnConfirmation() {
+        Robolectric.buildActivity(FragmentActivity::class.java).use { owner ->
+            val activity = owner.get()
+            activity.setTheme(R.style.Theme_MarkdownKeyboard)
+            owner.setup()
+            val manager = activity.supportFragmentManager
+            val dialog = KeyboardPetDialog()
+            dialog.showNow(manager, "pet")
+            val views = dialog.requireDialog().window!!.decorView.allViews
+            fun select(title: Int) {
+                assertTrue(views.filterIsInstance<TextView>()
+                    .single { it.text == activity.getString(title) }.performClick())
+            }
+            select(R.string.keyboard_pet_chameleon)
+            select(R.string.keyboard_pet_spots)
+            assertTrue(views.single { it.contentDescription == "#729AAF" }.performClick())
+            select(R.string.keyboard_pet_cat)
+            select(R.string.keyboard_pet_chameleon)
+
+            val state = requireNotNull(manager.saveFragmentInstanceState(dialog))
+            dialog.dismissNow()
+            assertEquals(PetSettings(), PetSettings.read(activity))
+            val restored = KeyboardPetDialog()
+            restored.setInitialSavedState(state)
+            restored.showNow(manager, "pet")
+            val apply = restored.requireDialog().findViewById<TextView>(android.R.id.button1)
+            assertTrue(requireNotNull(apply).performClick())
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(
+                PetAppearance(PetKind.CHAMELEON, 0xff729aaf.toInt(), PetPattern.SPOTS),
+                PetSettings.read(activity).appearance,
+            )
+        }
+    }
+
     @Test fun scrollingToPatternsKeepsThePetInView() {
         Robolectric.buildActivity(FragmentActivity::class.java).use { owner ->
             val activity = owner.get()

@@ -210,7 +210,10 @@ class KeyboardPetViewTest {
         for ((idle, typing) in listOf(40 to 80, 80 to 40)) {
             AppPreference.candidate_view_empty_height_dp = idle
             AppPreference.candidate_view_height_dp = typing
-            assertEquals(silhouette(idle), silhouette(typing))
+            for (kind in PetKind.entries) {
+                enabled.copy(selected = kind).save(context)
+                assertEquals(kind.name, silhouette(idle), silhouette(typing))
+            }
         }
     }
 
@@ -278,6 +281,49 @@ class KeyboardPetViewTest {
             assertFalse(pawAt(196))
             assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, end), actions)
         }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun chameleonFollowsSlidesWithoutLeavingPawPrintsAndResetsWhenSwitched() {
+        enabled.copy(selected = PetKind.CHAMELEON).save(context)
+        attach()
+        assertEquals(context.getString(PetKind.CHAMELEON.titleRes), pet.contentDescription)
+        val bitmap = Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)
+        val y = host.height - 32
+        fun pixelsAt(x: Int): IntArray {
+            bitmap.eraseColor(0)
+            pet.drawOnKeyboard(Canvas(bitmap))
+            return IntArray(24 * 24).also { bitmap.getPixels(it, 0, 24, x - 12, y - 12, 24, 24) }
+        }
+        fun send(action: Int, x: Int) {
+            val now = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(now, now, action, x.toFloat(), y.toFloat(), 0)
+            try {
+                pet.observeKeys(event)
+            } finally {
+                event.recycle()
+            }
+        }
+
+        assertTrue(pixelsAt(40).all { it == 0 })
+        for (end in listOf(MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL)) {
+            send(MotionEvent.ACTION_DOWN, 40)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(800))
+            assertTrue(pixelsAt(40).any { it != 0 })
+            send(MotionEvent.ACTION_MOVE, 180)
+            assertTrue(pixelsAt(40).all { it == 0 })
+            assertTrue(pixelsAt(180).any { it != 0 })
+            send(end, 180)
+            // A paw print would still be visible here after the tongue has retracted.
+            ShadowSystemClock.advanceBy(Duration.ofMillis(240))
+            assertTrue(pixelsAt(180).all { it == 0 })
+        }
+        send(MotionEvent.ACTION_DOWN, 40)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(180))
+        assertTrue(pixelsAt(40).any { it != 0 })
+        enabled.copy(selected = PetKind.DOG).save(context)
+        assertTrue(pixelsAt(40).all { it == 0 })
     }
 
     @Test

@@ -2,7 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.keyboard_pet
 
 import kotlin.math.sin
 
-/** Two paws and one short-lived print per paw. Positions are relative to the key area. */
+/** Track two contacts relative to the keys. The chameleon follows just the newest held one. */
 internal class PetMotion {
     class Paw(val homeX: Float, val homeY: Float) {
         var x = 0f
@@ -35,6 +35,7 @@ internal class PetMotion {
     val right = Paw(8.2f, 3.05f)
     val pose = PetPose()
     private var lastPaw = left
+    private var firstContact = PAST
     private var hit = PAST
     private var stroked = PAST
     private var streak = 0
@@ -46,6 +47,7 @@ internal class PetMotion {
 
     fun reach(now: Long, x: Float, y: Float, anchorX: Float, deleting: Boolean, pointerId: Int = NO_POINTER) {
         if (left.held && right.held) return
+        if (!left.held && !right.held) firstContact = now
         val gap = now - hit
         streak = if (gap < 225) streak + 1 else 1
         lastPaw = when {
@@ -78,8 +80,8 @@ internal class PetMotion {
     fun release(now: Long, pointerId: Int = NO_POINTER) {
         if (pointerId == NO_POINTER || left.pointerId == pointerId) left.release(now)
         if (pointerId == NO_POINTER || right.pointerId == pointerId) right.release(now)
-        if (left.held) lastPaw = left
-        if (right.held) lastPaw = right
+        if (left.held && !right.held) lastPaw = left
+        if (right.held && !left.held) lastPaw = right
     }
 
     fun pat(now: Long) {
@@ -91,8 +93,18 @@ internal class PetMotion {
 
     fun patAge(now: Long) = now - stroked
 
+    // Retarget a single extension when the fingers overlap, without retracting between them.
+    private fun tongueExtension(now: Long, contactAge: Long): Float {
+        val age = now - firstContact
+        val t = ((age - 34) / 88f).coerceIn(0f, 1f)
+        val amount = 1 - (1 - t) * (1 - t)
+        return amount * (1 - smooth(minOf(age - 203L, contactAge) / 204f))
+    }
+
     /** Return the delay to the next drawing. A sleeping pet doesn't run a frame loop. */
-    fun update(now: Long, dog: Boolean, anchorX: Float, scale: Float): Long {
+    fun update(now: Long, kind: PetKind, anchorX: Float, scale: Float): Long {
+        val dog = kind == PetKind.DOG
+        val chameleon = kind == PetKind.CHAMELEON
         val dt = (now - previousFrame).coerceIn(0, 90)
         previousFrame = now
         val age = now - hit
@@ -134,12 +146,15 @@ internal class PetMotion {
             rise = if (dog) raised else 0f
             this.lean = braced
             kick = pulse(age, 44, 126, 170, 354) - .72f * pulse(age, 183, 273, 300, 510)
-            leftAmount = left.extend(now, dog)
-            rightAmount = right.extend(now, dog)
-            leftX = mix(left.homeX, (left.x - anchorX) / scale, leftAmount)
-            rightX = mix(right.homeX, (right.x - anchorX) / scale, rightAmount)
-            leftY = mix(left.homeY, left.y / scale, leftAmount)
-            rightY = mix(right.homeY, right.y / scale, rightAmount)
+            tongueX = dx
+            tongueY = dy
+            tongueAmount = if (chameleon) tongueExtension(now, contactAge) else 0f
+            leftAmount = if (chameleon) 0f else left.extend(now, dog)
+            rightAmount = if (chameleon) 0f else right.extend(now, dog)
+            leftX = mix(if (dog) -13f else left.homeX, (left.x - anchorX) / scale, leftAmount)
+            rightX = mix(if (dog) 13f else right.homeX, (right.x - anchorX) / scale, rightAmount)
+            leftY = mix(if (dog) 1.3f else left.homeY, left.y / scale, leftAmount)
+            rightY = mix(if (dog) 1.3f else right.homeY, right.y / scale, rightAmount)
             leftPhase = ((now - left.start) / 165f).coerceAtMost(2f)
             rightPhase = ((now - right.start) / 165f).coerceAtMost(2f)
         }
