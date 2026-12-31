@@ -50,8 +50,8 @@ android {
         applicationId "com.kazumaproject.markdownhelperkeyboard"
         minSdk 24
         targetSdk 37
-        versionCode 1029
-        versionName "1.7.212"
+        versionCode 1032
+        versionName "1.7.213"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         externalNativeBuild {
