@@ -152,6 +152,13 @@ object ConverterNativeBridge {
 
     external fun nativeReleaseMozcSegmenter(handle: Long)
 
+    external fun nativeCreatePosClassTable(
+        flags: LongArray,
+        baselineInCost: ShortArray,
+    ): Long
+
+    external fun nativeReleasePosClassTable(handle: Long)
+
     external fun nativeSolveViterbiAStar(
         connHandle: Long,
         lexHandle: Long,

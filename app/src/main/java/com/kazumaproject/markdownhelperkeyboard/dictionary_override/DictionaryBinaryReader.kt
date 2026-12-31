@@ -19,6 +19,8 @@ import com.kazumaproject.markdownhelperkeyboard.converter.reverse.ReverseDiction
 import com.kazumaproject.markdownhelperkeyboard.converter.reverse.ReverseDictionaryIndexReader
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTable
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTableReader
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTableReader
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenterDataReader
 import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
@@ -69,6 +71,7 @@ class DictionaryBinaryReader @Inject constructor(
     private val compactEnglishLock = Any()
     private val mozcSegmenterLock = Any()
     private val mozcNodeAttributeTableLock = Any()
+    private val mozcPosClassTableLock = Any()
 
     @Volatile
     private var posTableCache: PosTableCache? = null
@@ -114,6 +117,12 @@ class DictionaryBinaryReader @Inject constructor(
 
     @Volatile
     private var mozcNodeAttributeTableLoadAttempted = false
+
+    @Volatile
+    private var mozcPosClassTableCache: PosClassTable? = null
+
+    @Volatile
+    private var mozcPosClassTableLoadAttempted = false
 
     fun openZipAwareObjectInputStream(input: InputStream, debugName: String): ObjectInputStream =
         openZipAwareObject(input, debugName)
@@ -629,6 +638,7 @@ class DictionaryBinaryReader @Inject constructor(
                 if (bundledSystemActive) {
                     loadBundledMozcSegmenter()
                     loadBundledMozcNodeAttributeTable()
+                    loadBundledPosClassTable()
                 }
             }
         }
@@ -664,6 +674,23 @@ class DictionaryBinaryReader @Inject constructor(
             }.getOrNull()
             mozcNodeAttributeTableCache = loaded
             mozcNodeAttributeTableLoadAttempted = true
+            loaded
+        }
+    }
+
+    internal fun loadBundledPosClassTable(): PosClassTable? {
+        if (mozcPosClassTableLoadAttempted) return mozcPosClassTableCache
+        return synchronized(mozcPosClassTableLock) {
+            if (mozcPosClassTableLoadAttempted) return@synchronized mozcPosClassTableCache
+            val loaded = runCatching {
+                resolver.openBundledAsset(MOZC_POS_CLASS_TABLE_ASSET).use { input ->
+                    PosClassTableReader().read(input)
+                }
+            }.onFailure {
+                Timber.w(it, "POS class table asset is unavailable. Falling back to POS-agnostic filtering.")
+            }.getOrNull()
+            mozcPosClassTableCache = loaded
+            mozcPosClassTableLoadAttempted = true
             loaded
         }
     }
@@ -808,6 +835,7 @@ class DictionaryBinaryReader @Inject constructor(
         private const val COMPACT_CLASSIFIED_DICTIONARY_ASSET = "categories/classified.compact.kdict"
         private const val MOZC_SEGMENTER_ASSET = "mozc/segmenter.dat"
         private const val MOZC_NODE_ATTRIBUTE_ASSET = "mozc/node_attribute_by_lid.dat"
+        private const val MOZC_POS_CLASS_TABLE_ASSET = "mozc/pos_class_table.dat"
         private const val ENGLISH_LOOKUP_INDEX_ASSET = "english/english.lookup.index"
         private const val ENGLISH_READING_ASSET = "english/reading.compact"
         private const val ENGLISH_WORD_ASSET = "english/word.compact"

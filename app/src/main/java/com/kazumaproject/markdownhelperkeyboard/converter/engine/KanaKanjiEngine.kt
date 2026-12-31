@@ -42,6 +42,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.graph.GraphNodeDedupMo
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcBoundaryMode
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTable
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ConstrainedDraftSearch
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.FindPath
@@ -1981,6 +1982,7 @@ class KanaKanjiEngine {
     private lateinit var englishEngine: EnglishEngine
     private var mozcSegmenter: MozcSegmenter? = null
     private var mozcNodeAttributeTable: MozcNodeAttributeTable? = null
+    private var posClassTable: PosClassTable? = null
 
     @Volatile
     private var mozcDictionaryActive: Boolean = false
@@ -1997,6 +1999,9 @@ class KanaKanjiEngine {
 
     private fun mozcNodeAttributeTableForCurrentDictionary(): MozcNodeAttributeTable? =
         if (isMozcParityEnabled()) mozcNodeAttributeTable else null
+
+    internal fun posClassTableForCurrentDictionary(): PosClassTable? =
+        if (mozcDictionaryActive) posClassTable else null
 
     fun setDictionaryBinaryReader(reader: DictionaryBinaryReader) {
         dictionaryBinaryReader = reader
@@ -2267,6 +2272,11 @@ class KanaKanjiEngine {
         } else {
             null
         }
+        val reloadedPosClassTable = if (newMozcDictionaryActive && posClassTable == null) {
+            runCatching { reader.loadBundledPosClassTable() }.getOrNull()
+        } else {
+            null
+        }
 
         var oldConnectionMatrix: ConnectionMatrix.CostTable? = null
         val oldTriesToRelease = ArrayList<LOUDSWithTermId>(16)
@@ -2324,6 +2334,9 @@ class KanaKanjiEngine {
             }
             if (reloadedMozcNodeAttr != null) {
                 mozcNodeAttributeTable = reloadedMozcNodeAttr
+            }
+            if (reloadedPosClassTable != null) {
+                posClassTable = reloadedPosClassTable
             }
 
             cachedReadingEstimator = null
@@ -2553,12 +2566,14 @@ class KanaKanjiEngine {
         engineEngine: EnglishEngine,
         mozcSegmenter: MozcSegmenter? = null,
         mozcNodeAttributeTable: MozcNodeAttributeTable? = null,
+        posClassTable: PosClassTable? = null,
         mozcDictionaryActive: Boolean = false,
     ) {
         this@KanaKanjiEngine.graphBuilder = graphBuilder
         this@KanaKanjiEngine.findPath = findPath
         this@KanaKanjiEngine.mozcSegmenter = mozcSegmenter
         this@KanaKanjiEngine.mozcNodeAttributeTable = mozcNodeAttributeTable
+        this@KanaKanjiEngine.posClassTable = posClassTable
         this@KanaKanjiEngine.mozcDictionaryActive = mozcDictionaryActive
         this@KanaKanjiEngine.findPath.configureMozcParityProviders(
             mozcSegmenterProvider = {

@@ -1,6 +1,7 @@
 #include "bundle_native.h"
 #include "converter_native.h"
 #include "louds_native.h"
+#include "pos_class_table.h"
 #include "session_native.h"
 #include "system_ngram_native.h"
 #include "zero_query_category.h"
@@ -363,6 +364,52 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jlong handle
 ) {
     delete reinterpret_cast<NativeMozcSegmenter*>(handle);
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_ConverterNativeBridge_nativeCreatePosClassTable(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jlongArray j_flags,
+    jshortArray j_baseline_in_cost
+) {
+    if (!j_flags || !j_baseline_in_cost) return 0L;
+    const jsize flags_len = env->GetArrayLength(j_flags);
+    const jsize base_len = env->GetArrayLength(j_baseline_in_cost);
+    if (flags_len <= 0 || flags_len != base_len) return 0L;
+
+    jlong* flags_ptr = env->GetLongArrayElements(j_flags, nullptr);
+    jshort* base_ptr = env->GetShortArrayElements(j_baseline_in_cost, nullptr);
+    if (!flags_ptr || !base_ptr) {
+        if (flags_ptr) env->ReleaseLongArrayElements(j_flags, flags_ptr, JNI_ABORT);
+        if (base_ptr) env->ReleaseShortArrayElements(j_baseline_in_cost, base_ptr, JNI_ABORT);
+        return 0L;
+    }
+
+    auto* table = new NativePosClassTable();
+    const bool ok = table->load(
+        reinterpret_cast<const uint64_t*>(flags_ptr),
+        static_cast<size_t>(flags_len),
+        reinterpret_cast<const int16_t*>(base_ptr),
+        static_cast<size_t>(base_len)
+    );
+
+    env->ReleaseLongArrayElements(j_flags, flags_ptr, JNI_ABORT);
+    env->ReleaseShortArrayElements(j_baseline_in_cost, base_ptr, JNI_ABORT);
+    if (!ok) {
+        delete table;
+        return 0L;
+    }
+    return reinterpret_cast<jlong>(table);
+}
+
+JNIEXPORT void JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_ConverterNativeBridge_nativeReleasePosClassTable(
+    JNIEnv* /* env */,
+    jobject /* thiz */,
+    jlong handle
+) {
+    delete reinterpret_cast<NativePosClassTable*>(handle);
 }
 
 JNIEXPORT jintArray JNICALL

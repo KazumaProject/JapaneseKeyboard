@@ -1,0 +1,12 @@
+{
+    "format": "pos_class_table",
+    "version": 1,
+    "source": [
+        "id.def",
+        "connectionId.dat.zip"
+    ],
+    "num_pos_ids": 2672,
+    "particle_count": 166,
+    "alien_func_count": 71,
+    "baseline_percentile_rank": 10
+}
