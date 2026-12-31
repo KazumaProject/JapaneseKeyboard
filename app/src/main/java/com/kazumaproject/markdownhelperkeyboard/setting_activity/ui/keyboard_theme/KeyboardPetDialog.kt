@@ -32,17 +32,11 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.core.domain.extensions.dpToPx
 import com.kazumaproject.markdownhelperkeyboard.R
 import com.kazumaproject.markdownhelperkeyboard.keyboard_pet.KeyboardPetView
+import com.kazumaproject.markdownhelperkeyboard.keyboard_pet.PetAppearance
 import com.kazumaproject.markdownhelperkeyboard.keyboard_pet.PetKind
 import com.kazumaproject.markdownhelperkeyboard.keyboard_pet.PetPattern
 import com.kazumaproject.markdownhelperkeyboard.keyboard_pet.PetSettings
 import com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardVisualStyle
-
-@get:StringRes
-internal val PetKind.titleRes: Int
-    get() = when (this) {
-        PetKind.CAT -> R.string.keyboard_pet_cat
-        PetKind.DOG -> R.string.keyboard_pet_dog
-    }
 
 @get:StringRes
 internal val PetPattern.titleRes: Int
@@ -53,7 +47,7 @@ internal val PetPattern.titleRes: Int
         PetPattern.SPOTS -> R.string.keyboard_pet_spots
     }
 
-/** A draft for both pets. Switching pets, trying keys and cancelling never change the live IME. */
+/** Switching pets, trying keys and cancelling never change the live IME. */
 class KeyboardPetDialog : DialogFragment() {
     companion object {
         internal const val KEY = "keyboard_pet_settings"
@@ -77,7 +71,8 @@ class KeyboardPetDialog : DialogFragment() {
         super.onCreate(savedInstanceState)
         draft = PetSettings.read(requireContext())
         if (savedInstanceState != null) {
-            fun restore(kind: PetKind) = (if (kind == PetKind.CAT) draft.cat else draft.dog).copy(
+            fun restore(kind: PetKind) = PetAppearance(
+                kind = kind,
                 color = savedInstanceState.getInt("color_$kind", kind.defaultColor),
                 pattern = PetPattern.entries.firstOrNull { it.name == savedInstanceState.getString("pattern_$kind") }
                     ?: PetPattern.PLAIN
@@ -86,7 +81,9 @@ class KeyboardPetDialog : DialogFragment() {
                 enabled = savedInstanceState.getBoolean("enabled"),
                 selected = PetKind.entries.firstOrNull { it.name == savedInstanceState.getString("selected") }
                     ?: draft.selected,
-                cat = restore(PetKind.CAT), dog = restore(PetKind.DOG),
+                cat = restore(PetKind.CAT),
+                dog = restore(PetKind.DOG),
+                chameleon = restore(PetKind.CHAMELEON),
             )
         }
     }
@@ -95,7 +92,7 @@ class KeyboardPetDialog : DialogFragment() {
         super.onSaveInstanceState(outState)
         outState.putBoolean("enabled", draft.enabled)
         outState.putString("selected", draft.selected.name)
-        for (pet in listOf(draft.cat, draft.dog)) {
+        for (pet in listOf(draft.cat, draft.dog, draft.chameleon)) {
             outState.putInt("color_${pet.kind}", pet.color)
             outState.putString("pattern_${pet.kind}", pet.pattern.name)
         }
@@ -136,7 +133,7 @@ class KeyboardPetDialog : DialogFragment() {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, dp(6))
         }, MATCH_PARENT, WRAP_CONTENT)
-        val animals = choices(context, PetKind.entries.map { it.titleRes })
+        val animals = choices(context, PetKind.entries.map { it.choiceRes }, twoLines = true)
         panel.addView(animals, MATCH_PARENT, WRAP_CONTENT)
 
         val custom = MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
@@ -154,7 +151,7 @@ class KeyboardPetDialog : DialogFragment() {
         })
         val colors = intArrayOf(
             PetKind.CAT.defaultColor, 0xff946244.toInt(), PetKind.DOG.defaultColor,
-            0xfff5e5c9.toInt(), 0xff729aaf.toInt(), 0xffc97f91.toInt(),
+            0xfff5e5c9.toInt(), PetKind.CHAMELEON.defaultColor, 0xff729aaf.toInt(), 0xffc97f91.toInt(),
         )
         val palette = LinearLayout(context)
         panel.addView(palette, MATCH_PARENT, WRAP_CONTENT)
@@ -249,25 +246,34 @@ class KeyboardPetDialog : DialogFragment() {
         super.onDestroyView()
     }
 
-    private fun choices(context: Context, titles: List<Int>) = MaterialButtonToggleGroup(context).apply {
+    private fun choices(context: Context, titles: List<Int>, twoLines: Boolean = false) = MaterialButtonToggleGroup(context).apply {
         isSingleSelection = true
         isSelectionRequired = true
         for (title in titles) {
-            addView(MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
+            val weight = if (title == R.string.keyboard_pet_chameleon_choice) 1.5f else 1f
+            val button = MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
                 id = View.generateViewId()
                 setText(title)
                 isAllCaps = false
                 minimumHeight = context.dpToPx(48)
                 setPaddingRelative(context.dpToPx(2), 0, context.dpToPx(2), 0)
                 TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 11, 14, 1, TypedValue.COMPLEX_UNIT_SP)
-            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            }
+            val height = if (twoLines) context.dpToPx(60) else WRAP_CONTENT
+            addView(button, LinearLayout.LayoutParams(0, height, weight))
+            // MaterialButtonToggleGroup forces one line when the button is added.
+            if (twoLines) {
+                button.setSingleLine(false)
+                button.setLines(2)
+                button.gravity = Gravity.CENTER
+            }
         }
     }
 
     private fun swatch(context: Context, color: Int) = FrameLayout(context).apply {
         contentDescription = inkColorLabel(context, color)
         isFocusable = true
-        val size = context.dpToPx(34)
+        val size = context.dpToPx(28)
         addView(MaterialTextView(context).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             background = inkColorSwatch(context, color)

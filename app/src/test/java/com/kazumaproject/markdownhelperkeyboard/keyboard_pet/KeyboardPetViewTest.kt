@@ -3,12 +3,15 @@ package com.kazumaproject.markdownhelperkeyboard.keyboard_pet
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Looper
 import android.os.SystemClock
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
+import android.view.inspector.WindowInspector
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import com.kazumaproject.markdownhelperkeyboard.R
@@ -25,6 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
@@ -210,7 +214,10 @@ class KeyboardPetViewTest {
         for ((idle, typing) in listOf(40 to 80, 80 to 40)) {
             AppPreference.candidate_view_empty_height_dp = idle
             AppPreference.candidate_view_height_dp = typing
-            assertEquals(silhouette(idle), silhouette(typing))
+            for (kind in PetKind.entries) {
+                enabled.copy(selected = kind).save(context)
+                assertEquals(kind.name, silhouette(idle), silhouette(typing))
+            }
         }
     }
 
@@ -233,6 +240,135 @@ class KeyboardPetViewTest {
         val top = binding.keyboardTouchEffectContainer.top - pet.height
         bitmap.getPixels(pixels, 0, pet.width, pet.left, top, pet.width, pet.height)
         assertTrue(pixels.any { it != 0 })
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun pawsAndTongueCrossTheWindowEdgeWithoutTakingInputOrMovingThePet() {
+        val actions = mutableListOf<Int>()
+        val key = object : View(context) {
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                actions.add(event.actionMasked)
+                return true
+            }
+        }
+        host.addView(key, FrameLayout.LayoutParams(240, 64, Gravity.BOTTOM or Gravity.START))
+        attach()
+        for (kind in PetKind.entries) {
+            enabled.copy(selected = kind).save(context)
+            layout()
+            host.offsetTopAndBottom(240)
+            val screen = IntArray(2).also(host::getLocationOnScreen)
+            val keyboard = Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)
+            fun draw() {
+                keyboard.eraseColor(0)
+                pet.drawOnKeyboard(Canvas(keyboard))
+            }
+            fun layer() = WindowInspector.getGlobalWindowViews().filterIsInstance<PetReachLayer>().singleOrNull()
+            val down = SystemClock.uptimeMillis()
+            fun send(action: Int, x: Int, y: Int) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x.toFloat(), y.toFloat(), 0)
+                try {
+                    assertTrue(host.dispatchTouchEvent(event))
+                } finally {
+                    event.recycle()
+                }
+                draw()
+            }
+            draw()
+            actions.clear()
+            send(MotionEvent.ACTION_DOWN, 40, key.top + 32)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(600))
+            draw()
+            assertNull(layer())
+            val perch = IntArray(2).also(pet::getLocationOnScreen)
+            send(MotionEvent.ACTION_MOVE, 60, -120)
+            val outside = checkNotNull(layer())
+            val params = outside.layoutParams as WindowManager.LayoutParams
+            assertTrue(params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
+            assertTrue(params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0)
+            assertSame(host.applicationWindowToken, params.token)
+            val image = Bitmap.createBitmap(400, 700, Bitmap.Config.ARGB_8888)
+            fun render() {
+                image.eraseColor(0)
+                outside.draw(Canvas(image))
+            }
+            val origin = IntArray(2).also(outside::getLocationOnScreen)
+            val left = screen[0] - origin[0]
+            val top = screen[1] - origin[1]
+            render()
+            assertTrue("$kind tip", image.getPixel(left + 60, top - 120) != 0)
+            val inside = IntArray(host.width * 60)
+            image.getPixels(inside, 0, host.width, left, top, host.width, 60)
+            assertTrue(inside.any { it != 0 })
+            draw()
+            keyboard.getPixels(inside, 0, host.width, 0, 0, host.width, 60)
+            assertTrue(inside.all { it == 0 })
+            send(MotionEvent.ACTION_MOVE, 180, -160)
+            assertSame(outside, layer())
+            render()
+            assertEquals(0, image.getPixel(left + 60, top - 120))
+            assertTrue(image.getPixel(left + 180, top - 160) != 0)
+            assertTrue(perch.contentEquals(IntArray(2).also(pet::getLocationOnScreen)))
+            val end = if (kind == PetKind.CAT) MotionEvent.ACTION_CANCEL else MotionEvent.ACTION_UP
+            send(end, 180, -160)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(600))
+            draw()
+            keyboard.getPixels(inside, 0, host.width, 0, 0, host.width, 60)
+            assertTrue(inside.any { it != 0 })
+            assertSame(outside, layer())
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+            assertNull(layer())
+            assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_MOVE, end), actions)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun clampedMovesUseTheWindowPositionOnlyDuringDispatchAndResetOnReentryOrDetach() {
+        enabled.save(context)
+        attach()
+        host.offsetTopAndBottom(200)
+        val screen = IntArray(2).also(host::getLocationOnScreen)
+        val canvas = Canvas(Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888))
+        pet.drawOnKeyboard(canvas)
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, y: Int) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 120f, y.toFloat(), 0)
+            try {
+                pet.observeKeys(event)
+            } finally {
+                event.recycle()
+            }
+            pet.drawOnKeyboard(canvas)
+        }
+        fun layer() = WindowInspector.getGlobalWindowViews().filterIsInstance<PetReachLayer>().singleOrNull()
+        send(MotionEvent.ACTION_DOWN, host.height - 40)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(200))
+        val original = MotionEvent.obtain(
+            down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, screen[0] + 120f, screen[1] - 100f, 0
+        )
+        try {
+            assertTrue(pet.withWindowTouch(original) {
+                send(MotionEvent.ACTION_MOVE, 0)
+                true
+            })
+        } finally {
+            original.recycle()
+        }
+        val first = checkNotNull(layer())
+        val layerOrigin = IntArray(2).also(first::getLocationOnScreen)
+        val image = Bitmap.createBitmap(400, 700, Bitmap.Config.ARGB_8888)
+        first.draw(Canvas(image))
+        assertTrue(image.getPixel(screen[0] + 120 - layerOrigin[0], screen[1] - 100 - layerOrigin[1]) != 0)
+        send(MotionEvent.ACTION_MOVE, host.height - 40)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+        assertNull(layer())
+        send(MotionEvent.ACTION_MOVE, -100)
+        val second = checkNotNull(layer())
+        parent.removeView(host)
+        assertNull(second.parent)
+        assertNull(layer())
     }
 
     @Test
@@ -278,6 +414,49 @@ class KeyboardPetViewTest {
             assertFalse(pawAt(196))
             assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, end), actions)
         }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun chameleonFollowsSlidesWithoutLeavingPawPrintsAndResetsWhenSwitched() {
+        enabled.copy(selected = PetKind.CHAMELEON).save(context)
+        attach()
+        assertEquals(context.getString(PetKind.CHAMELEON.titleRes), pet.contentDescription)
+        val bitmap = Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)
+        val y = host.height - 32
+        fun pixelsAt(x: Int): IntArray {
+            bitmap.eraseColor(0)
+            pet.drawOnKeyboard(Canvas(bitmap))
+            return IntArray(24 * 24).also { bitmap.getPixels(it, 0, 24, x - 12, y - 12, 24, 24) }
+        }
+        fun send(action: Int, x: Int) {
+            val now = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(now, now, action, x.toFloat(), y.toFloat(), 0)
+            try {
+                pet.observeKeys(event)
+            } finally {
+                event.recycle()
+            }
+        }
+
+        assertTrue(pixelsAt(40).all { it == 0 })
+        for (end in listOf(MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL)) {
+            send(MotionEvent.ACTION_DOWN, 40)
+            ShadowSystemClock.advanceBy(Duration.ofMillis(800))
+            assertTrue(pixelsAt(40).any { it != 0 })
+            send(MotionEvent.ACTION_MOVE, 180)
+            assertTrue(pixelsAt(40).all { it == 0 })
+            assertTrue(pixelsAt(180).any { it != 0 })
+            send(end, 180)
+            // A paw print would still be visible here after the tongue has retracted.
+            ShadowSystemClock.advanceBy(Duration.ofMillis(240))
+            assertTrue(pixelsAt(180).all { it == 0 })
+        }
+        send(MotionEvent.ACTION_DOWN, 40)
+        ShadowSystemClock.advanceBy(Duration.ofMillis(180))
+        assertTrue(pixelsAt(40).any { it != 0 })
+        enabled.copy(selected = PetKind.DOG).save(context)
+        assertTrue(pixelsAt(40).all { it == 0 })
     }
 
     @Test
