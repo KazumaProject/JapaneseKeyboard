@@ -1,5 +1,30 @@
 [
   {
+    "versionName": "1.7.214",
+    "versionCode": 1035,
+    "date": "2026-12",
+    "headline": "What's new in v1.7.214",
+    "summary": "Meet Lime, the new keyboard chameleon. We also reduced flicker when you type English letters after Japanese text with live conversion on.",
+    "items": [
+      {
+        "type": "feature",
+        "text": "Lime reaches for the key you press with a long tongue. Mugi now looks like a Shiba Inu, with pointed ears and a curled tail."
+      },
+      {
+        "type": "improvement",
+        "text": "Keep a key pressed and slide your finger beyond the keyboard. Susu and Mugi follow it with their paws, and Lime follows it with a flick of the tongue."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed a live conversion issue that could turn Japanese text back into hiragana when you added, cycled through or deleted English letters at the end."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed an issue that could confirm text unexpectedly when you pressed and held it in the text field and dragged your finger."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.213",
     "versionCode": 1032,
     "date": "2026-12",
@@ -42,35 +67,6 @@
       {
         "type": "feature",
         "text": "Choose a coat color and pattern for each pet. Try a solid color, stripes, patches or spots in the interactive preview."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.211",
-    "versionCode": 1026,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.211",
-    "summary": "Fixed an issue that hid shortcuts and conversion candidates after inserting a template and moving to another field.",
-    "items": [
-      {
-        "type": "fix",
-        "text": "The toolbar and conversion candidates now return when you switch fields after inserting a template, macro or date."
-      },
-      {
-        "type": "fix",
-        "text": "Shortcuts and conversion candidates now fit on shorter screens in landscape."
-      },
-      {
-        "type": "improvement",
-        "text": "Some shortcut icons are easier to see in dark themes. The keyboard now explains when a shortcut needs microphone access or an AI model."
-      },
-      {
-        "type": "fix",
-        "text": "Restored missing English suggestions such as rally for らりー and fixed stray letters when starting romaji input on a physical keyboard."
-      },
-      {
-        "type": "improvement",
-        "text": "English glide typing now filters candidates faster."
       }
     ]
   }
