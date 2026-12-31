@@ -3,6 +3,7 @@ package com.kazumaproject.markdownhelperkeyboard.keyboard_pet
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Looper
 import android.os.SystemClock
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -27,6 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
@@ -312,6 +314,10 @@ class KeyboardPetViewTest {
             send(end, 180, -160)
             ShadowSystemClock.advanceBy(Duration.ofMillis(600))
             draw()
+            keyboard.getPixels(inside, 0, host.width, 0, 0, host.width, 60)
+            assertTrue(inside.any { it != 0 })
+            assertSame(outside, layer())
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
             assertNull(layer())
             assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_MOVE, end), actions)
         }
@@ -356,6 +362,7 @@ class KeyboardPetViewTest {
         first.draw(Canvas(image))
         assertTrue(image.getPixel(screen[0] + 120 - layerOrigin[0], screen[1] - 100 - layerOrigin[1]) != 0)
         send(MotionEvent.ACTION_MOVE, host.height - 40)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
         assertNull(layer())
         send(MotionEvent.ACTION_MOVE, -100)
         val second = checkNotNull(layer())

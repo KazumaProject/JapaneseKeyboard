@@ -84,11 +84,12 @@ internal class PetMotion {
         if (right.held && !left.held) lastPaw = right
     }
 
-    fun reachesOutside(width: Int, height: Int, originX: Float, top: Int, scale: Float): Boolean {
+    fun needsReachLayer(width: Int, height: Int, originX: Float, top: Int, scale: Float): Boolean {
         fun outside(x: Float, y: Float): Boolean {
             val px = originX + x * scale
             val py = top + y * scale
-            return px < 0f || px >= width || py < 0f || py >= height
+            // Start in the strip above the keys, before the tip crosses the window edge.
+            return px < 0f || px >= width || y < 0f || py >= height
         }
         return with(pose) {
             (leftAmount > 0f && outside(leftX, leftY)) ||

@@ -50,6 +50,7 @@ internal class KeyboardPetView @JvmOverloads constructor(
     private val bounds = Rect()
     private val touchBounds = Rect()
     private var originX = 0f
+    private val finishReach = Runnable { dismissReach() }
     private val frame = Runnable {
         (host ?: this).invalidate()
         reachLayer?.invalidate()
@@ -121,6 +122,7 @@ internal class KeyboardPetView @JvmOverloads constructor(
     }
 
     private fun dismissReach() {
+        removeCallbacks(finishReach)
         reachLayer?.dismiss()
         reachLayer = null
     }
@@ -215,16 +217,18 @@ internal class KeyboardPetView @JvmOverloads constructor(
         val animate = animationsEnabled()
         val delay = active.update(if (animate) now else 0L, appearance.kind, originX - board.left, scale)
         val root = host
-        if (animate && root != null && root.isAttachedToWindow &&
-            active.reachesOutside(root.width, root.height, originX, board.top, scale)
-        ) {
+        val usePanel = animate && root != null && root.isAttachedToWindow &&
+            active.needsReachLayer(root.width, root.height, originX, board.top, scale)
+        if (usePanel) {
+            if (reachLayer != null) removeCallbacks(finishReach)
             val layer = reachLayer ?: PetReachLayer(root, painter, appearance, active.pose).also {
                 reachLayer = it
                 it.show()
             }
             layer.update(originX, board.top.toFloat(), scale)
-        } else {
-            dismissReach()
+        } else if (reachLayer != null) {
+            // Present the local pose before removing the panel to avoid an empty frame.
+            postOnAnimation(finishReach)
         }
         canvas.withSave {
             translate(originX, board.top.toFloat())
@@ -234,7 +238,7 @@ internal class KeyboardPetView @JvmOverloads constructor(
                 drawPrint(this, active.right, now, scale, appearance.color)
             }
             // Keep drawing locally until the panel has produced its first frame.
-            if (reachLayer?.hasDrawn != true) painter.draw(this, appearance, active.pose)
+            if (!usePanel || reachLayer?.hasDrawn != true) painter.draw(this, appearance, active.pose)
             if (animate) {
                 val age = active.patAge(now)
                 if (age in 100L..985L) {
