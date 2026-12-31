@@ -6106,6 +6106,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             imeWindow.callback = object : android.view.Window.Callback by callback {
                 override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                     if (composingGuide?.dispatchInputWindowTouch(event) == true) return true
+                    if (Build.VERSION.SDK_INT < 35) {
+                        mainLayoutBinding?.root?.keyboardPet?.let { pet ->
+                            return pet.withWindowTouch(event) { callback.dispatchTouchEvent(event) }
+                        }
+                    }
                     return callback.dispatchTouchEvent(event)
                 }
             }

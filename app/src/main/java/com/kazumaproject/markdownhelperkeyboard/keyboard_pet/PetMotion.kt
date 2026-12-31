@@ -84,6 +84,19 @@ internal class PetMotion {
         if (right.held && !left.held) lastPaw = right
     }
 
+    fun reachesOutside(width: Int, height: Int, originX: Float, top: Int, scale: Float): Boolean {
+        fun outside(x: Float, y: Float): Boolean {
+            val px = originX + x * scale
+            val py = top + y * scale
+            return px < 0f || px >= width || py < 0f || py >= height
+        }
+        return with(pose) {
+            (leftAmount > 0f && outside(leftX, leftY)) ||
+                (rightAmount > 0f && outside(rightX, rightY)) ||
+                (tongueAmount > 0f && outside(tongueX, tongueY))
+        }
+    }
+
     fun pat(now: Long) {
         if (now - stroked < 235) return
         stroked = now

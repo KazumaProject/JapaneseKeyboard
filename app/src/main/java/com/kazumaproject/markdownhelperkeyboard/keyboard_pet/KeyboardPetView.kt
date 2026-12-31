@@ -28,7 +28,7 @@ import com.kazumaproject.tenkey.R as TenKeyR
 
 /**
  * Only the small perch in the suggestion strip is a touch target. The keyboard root
- * draws the pet above its children, without a window or a touchable layer over keys.
+ * draws the pet above its children. A non-touchable IME panel continues a reach outside it.
  * In settings the same view draws itself, including the trial key row.
  */
 internal class KeyboardPetView @JvmOverloads constructor(
@@ -39,6 +39,9 @@ internal class KeyboardPetView @JvmOverloads constructor(
     private var listener: DisposablePreferenceListener? = null
     private var pet: PetAppearance? = null
     private var motion: PetMotion? = null
+    private var reachLayer: PetReachLayer? = null
+    private var windowTouch: MotionEvent? = null
+    private val hostPosition = IntArray(2)
     internal var toggleCandidates: (() -> Boolean)? = null
     private val painter by lazy { KeyboardPetPainter() }
     private val normalWidth by lazy { layoutParams.width }
@@ -47,7 +50,10 @@ internal class KeyboardPetView @JvmOverloads constructor(
     private val bounds = Rect()
     private val touchBounds = Rect()
     private var originX = 0f
-    private val frame = Runnable { (host ?: this).invalidate() }
+    private val frame = Runnable {
+        (host ?: this).invalidate()
+        reachLayer?.invalidate()
+    }
     private val paint by lazy { Paint(Paint.ANTI_ALIAS_FLAG) }
     private val editor by lazy {
         generateSequence(context) { (it as? ContextWrapper)?.baseContext }
@@ -111,6 +117,12 @@ internal class KeyboardPetView @JvmOverloads constructor(
     private fun resetMotion() {
         removeCallbacks(frame)
         motion = null
+        dismissReach()
+    }
+
+    private fun dismissReach() {
+        reachLayer?.dismiss()
+        reachLayer = null
     }
 
     fun showPreview(appearance: PetAppearance, keyRowHeight: Int = 0) {
@@ -202,6 +214,18 @@ internal class KeyboardPetView @JvmOverloads constructor(
         val now = SystemClock.uptimeMillis()
         val animate = animationsEnabled()
         val delay = active.update(if (animate) now else 0L, appearance.kind, originX - board.left, scale)
+        val root = host
+        if (animate && root != null && root.isAttachedToWindow &&
+            active.reachesOutside(root.width, root.height, originX, board.top, scale)
+        ) {
+            val layer = reachLayer ?: PetReachLayer(root, painter, appearance, active.pose).also {
+                reachLayer = it
+                it.show()
+            }
+            layer.update(originX, board.top.toFloat(), scale)
+        } else {
+            dismissReach()
+        }
         canvas.withSave {
             translate(originX, board.top.toFloat())
             scale(scale, scale)
@@ -209,7 +233,8 @@ internal class KeyboardPetView @JvmOverloads constructor(
                 drawPrint(this, active.left, now, scale, appearance.color)
                 drawPrint(this, active.right, now, scale, appearance.color)
             }
-            painter.draw(this, appearance, active.pose)
+            // Keep drawing locally until the panel has produced its first frame.
+            if (reachLayer?.hasDrawn != true) painter.draw(this, appearance, active.pose)
             if (animate) {
                 val age = active.patAge(now)
                 if (age in 100L..985L) {
@@ -262,6 +287,17 @@ internal class KeyboardPetView @JvmOverloads constructor(
         motion?.release(SystemClock.uptimeMillis())
     }
 
+    // Older SoftInputWindow versions clamp coordinates to the decor before child dispatch.
+    // Only borrow the original for the duration of dispatch. The keys get the normal event.
+    internal inline fun withWindowTouch(event: MotionEvent, dispatch: () -> Boolean): Boolean {
+        windowTouch = event
+        return try {
+            dispatch()
+        } finally {
+            windowTouch = null
+        }
+    }
+
     /** Called after normal or fallback dispatch. Never retains an event or reads text. */
     internal fun observeKeys(event: MotionEvent, target: View? = null) {
         val active = motion ?: return
@@ -287,8 +323,19 @@ internal class KeyboardPetView @JvmOverloads constructor(
             active.release(now)
         } else {
             // A pointer going down or up can also carry new coordinates for the other finger.
+            val original = windowTouch?.takeUnless { it === event }
+            if (original != null) root?.getLocationOnScreen(hostPosition)
             for (i in 0 until event.pointerCount) {
-                active.move(event.getPointerId(i), event.getX(i) + dx - board.left, event.getY(i) + dy - board.top)
+                val id = event.getPointerId(i)
+                val j = original?.findPointerIndex(id) ?: -1
+                if (original != null && j >= 0) {
+                    // Raw coordinates for the matching ID, including API 24–28 without indexed rawX/Y.
+                    val x = original.rawX - original.x + original.getX(j) - hostPosition[0]
+                    val y = original.rawY - original.y + original.getY(j) - hostPosition[1]
+                    active.move(id, x - board.left, y - board.top)
+                } else {
+                    active.move(id, event.getX(i) + dx - board.left, event.getY(i) + dy - board.top)
+                }
             }
         }
         when (action) {
