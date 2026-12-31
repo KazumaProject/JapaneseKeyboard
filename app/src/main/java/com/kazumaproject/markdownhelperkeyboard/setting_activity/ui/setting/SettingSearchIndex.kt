@@ -36,7 +36,7 @@ object SettingSearchIndex {
         "delete_key_flick_up_preference" to "削除キーの上フリック",
         "emoji_candidate_enable_preference" to "絵文字の変換候補",
         "emoticon_candidate_enable_preference" to "顔文字の変換候補",
-        "enable_typo_correction_japanese_flick_keyboard_preference" to "フリック（日本語）",
+        "enable_typo_correction_japanese_flick_keyboard_preference" to "フリック（日本語） 日本語フリック",
         "enable_typo_correction_qwerty_romaji_keyboard_preference" to "QWERTY（ローマ字）",
         "enable_typo_correction_qwerty_english_keyboard_preference" to "QWERTY（英語）",
         "english_prediction_enable_preference" to "英語の予測変換",

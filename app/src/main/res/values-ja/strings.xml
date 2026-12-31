@@ -1405,8 +1405,8 @@
     <string name="enable_zenz_right_context_preference_title">右側の文脈を利用する</string>
     <string name="enable_zenz_right_context_preference_summary">カーソル右側の文脈を Zenz v3.2 の right context tag（U+EE07）として渡します</string>
     <string name="typo_correction_title">タイピングミス補正</string>
-    <string name="enable_typo_correction_japanese_flick_keyboard_preference_title">日本語フリックの入力ミスを補正</string>
-    <string name="enable_typo_correction_japanese_flick_keyboard_preference_sumary">フリック入力でミスを検知した場合、補正した変換候補を表示します。</string>
+    <string name="enable_typo_correction_japanese_flick_keyboard_preference_title">12キーフリックの入力ミスを補正</string>
+    <string name="enable_typo_correction_japanese_flick_keyboard_preference_sumary">12キーフリック入力でミスを検知した場合、補正した変換候補を表示します。</string>
     <string name="enable_typo_correction_qwerty_romaji_keyboard_preference_title">ローマ字 QWERTY の入力ミスを補正</string>
     <string name="enable_typo_correction_qwerty_romaji_keyboard_preference_summary">ローマ字 QWERTY 入力でミスを検知した場合、専用モデルで補正した候補を表示します。</string>
     <string name="enable_typo_correction_qwerty_english_keyboard_preference_title">英語 QWERTY の入力ミスを補正</string>
@@ -1419,7 +1419,7 @@
     <string name="custom_romaji_zenkaku_conversion_enable_preference_title">カスタムローマ字での全角nの動作</string>
     <string name="custom_romaji_zenkaku_conversion_enable_preference_summary">カスタムローマ字を使用している場合、この設定を有効にすると、全角の n の後に文字を入力した際に「ん」に変換されます</string>
     <string name="enable_typo_correction_japanese_flick_keyboard_offset_score_preference_tittle">タイピングミス補正のしきい値</string>
-    <string name="enable_typo_correction_japanese_flick_keyboard_offset_score_preference_summary">日本語フリック入力でのタイピングミス補正の強さを設定します。数値を大きくするほど、補正は弱くなります。(デフォルト：3000)</string>
+    <string name="enable_typo_correction_japanese_flick_keyboard_offset_score_preference_summary">12キーフリック入力でのタイピングミス補正の強さを設定します。数値を大きくするほど、補正は弱くなります。(デフォルト：3000)</string>
     <string name="omission_search_preference_offset_score_preference_title">修飾キー省略入力のしきい値</string>
     <string name="omission_search_preference_offset_score_preference_summary">修飾キー省略入力補正の強さを設定します。数値を大きくするほど、補正は弱くなります。(デフォルト: 1900)</string>
     <string name="setting_category_optimization_title">最適化</string>
@@ -1466,8 +1466,8 @@
     <string name="joint_ime_reranker_max_candidates_16">16 件（推奨・バランス）</string>
     <string name="joint_ime_reranker_max_candidates_24">24 件（高精度）</string>
     <string name="joint_ime_reranker_max_candidates_32">32 件（最大）</string>
-    <string name="enable_smart_japanese_correction_preference_summary">フリック／ローマ字 QWERTY 誤字補正・修飾キー省略入力・Nazuna（なずな）文脈変換を一括でオン／オフします。</string>
-    <string name="enable_smart_japanese_correction_preference_summary_lite">フリック誤字補正・修飾キー省略入力を一括でオン／オフします。</string>
+    <string name="enable_smart_japanese_correction_preference_summary">12キーフリック／ローマ字 QWERTY 誤字補正・修飾キー省略入力・Nazuna（なずな）文脈変換を一括でオン／オフします。</string>
+    <string name="enable_smart_japanese_correction_preference_summary_lite">12キーフリック誤字補正・修飾キー省略入力を一括でオン／オフします。</string>
     <string name="enable_joint_ime_reranker_preference_title">Nazuna（なずな）文脈変換</string>
     <string name="enable_joint_ime_reranker_preference_summary">端末内の超小型日本語モデル Nazuna（なずな）で上位候補の同音異義語・文脈を並べ替えます。</string>
     <string name="enable_joint_ime_reranker_summary_ready">Nazuna（なずな）で同音異義語・文脈を並べ替えます。モデル：%1$s（%2$.1f MB）</string>

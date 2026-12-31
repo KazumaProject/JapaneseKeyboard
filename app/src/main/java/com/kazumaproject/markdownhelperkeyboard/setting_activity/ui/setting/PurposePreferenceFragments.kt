@@ -614,6 +614,13 @@ class ConversionEnginePreferenceFragment : CommonPreferenceFragment() {
         findPreference<Preference>("user_dictionary_prediction_candidate_limit_preference")?.isEnabled = userEnabled
         findPreference<Preference>("settings_engine_enable_learning_dictionary_link")?.conditionVisible = !learningEnabled
         findPreference<Preference>("settings_engine_enable_user_dictionary_link")?.conditionVisible = !userEnabled
+        findPreference<Preference>("settings_engine_correction")?.summary = getString(
+            if (CandidateRerankerProvider.isSupported) {
+                R.string.settings_engine_correction_summary
+            } else {
+                R.string.settings_engine_correction_summary_lite
+            }
+        )
         findPreference<SwitchPreferenceCompat>("enable_smart_japanese_correction_preference")?.apply {
             val flickOn = preferences.getBoolean("enable_typo_correction_japanese_flick_keyboard_preference", true)
             val qwertyRoOn = CandidateRerankerProvider.isSupported &&

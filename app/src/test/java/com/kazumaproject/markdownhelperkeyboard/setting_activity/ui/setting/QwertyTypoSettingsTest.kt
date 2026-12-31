@@ -118,4 +118,28 @@ class QwertyTypoSettingsTest {
             )
         }
     }
+
+    @Test
+    fun twelveKeyFlickAndCorrectionSummaryLabelsAreClearAndSearchable() {
+        val jaConfig = Configuration(context.resources.configuration).apply { setLocale(Locale.JAPANESE) }
+        val jaContext = context.createConfigurationContext(jaConfig)
+        val flickKey = "enable_typo_correction_japanese_flick_keyboard_preference"
+
+        assertEquals(
+            "12キーフリックの入力ミスを補正",
+            jaContext.getString(R.string.enable_typo_correction_japanese_flick_keyboard_preference_title),
+        )
+        val fullSummary = jaContext.getString(R.string.settings_engine_correction_summary)
+        assertTrue(fullSummary.contains("12キーフリック"))
+        assertTrue(fullSummary.contains("ローマ字 QWERTY"))
+        val liteSummary = jaContext.getString(R.string.settings_engine_correction_summary_lite)
+        assertTrue(liteSummary.contains("12キーフリック"))
+        assertFalse(liteSummary.contains("ローマ字 QWERTY"))
+
+        for (scope in listOf(SettingSearchScope.NEW_HOME, SettingSearchScope.LEGACY_TABS)) {
+            val jaIndex = SettingSearchIndex.searchable(jaContext, scope)
+            assertTrue(SettingSearchIndex.search(jaContext, jaIndex, "12キーフリック").any { it.key == flickKey })
+            assertTrue(SettingSearchIndex.search(jaContext, jaIndex, "日本語フリック").any { it.key == flickKey })
+        }
+    }
 }

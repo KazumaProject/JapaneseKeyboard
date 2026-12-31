@@ -1534,8 +1534,8 @@
     <string name="enable_zenz_right_context_preference_title">Use right-side context</string>
     <string name="enable_zenz_right_context_preference_summary">Pass the text to the right of the cursor as the Zenz v3.2 right-context tag (U+EE07).</string>
     <string name="typo_correction_title">Typo correction</string>
-    <string name="enable_typo_correction_japanese_flick_keyboard_preference_title">Flick (Japanese)</string>
-    <string name="enable_typo_correction_japanese_flick_keyboard_preference_sumary">If a typo is detected while using flick input, corrected conversion candidates are shown.</string>
+    <string name="enable_typo_correction_japanese_flick_keyboard_preference_title">12-Key Flick (Japanese)</string>
+    <string name="enable_typo_correction_japanese_flick_keyboard_preference_sumary">If a typo is detected while using 12-key flick input, corrected conversion candidates are shown.</string>
     <string name="enable_typo_correction_qwerty_romaji_keyboard_preference_title">QWERTY (Romaji)</string>
     <string name="enable_typo_correction_qwerty_romaji_keyboard_preference_summary">If a typo is detected while using QWERTY Romaji input, corrected candidates are shown using the dedicated model.</string>
     <string name="enable_typo_correction_qwerty_english_keyboard_preference_title">QWERTY（English）</string>
@@ -1548,7 +1548,7 @@
     <string name="custom_romaji_zenkaku_conversion_enable_preference_title">Behavior of Full-Width n in Custom Romaji</string>
     <string name="custom_romaji_zenkaku_conversion_enable_preference_summary">When using custom romaji, enabling this option will convert a full-width n to \"ん\" when another character is entered after it</string>
     <string name="enable_typo_correction_japanese_flick_keyboard_offset_score_preference_tittle">Typing Mistake Correction Threshold</string>
-    <string name="enable_typo_correction_japanese_flick_keyboard_offset_score_preference_summary">Sets the correction strength for typing mistakes in Japanese flick input. Higher values make the correction less aggressive.(Default: 3000)</string>
+    <string name="enable_typo_correction_japanese_flick_keyboard_offset_score_preference_summary">Sets the correction strength for typing mistakes in 12-key flick input. Higher values make the correction less aggressive.(Default: 3000)</string>
     <string name="omission_search_preference_offset_score_preference_title">Modifier Key Omission Correction Threshold</string>
     <string name="omission_search_preference_offset_score_preference_summary">Sets the correction strength for input entered without modifier keys. Higher values make the correction less aggressive. (Default: 1900)</string>
     <string name="setting_category_optimization_title">Optimization</string>
@@ -1595,8 +1595,8 @@
     <string name="joint_ime_reranker_max_candidates_16">16 candidates (Recommended)</string>
     <string name="joint_ime_reranker_max_candidates_24">24 candidates (Higher accuracy)</string>
     <string name="joint_ime_reranker_max_candidates_32">32 candidates (Max)</string>
-    <string name="enable_smart_japanese_correction_preference_summary">Toggle flick/QWERTY Romaji typo correction, modifier-key omission, and Nazuna context conversion together.</string>
-    <string name="enable_smart_japanese_correction_preference_summary_lite">Toggle flick typo correction and modifier-key omission together.</string>
+    <string name="enable_smart_japanese_correction_preference_summary">Toggle 12-key flick/QWERTY Romaji typo correction, modifier-key omission, and Nazuna context conversion together.</string>
+    <string name="enable_smart_japanese_correction_preference_summary_lite">Toggle 12-key flick typo correction and modifier-key omission together.</string>
     <string name="enable_joint_ime_reranker_preference_title">Nazuna Context Conversion</string>
     <string name="enable_joint_ime_reranker_preference_summary">Uses the compact on-device Japanese model Nazuna to rerank top conversion candidates for homophones and context.</string>
     <string name="enable_joint_ime_reranker_summary_ready">Uses Nazuna to rerank homophones &amp; context. Model: %1$s (%2$.1f MB)</string>

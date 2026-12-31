@@ -50,7 +50,8 @@
     <string name="settings_engine_dictionaries_title">Prediction dictionaries</string>
     <string name="settings_engine_dictionaries_summary">Prediction dictionaries and shared conversion sources</string>
     <string name="settings_engine_correction_title">Input correction</string>
-    <string name="settings_engine_correction_summary">Flick, English QWERTY and modifier omissions</string>
+    <string name="settings_engine_correction_summary">12-key flick, Romaji QWERTY, English QWERTY and modifier omissions</string>
+    <string name="settings_engine_correction_summary_lite">12-key flick, English QWERTY and modifier omissions</string>
     <string name="settings_engine_candidates_title">Additional candidates</string>
     <string name="settings_engine_candidates_summary">Romaji, symbols, emoji, dates, calculations and AI</string>
     <string name="settings_engine_search_title">Conversion search</string>
