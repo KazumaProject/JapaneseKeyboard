@@ -399,6 +399,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.getLastCh
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.getQWERTYReturnTextInEn
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.getQWERTYReturnTextInJp
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllEnglishLetters
+import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isEnglishLetter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllHalfWidthAscii
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.toFullWidth
 import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.isAllHiraganaWithSymbols
@@ -33819,17 +33820,31 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         ) return null
 
         val base = previous.reading
-        if (!input.startsWith(base) || base.none { it.isHiragana() || it in 'ァ'..'ヺ' }) return null
-        val added = input.substring(base.length)
-        if (!added.isAllEnglishLetters()) return null
-        val text = previous.text + added
+        if (base.none { it.isHiragana() || it in 'ァ'..'ヺ' } || input == base) return null
+        // A repeated tap replaces the final letter. Backspace removes it. Only edit a
+        // literal suffix shared by the reading and display, never a converted ending.
+        val editLast = input.length <= base.length
+        if (editLast && (!base.last().isEnglishLetter() || !previous.text.endsWith(base.last()))) return null
+        val start = if (editLast) base.lastIndex else base.length
+        if (!input.regionMatches(0, base, 0, start)) return null
+        val added = input.substring(start)
+        if (added.isNotEmpty() && !added.isAllEnglishLetters()) return null
+        val text = if (editLast) previous.text.dropLast(1) + added else previous.text + added
+        if (text.isEmpty()) return null
         val written = cursorWrittenComposing ?: return null
         // A touch preview can already be showing the new text when the finger lifts.
         if (!composingTextArbiter.isPreviewVisible() &&
             (written.caretOffset != written.text.length || (written.text != previous.text && written.text != text))
         ) return null
-        val segments = if (previous.segments.isEmpty()) emptyList() else {
-            previous.segments + CandidateConversionSegment(base.length, input.length, added)
+        val last = previous.segments.lastOrNull()
+        val segments = when {
+            last == null -> emptyList()
+            !editLast -> previous.segments + CandidateConversionSegment(start, input.length, added)
+            last.inputEnd != base.length || !last.output.endsWith(base.last()) -> emptyList()
+            last.inputStart == input.length -> previous.segments.dropLast(1)
+            else -> previous.segments.dropLast(1) + last.copy(
+                inputEnd = input.length, output = last.output.dropLast(1) + added,
+            )
         }
         return previous.copy(reading = input, text = text, segments = segments, isLatinExtension = true)
     }

@@ -1109,6 +1109,57 @@ class CustomKeyboardLiveConversionComposingTest {
     }
 
     @Test
+    fun togglingEnglishKeyKeepsConvertedPrefixOnImmediateConfirm() =
+        checkEnglishSuffixEdit(flickOnly = false, expected = "テストb")
+
+    @Test
+    fun deletingEnglishKeyKeepsConvertedPrefixOnImmediateConfirm() =
+        checkEnglishSuffixEdit(flickOnly = true, expected = "テストa")
+
+    private fun checkEnglishSuffixEdit(flickOnly: Boolean, expected: String) = forEachNazunaSetting { nazuna ->
+        val main = mock(MainLayoutBinding::class.java)
+        for (waitForResults in listOf(false, true)) {
+            val edit = EditText(context)
+            val (service, connection) = createHarness(edit, TenKeyQWERTYMode.Default, flickOnly = flickOnly)
+            configureNazuna(service, nazuna)
+            ReflectionHelpers.setField(service, "currentInputType", InputTypeForIME.Text)
+            processInput(service, main, "てすと")
+            displayRankedCandidates(service, "てすと", listOf(Candidate("テスト", 1, 3u, 100)))
+            ReflectionHelpers.setField(service, "currentInputModeForSession", InputMode.ModeEnglish)
+            connection.setComposingTexts.clear()
+
+            val flow = inputFlow(service)
+            repeat(2) { index ->
+                ReflectionHelpers.callInstanceMethod<Unit>(
+                    service, "sendCharTap",
+                    ClassParameter.from(Char::class.javaPrimitiveType, 'a'),
+                    ClassParameter.from(String::class.java, flow.value),
+                    ClassParameter.from(StringBuilder::class.java, StringBuilder()),
+                )
+                processInput(service, main, flow.value)
+                if (waitForResults && (index == 0 || flickOnly)) {
+                    val surface = if (index == 0) "テストa" else "テストaa"
+                    displayRankedCandidates(service, flow.value, listOf(Candidate(surface, 1, flow.value.length.toUByte(), 100)))
+                }
+            }
+            if (flickOnly) {
+                ReflectionHelpers.callInstanceMethod<Unit>(
+                    service, "deleteStringCommon",
+                    ClassParameter.from(String::class.java, flow.value),
+                    ClassParameter.from(Boolean::class.javaPrimitiveType, false),
+                )
+                processInput(service, main, flow.value)
+            }
+            assertEquals("てすと" + expected.last(), flow.value)
+            assertEquals(expected, edit.text.toString())
+            assertTrue(connection.setComposingTexts.none { it.startsWith("てすと") })
+            confirm(service, InputMode.ModeEnglish)
+            assertEquals(expected, edit.text.toString())
+            assertEquals(-1, BaseInputConnection.getComposingSpanStart(edit.text))
+        }
+    }
+
+    @Test
     fun interruptedRankingDoesNotReplaceTheReleasedFlickPreview() {
         val main = mock(MainLayoutBinding::class.java)
         val edit = EditText(context)
