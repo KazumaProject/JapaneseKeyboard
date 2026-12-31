@@ -14804,6 +14804,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 }
             }
             val selectionValid = newSelStart >= 0 && newSelEnd >= 0
+            if (newSelStart != newSelEnd && composingRange != null &&
+                newSelStart in composingRange && newSelEnd in composingRange &&
+                restorePreeditAfterWordSelection(composingRange, minOf(newSelStart, newSelEnd))
+            ) {
+                pendingOrphanFinishEcho = null
+                return
+            }
             val selectionOutsideComposing = composingRange == null || (
                 selectionValid && (
                     newSelStart != newSelEnd ||
@@ -14911,12 +14918,44 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         applyEditorSelectionUpdate(oldSelStart, oldSelEnd, newSelStart, newSelEnd)
     }
 
+    private fun restorePreeditAfterWordSelection(range: IntRange, wordStart: Int): Boolean {
+        val written = cursorWrittenComposing ?: return false
+        if (written.start != range.first || written.text.length != range.last - range.first ||
+            currentInputType.isPassword() || cursorOperation() == CursorOperation.PREVIEW ||
+            !composingTextArbiter.hasCanonicalText() ||
+            (inputString.value.isEmpty() && stringInTail.get().isEmpty())
+        ) return false
+
+        // On long press EditText selects a word before sending individual caret moves.
+        // Start at its leading edge only when display offsets are raw reading offsets.
+        if (!isHenkan.get()) {
+            val input = inputString.value
+            val offset = wordStart - range.first
+            if (offset != input.length && written.text == input + stringInTail.get()) {
+                updatePreeditBoundaryFromEditor(range, offset)
+                if (cursorWrittenComposing !== written) return true
+            }
+            // The split can change even if the editor rejected the first write.
+            followPreeditBoundary = stringInTail.get().isNotEmpty()
+        }
+        // Rewriting the styled span also exits EditText's word-selection drag mode
+        // when the split is unchanged or an explicit conversion is active.
+        return composingTextArbiter.restoreCanonical()
+    }
+
     private fun updatePreeditBoundaryFromEditor(range: IntRange, offset: Int) {
         val written = cursorWrittenComposing ?: return
         if (written.start != range.first || written.text.length != range.last - range.first ||
             offset == written.caretOffset || cursorOperation() == CursorOperation.PREVIEW
         ) return
 
+        // During explicit conversion only the keyboard controls the active segment
+        // and conversion range. Leave taps on the separate committed-preedit path alone.
+        if (isHenkan.get() && !committedPreeditCoordinator.isOpen) {
+            val caret = range.first + written.caretOffset
+            currentInputConnection?.setSelection(caret, caret)
+            return
+        }
         if (isBunsetsuCursorMoveSessionActive()) {
             focusBunsetsuSegmentFromEditor(written, offset)
             return
@@ -48836,8 +48875,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 return true
             }
         }
+        // TenKey writes the new prefix before the gesture finishes, even with previews
+        // disabled. Keep the caret before the tail throughout that gesture.
         val boundaryCaret = if (
-            start != null && followPreeditBoundary && cursorPreviewGesture == null && !isHenkan.get() &&
+            start != null && followPreeditBoundary && !isHenkan.get() &&
             cursorPosition == 1 && tail.isNotEmpty() && visible.endsWith(tail)
         ) start + visible.length - tail.length else null
 
