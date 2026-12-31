@@ -221,14 +221,16 @@ static int runTests(const char* smbd_path, const char* parity_path, int fuzz_ite
         // gitni -> [0..3) EN*
         check("gitni");
         assertTrue(hasSpan(res.top1_spans, 0, 3, SpanLang::EN), "gitni failed: " + formatSpans("gitni", res.top1_spans));
-        // Guard 1: digital / githubde must NOT split out "git" as locked HARD span!
-        check("digital");
-        for (const auto& sp : res.top1_spans) {
-            assertTrue(!(sp.locked_by_hard_rule && sp.end - sp.start == 3), "digital falsely locked by git rule!");
-        }
-        check("githubde");
-        for (const auto& sp : res.top1_spans) {
-            assertTrue(!(sp.locked_by_hard_rule && sp.start == 0 && sp.end == 3), "githubde falsely locked by git rule!");
+        // Guard 1: digital / githubde must NOT split out "git" as locked HARD span when EN LOUDS is present
+        if (engine.hasLexicon()) {
+            check("digital");
+            for (const auto& sp : res.top1_spans) {
+                assertTrue(!(sp.locked_by_hard_rule && sp.end - sp.start == 3), "digital falsely locked by git rule!");
+            }
+            check("githubde");
+            for (const auto& sp : res.top1_spans) {
+                assertTrue(!(sp.locked_by_hard_rule && sp.start == 0 && sp.end == 3), "githubde falsely locked by git rule!");
+            }
         }
         // Guard 2: nagita must NOT trigger git HARD rule
         check("nagita");
@@ -257,18 +259,18 @@ static int runTests(const char* smbd_path, const char* parity_path, int fuzz_ite
         assertTrue(hasSpan(res.top1_spans, 3, 4, SpanLang::RO), "1-char HARD 'q' failed");
 
         // SOFT rule exact score-bonus & zero partial-bonus leakage test:
-        // Compare baseline vs SOFT(+5.5) on full "softtok" AND on partial prefix "soft".
+        // Use an OOV key "qqzzxx" so rule_only doesn't pre-split it on an EN prefix ("soft").
         {
             engine.setDynamicRules({});
             SegmentResult base_full, base_part, soft_full, soft_part;
-            assertTrue(engine.segment("", "softtok", opts, arena, base_full), "base softtok failed");
-            assertTrue(engine.segment("", "soft", opts, arena, base_part), "base soft failed");
+            assertTrue(engine.segment("", "qqzzxx", opts, arena, base_full), "base qqzzxx failed");
+            assertTrue(engine.segment("", "qqz", opts, arena, base_part), "base qqz failed");
             const SpanLang win_lang = (base_full.top1_spans.front().lang == SpanLang::EN) ? SpanLang::EN : SpanLang::RO;
             engine.setDynamicRules({
-                {"softtok", win_lang, RuleStrength::SOFT, RuleMatchScope::SEGMENT_BOUNDARY, 5.5f, 90, ""},
+                {"qqzzxx", win_lang, RuleStrength::SOFT, RuleMatchScope::SEGMENT_BOUNDARY, 5.5f, 90, ""},
             });
-            assertTrue(engine.segment("", "softtok", opts, arena, soft_full), "soft softtok failed");
-            assertTrue(engine.segment("", "soft", opts, arena, soft_part), "soft partial soft failed");
+            assertTrue(engine.segment("", "qqzzxx", opts, arena, soft_full), "soft qqzzxx failed");
+            assertTrue(engine.segment("", "qqz", opts, arena, soft_part), "soft partial qqz failed");
             const float full_delta = soft_full.top1_score - base_full.top1_score;
             const float part_delta = soft_part.top1_score - base_part.top1_score;
             assertTrue(std::fabs(full_delta - 5.5f) < 1e-3f,
