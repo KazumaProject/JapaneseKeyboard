@@ -60,7 +60,27 @@ class TouchComposingRangeDeviceTest {
     }
 
     @Test
-    fun tappingConvertedBunsetsuChangesTheHighlightedSegment() = withRomajiKeyboard(bunsetsu = true) { host ->
+    fun holdingThenSlidingKeepsTheWholeReadingEditable() = withRomajiKeyboard { host ->
+        startRomajiInput(host)
+        type("shitahatoukyouniikimasu")
+        val reading = "あしたはとうきょうにいきます"
+        awaitEditor(host, reading, 0, reading.length, reading.length, reading.indices)
+
+        // A word starting at the current split must not expand it when the finger goes down.
+        tapEditorCaret(host, 6)
+        awaitEditor(host, reading, 0, reading.length, 6, 0 until 6)
+        holdAndSlide(host, 8, listOf(3, 7, 3)) { offset ->
+            val boundary = offset ?: 6
+            awaitEditor(host, reading, 0, reading.length, boundary, 0 until boundary)
+        }
+        awaitEditor(host, reading, 0, reading.length, 3, 0 until 3)
+
+        tapKey("key_o")
+        awaitEditor(host, "あしたおはとうきょうにいきます", 0, reading.length + 1, 4, 0 until 4)
+    }
+
+    @Test
+    fun tappingAndDraggingDuringConversionKeepsTheFocusedBunsetsu() = withRomajiKeyboard(bunsetsu = true) { host ->
         startRomajiInput(host)
         type("shitahatoukyouniikimasu")
         awaitEditor(host, "あしたはとうきょうにいきます", 0, 14, 14, 0 until 14)
@@ -68,10 +88,14 @@ class TouchComposingRangeDeviceTest {
         tapKey("key_space")
         awaitEditor(host, "明日は東京に行きます", 0, 10, 10, 0 until 3)
 
-        tapEditorCaret(host, 4)
-        awaitEditor(host, "明日は東京に行きます", 0, 10, 10, 3 until 6)
-        tapEditorCaret(host, 8)
-        awaitEditor(host, "明日は東京に行きます", 0, 10, 10, 6 until 10)
+        for (offset in listOf(4, 8)) {
+            tapEditorCaret(host, offset)
+            awaitEditor(host, "明日は東京に行きます", 0, 10, 10, 0 until 3)
+        }
+        holdAndSlide(host, 8, listOf(4, 8, 4)) {
+            awaitEditor(host, "明日は東京に行きます", 0, 10, 10, 0 until 3)
+        }
+        awaitEditor(host, "明日は東京に行きます", 0, 10, 10, 0 until 3)
     }
 
     @Test
@@ -153,6 +177,10 @@ class TouchComposingRangeDeviceTest {
     private fun tapEditorCaret(host: FastInputHostSession, offset: Int) {
         // Keep consecutive editor taps out of EditText's double-tap word selection.
         SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout().toLong() + 50)
+        tap(editorPoint(host, offset))
+    }
+
+    private fun editorPoint(host: FastInputHostSession, offset: Int): PointF {
         lateinit var point: PointF
         host.onActivity { activity ->
             val editor = activity.editText
@@ -164,20 +192,55 @@ class TouchComposingRangeDeviceTest {
                 location[1] + editor.totalPaddingTop - editor.scrollY + (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f,
             )
         }
-        tap(point)
+        return point
+    }
+
+    private fun holdAndSlide(
+        host: FastInputHostSession,
+        start: Int,
+        offsets: List<Int>,
+        checkPosition: (Int?) -> Unit,
+    ) {
+        SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout().toLong() + 50)
+        var from = editorPoint(host, start)
+        val down = SystemClock.uptimeMillis()
+        injectTouch(down, MotionEvent.ACTION_DOWN, from)
+        try {
+            SystemClock.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 200)
+            checkPosition(null)
+            for (offset in offsets) {
+                val to = editorPoint(host, offset)
+                repeat(10) { step ->
+                    SystemClock.sleep(25)
+                    val fraction = (step + 1) / 10f
+                    val point = PointF(
+                        from.x + (to.x - from.x) * fraction,
+                        from.y + (to.y - from.y) * fraction,
+                    )
+                    injectTouch(down, MotionEvent.ACTION_MOVE, point)
+                }
+                from = to
+                checkPosition(offset)
+            }
+        } finally {
+            injectTouch(down, MotionEvent.ACTION_UP, from)
+        }
     }
 
     private fun tap(point: PointF) {
         val down = SystemClock.uptimeMillis()
-        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, point.x, point.y, 0)
-            try {
-                event.source = InputDevice.SOURCE_TOUCHSCREEN
-                assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true))
-            } finally {
-                event.recycle()
-            }
-            if (action == MotionEvent.ACTION_DOWN) SystemClock.sleep(40)
+        injectTouch(down, MotionEvent.ACTION_DOWN, point)
+        SystemClock.sleep(40)
+        injectTouch(down, MotionEvent.ACTION_UP, point)
+    }
+
+    private fun injectTouch(down: Long, action: Int, point: PointF) {
+        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, point.x, point.y, 0)
+        try {
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true))
+        } finally {
+            event.recycle()
         }
     }
 

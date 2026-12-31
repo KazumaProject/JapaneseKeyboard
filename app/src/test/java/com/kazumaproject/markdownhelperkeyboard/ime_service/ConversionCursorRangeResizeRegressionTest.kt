@@ -47,6 +47,7 @@ import org.mockito.Mockito.spy
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -524,25 +525,27 @@ class ConversionCursorRangeResizeRegressionTest {
     }
 
     @Test
-    fun directEditorTapInConversionModeResizesRangeWhenReadingMatches() {
+    fun editorDragDuringConversionKeepsRangeEvenWhenCursorKeyResizeIsEnabled() {
         Reflect.setField(service, "conversionCursorResizeRange", true)
         Reflect.setField(service, "keepComposingTextOnConversion", true)
         Reflect.setField(service, "cursorNativeComposingRange", 0..4)
+        doReturn(true).whenever(editor).setSelection(4, 4)
+        service.setComposingText("きょうは", 1)
         seedConversionMode()
 
-        // Editor displays raw reading "きょうは" at range 0..4
-        val tracked = Reflect.getField<Any?>(service, "cursorWrittenComposing")
-        assertTrue(tracked != null)
-
-        Reflect.callInstanceMethod<Unit>(
-            service,
-            "updatePreeditBoundaryFromEditor",
-            ClassParameter.from(IntRange::class.java, 0..4),
-            ClassParameter.from(Int::class.javaPrimitiveType, 3),
-        )
+        assertEquals("きょうは", editorState.composing.toString())
+        service.onUpdateSelection(4, 4, 1, 3, 0, 4)
+        service.onUpdateSelection(1, 3, 4, 4, 0, 4)
+        service.onUpdateSelection(4, 4, 3, 3, 0, 4)
         shadowOf(Looper.getMainLooper()).idle()
 
+        verify(editor).setSelection(4, 4)
         assertTrue(isHenkanRef.get())
+        assertEquals("きょうは", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals("きょうは", editorState.composing.toString())
+
+        pressTenkeyCursor(Key.SideKeyCursorLeft)
         assertEquals("きょう", inputFlow.value)
         assertEquals("は", tailRef.get())
     }
