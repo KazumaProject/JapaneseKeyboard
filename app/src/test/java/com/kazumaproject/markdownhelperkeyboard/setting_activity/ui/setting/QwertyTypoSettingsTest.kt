@@ -62,6 +62,54 @@ class QwertyTypoSettingsTest {
         assertFalse(AppPreference.enable_typo_correction_qwerty_english_keyboard_preference)
     }
 
+    private fun saveDisabledLegacyCorrectionSettings() {
+        PreferenceManager.getDefaultSharedPreferences(context).edit()
+            .remove(roKey)
+            .putBoolean("enable_smart_japanese_correction_preference", false)
+            .putBoolean("enable_typo_correction_japanese_flick_keyboard_preference", false)
+            .putBoolean("omission_search_preference", false)
+            .putBoolean("enable_joint_ime_reranker_preference", false)
+            .putBoolean(enKey, true)
+            .commit()
+    }
+
+    @Test
+    fun disabledLegacyCorrectionsStayOffAfterUpgradeAndRestore() {
+        saveDisabledLegacyCorrectionSettings()
+        val legacyBackup = AppPreference.exportAllToJson()
+        fun checkMigratedSettings() {
+            val snapshot = ImePreferencesSnapshot.from(AppPreference)
+            assertEquals(!CandidateRerankerProvider.isSupported, snapshot.enableTypoCorrectionQwertyRomajiKeyboardPreference)
+            assertTrue(snapshot.enableTypoCorrectionQwertyEnglishKeyboardPreference)
+            if (CandidateRerankerProvider.isSupported) {
+                val screen = PreferenceManager(context).inflateFromResource(context, R.xml.pref_optimization, null)
+                assertFalse(screen.findPreference<SwitchPreferenceCompat>(roKey)!!.isChecked)
+            }
+        }
+        AppPreference.init(context)
+        checkMigratedSettings()
+        AppPreference.enable_typo_correction_qwerty_romaji_keyboard_preference = true
+        AppPreference.importAllFromJson(legacyBackup)
+        checkMigratedSettings()
+    }
+
+    @Test
+    fun upgradePreservesExplicitRomajiChoiceAndDefaultForPartiallyEnabledCorrections() {
+        saveDisabledLegacyCorrectionSettings()
+        AppPreference.enable_typo_correction_qwerty_romaji_keyboard_preference = true
+        AppPreference.init(context)
+        assertTrue(AppPreference.enable_typo_correction_qwerty_romaji_keyboard_preference)
+
+        saveDisabledLegacyCorrectionSettings()
+        AppPreference.omission_search_preference = true
+        AppPreference.init(context)
+        assertTrue(AppPreference.enable_typo_correction_qwerty_romaji_keyboard_preference)
+
+        AppPreference.enable_typo_correction_qwerty_romaji_keyboard_preference = false
+        AppPreference.init(context)
+        assertFalse(AppPreference.enable_typo_correction_qwerty_romaji_keyboard_preference)
+    }
+
     @Test
     fun togglesPresentInNewAndLegacySettingsXmls() {
         fun inflate(xmlRes: Int) = PreferenceManager(context).run {
@@ -100,6 +148,16 @@ class QwertyTypoSettingsTest {
                 jaIndex.any { it.key == roKey },
             )
             assertTrue("Missing $enKey in $scope", jaIndex.any { it.key == enKey })
+            val masterKey = "enable_smart_japanese_correction_preference"
+            val summaryId = if (CandidateRerankerProvider.isSupported) {
+                R.string.enable_smart_japanese_correction_preference_summary
+            } else {
+                R.string.enable_smart_japanese_correction_preference_summary_lite
+            }
+            assertEquals(jaContext.getString(summaryId), jaIndex.single { it.key == masterKey }.summary)
+            if (!CandidateRerankerProvider.isSupported) {
+                assertFalse(SettingSearchIndex.search(jaContext, jaIndex, "ローマ字 QWERTY 補正").any { it.key == masterKey })
+            }
             if (CandidateRerankerProvider.isSupported) {
                 assertTrue(SettingSearchIndex.search(jaContext, jaIndex, "QWERTY（ローマ字）").any { it.key == roKey })
                 assertTrue(SettingSearchIndex.search(jaContext, jaIndex, "ローマ字 QWERTY").any { it.key == roKey })

@@ -31071,13 +31071,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             null
         }
-        val rawRomajiForQwerty = if (
-            kanaTypoMode == KanaTypoMode.QWERTY &&
-            !romajiGlideSegmentTracker.hasActiveSegmentFor(insertString)
-        ) {
-            composingRomajiTracker.rawRomajiFor(insertString)
-                ?.takeIf { QwertyTypoDecoder.isValidRomajiInput(it) }
-                ?: insertString.takeIf { QwertyTypoDecoder.isValidRomajiInput(it) }
+        val rawRomajiForQwerty = if (kanaTypoMode == KanaTypoMode.QWERTY) {
+            rawRomajiForTypoCorrection(insertString)
         } else {
             null
         }
@@ -31168,16 +31163,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (cachedResult == null && shouldRunLayerBInline && !shouldApplyCandidateResult(insertString, token)) {
             return null
         }
-        val qwertyEnCorrections = if (
-            resolvedLayerB == null &&
-            !isHenkan.get() &&
-            CandidateRerankerProvider.isSupported &&
-            enableTypoCorrectionQwertyEnglishKeyboardPreference == true &&
-            isQwertyEnglishTypoSurface() &&
-            currentQwertyGlideCompositionText != insertString &&
-            stringInTail.get().isEmpty() &&
-            QwertyTypoDecoder.isValidEnglishWordInput(insertString)
-        ) {
+        val qwertyEnCorrections = if (resolvedLayerB == null && canCorrectQwertyEnglish(insertString)) {
             resolveQwertyEnglishTypoCorrectionInline(
                 insertString = insertString,
                 token = token,
@@ -31186,24 +31172,32 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             emptyList()
         }
-        if (qwertyEnCorrections.isNotEmpty() && !shouldApplyCandidateResult(insertString, token)) {
-            return null
+        if (!shouldApplyCandidateResult(insertString, token)) return null
+
+        // NG entries can change while the reading stays on screen. Filter after the
+        // cache lookup, before either the direct merge or Nazuna sees the correction.
+        val ngWords = if (isNgWordEnable == true) ngWordsList.value else emptyList()
+        val corrections = resolvedLayerB?.corrections ?: qwertyEnCorrections
+        val resolvedCorrections = if (ngWords.isEmpty()) corrections else corrections.filterNot {
+            NgWordMatcher.matchesAny(insertString, it.string, ngWords)
         }
-        val resolvedCorrections = resolvedLayerB?.corrections ?: qwertyEnCorrections.takeIf { it.isNotEmpty() }
-        val resolvedVerified = resolvedLayerB?.verified.orEmpty()
+        val verified = resolvedLayerB?.verified.orEmpty()
+        val resolvedVerified = if (ngWords.isEmpty()) verified else verified.filter {
+            it.candidate in resolvedCorrections
+        }
 
         // When Layer C is active, avoid blindly pre-merging Layer B neural candidates at Rank #1
         // before Layer C scores them (prevents hallucinations from hijacking Rank #1); keep pre-merge
         // for non-Layer-C mode or ShortWordDakutenRescue (where verified is empty).
-        val shouldPreMergeCorrections = !resolvedCorrections.isNullOrEmpty() &&
+        val shouldPreMergeCorrections = resolvedCorrections.isNotEmpty() &&
             (!jointRerankerEnabled || !candidateReranker.isReady || resolvedVerified.isEmpty())
         val baseDisplayedCandidates = if (shouldPreMergeCorrections) {
-            KanaTypoCandidateMerger.mergeWithOriginal(displayedCandidates, resolvedCorrections!!)
+            KanaTypoCandidateMerger.mergeWithOriginal(displayedCandidates, resolvedCorrections)
         } else {
             displayedCandidates
         }
         val baseFullCandidates = if (shouldPreMergeCorrections) {
-            KanaTypoCandidateMerger.mergeWithOriginal(fullCandidates, resolvedCorrections!!)
+            KanaTypoCandidateMerger.mergeWithOriginal(fullCandidates, resolvedCorrections)
         } else {
             fullCandidates
         }
@@ -31335,38 +31329,24 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             emptyMap()
         }
-        val finalDisplayedCandidates = if (inlineRerankPool != null) {
-            applySavedCandidateOrderOverrideIfEnabled(
-                input = insertString,
-                candidates = JointCandidatePoolBuilder.finalizeRerankedCandidates(
+        suspend fun finalizeCandidates(base: List<Candidate>): List<Candidate> {
+            val merged = when {
+                inlineRerankPool != null -> JointCandidatePoolBuilder.finalizeRerankedCandidates(
                     reading = insertString,
                     rerankedPool = inlineRerankPool,
-                    originalCandidates = baseDisplayedCandidates,
+                    originalCandidates = base,
                     hasRightContext = rc.isNotBlank(),
                     bigramContextBonuses = bigramBonuses,
-                ),
-            )
-        } else if (!shouldPreMergeCorrections && !resolvedCorrections.isNullOrEmpty()) {
-            KanaTypoCandidateMerger.mergeWithOriginal(baseDisplayedCandidates, resolvedCorrections)
-        } else {
-            baseDisplayedCandidates
+                )
+                resolvedCorrections.isEmpty() -> return base
+                shouldPreMergeCorrections -> base
+                else -> KanaTypoCandidateMerger.mergeWithOriginal(base, resolvedCorrections)
+            }
+            // An explicit saved order takes precedence over additions from either model.
+            return applySavedCandidateOrderOverrideIfEnabled(insertString, merged)
         }
-        val finalFullCandidates = if (inlineRerankPool != null) {
-            applySavedCandidateOrderOverrideIfEnabled(
-                input = insertString,
-                candidates = JointCandidatePoolBuilder.finalizeRerankedCandidates(
-                    reading = insertString,
-                    rerankedPool = inlineRerankPool,
-                    originalCandidates = baseFullCandidates,
-                    hasRightContext = rc.isNotBlank(),
-                    bigramContextBonuses = bigramBonuses,
-                ),
-            )
-        } else if (!shouldPreMergeCorrections && !resolvedCorrections.isNullOrEmpty()) {
-            KanaTypoCandidateMerger.mergeWithOriginal(baseFullCandidates, resolvedCorrections)
-        } else {
-            baseFullCandidates
-        }
+        val finalDisplayedCandidates = finalizeCandidates(baseDisplayedCandidates)
+        val finalFullCandidates = finalizeCandidates(baseFullCandidates)
         if (!shouldApplyCandidateResult(insertString, token)) {
             return null
         }
@@ -31601,6 +31581,29 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
     }
 
+    private fun rawRomajiForTypoCorrection(input: String): String? {
+        if (romajiGlideSegmentTracker.hasActiveSegmentFor(input)) return null
+        return composingRomajiTracker.rawRomajiFor(input)?.takeIf(QwertyTypoDecoder::isValidRomajiInput)
+            ?: input.takeIf(QwertyTypoDecoder::isValidRomajiInput)
+    }
+
+    private fun canCorrectQwertyEnglish(input: String): Boolean =
+        CandidateRerankerProvider.isSupported &&
+            enableTypoCorrectionQwertyEnglishKeyboardPreference == true &&
+            !isHenkan.get() && stringInTail.get().isEmpty() &&
+            isQwertyEnglishTypoSurface() && currentQwertyGlideCompositionText != input &&
+            QwertyTypoDecoder.isValidEnglishWordInput(input)
+
+    // A preview written before the correction pass can show a different word for one frame.
+    private fun qwertyCorrectionMayReorder(input: String): Boolean =
+        canCorrectQwertyEnglish(input) ||
+            (CandidateRerankerProvider.isSupported &&
+                enableTypoCorrectionQwertyRomajiKeyboardPreference == true &&
+                currentInputModeForSession == InputMode.ModeJapanese &&
+                currentInputType !in passwordTypes && stringInTail.get().isEmpty() &&
+                resolveKanaTypoMode() == KanaTypoMode.QWERTY &&
+                rawRomajiForTypoCorrection(input) != null)
+
     private fun isQwertyEnglishTypoSurface(): Boolean =
         currentInputModeForSession == InputMode.ModeEnglish &&
             currentInputType !in passwordTypes &&
@@ -31682,7 +31685,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             null
         } ?: return emptyList()
 
-        if (!shouldApplyCandidateResult(insertString, token)) return emptyList()
+        if (res.passesExecuted == 0 || !shouldApplyCandidateResult(insertString, token)) return emptyList()
 
         val candidateLength = insertString.length.coerceIn(0, UByte.MAX_VALUE.toInt()).toUByte()
         val mapped = ArrayList<Candidate>(res.candidates.size)
@@ -31924,6 +31927,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } ?: return null
 
         if (!shouldApplyCandidateResult(insertString, token)) return null
+
+        // Cancellation is not a cacheable "no corrections" decision.
+        if (mode == KanaTypoMode.QWERTY && topK.passesExecuted == 0) return null
 
         // When Sumire's LOUDS omission search (修飾キー省略入力) is ON, it already covers
         // isolated dakuten/handakuten/small-kana words across the full system dictionary.
@@ -43321,24 +43327,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!lastCommittedTokenForBigram.isNullOrEmpty() && learningStrength.isEnabled) return false
         if (getUserTemplateCandidatesIfCached(insertString)?.isNotEmpty() == true) return false
         if (predictionConfig.japanesePredictionEnabled && insertString.length >= 2) return false
-        val activeModeForFastPath = resolveKanaTypoMode()
-        val layerBMayReorder = CandidateRerankerProvider.isSupported && (
-            (
-                enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
-                    insertString.length in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS &&
-                    activeModeForFastPath == KanaTypoMode.FLICK &&
-                    flickTypoCorrectorInstance?.isInitialized == true
-                ) || (
-                enableTypoCorrectionQwertyRomajiKeyboardPreference == true &&
-                    activeModeForFastPath == KanaTypoMode.QWERTY &&
-                    !romajiGlideSegmentTracker.hasActiveSegmentFor(insertString) &&
-                    qwertyRoTypoCorrectorInstance?.isInitialized == true &&
-                    (composingRomajiTracker.rawRomajiFor(insertString) ?: insertString).let {
-                        QwertyTypoDecoder.isValidRomajiInput(it)
-                    }
-                )
-            )
-        if (layerBMayReorder) return false
+        val flickCorrectionMayReorder = CandidateRerankerProvider.isSupported &&
+            enableTypoCorrectionJapaneseFlickKeyboardPreference == true &&
+            insertString.length in KanaTypoCorrector.MIN_INPUT_CHARS..KanaTypoCorrector.MAX_INPUT_CHARS &&
+            resolveKanaTypoMode() == KanaTypoMode.FLICK &&
+            flickTypoCorrectorInstance?.isInitialized == true
+        if (flickCorrectionMayReorder || qwertyCorrectionMayReorder(insertString)) return false
         val jointRerankerMayReorder = CandidateRerankerProvider.isSupported &&
             appPreference.enable_joint_ime_reranker_preference &&
             candidateReranker.isReady &&
@@ -43447,11 +43441,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val mode = resolveKanaTypoMode()
         if (mode == KanaTypoMode.QWERTY) {
             if (enableTypoCorrectionQwertyRomajiKeyboardPreference != true) return null
-            if (romajiGlideSegmentTracker.hasActiveSegmentFor(insertString)) return null
-            val rm = composingRomajiTracker.rawRomajiFor(insertString)
-                ?.takeIf { QwertyTypoDecoder.isValidRomajiInput(it) }
-                ?: insertString.takeIf { QwertyTypoDecoder.isValidRomajiInput(it) }
-                ?: return null
+            val rm = rawRomajiForTypoCorrection(insertString) ?: return null
             if (qwertyRoTypoCorrectorInstance?.isInitialized != true) {
                 ensureQwertyRoTypoCorrectorPrewarmedAsync()
                 return null
@@ -43580,7 +43570,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 !henkanPressedWithBunsetsuDetect &&
                 !pendingSoftwareMultiBunsetsuSplit &&
                 liveConversionApplyDelayMillis() == 0L &&
-                !jointRerankerMayReorder
+                !jointRerankerMayReorder &&
+                !qwertyCorrectionMayReorder(insertString)
         if (applyLiveConversionBeforeCandidateStrip) {
             val topCandidate = candidateForAutomaticApplication(insertString, displayedCandidates)
             val alreadyAppliedSame = isLivePreviewAlreadyApplied(appliedPreviewCommit, topCandidate)
@@ -43749,7 +43740,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 !henkanPressedWithBunsetsuDetect &&
                 !pendingSoftwareMultiBunsetsuSplit &&
                 liveConversionApplyDelayMillis() == 0L &&
-                !jointRerankerMayReorder
+                !jointRerankerMayReorder &&
+                !qwertyCorrectionMayReorder(insertString)
         if (applyLiveConversionBeforeCandidateStrip) {
             val topCandidate = candidateForAutomaticApplication(insertString, displayedCandidates)
             val alreadyAppliedSame = isLivePreviewAlreadyApplied(appliedPreviewCommit, topCandidate)

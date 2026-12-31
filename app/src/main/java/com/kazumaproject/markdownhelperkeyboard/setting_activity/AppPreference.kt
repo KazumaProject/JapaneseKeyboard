@@ -32,6 +32,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.utility.UtilityCandida
 import com.kazumaproject.markdownhelperkeyboard.ime_service.BunsetsuEditBarConfig
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.CinematicWaveSettings
 import com.kazumaproject.markdownhelperkeyboard.ime_service.image_effect.KeyboardTouchEffectQuality
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningEligibilityPolicy
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningMode
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
@@ -1403,6 +1404,7 @@ object AppPreference {
                 val isFreshStore = preferences.all.isEmpty()
                 initializeShortcutToolbarForNewUsers()
                 migrateLearningStrengthPreferenceIfNeeded(isFreshStore = isFreshStore)
+                migrateQwertyRomajiCorrectionIfNeeded()
                 CustomQwertyPopupPreferences.migrate(preferences)
                 com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSizePreferences.migrate(preferences)
                 migrateCandidateHeightDefaultsIfNeeded()
@@ -1424,6 +1426,17 @@ object AppPreference {
                 initializingThread = null
             }
         }
+    }
+
+    private fun migrateQwertyRomajiCorrectionIfNeeded() {
+        // Preserve an explicit opt-out before the settings XML persists the new default.
+        if (!CandidateRerankerProvider.isSupported || preferences.contains(TYPO_CORRECTION_RO_QWERTY.first)) return
+        if (preferences.getBoolean(ENABLE_SMART_JAPANESE_CORRECTION.first, ENABLE_SMART_JAPANESE_CORRECTION.second) ||
+            enable_typo_correction_japanese_flick_keyboard_preference ||
+            omission_search_preference != false ||
+            enable_joint_ime_reranker_preference
+        ) return
+        enable_typo_correction_qwerty_romaji_keyboard_preference = false
     }
 
     private fun initializeShortcutToolbarForNewUsers() {
@@ -6584,6 +6597,7 @@ object AppPreference {
         migrateSumireKeymapGuideModesIfNeeded()
         migrateGojuonKeyboardTypeIfNeeded()
         migrateLearningStrengthPreferenceIfNeeded(isFreshStore = false)
+        migrateQwertyRomajiCorrectionIfNeeded()
         CustomQwertyPopupPreferences.migrate(preferences)
         com.kazumaproject.markdownhelperkeyboard.setting_activity.keyboard_size.IndependentKeyboardSizePreferences.migrate(preferences)
         removeRetiredFlickPreferences()

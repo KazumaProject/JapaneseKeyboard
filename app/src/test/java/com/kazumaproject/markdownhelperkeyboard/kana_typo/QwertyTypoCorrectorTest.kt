@@ -129,6 +129,39 @@ class QwertyTypoCorrectorTest {
     }
 
     @Test
+    fun cancellationDuringDecodeDiscardsPartialCorrections() = runBlocking {
+        val task = QwertyTypoTask.ENGLISH
+        QwertyTypoCorrector.fromFiles(
+            modelFile = assetFile(task, task.modelBinFilename),
+            task = task,
+            configFile = assetFile(task, "config.json"),
+        ).use { corrector ->
+            corrector.setCancelRevision(99L)
+            suspend fun correct(revision: Long, onLookup: () -> Unit = {}) = corrector.correctEnglish(
+                word = "tomorow",
+                leftContext = "see you",
+                isWordInVocab = {
+                    onLookup()
+                    it in enLexicon
+                },
+                isPrefixInVocab = { p -> enLexicon.any { it.startsWith(p) } },
+                expectedRevision = revision,
+            )
+
+            // The initial lookup runs after native inference but before the second pass.
+            val cancelled = correct(99L) { corrector.setCancelRevision(100L) }
+            assertNull(cancelled.autoCorrect)
+            assertTrue(cancelled.candidates.isEmpty())
+            assertEquals("tomorrow", correct(100L).autoCorrect)
+
+            val closed = correct(100L) { corrector.close() }
+            assertNull(closed.autoCorrect)
+            assertTrue(closed.candidates.isEmpty())
+            assertFalse(corrector.isInitialized)
+        }
+    }
+
+    @Test
     fun concurrentPrewarmAndCloseReleasesNativeRuntimeAndAllowsGc() = runBlocking {
         var corrector: QwertyTypoCorrector? = QwertyTypoCorrector.fromFiles(
             modelFile = assetFile(QwertyTypoTask.ENGLISH, QwertyTypoTask.ENGLISH.modelBinFilename),

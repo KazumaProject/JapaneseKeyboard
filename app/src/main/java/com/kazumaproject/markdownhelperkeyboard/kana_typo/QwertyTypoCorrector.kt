@@ -180,7 +180,8 @@ class QwertyTypoCorrector private constructor(
                         maxLen = loaded.maxLen,
                     )
                     if (enc.clippedSrc != cur) break
-                    val logits = loaded.engine.inferOrNull(enc.ids, expectedRevision) ?: break
+                    val logits = loaded.engine.inferOrNull(enc.ids, expectedRevision)
+                        ?: return@withLock emptyEnResult(word, startNs)
                     passes = pass
                     val editSlice = sliceEditLogits(logits, enc.editOffset, enc.clippedSrc.length + 1)
                         ?: break
@@ -221,6 +222,9 @@ class QwertyTypoCorrector private constructor(
                     }
                 } else {
                     emptyList()
+                }
+                if (closed || !isActive || isRevisionCancelled(expectedRevision)) {
+                    return@withLock emptyEnResult(word, startNs)
                 }
                 QwertyEnTypoResult(
                     originalWord = word,
@@ -276,7 +280,8 @@ class QwertyTypoCorrector private constructor(
                         maxLen = loaded.maxLen,
                     )
                     if (enc.clippedSrc != cur) break
-                    val logits = loaded.engine.inferOrNull(enc.ids, expectedRevision) ?: break
+                    val logits = loaded.engine.inferOrNull(enc.ids, expectedRevision)
+                        ?: return@withLock emptyRoResult(rawRomaji, originalKana, startNs)
                     passes = pass
                     val editSlice = sliceEditLogits(logits, enc.editOffset, enc.clippedSrc.length + 1)
                         ?: break
@@ -346,6 +351,9 @@ class QwertyTypoCorrector private constructor(
                     addReadingCandidate(cand, isPrimary = false, conf = 0.72f)
                 }
 
+                if (closed || !isActive || isRevisionCancelled(expectedRevision)) {
+                    return@withLock emptyRoResult(rawRomaji, originalKana, startNs)
+                }
                 QwertyRoTypoResult(
                     originalRomaji = rawRomaji,
                     originalKana = originalKana,

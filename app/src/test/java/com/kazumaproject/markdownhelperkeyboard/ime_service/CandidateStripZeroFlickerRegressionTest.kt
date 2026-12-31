@@ -37,8 +37,12 @@ import com.kazumaproject.core.domain.physical_keyboard.PhysicalCandidateCommit
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.candidate_order.database.CandidateOrderOverrideDao
+import com.kazumaproject.markdownhelperkeyboard.candidate_order.database.CandidateOrderOverrideEntity
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_TYPO_CORRECTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
+import com.kazumaproject.markdownhelperkeyboard.converter.glide.RomajiGlideSegmentTracker
 import com.kazumaproject.markdownhelperkeyboard.converter.session.KanaKanjiConversionSession
 import com.kazumaproject.markdownhelperkeyboard.converter.session.KanaKanjiQueryRequest
 import com.kazumaproject.markdownhelperkeyboard.converter.session.KanaKanjiQueryResult
@@ -63,8 +67,15 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.Ge
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.KeyboardGeometryPreference
 import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.KeyboardGeometryPreferences
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag
+import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.ComposingRomajiTracker
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateReranker
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoMode
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.QwertyTypoCorrector
+import com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord
+import com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWordMatchMode
+import com.kazumaproject.markdownhelperkeyboard.repository.CandidateOrderOverrideRepository
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import com.kazumaproject.markdownhelperkeyboard.text_macro.ExpandedMacro
@@ -1449,6 +1460,70 @@ class CandidateStripZeroFlickerRegressionTest {
             assertTrue(ReflectionHelpers.getField<Map<*, *>>(harness.adapter, "attachedRecyclerViews").isEmpty())
             assertTrue(ReflectionHelpers.getField<Map<*, *>>(harness.adapter, "stripTouchGuards").isEmpty())
             assertNotNull(rvRef.get())
+        }
+    }
+
+    @Test
+    fun cachedRomajiCorrectionRespectsCurrentNgWordsAndSavedOrder() = runBlocking {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val harness = createHarness(controller.get(), mode = TenKeyQWERTYMode.TenKeyQWERTYRomaji)
+            val service = harness.service
+            val input = "すみませｂｎ"
+            val literal = candidate(input)
+            val correction = Candidate("すみません", CANDIDATE_TYPE_KANA_TYPO_CORRECTION, input.length.toUByte(), Int.MIN_VALUE)
+            val dao = mock(CandidateOrderOverrideDao::class.java)
+            whenever(dao.findByInputs(any())).thenReturn(listOf(
+                CandidateOrderOverrideEntity(input = input, candidate = input, rank = 1, createdAt = 0, updatedAt = 0)
+            ))
+            service.candidateOrderOverrideRepository = CandidateOrderOverrideRepository(dao)
+            AppPreference.enable_joint_ime_reranker_preference = false
+            AppPreference.omission_search_preference = true
+            AppPreference.candidate_order_override_enable_preference = false
+            ReflectionHelpers.setField(service, "isNgWordEnable", true)
+            val blocked = ReflectionHelpers.getField<MutableStateFlow<List<NgWord>>>(service, "_ngWordsList")
+            val corrector = mock(QwertyTypoCorrector::class.java)
+            whenever(corrector.isInitialized).thenReturn(true)
+            ReflectionHelpers.setField(service, "qwertyRoTypoCorrectorInstance", corrector)
+            inputFlow(service).value = input
+            ReflectionHelpers.getField<ComposingRomajiTracker>(service, "composingRomajiTracker")
+                .recordTransition("", input, "sumimasebn", "")
+            // Supply a warm result so changing NG words must work without re-running the model.
+            IMEService::class.java.getDeclaredMethod(
+                "putCachedKanaTypoCorrections", KanaTypoMode::class.java, String::class.java,
+                String::class.java, List::class.java, List::class.java,
+            ).apply { isAccessible = true }.invoke(
+                service, KanaTypoMode.QWERTY, input, "R:sumimasebn|O1|U0|L0", listOf(correction), emptyList<Any>(),
+            )
+            suspend fun refresh(): List<String> {
+                val result = suspendCoroutineUninterceptedOrReturn<List<Candidate>?> { continuation ->
+                    IMEService::class.java.getDeclaredMethod(
+                        "updateDisplayedCandidates", String::class.java, List::class.java,
+                        CandidateRequestToken::class.java, kotlinx.coroutines.Deferred::class.java,
+                        Long::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!, Continuation::class.java,
+                    ).apply { isAccessible = true }.invoke(service, input, listOf(literal), null, null, 0L, false, continuation)
+                }
+                return requireNotNull(result).map { it.string }
+            }
+
+            val enabled = CandidateRerankerProvider.isSupported
+            val normal = if (enabled) listOf(correction.string, input) else listOf(input)
+            assertEquals(normal, refresh())
+            for (mode in NgWordMatchMode.entries) {
+                blocked.value = listOf(NgWord(yomi = input, tango = correction.string, matchMode = mode))
+                assertEquals(listOf(input), refresh())
+            }
+            blocked.value = emptyList()
+            assertEquals(normal, refresh())
+
+            // A glide with the same reading must not reuse a result from tapped keys.
+            val glide = ReflectionHelpers.getField<RomajiGlideSegmentTracker>(service, "romajiGlideSegmentTracker")
+            glide.recordAppendedSegment(0, input)
+            assertEquals(listOf(input), refresh())
+            glide.clear()
+            assertEquals(normal, refresh())
+
+            AppPreference.candidate_order_override_enable_preference = true
+            assertEquals(normal.reversed(), refresh())
         }
     }
 

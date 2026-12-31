@@ -490,11 +490,15 @@ class MemoryLeakCleanupRegressionTest {
         assertTrue(idleBody.contains("qwertyEnTypoCache.clear()"))
         assertTrue(
             "QWERTY English typo correction must skip unedited Glide output",
-            imeSource.contains("currentQwertyGlideCompositionText != insertString"),
+            imeSource.contains("canCorrectQwertyEnglish(insertString)") &&
+                imeSource.substringAfter("private fun canCorrectQwertyEnglish(").substringBefore("private fun ")
+                    .contains("currentQwertyGlideCompositionText != input"),
         )
         assertTrue(
             "QWERTY Romaji typo correction must skip active Romaji Glide segments",
-            imeSource.contains("romajiGlideSegmentTracker.hasActiveSegmentFor(insertString)"),
+            imeSource.contains("rawRomajiForTypoCorrection(insertString)") &&
+                imeSource.substringAfter("private fun rawRomajiForTypoCorrection(").substringBefore("private fun ")
+                    .contains("if (romajiGlideSegmentTracker.hasActiveSegmentFor(input)) return null"),
         )
     }
 }

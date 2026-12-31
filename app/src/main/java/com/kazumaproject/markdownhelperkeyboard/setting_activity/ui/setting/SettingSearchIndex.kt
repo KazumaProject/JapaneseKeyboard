@@ -1033,6 +1033,11 @@ object SettingSearchIndex {
     }
 
     private fun readSummary(context: Context, parser: XmlResourceParser): String {
+        if (!CandidateRerankerProvider.isSupported &&
+            parser.getAttributeValue(ANDROID_NS, "key") == "enable_smart_japanese_correction_preference"
+        ) {
+            return context.getString(R.string.enable_smart_japanese_correction_preference_summary_lite)
+        }
         val summary = readTextAttribute(context, parser, "summary")
         if (summary == "%s") return ""
         if (summary.isNotBlank()) return summary
