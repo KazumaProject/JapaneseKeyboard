@@ -20,6 +20,7 @@ add_library(converter_native SHARED
     session_native.cpp
     system_ngram_native.cpp
     zero_query_category.cpp
+    meltype_boundary_native.cpp
     converter_jni.cpp
 )
 
