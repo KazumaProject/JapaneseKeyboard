@@ -7,6 +7,8 @@ import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import com.kazumaproject.core.domain.flick.FlickTextPreviewEvent
+import com.kazumaproject.core.domain.flick.FlickTextSelection
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_TEXT_MACRO
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateConversionSegment
@@ -15,6 +17,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.FloatingCan
 import com.kazumaproject.markdownhelperkeyboard.ime_service.adapters.SuggestionAdapter
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateRefreshCoordinator
 import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.ComposingTextArbiter
+import com.kazumaproject.markdownhelperkeyboard.ime_service.flick_preview.FlickPreviewSource
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
@@ -47,6 +50,7 @@ class IMEServiceComposingSwipeLiveConversionTest {
     private class FakeEditor : BaseInputConnection(View(ApplicationProvider.getApplicationContext()), true) {
         val content = SpannableStringBuilder()
         var setComposingCalls = 0
+        var rejectNextWrite = false
         private var batchDepth = 0
 
         init {
@@ -67,6 +71,10 @@ class IMEServiceComposingSwipeLiveConversionTest {
 
         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
             setComposingCalls++
+            if (rejectNextWrite) {
+                rejectNextWrite = false
+                return false
+            }
             return super.setComposingText(text, newCursorPosition)
         }
 
@@ -221,6 +229,122 @@ class IMEServiceComposingSwipeLiveConversionTest {
         assertEquals(8, editor.composingEnd())
         assertEquals("はいいてんき", inputFlow.value)
         assertEquals("", tailRef.get())
+    }
+
+    @Test
+    fun draggingInsidePreeditMovesTheBoundaryInBothDirectionsWithoutSelectingText() {
+        editor.commitText("前後", 1)
+        editor.setSelection(1, 1)
+        inputFlow.value = "あいうえお"
+        service.setComposingText(inputFlow.value, 1)
+        service.onUpdateSelection(1, 1, 6, 6, 1, 6)
+
+        // EditText first selects a word, then reports individual caret moves.
+        Selection.setSelection(editor.content, 2, 5)
+        service.onUpdateSelection(6, 6, 2, 5, 1, 6)
+        assertEquals(1, editor.composingStart())
+        assertEquals(6, editor.composingEnd())
+        assertEquals(2, editor.selectionStart())
+        assertEquals(2, editor.selectionEnd())
+        assertEquals("あ", inputFlow.value)
+        assertEquals("いうえお", tailRef.get())
+        service.onUpdateSelection(2, 5, 2, 2, 1, 6)
+
+        for (offset in listOf(2, 4, 0, 5, 2)) {
+            swipeCaretTo(offset)
+            assertEquals("あいうえお".take(offset), inputFlow.value)
+            assertEquals("あいうえお".drop(offset), tailRef.get())
+            assertEquals(1 + offset, editor.selectionStart())
+            assertEquals(1 + offset, editor.selectionEnd())
+            assertEquals("前あいうえお後", editor.content.toString())
+        }
+    }
+
+    @Test
+    fun tenKeyInputKeepsTheCaretAtTheSplitBeforeTheGestureFinishes() {
+        val reading = "あしたはとうきょうにいきます"
+        inputFlow.value = reading
+        service.setComposingText(reading, 1)
+        service.onUpdateSelection(0, 0, 14, 14, 0, 14)
+        swipeCaretTo(3)
+
+        fun preview(event: FlickTextPreviewEvent) {
+            ReflectionHelpers.callInstanceMethod<Unit>(
+                service,
+                "handleFlickTextPreview",
+                ClassParameter.from(FlickTextPreviewEvent::class.java, event),
+                ClassParameter.from(FlickPreviewSource::class.java, FlickPreviewSource.TENKEY),
+            )
+        }
+        val selection = FlickTextSelection("ち", isFlick = true)
+        preview(FlickTextPreviewEvent.Started(1L, selection))
+        preview(FlickTextPreviewEvent.CommitPending(1L, selection))
+        // TenKey dispatches the key synchronously before emitting Finished.
+        inputFlow.value += "ち"
+        service.setComposingText(inputFlow.value + tailRef.get(), 1)
+        preview(FlickTextPreviewEvent.Finished(1L))
+        assertEquals("あしたちはとうきょうにいきます", editor.content.toString())
+        assertEquals(4, editor.selectionStart())
+        assertEquals(4, editor.selectionEnd())
+    }
+
+    @Test
+    fun retryingARejectedWordSelectionWriteKeepsTheNewSplit() {
+        inputFlow.value = "あしたは"
+        service.setComposingText(inputFlow.value, 1)
+        service.onUpdateSelection(0, 0, 4, 4, 0, 4)
+        Selection.setSelection(editor.content, 2, 4)
+        editor.rejectNextWrite = true
+        service.onUpdateSelection(4, 4, 2, 4, 0, 4)
+        assertEquals("あし", inputFlow.value)
+        assertEquals("たは", tailRef.get())
+        assertEquals(2, editor.selectionStart())
+        assertEquals(2, editor.selectionEnd())
+    }
+
+    @Test
+    fun wordSelectionStartingAtTheCurrentBoundaryDoesNotExpandItBeforeTheDrag() {
+        val reading = "あしたはとうきょうにいきます"
+        inputFlow.value = reading
+        service.setComposingText(reading, 1)
+        service.onUpdateSelection(0, 0, 14, 14, 0, 14)
+        swipeCaretTo(6)
+        Selection.setSelection(editor.content, 6, 9)
+        service.onUpdateSelection(6, 6, 6, 9, 0, 14)
+        assertEquals(6, editor.selectionStart())
+        assertEquals(6, editor.selectionEnd())
+        assertEquals("あしたはとう", inputFlow.value)
+        assertEquals("きょうにいきます", tailRef.get())
+    }
+
+    @Test
+    fun selectingBackToAnExistingKeyboardSplitLeavesNoNativeSelection() {
+        inputFlow.value = "あした"
+        tailRef.set("はとう")
+        service.setComposingText("あしたはとう", 1)
+        service.onUpdateSelection(0, 0, 6, 6, 0, 6)
+        Selection.setSelection(editor.content, 6, 3)
+        service.onUpdateSelection(6, 6, 6, 3, 0, 6)
+        assertEquals(3, editor.selectionStart())
+        assertEquals(3, editor.selectionEnd())
+        assertEquals("あした", inputFlow.value)
+        assertEquals("はとう", tailRef.get())
+    }
+
+    @Test
+    fun selectionCrossingThePreeditBoundaryStillFinishesComposition() {
+        editor.commitText("前後", 1)
+        editor.setSelection(1, 1)
+        inputFlow.value = "あいうえお"
+        service.setComposingText(inputFlow.value, 1)
+        service.onUpdateSelection(1, 1, 6, 6, 1, 6)
+
+        Selection.setSelection(editor.content, 3, 7)
+        service.onUpdateSelection(6, 6, 3, 7, 1, 6)
+        assertEquals(-1, editor.composingStart())
+        assertEquals("", inputFlow.value)
+        assertEquals(3, editor.selectionStart())
+        assertEquals(7, editor.selectionEnd())
     }
 
     @Test
