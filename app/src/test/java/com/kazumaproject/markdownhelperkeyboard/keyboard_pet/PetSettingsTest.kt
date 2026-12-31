@@ -32,6 +32,27 @@ class PetSettingsTest {
         assertEquals(KeyboardSkinId.ISSEN.preferenceValue, prefs.getString(KeyboardSkinId.PREFERENCE_KEY, null))
     }
 
+    @Test fun chameleonDefaultsAndChangesDoNotReplacePreviouslySavedCatAndDogStyles() {
+        prefs.edit()
+            .putBoolean("keyboard_pet_enabled", true)
+            .putString("keyboard_pet_selected", "DOG")
+            .putInt("keyboard_pet_CAT_color", 0xff946244.toInt())
+            .putString("keyboard_pet_DOG_pattern", "PATCHES")
+            .apply()
+
+        val existing = PetSettings.read(context)
+        assertEquals(PetAppearance(PetKind.DOG, pattern = PetPattern.PATCHES), existing.appearance)
+        assertEquals(0xff946244.toInt(), existing.cat.color)
+        assertEquals(PetAppearance(PetKind.CHAMELEON, 0xff92ca4c.toInt()), existing.chameleon)
+
+        val lime = existing.chameleon.copy(color = 0xff729aaf.toInt(), pattern = PetPattern.SPOTS)
+        val updated = existing.withAppearance(lime)
+        updated.save(context)
+        val saved = PetSettings.read(context)
+        assertEquals(lime, saved.appearance)
+        assertEquals(existing.copy(selected = PetKind.CHAMELEON, chameleon = lime), saved)
+    }
+
     @Test fun unknownValuesInRestoredPreferencesFallBackToDefaults() {
         prefs.edit().putString("keyboard_pet_selected", "other")
             .putString("keyboard_pet_CAT_pattern", "other").apply()
