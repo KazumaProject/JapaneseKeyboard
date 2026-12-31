@@ -5,7 +5,7 @@ import androidx.annotation.StringRes
 import androidx.preference.PreferenceManager
 import com.kazumaproject.markdownhelperkeyboard.R
 
-internal enum class PetKind(val defaultColor: Int, @StringRes val titleRes: Int) {
+internal enum class PetKind(val defaultColor: Int, @get:StringRes val titleRes: Int) {
     CAT(0xff45465d.toInt(), R.string.keyboard_pet_cat),
     DOG(0xffe79141.toInt(), R.string.keyboard_pet_dog),
     CHAMELEON(0xff92ca4c.toInt(), R.string.keyboard_pet_chameleon),
