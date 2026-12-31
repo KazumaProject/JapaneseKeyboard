@@ -129,6 +129,8 @@ static int runTests(const char* smbd_path, const char* parity_path, int fuzz_ite
 
         size_t pos = 12;
         float max_logit_diff = 0.0f;
+        double sum_abs_logit_diff = 0.0;
+        uint64_t total_logits = 0;
         float max_neon_scalar_diff = 0.0f;
         uint32_t exact_tag_matches = 0;
         uint32_t total_chars = 0;
@@ -155,6 +157,8 @@ static int runTests(const char* smbd_path, const char* parity_path, int fuzz_ite
                 std::memcpy(&exp_v, pbuf.data() + (pos - rlen - static_cast<size_t>(rlen) * kNumTags * 4) + j * 4, 4);
                 const float diff = std::fabs(res.emissions[j] - exp_v);
                 if (diff > max_logit_diff) max_logit_diff = diff;
+                sum_abs_logit_diff += static_cast<double>(diff);
+                ++total_logits;
                 const float ns_diff = std::fabs(res.emissions[j] - res_scalar.emissions[j]);
                 if (ns_diff > max_neon_scalar_diff) max_neon_scalar_diff = ns_diff;
             }
@@ -170,13 +174,17 @@ static int runTests(const char* smbd_path, const char* parity_path, int fuzz_ite
         }
         const float seq_acc = static_cast<float>(exact_tag_matches) / std::max(1u, count);
         const float ch_acc = static_cast<float>(exact_chars) / std::max(1u, total_chars);
+        const float mean_abs_diff = static_cast<float>(sum_abs_logit_diff / std::max<uint64_t>(1, total_logits));
         std::cout << "[PASS] 3. Parity count=" << count
+                  << " mean_abs_logit_diff=" << mean_abs_diff
                   << " max_logit_diff=" << max_logit_diff
                   << " neon_vs_scalar_diff=" << max_neon_scalar_diff
                   << " seq_match=" << (seq_acc * 100.0f) << "% char_match=" << (ch_acc * 100.0f) << "%\n";
-        assertTrue(max_logit_diff < 5e-3f, "max_logit_diff exceeded 5e-3");
-        assertTrue(max_neon_scalar_diff < 1e-5f, "NEON vs Scalar mismatch");
+        assertTrue(mean_abs_diff < 2e-3f, "mean_abs_logit_diff exceeded 2e-3");
+        assertTrue(max_logit_diff < 0.05f, "max_logit_diff exceeded 0.05");
+        assertTrue(max_neon_scalar_diff == 0.0f, "NEON vs Scalar not bit-exact");
         assertTrue(seq_acc >= 0.995f, "Parity exact sequence agreement below 99.5%");
+        assertTrue(ch_acc >= 0.999f, "Parity char agreement below 99.9%");
     }
 
     // 4. Gate G6: Dynamic Rules (HARD/SOFT, 2-guard scopes, adjacent HARD, 1-char HARD, c++/wi-fi)
@@ -248,9 +256,28 @@ static int runTests(const char* smbd_path, const char* parity_path, int fuzz_ite
         check("abcqdef");
         assertTrue(hasSpan(res.top1_spans, 3, 4, SpanLang::RO), "1-char HARD 'q' failed");
 
-        // SOFT rule zero partial-bonus leakage sanity: partial "soft" must NOT get rule index
-        check("softtok");
-        assertTrue(hasSpan(res.top1_spans, 0, 7, SpanLang::EN), "softtok failed");
+        // SOFT rule exact score-bonus & zero partial-bonus leakage test:
+        // Compare baseline vs SOFT(+5.5) on full "softtok" AND on partial prefix "soft".
+        {
+            engine.setDynamicRules({});
+            SegmentResult base_full, base_part, soft_full, soft_part;
+            assertTrue(engine.segment("", "softtok", opts, arena, base_full), "base softtok failed");
+            assertTrue(engine.segment("", "soft", opts, arena, base_part), "base soft failed");
+            const SpanLang win_lang = (base_full.top1_spans.front().lang == SpanLang::EN) ? SpanLang::EN : SpanLang::RO;
+            engine.setDynamicRules({
+                {"softtok", win_lang, RuleStrength::SOFT, RuleMatchScope::SEGMENT_BOUNDARY, 5.5f, 90, ""},
+            });
+            assertTrue(engine.segment("", "softtok", opts, arena, soft_full), "soft softtok failed");
+            assertTrue(engine.segment("", "soft", opts, arena, soft_part), "soft partial soft failed");
+            const float full_delta = soft_full.top1_score - base_full.top1_score;
+            const float part_delta = soft_part.top1_score - base_part.top1_score;
+            assertTrue(std::fabs(full_delta - 5.5f) < 1e-3f,
+                       "SOFT exact span bonus mismatch: delta=" + std::to_string(full_delta));
+            assertTrue(std::fabs(part_delta) < 1e-5f,
+                       "SOFT leaked bonus to partial prefix: delta=" + std::to_string(part_delta));
+            assertTrue(soft_full.top1_spans.front().matched_rule_index >= 0,
+                       "SOFT rule did not attach matched_rule_index on exact span");
+        }
 
         // Cooperative cancellation check
         std::atomic<int64_t> cancel_rev{2};

@@ -146,6 +146,11 @@ _EN_CONTEXT_PREFIXES = (
     "update ", "open ", "close ", "save ", "delete ", "create ", "add ", "remove ",
     "you can ", "we should ", "they will ", "is a ", "was not ", "do you ", "did it ",
 )
+_EXTRA_ALNUM_EN_TOKENS = (
+    "gpt4", "gpt4o", "k8s", "i18n", "a11y", "utf8", "utf16", "mp3", "mp4",
+    "v1", "v2", "v3", "3d", "2d", "bf16", "fp16", "fp32", "int8", "int4",
+    "ktv4", "oauth2", "http2", "http3", "tls13", "s3", "ec2",
+)
 _EXTRA_OOV_EN_PATTERNS = (
     "shadcn", "llamacpp", "vllm", "ollama", "htmx", "biomejs", "turborepo", "drizzle",
     "vitest", "playwright", "supabase", "cloudflare", "vercel", "trpc", "zod", "bunjs",
@@ -159,7 +164,7 @@ _EXTRA_OOV_EN_PATTERNS = (
     "fp32", "int8", "int4", "fp8", "nvfp4", "mxfp4", "qlora", "dpo", "grpo", "ppo", "sft",
     "mcp", "acp", "sse", "grpc", "quic", "http3", "tls13", "oauth2", "oidc", "saml", "rbac",
     "abac", "cidr", "vpc", "alb", "nlb", "ecs", "eks", "gke", "aks", "s3", "sqs", "sns",
-)
+) + _EXTRA_ALNUM_EN_TOKENS
 _CODE_PUNCT_SAMPLES = (
     "app/build.gradle", "src/main/cpp/native.cpp", "https://example.org/docs",
     "http://localhost:8080/api", "foo_bar_baz", "max_seq_len", "user_id",
@@ -179,7 +184,14 @@ def _make_sample(
     has_typo: bool = False,
     is_prefix: bool = False,
 ) -> Optional[dict]:
-    segs = [(p, c) for p, c in segments if p]
+    segs: List[Tuple[str, int]] = []
+    for p, c in segments:
+        if not p:
+            continue
+        if segs and segs[-1][1] == c:
+            segs[-1] = (segs[-1][0] + p, c)
+        else:
+            segs.append((p, c))
     if not segs:
         return None
     raw = "".join(p for p, _ in segs)
@@ -282,10 +294,10 @@ def generate_synthetic_samples(
     def pick_en(prefer_tech: bool = False) -> str:
         r = rng.random()
         if prefer_tech and r < 0.45:
-            return rng.choice(tech_words)
+            return rng.choice(_EXTRA_ALNUM_EN_TOKENS) if rng.random() < 0.25 else rng.choice(tech_words)
         if r < 0.14:
             return rng.choice(tech_words)
-        if r < 0.18:
+        if r < 0.22:
             return rng.choice(_EXTRA_OOV_EN_PATTERNS)
         if r < 0.24:
             return rng.choice(_CODE_PUNCT_SAMPLES)

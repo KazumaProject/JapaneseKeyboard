@@ -44,17 +44,47 @@ class EvalCase:
         return spans_to_tags(len(self.raw_ascii), self.spans)
 
 
+def _normalize_segments(segs: Sequence[Tuple[str, int]]) -> Tuple[Tuple[str, int], ...]:
+    """Split ASCII spaces into SYM tokens and merge adjacent same-language segments."""
+    expanded: List[Tuple[str, int]] = []
+    for piece, cls in segs:
+        if not piece:
+            continue
+        if cls != SYM and " " in piece:
+            buf: List[str] = []
+            for ch in piece:
+                if ch == " ":
+                    if buf:
+                        expanded.append(("".join(buf), cls))
+                        buf.clear()
+                    expanded.append((" ", SYM))
+                else:
+                    buf.append(ch)
+            if buf:
+                expanded.append(("".join(buf), cls))
+        else:
+            expanded.append((piece, cls))
+    merged: List[Tuple[str, int]] = []
+    for piece, cls in expanded:
+        if merged and merged[-1][1] == cls:
+            merged[-1] = (merged[-1][0] + piece, cls)
+        else:
+            merged.append((piece, cls))
+    return tuple(merged)
+
+
 def _ro(s: str, bucket: str = "G1_pure_ro", ctx: str = "") -> EvalCase:
-    return EvalCase(bucket=bucket, left_ctx=ctx, raw_ascii=s, segments=((s, RO),))
+    return EvalCase(bucket=bucket, left_ctx=ctx, raw_ascii=s, segments=_normalize_segments(((s, RO),)))
 
 
 def _en(s: str, bucket: str = "G2_pure_en", ctx: str = "") -> EvalCase:
-    return EvalCase(bucket=bucket, left_ctx=ctx, raw_ascii=s, segments=((s, EN),))
+    return EvalCase(bucket=bucket, left_ctx=ctx, raw_ascii=s, segments=_normalize_segments(((s, EN),)))
 
 
 def _mix(segs: Sequence[Tuple[str, int]], bucket: str = "G3_mixed", ctx: str = "", pair_id: str = "") -> EvalCase:
-    raw = "".join(p for p, _ in segs)
-    return EvalCase(bucket=bucket, left_ctx=ctx, raw_ascii=raw, segments=tuple(segs), pair_id=pair_id)
+    norm = _normalize_segments(segs)
+    raw = "".join(p for p, _ in norm)
+    return EvalCase(bucket=bucket, left_ctx=ctx, raw_ascii=raw, segments=norm, pair_id=pair_id)
 
 
 def build_gold_eval_cases() -> List[EvalCase]:
