@@ -125,6 +125,18 @@ class AdaptiveKeyboardRenderer(context: Context) {
         cachedKeySignature = 0L
     }
 
+    internal fun stealthLayoutFor(
+        keys: List<AdaptiveKeySpec>,
+        kind: AdaptiveLayoutKind,
+        width: Int,
+        height: Int,
+        density: Float,
+        appearance: AdaptiveKeyAppearance,
+    ): StealthKeyLayout = stealthLayout?.takeIf {
+        it.keys === keys && it.width == width && it.height == height &&
+            it.kind == kind && it.density == density && it.appearance == appearance
+    } ?: StealthKeyLayout(resources, kind, keys, width, height, density, appearance).also { stealthLayout = it }
+
     fun drawKeyboard(
         canvas: Canvas,
         widthPx: Int,
@@ -158,13 +170,7 @@ class AdaptiveKeyboardRenderer(context: Context) {
             // The editor and report always show the actual touch targets. Only the input
             // keyboard and its preview switch to standard, unwarped key faces.
             if (cachedBitmap != null) release()
-            val layout = stealthLayout?.takeIf {
-                it.keys === keys && it.width == widthPx && it.height == heightPx &&
-                    it.kind == layoutKind && it.density == density && it.appearance == appearance &&
-                    it.functionKeyGuardEnabled == settings.functionKeyGuardEnabled
-            } ?: StealthKeyLayout(
-                resources, layoutKind, keys, widthPx, heightPx, density, appearance, settings.functionKeyGuardEnabled,
-            ).also { stealthLayout = it }
+            val layout = stealthLayoutFor(keys, layoutKind, widthPx, heightPx, density, appearance)
             layout.draw(canvas, theme, pressedKeyId)
             drawLabels(
                 canvas = canvas,
@@ -190,11 +196,11 @@ class AdaptiveKeyboardRenderer(context: Context) {
                 if (index >= 0) {
                     // Retain the tap/flick offset relative to the visible key.
                     val key = keys[index]
-                    val center = layout.labelCenters[index]
+                    val box = layout.bounds[index]
                     drawPopupBubble(
                         canvas, widthPx.toFloat(), heightPx.toFloat(), density, popupChar,
-                        center.x + (popupAnchorX - key.x * widthPx),
-                        center.y + (popupAnchorY - key.y * heightPx), theme,
+                        box.exactCenterX() + (popupAnchorX - key.x * widthPx),
+                        box.exactCenterY() + (popupAnchorY - key.y * heightPx), theme,
                     )
                 }
             }
@@ -596,9 +602,8 @@ class AdaptiveKeyboardRenderer(context: Context) {
             val cx: Float
             val cy: Float
             if (stealth != null) {
-                val center = stealth.labelCenters[index]
-                cx = center.x
-                cy = center.y
+                cx = box.exactCenterX()
+                cy = box.exactCenterY()
             } else {
                 val geometry = requireNotNull(prepared)[index]
                 cx = geometry.cx

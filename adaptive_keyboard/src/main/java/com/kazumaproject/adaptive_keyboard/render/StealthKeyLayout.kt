@@ -3,12 +3,9 @@ package com.kazumaproject.adaptive_keyboard.render
 import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
-import com.kazumaproject.adaptive_keyboard.geometry.AdaptiveHitTest
 import com.kazumaproject.adaptive_keyboard.geometry.AdaptivePresets
-import com.kazumaproject.adaptive_keyboard.geometry.CapsuleVoronoiField
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeyRole
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
@@ -16,9 +13,10 @@ import com.kazumaproject.core.R
 import com.kazumaproject.core.ui.skin.KeyboardSkin
 import com.kazumaproject.core.ui.skin.SkinKeyRole
 import com.kazumaproject.core.ui.skin.spaceConvertKeyStyle
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Standard key faces in display pixels. Never used to resolve a touch. */
+/** Standard key faces in display pixels for Stealth labels and their tap targets. */
 internal class StealthKeyLayout(
     private val resources: Resources,
     val kind: AdaptiveLayoutKind,
@@ -27,10 +25,8 @@ internal class StealthKeyLayout(
     val height: Int,
     val density: Float,
     val appearance: AdaptiveKeyAppearance,
-    val functionKeyGuardEnabled: Boolean = true,
 ) {
     val bounds = Array(keys.size) { Rect() }
-    val labelCenters: Array<PointF>
 
     init {
         val slots = AdaptivePresets.createBaseKeys(kind)
@@ -49,8 +45,17 @@ internal class StealthKeyLayout(
                 }
             }
         }
-        labelCenters = Array(keys.size) { PointF(bounds[it].exactCenterX(), bounds[it].exactCenterY()) }
-        if (occupants.any { (id, index) -> keys[index].id != id }) alignSwappedLabels()
+    }
+
+    // A free drag, a swapped wide key or a short row can put a different target under
+    // the label. Protect the middle half of the face in each axis, leaving edges adaptive.
+    fun keyAtLabel(x: Float, y: Float): AdaptiveKeySpec? {
+        for ((index, box) in bounds.withIndex()) {
+            if (abs(x - box.exactCenterX()) < box.width() / 4f &&
+                abs(y - box.exactCenterY()) < box.height() / 4f
+            ) return keys[index]
+        }
+        return null
     }
 
     private fun splitNumberKey(box: Rect) {
@@ -61,37 +66,6 @@ internal class StealthKeyLayout(
         val split = box.left + (box.width() - gap) / 2
         bounds[number].set(box.left, box.top, split, box.bottom)
         box.left = split + gap
-    }
-
-    // A swapped wide key (e.g. Space) can cover a neighbouring letter's center. Keep
-    // the grid fixed and move only a conflicting label within its face. Do this once
-    // per layout, without prediction boosts, so labels stay still while typing.
-    private fun alignSwappedLabels() {
-        val geometry = CapsuleVoronoiField.prepare(keys, width, height, kind)
-        fun hit(x: Float, y: Float) = AdaptiveHitTest.resolvePrepared(
-            x, y, geometry, width, kind, functionKeyGuardEnabled,
-        )
-        for ((index, key) in keys.withIndex()) {
-            val center = labelCenters[index]
-            val box = bounds[index]
-            if (box.isEmpty || hit(center.x, center.y)?.key?.id == key.id) continue
-            val dx = (key.x * width - center.x).coerceIn(-0.3f * box.width(), 0.3f * box.width())
-            val dy = (key.y * height - center.y).coerceIn(-0.3f * box.height(), 0.3f * box.height())
-            // Prefer keeping the entire row on one baseline.
-            fun tryOffset(vertical: Float): Boolean {
-                for (step in 1..4) {
-                    val x = center.x + dx * step / 4f
-                    val y = center.y + vertical * step / 4f
-                    val result = hit(x, y) ?: continue
-                    if (result.key.id == key.id && result.nearestMarginPx >= box.width() * 0.03f) {
-                        center.set(x, y)
-                        return true
-                    }
-                }
-                return false
-            }
-            if (!tryOffset(0f)) tryOffset(dy)
-        }
     }
 
     // The editor saves both swaps and free drags as new anchors. Reserve the closest

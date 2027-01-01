@@ -22,6 +22,7 @@ import com.kazumaproject.adaptive_keyboard.model.AdaptiveKeySpec
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveLayoutKind
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveProfile
 import com.kazumaproject.adaptive_keyboard.model.AdaptiveSettings
+import com.kazumaproject.adaptive_keyboard.model.AdaptiveVisualStyle
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyAppearance
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveKeyboardRenderer
 import com.kazumaproject.adaptive_keyboard.render.AdaptiveRenderTheme
@@ -196,13 +197,23 @@ abstract class BaseAdaptiveKeyboardView @JvmOverloads constructor(
 
     protected fun resolveHit(x: Float, y: Float, boost: Map<String, Float>): AdaptiveHitResult? {
         if (hitKeys !== displayedKeys) {
-            // Hit testing uses the full adjustment even in Soft and Stealth modes.
+            // Preserve the full fitted geometry for adaptive boundary taps.
             hitGeometry = CapsuleVoronoiField.prepare(displayedKeys, width, height, layoutKind)
             hitKeys = displayedKeys
         }
-        return AdaptiveHitTest.resolvePrepared(
+        val hit = AdaptiveHitTest.resolvePrepared(
             x, y, hitGeometry, width, layoutKind, settings.functionKeyGuardEnabled, boost,
-        )
+        ) ?: return null
+        if (settings.visualStyle == AdaptiveVisualStyle.STEALTH) {
+            // The first touch can arrive before the first draw.
+            val label = renderer.stealthLayoutFor(
+                displayedKeys, layoutKind, width, height, resources.displayMetrics.density, keyAppearance,
+            ).keyAtLabel(x, y)
+            if (label != null && label.id != hit.key.id) {
+                return AdaptiveHitResult(label, Float.MAX_VALUE, runnerUpKey = null, guardPrevented = false)
+            }
+        }
+        return hit
     }
 
     override fun findGestureKey(x: Float, y: Float): GestureKeyHit? {
