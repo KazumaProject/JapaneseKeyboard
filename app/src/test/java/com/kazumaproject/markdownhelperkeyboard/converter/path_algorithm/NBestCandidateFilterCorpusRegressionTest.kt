@@ -124,6 +124,26 @@ class NBestCandidateFilterCorpusRegressionTest {
         }
     }
 
+    @Test
+    fun highCostSuffixSplitsOfSingleKanaWordsDoNotReplaceDictionaryHomophones() {
+        for (kotlinOnly in listOf(false, true)) {
+            ConverterNativeBridge.forceKotlinFallbackForTest = kotlinOnly
+            ConverterNativeBridge.disableNativeBunsetsuForTest = kotlinOnly
+            ConverterNativeBridge.disableResidentSessionForTest = kotlinOnly
+            for (split in listOf(false, true)) {
+                fun surfaces(reading: String) = queryCandidates(
+                    input = reading, bunsetsu = split, flick = true, hasLeftContext = true,
+                ).map { it.string }
+                val adverb = surfaces("さっき")
+                assertTrue(adverb.toString(), adverb.containsAll(listOf("さっき", "殺気", "数奇", "サッキ")))
+                assertFalse(adverb.toString(), adverb.any { it in setOf("察機", "察器", "察期") })
+                val noun = surfaces("ばら")
+                assertTrue(noun.toString(), noun.containsAll(listOf("バラ", "薔薇", "ばら")))
+                assertFalse(noun.toString(), "場ら" in noun)
+            }
+        }
+    }
+
     private fun isPureHiragana(s: String): Boolean =
         s.isNotEmpty() && s.all { it in '\u3041'..'\u3096' }
 

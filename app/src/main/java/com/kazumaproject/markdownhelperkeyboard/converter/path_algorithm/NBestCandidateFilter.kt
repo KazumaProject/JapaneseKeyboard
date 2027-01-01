@@ -1020,7 +1020,12 @@ internal object NBestCandidateFilter {
         }
 
         // Rule F2: Shattering lexicalized non-person noun into X + NOUN_SUFFIX_GENERAL.
-        if (posClassTable != null && hasShatteredTopNode && !state.topHasIdiom &&
+        // A single dictionary entry sets topHasIdiom even for ordinary kana words.
+        // Check high-cost suffix splits of those words too, without penalizing names.
+        val knownKanaWord = state.topNodeCount == 1 && state.topIsClean &&
+            !state.topIsTailPred && !state.topHasUnknown && !candHasPerson &&
+            (state.topIsPureKata || state.topSpans[0].isPureHira)
+        if (posClassTable != null && hasShatteredTopNode && (!state.topHasIdiom || knownKanaWord) &&
             dc >= F2_MIN_DC && drawFull >= F2_MIN_DRAW_FULL
         ) {
             for (t in 0 until topCount) {
