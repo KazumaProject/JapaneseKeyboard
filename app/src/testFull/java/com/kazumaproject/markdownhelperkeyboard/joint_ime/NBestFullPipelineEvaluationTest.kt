@@ -552,6 +552,178 @@ class NBestFullPipelineEvaluationTest {
         }
     }
 
+    @Test
+    fun verifyTokenLogProbsParityAndSemanticCollocationGateWithRealNazunaGguf() = runBlocking {
+        val gguf = listOf(
+            File("build/generated/assets/nazunaModel/full/nazuna/nazuna-xsmall-q4_k_m.gguf"),
+            File("app/build/generated/assets/nazunaModel/full/nazuna/nazuna-xsmall-q4_k_m.gguf"),
+            File("/Users/kazuma/JapaneseReranker/artifacts/gguf/nazuna-xsmall-q4_k_m.gguf"),
+        ).firstOrNull { it.isFile }
+        assumeTrue("GGUF model not found", gguf != null)
+
+        val handle = ImeRerankerEngine.load(gguf!!.absolutePath, threads = 4, mode = ImeRerankerEngine.MODE_PROSE, defaultStyle = "standard")
+        assertTrue("Expected native reranker handle", handle != 0L)
+        try {
+            // 1. Token log-prob sum parity across plain, left-context, byte-fallback (齋藤), and prefix-hoisting.
+            val parityCases = listOf(
+                Triple("", "", listOf("髪を切る", "紙を切る", "髪を着る", "髪を斬る")),
+                Triple("美容院で", "", listOf("髪を切る", "紙を切る", "髪を着る", "神を切る")),
+                Triple("", "", listOf("私の名前は斉藤です", "私の名前は斎藤です", "私の名前は齋藤です")),
+                Triple("", "", listOf("明日の会議の資料を準備しています", "明日の会議の史料を準備しています", "明日の会議の死霊を準備しています")),
+            )
+            for ((left, right, cands) in parityCases) {
+                val out = ImeRerankerEngine.scoreWithTokenSpans(
+                    handle = handle,
+                    leftContext = left,
+                    rightContext = right,
+                    reading = "",
+                    candidates = cands.toTypedArray(),
+                    lengthPenalty = 0.0f,
+                    timeoutMs = 5000.0,
+                    style = "standard",
+                )!!
+                assertFalse("Unexpected timeout for $cands", out.timedOut)
+                assertTrue("Expected token spans returned for $cands", out.tokenLogProbs.size == cands.size)
+                for (i in cands.indices) {
+                    val span = out.tokenLogProbs[i]
+                    assertTrue("Expected non-null span for '${cands[i]}' (L='$left')", span != null)
+                    span!!
+                    assertTrue("Expected last UTF-16 end == length for '${cands[i]}': ${span.utf16Ends.toList()}", span.utf16Ends.last() == cands[i].length)
+                    var sum = 0.0
+                    for (lp in span.logProbs) sum += lp
+                    val diff = kotlin.math.abs(sum - out.scores[i])
+                    assertTrue(
+                        "Token logp sum mismatch for '${cands[i]}' (L='$left', hoisted=${span.hoistedUtf16End}): sum=$sum score=${out.scores[i]} diff=$diff",
+                        diff <= 1e-3,
+                    )
+                }
+            }
+
+            // 2. Right-context two-stage path (k >= 12) returns aligned body spans without right context.
+            val twoStageCands = (0 until 14).map { idx ->
+                when (idx) {
+                    0 -> "花が咲く"
+                    1 -> "華が咲く"
+                    2 -> "鼻が咲く"
+                    else -> "花が咲く候補$idx"
+                }
+            }
+            val twoStageOut = ImeRerankerEngine.scoreWithTokenSpans(
+                handle = handle,
+                leftContext = "",
+                rightContext = "です。昨日からずっと",
+                reading = "",
+                candidates = twoStageCands.toTypedArray(),
+                lengthPenalty = 0.0f,
+                timeoutMs = 5000.0,
+                style = "standard",
+            )!!
+            assertFalse(twoStageOut.timedOut)
+            for (i in 0..2) {
+                val span = twoStageOut.tokenLogProbs[i]
+                assertTrue("Expected two-stage body span for '${twoStageCands[i]}'", span != null)
+                assertTrue("Expected body-only UTF-16 end", span!!.utf16Ends.last() == twoStageCands[i].length)
+                assertTrue("Expected finite logProbs", span.logProbs.all { !it.isNaN() && !it.isInfinite() })
+            }
+
+            // 3. Real-GGUF end-to-end collocation pruning verification (noise pruned, valid preserved).
+            val scorer = object : ProseLmScorer {
+                override val isLoaded: Boolean = true
+                override val isProseMode: Boolean = true
+                override suspend fun scoreCandidates(
+                    leftContext: String,
+                    rightContext: String,
+                    rawInput: String,
+                    candidates: List<String>,
+                    style: String,
+                    timeoutMs: Long,
+                ): ProseScoreResult? {
+                    val out = ImeRerankerEngine.scoreWithTokenSpans(
+                        handle, leftContext, rightContext, rawInput, candidates.toTypedArray(),
+                        0.0f, 5000.0, style, 0L,
+                    ) ?: return null
+                    return ProseScoreResult(
+                        scores = out.scores,
+                        elapsedMs = out.elapsedMs,
+                        timedOut = out.timedOut,
+                        tokenLogProbs = out.tokenLogProbs.map { sp ->
+                            sp?.let { CandidateTokenLogProbs(it.utf16Ends, it.logProbs, it.hoistedUtf16End) }
+                        },
+                    )
+                }
+            }
+            val reranker = ProseBayesianCandidateReranker(scorer)
+
+            data class CollocCase(
+                val reading: String,
+                val left: String,
+                val cands: List<String>,
+                val mustPrune: List<String>,
+                val mustKeep: List<String>,
+                val markPerson: Boolean = false,
+            )
+
+            val collocCases = listOf(
+                CollocCase("かみをきる", "", listOf("髪を切る", "紙を切る", "髪を着る", "髪を斬る", "紙を着る"), listOf("髪を着る", "髪を斬る", "紙を着る"), listOf("髪を切る", "紙を切る")),
+                CollocCase("かみをきる", "美容院で", listOf("髪を切る", "紙を切る", "髪を着る", "髪を斬る", "神を切る"), listOf("髪を着る", "髪を斬る", "神を切る"), listOf("髪を切る", "紙を切る")),
+                CollocCase("かみをきる", "はさみで", listOf("髪を切る", "紙を切る", "髪を着る", "髪を斬る"), listOf("髪を着る", "髪を斬る"), listOf("髪を切る", "紙を切る")),
+                CollocCase("はながさく", "", listOf("花が咲く", "華が咲く", "鼻が咲く", "花が作"), listOf("鼻が咲く", "花が作"), listOf("花が咲く", "華が咲く")),
+                CollocCase("はしをわたる", "", listOf("橋を渡る", "箸を渡る", "端を渡る"), listOf("箸を渡る", "端を渡る"), listOf("橋を渡る")),
+                CollocCase("ふくをきる", "", listOf("服を着る", "福を着る", "服を切る"), listOf("福を着る"), listOf("服を着る", "服を切る")),
+                CollocCase("えいがをみる", "", listOf("映画を見る", "映画を観る", "映画を診る"), listOf("映画を診る"), listOf("映画を見る", "映画を観る")),
+                CollocCase("おんがくをきく", "", listOf("音楽を聴く", "音楽を聞く", "音楽を効く"), listOf("音楽を効く"), listOf("音楽を聴く", "音楽を聞く")),
+                CollocCase("かぜをひく", "", listOf("風邪を引く", "風邪を弾く"), listOf("風邪を弾く"), listOf("風邪を引く")),
+                CollocCase("かぜをなおす", "", listOf("風邪を治す", "風邪を直す"), emptyList(), listOf("風邪を治す", "風邪を直す")),
+                CollocCase("でんしゃにのる", "", listOf("電車に乗る", "電車に載る"), listOf("電車に載る"), listOf("電車に乗る")),
+                CollocCase("がっこうにいく", "", listOf("学校に行く", "学校に逝く"), listOf("学校に逝く"), listOf("学校に行く")),
+                CollocCase("てがみをかく", "", listOf("手紙を書く", "手紙を掻く"), listOf("手紙を掻く"), listOf("手紙を書く")),
+                CollocCase("ほんをかう", "", listOf("本を買う", "本を飼う"), listOf("本を飼う"), listOf("本を買う")),
+                CollocCase("いぬをかう", "", listOf("犬を飼う", "犬を買う"), emptyList(), listOf("犬を飼う", "犬を買う")),
+                CollocCase("はなをみる", "", listOf("花を見る", "鼻を見る", "華を見る"), emptyList(), listOf("花を見る", "鼻を見る", "華を見る")),
+                CollocCase("きかいをつくる", "", listOf("機会を作る", "機械を作る"), emptyList(), listOf("機会を作る", "機械を作る")),
+                CollocCase("かていをたいせつにする", "", listOf("家庭を大切にする", "過程を大切にする"), emptyList(), listOf("家庭を大切にする", "過程を大切にする")),
+                CollocCase("あせをかく", "", listOf("汗をかく", "汗を掻く"), emptyList(), listOf("汗をかく", "汗を掻く")),
+                CollocCase("わたしのなまえはさいとうです", "", listOf("私の名前は斉藤です", "私の名前は斎藤です", "私の名前は齋藤です"), emptyList(), listOf("私の名前は斉藤です", "私の名前は斎藤です", "私の名前は齋藤です"), markPerson = true),
+            )
+
+            val failures = ArrayList<String>()
+            for (tc in collocCases) {
+                val inputs = tc.cands.mapIndexed { idx, s ->
+                    RerankCandidateInput(
+                        candidate = com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate(
+                            string = s,
+                            type = CANDIDATE_TYPE_CONVERSION,
+                            length = tc.reading.length.toUByte(),
+                            score = 4000 + idx * 100,
+                            yomi = tc.reading,
+                            fullLength = tc.reading.length,
+                            hasProperNounPerson = tc.markPerson,
+                        ),
+                        surface = s,
+                        reading = tc.reading,
+                        viterbiCost = 4000 + idx * 100,
+                        typoChannelCost = 0f,
+                        predictedExtraChars = 0,
+                        isUserOrLearnedExact = false,
+                        isStandaloneUnigram = false,
+                    )
+                }
+                val outcome = reranker.rerankOutcome(tc.left, "", tc.reading, "standard", inputs, 5000L, 0L)!!
+                val kept = outcome.candidates.map { it.string }.toSet()
+                for (p in tc.mustPrune) {
+                    if (p in kept) failures.add("${tc.reading}[L='${tc.left}']: expected PRUNED '$p', kept=$kept pruned=${outcome.prunedSurfaces}")
+                }
+                for (k in tc.mustKeep) {
+                    if (k !in kept) failures.add("${tc.reading}[L='${tc.left}']: expected KEPT '$k', kept=$kept pruned=${outcome.prunedSurfaces}")
+                }
+                println("COLLOC_CHECK | ${tc.reading}[L='${tc.left}'] | kept=$kept | pruned=${outcome.prunedSurfaces}")
+            }
+            assertTrue("Collocation gate failures:\n${failures.joinToString("\n")}", failures.isEmpty())
+        } finally {
+            ImeRerankerEngine.unload(handle)
+        }
+    }
+
     private class EmptyUserWordDao : UserWordDao {
         private val liveData = MutableLiveData<List<UserWord>>(emptyList())
         override suspend fun editEntry(entry: UserWord): Int = 0

@@ -9,19 +9,28 @@ package com.kazumaproject.markdownhelperkeyboard.converter.candidate
 object WholeSentenceDisplayLimitPolicy {
     const val MIN_CAP_READING_LENGTH: Int = 6
     const val MEDIUM_READING_MAX_LENGTH: Int = 9
+    const val LONG_READING_MAX_LENGTH: Int = 13
     const val DEFAULT_MEDIUM_CAP: Int = 10
     const val DEFAULT_LONG_CAP: Int = 12
+    const val DEFAULT_VERY_LONG_CAP: Int = 14
+    const val LM_GATED_LONG_CAP: Int = 16
+    const val LM_GATED_VERY_LONG_CAP: Int = 20
 
-    fun defaultCapForReadingLength(length: Int): Int = when {
+    fun defaultCapForReadingLength(
+        length: Int,
+        lmGateApplied: Boolean = false,
+    ): Int = when {
         length < MIN_CAP_READING_LENGTH -> Int.MAX_VALUE
         length <= MEDIUM_READING_MAX_LENGTH -> DEFAULT_MEDIUM_CAP
-        else -> DEFAULT_LONG_CAP
+        length <= LONG_READING_MAX_LENGTH -> if (lmGateApplied) LM_GATED_LONG_CAP else DEFAULT_LONG_CAP
+        else -> if (lmGateApplied) LM_GATED_VERY_LONG_CAP else DEFAULT_VERY_LONG_CAP
     }
 
     fun apply(
         reading: String,
         candidates: List<Candidate>,
-        maxWholeSentenceCount: Int = defaultCapForReadingLength(reading.length),
+        lmGateApplied: Boolean = false,
+        maxWholeSentenceCount: Int = defaultCapForReadingLength(reading.length, lmGateApplied),
     ): List<Candidate> {
         if (maxWholeSentenceCount == Int.MAX_VALUE || candidates.size <= maxWholeSentenceCount) {
             return candidates

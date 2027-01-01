@@ -289,6 +289,140 @@ class JointCandidateLmPruningTest {
     }
 
     @Test
+    fun collocationGate_rule3A_samePrefix_prunesBrokenAndProtectsHiraganaMultiClauseAndCopula() {
+        val reading = "かみをきる"
+        val cutHair = input("髪を切る", 4000, reading)
+        val cutPaper = input("紙を切る", 4200, reading)
+        val wearHair = input("髪を着る", 4100, reading) // pairGap=5.7 >= 5.5 -> PRUNED
+        val slashHair = input("髪を斬る", 4300, reading) // pairGap=6.8 >= 5.5 -> PRUNED
+        val wearPaper = input("紙を着る", 4400, reading) // pairGap vs 紙を切る = 4.3 >= 3.8 && globalGap=11.9 >= 7.0 -> PRUNED
+        val hiraHair = input("髪をきる", 4500, reading) // diffCand has no Kanji -> KEPT
+        val res = JointCandidateFusion.fuseAndRankWithPruning(
+            candidates = listOf(cutHair, cutPaper, wearHair, slashHair, wearPaper, hiraHair),
+            lmScores = floatArrayOf(-3.0f, -10.6f, -8.7f, -9.8f, -14.9f, -11.0f),
+            rawInputLength = reading.length,
+        )!!
+        assertFalse("髪を着る must be pruned", "髪を着る" in res.ranked.map { it.input.surface })
+        assertFalse("髪を斬る must be pruned", "髪を斬る" in res.ranked.map { it.input.surface })
+        assertFalse("紙を着る must be pruned via double-loser rule", "紙を着る" in res.ranked.map { it.input.surface })
+        assertTrue("紙を切る must survive (different prefix)", "紙を切る" in res.ranked.map { it.input.surface })
+        assertTrue("髪をきる must survive (symmetric Kanji guard)", "髪をきる" in res.ranked.map { it.input.surface })
+
+        // Symmetric Kanji guard on ref side: 汗をかく vs 汗を掻く
+        val sweatRes = JointCandidateFusion.fuseAndRankWithPruning(
+            candidates = listOf(input("汗をかく", 4000, "あせをかく"), input("汗を掻く", 4100, "あせをかく")),
+            lmScores = floatArrayOf(-0.7f, -8.6f),
+            rawInputLength = 5,
+        )!!
+        assertTrue("汗を掻く must survive when ref diff is hiragana", "汗を掻く" in sweatRes.ranked.map { it.input.surface })
+
+        // Valid pair below threshold: 服を着る vs 服を切る (gap=4.9 < 5.5, global=4.9 < 7.0)
+        val clothesRes = JointCandidateFusion.fuseAndRankWithPruning(
+            candidates = listOf(input("服を着る", 4000, "ふくをきる"), input("服を切る", 4200, "ふくをきる")),
+            lmScores = floatArrayOf(-3.2f, -8.1f),
+            rawInputLength = 5,
+        )!!
+        assertTrue("服を切る must survive below 5.5 nats", "服を切る" in clothesRes.ranked.map { it.input.surface })
+
+        // Argument-before-case-particle exclusion: 美容院で髪を切る vs 美容院で紙を切る
+        assertFalse(
+            "Multi-clause different noun must defer out of Rule 3A",
+            JointCandidateFusion.isDominatedBySamePrefixCollocation(
+                refSurface = "美容院で髪を切る",
+                candSurface = "美容院で紙を切る",
+                pairGap = 7.6f,
+                globalGap = 7.6f,
+                config = JointCandidateFusion.Config(),
+            ),
+        )
+        // Copula exclusion: 東京です vs 東京で巣
+        assertFalse(
+            "Copula で must not trigger Rule 3A",
+            JointCandidateFusion.isDominatedBySamePrefixCollocation(
+                refSurface = "東京です",
+                candSurface = "東京で巣",
+                pairGap = 9.0f,
+                globalGap = 9.0f,
+                config = JointCandidateFusion.Config(),
+            ),
+        )
+    }
+
+    @Test
+    fun collocationGate_rule3B_sameSuffixTailLogProb_andInteriorProperNounProtection() {
+        val reading = "はながさく"
+        val flower = input("花が咲く", 4000, reading)
+        val hana = input("華が咲く", 4200, reading) // tailGap=3.4 < 5.0 -> KEPT
+        val nose = input("鼻が咲く", 4300, reading) // tailGap=6.6 >= 5.0 && fullGap=9.7 >= 5.5 -> PRUNED
+        val spans = listOf(
+            CandidateTokenLogProbs(intArrayOf(1, 2, 4), floatArrayOf(-0.5f, -0.5f, -2.0f), hoistedUtf16End = 0),
+            CandidateTokenLogProbs(intArrayOf(1, 2, 4), floatArrayOf(-5.0f, -0.9f, -5.4f), hoistedUtf16End = 0),
+            CandidateTokenLogProbs(intArrayOf(1, 2, 4), floatArrayOf(-3.0f, -0.9f, -8.6f), hoistedUtf16End = 0),
+        )
+        val res = JointCandidateFusion.fuseAndRankWithPruning(
+            candidates = listOf(flower, hana, nose),
+            lmScores = floatArrayOf(-2.0f, -10.3f, -11.7f),
+            rawInputLength = reading.length,
+            tokenLogProbs = spans,
+        )!!
+        assertTrue("華が咲く must survive (tailGap=3.4)", "華が咲く" in res.ranked.map { it.input.surface })
+        assertFalse("鼻が咲く must be pruned (tailGap=6.6)", "鼻が咲く" in res.ranked.map { it.input.surface })
+
+        // Interior hasProperNounPerson protects 私の名前は齋藤です even with leftId=1 (私) and large gap.
+        val nameRead = "わたしのなまえはさいとうです"
+        val saito1 = input("私の名前は斉藤です", 4000, nameRead).let {
+            it.copy(candidate = it.candidate.copy(hasProperNounPerson = true))
+        }
+        val saitoRare = input("私の名前は齋藤です", 4200, nameRead).let {
+            it.copy(candidate = it.candidate.copy(hasProperNounPerson = true))
+        }
+        val nameRes = JointCandidateFusion.fuseAndRankWithPruning(
+            candidates = listOf(saito1, saitoRare),
+            lmScores = floatArrayOf(-15.5f, -23.5f),
+            rawInputLength = nameRead.length,
+            tokenLogProbs = listOf(
+                CandidateTokenLogProbs(intArrayOf(5, 7, 9), floatArrayOf(-5.0f, -9.5f, -1.0f), 0),
+                CandidateTokenLogProbs(intArrayOf(5, 7, 9), floatArrayOf(-5.0f, -17.5f, -1.0f), 0),
+            ),
+        )!!
+        assertTrue(
+            "Interior hasProperNounPerson must protect 私の名前は齋藤です",
+            "私の名前は齋藤です" in nameRes.ranked.map { it.input.surface },
+        )
+    }
+
+    @Test
+    fun wholeSentenceDisplayLimitPolicy_scalesWithLmGateApplied_andMidSentenceLeftContext() {
+        assertEquals(Int.MAX_VALUE, WholeSentenceDisplayLimitPolicy.defaultCapForReadingLength(5, false))
+        assertEquals(10, WholeSentenceDisplayLimitPolicy.defaultCapForReadingLength(8, false))
+        assertEquals(10, WholeSentenceDisplayLimitPolicy.defaultCapForReadingLength(8, true))
+        assertEquals(12, WholeSentenceDisplayLimitPolicy.defaultCapForReadingLength(11, false))
+        assertEquals(16, WholeSentenceDisplayLimitPolicy.defaultCapForReadingLength(11, true))
+        assertEquals(14, WholeSentenceDisplayLimitPolicy.defaultCapForReadingLength(15, false))
+        assertEquals(20, WholeSentenceDisplayLimitPolicy.defaultCapForReadingLength(15, true))
+
+        val r12 = "あしたのかいぎのしりょう" // len 12 (10..13)
+        val items12 = (1..25).map { cand("長い候補文$it", 5000 + it, r12) }
+        assertEquals(12, WholeSentenceDisplayLimitPolicy.apply(r12, items12, lmGateApplied = false).size)
+        assertEquals(16, WholeSentenceDisplayLimitPolicy.apply(r12, items12, lmGateApplied = true).size)
+
+        val r14 = "あしたのかいぎのしりょうです" // len 14 (>= 14)
+        val items14 = (1..25).map { cand("長い候補文$it", 5000 + it, r14) }
+        assertEquals(14, WholeSentenceDisplayLimitPolicy.apply(r14, items14, lmGateApplied = false).size)
+        assertEquals(20, WholeSentenceDisplayLimitPolicy.apply(r14, items14, lmGateApplied = true).size)
+
+        assertFalse(JointCandidateFusion.hasMidSentenceLeftContext(""))
+        assertFalse(JointCandidateFusion.hasMidSentenceLeftContext("   "))
+        assertFalse(JointCandidateFusion.hasMidSentenceLeftContext("今日。"))
+        assertFalse(JointCandidateFusion.hasMidSentenceLeftContext("今日、 "))
+        assertFalse(JointCandidateFusion.hasMidSentenceLeftContext("「"))
+        assertFalse(JointCandidateFusion.hasMidSentenceLeftContext("（"))
+        assertTrue(JointCandidateFusion.hasMidSentenceLeftContext("美容院で"))
+        assertTrue(JointCandidateFusion.hasMidSentenceLeftContext("昨日 "))
+        assertTrue(JointCandidateFusion.hasMidSentenceLeftContext("これは"))
+    }
+
+    @Test
     fun benchmarkLayer3AndLayer4MicroLatencyAndAlloc() {
         val reading = "あしたのかいぎのしりょうをじゅんびしています"
         val pool = (0 until 20).map { i -> input("明日の会議の資料を準備候補$i", 5000 + i * 200, reading) }

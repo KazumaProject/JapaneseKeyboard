@@ -29292,6 +29292,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 minNBestOverride = deepTargetK,
                 collectChunkLatticeOverride = displayInput.length >= ChunkLatticeExtractor.MIN_INPUT_LENGTH,
                 expectedRevision = deepExpectedRevision,
+                hasLeftContextOverride = JointCandidateFusion.hasMidSentenceLeftContext(lc),
             )
         }
         if (nazunaDeepConversionRequestToken != startToken || inputString.value != displayInput) return
@@ -29342,6 +29343,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     candidates = deepPool,
                     precomputedLmScores = beamResult.finalStepLmScores,
                     expectedRevision = deepExpectedRevision,
+                    precomputedTokenLogProbs = beamResult.finalStepTokenLogProbs,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -29378,6 +29380,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 candidates = mergedDisplayedRaw,
                 candidateSegmentsByString = deepQuery.candidateSegmentsByString,
             ),
+            lmGateApplied = rerankOutcome != null && rerankOutcome.candidates.isNotEmpty(),
         )
         val ngWords = if (isNgWordEnable == true) ngWordsList.value else emptyList()
         val mergedDisplayed = if (ngWords.isEmpty()) {
@@ -31143,6 +31146,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             candidates = basePool,
                             precomputedLmScores = inlineBeamResult.finalStepLmScores,
                             expectedRevision = expectedRevision,
+                            precomputedTokenLogProbs = inlineBeamResult.finalStepTokenLogProbs,
                         )
                     } catch (e: CancellationException) {
                         throw e
@@ -31182,6 +31186,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else {
                 baseDisplayedCandidates
             },
+            lmGateApplied = inlineRerankOutcome != null,
         )
         val finalFullCandidates = com.kazumaproject.markdownhelperkeyboard.converter.candidate.WholeSentenceDisplayLimitPolicy.apply(
             reading = insertString,
@@ -31202,6 +31207,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             } else {
                 baseFullCandidates
             },
+            lmGateApplied = inlineRerankOutcome != null,
         )
         if (!shouldApplyCandidateResult(insertString, token)) {
             return null
@@ -43046,6 +43052,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             spatialPriors = flickSpatialPriors,
             expectedRevision = expectedRevision.takeIf { it > 0L }
                 ?: currentConversionCancelRevision(),
+            hasLeftContext = JointCandidateFusion.hasMidSentenceLeftContext(rerankerAnchorContext?.first.orEmpty()),
         )
         val preview = withContext(kanaKanjiConversionDispatcher) {
             val t0 = System.nanoTime()
@@ -44314,6 +44321,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         minNBestOverride: Int = 0,
         collectChunkLatticeOverride: Boolean = false,
         expectedRevision: Long = 0L,
+        hasLeftContextOverride: Boolean? = null,
     ): KanaKanjiQueryResult {
         val coreEngineReady = kanaKanjiEngineReady.isCompleted &&
             systemUserDictionaryLoadJob?.isActive != true
@@ -44385,6 +44393,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             spatialPriors = flickSpatialPriors,
             expectedRevision = expectedRevision.takeIf { it > 0L }
                 ?: currentConversionCancelRevision(),
+            hasLeftContext = hasLeftContextOverride
+                ?: JointCandidateFusion.hasMidSentenceLeftContext(rerankerAnchorContext?.first.orEmpty()),
         )
         val sessionQueryStartNs = System.nanoTime()
         val (session, result) = withActiveKanaKanjiConversionSession(

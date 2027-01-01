@@ -29,6 +29,7 @@ object BunsetsuNazunaBeamDecoder {
         val elapsedMs: Double,
         val timedOut: Boolean,
         val finalStepLmScores: Map<String, Float> = emptyMap(),
+        val finalStepTokenLogProbs: Map<String, CandidateTokenLogProbs> = emptyMap(),
     )
 
     private data class BeamState(
@@ -75,6 +76,7 @@ object BunsetsuNazunaBeamDecoder {
             )
         )
         var finalStepLmScores: Map<String, Float> = emptyMap()
+        var finalStepTokenLogProbs: Map<String, CandidateTokenLogProbs> = emptyMap()
 
         for (t in 0 until chunkCount) {
             val remainingMs = deadlineNs?.let { (it - System.nanoTime()) / 1_000_000L }
@@ -179,17 +181,28 @@ object BunsetsuNazunaBeamDecoder {
             // scores. Only export `finalStepLmScores` when every branch is guaranteed exact.
             val canExportFinalScores = isFinal && !(clippedRight.isNotEmpty() && branches.size >= 12)
             val reusedFinalScores = if (canExportFinalScores) HashMap<String, Float>(branches.size * 2) else null
+            val reusedFinalSpans = if (canExportFinalScores && scoreRes.tokenLogProbs.size == branches.size) {
+                HashMap<String, CandidateTokenLogProbs>(branches.size * 2)
+            } else {
+                null
+            }
             for (i in branches.indices) {
                 val b = branches[i]
                 val lm = scoreRes.scores[i]
                 if (lm.isNaN() || lm.isInfinite()) continue
                 reusedFinalScores?.put(b.surface, lm)
+                if (reusedFinalSpans != null) {
+                    scoreRes.tokenLogProbs[i]?.let { reusedFinalSpans[b.surface] = it }
+                }
                 val vitUnits = ((b.vitCost - minVit).coerceAtLeast(0)) / 1000.0f
                 val combined = lm - betaVit * vitUnits
                 scored.add(b.copy(lmScore = lm, combinedScore = combined))
             }
             if (reusedFinalScores != null) {
                 finalStepLmScores = reusedFinalScores
+            }
+            if (reusedFinalSpans != null) {
+                finalStepTokenLogProbs = reusedFinalSpans
             }
             if (scored.isEmpty()) {
                 val elapsed = (System.nanoTime() - tStartNs) / 1e6
@@ -230,6 +243,7 @@ object BunsetsuNazunaBeamDecoder {
             elapsedMs = elapsed,
             timedOut = false,
             finalStepLmScores = finalStepLmScores,
+            finalStepTokenLogProbs = finalStepTokenLogProbs,
         )
     }
 }

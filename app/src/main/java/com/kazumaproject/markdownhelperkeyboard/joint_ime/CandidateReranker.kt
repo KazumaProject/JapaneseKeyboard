@@ -43,11 +43,78 @@ data class RerankCandidateInput(
     val alternateHypotheses: List<RerankCandidateInput> = emptyList(),
 )
 
+/**
+ * Per-token UTF-16 end offsets and conditional log-probabilities $\log P(t_j \mid L, t_{<j})$
+ * aligned to the candidate body string (excluding right context).
+ *
+ * When a common token prefix was hoisted across the batch, [hoistedUtf16End] records the UTF-16
+ * end offset of the hoisted prefix and entries before that offset carry `0f`; callers must only
+ * query tails starting at or after [hoistedUtf16End].
+ */
+data class CandidateTokenLogProbs(
+    val utf16Ends: IntArray,
+    val logProbs: FloatArray,
+    val hoistedUtf16End: Int = 0,
+) {
+    fun exactTailLogProbFrom(splitUtf16: Int): Float? {
+        if (utf16Ends.isEmpty() || utf16Ends.size != logProbs.size) return null
+        if (hoistedUtf16End < 0 || splitUtf16 < hoistedUtf16End) return null
+        val startIdx = if (splitUtf16 == 0) {
+            0
+        } else {
+            var found = -1
+            for (i in utf16Ends.indices) {
+                if (utf16Ends[i] == splitUtf16) {
+                    found = i + 1
+                    break
+                }
+            }
+            found
+        }
+        if (startIdx < 0 || startIdx >= logProbs.size) return null
+        var sum = 0.0
+        for (i in startIdx until logProbs.size) {
+            val lp = logProbs[i]
+            if (lp.isNaN() || lp.isInfinite()) return null
+            sum += lp
+        }
+        return sum.toFloat()
+    }
+
+    fun shifted(utf16Delta: Int): CandidateTokenLogProbs = if (utf16Delta == 0) {
+        this
+    } else {
+        CandidateTokenLogProbs(
+            utf16Ends = IntArray(utf16Ends.size) { i ->
+                if (utf16Ends[i] >= 0) utf16Ends[i] + utf16Delta else -1
+            },
+            logProbs = logProbs,
+            hoistedUtf16End = if (hoistedUtf16End >= 0) hoistedUtf16End + utf16Delta else -1,
+        )
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is CandidateTokenLogProbs) return false
+        return hoistedUtf16End == other.hoistedUtf16End &&
+            utf16Ends.contentEquals(other.utf16Ends) &&
+            logProbs.contentEquals(other.logProbs)
+    }
+
+    override fun hashCode(): Int {
+        var result = utf16Ends.contentHashCode()
+        result = 31 * result + logProbs.contentHashCode()
+        result = 31 * result + hoistedUtf16End
+        return result
+    }
+}
+
 /** Raw batch log-likelihood result returned by a PROSE LM scorer backend. */
 data class ProseScoreResult(
     val scores: FloatArray,
     val elapsedMs: Double,
     val timedOut: Boolean,
+    val tokenLogProbs: List<CandidateTokenLogProbs?> = emptyList(),
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -238,6 +305,7 @@ interface CandidateReranker {
         precomputedLmScores: Map<String, Float> = emptyMap(),
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
         expectedRevision: Long = 0L,
+        precomputedTokenLogProbs: Map<String, CandidateTokenLogProbs> = emptyMap(),
     ): RerankOutcome? = rerankWithPrecomputedScores(
         leftContext = leftContext,
         rightContext = rightContext,
@@ -411,6 +479,7 @@ interface CandidateReranker {
             val leftContext: String,
             val candidates: List<String>,
             val didWindow: Boolean,
+            val cutOffset: Int = 0,
         )
 
         /**
@@ -472,7 +541,7 @@ interface CandidateReranker {
                 MAX_LEFT_CONTEXT_CHARS,
             )
             val windowedSurfaces = surfaces.map { it.substring(cutIdx) }
-            return WindowedScoringInput(windowedLeft, windowedSurfaces, didWindow = true)
+            return WindowedScoringInput(windowedLeft, windowedSurfaces, didWindow = true, cutOffset = cutIdx)
         }
     }
 }
@@ -561,6 +630,7 @@ class ProseBayesianCandidateReranker(
         precomputedLmScores: Map<String, Float>,
         timeoutMs: Long,
         expectedRevision: Long,
+        precomputedTokenLogProbs: Map<String, CandidateTokenLogProbs>,
     ): RerankOutcome? {
         if (!scorer.isLoaded || candidates.size <= 1) return null
         val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
@@ -578,6 +648,7 @@ class ProseBayesianCandidateReranker(
                 candidateSurfaces = surfaces,
                 isProseMode = scorer.isProseMode,
             )
+        var resolvedTokenLogProbs: List<CandidateTokenLogProbs?> = emptyList()
         val scores: FloatArray = if (canReusePrecomputed) {
             val reusedIndices = ArrayList<Int>(candidates.size)
             val missingIndices = ArrayList<Int>(candidates.size)
@@ -594,6 +665,9 @@ class ProseBayesianCandidateReranker(
             if (missingSurfaces.isEmpty()) {
                 // Every candidate in the pool came from the same precomputed batch and shares the
                 // exact same common-prefix offset, so no additional scorer call is needed.
+                if (precomputedTokenLogProbs.isNotEmpty()) {
+                    resolvedTokenLogProbs = candidates.map { precomputedTokenLogProbs[it.surface] }
+                }
                 FloatArray(candidates.size) { i -> precomputedLmScores.getValue(surfaces[i]) }
             } else if (reusedIndices.size >= 2) {
                 // `reranker.cpp` hoists each batch's shared token prefix `C` into `prefix_tokens`,
@@ -622,11 +696,20 @@ class ProseBayesianCandidateReranker(
                 if (anchorNew.isNaN() || anchorNew.isInfinite()) return null
                 val shift = anchorNew - anchorOld
                 val merged = FloatArray(candidates.size)
+                val mergedSpans = MutableList<CandidateTokenLogProbs?>(candidates.size) { null }
                 for (idx in reusedIndices) {
                     merged[idx] = precomputedLmScores.getValue(surfaces[idx]) + shift
+                    mergedSpans[idx] = precomputedTokenLogProbs[surfaces[idx]]
                 }
                 for (j in missingIndices.indices) {
-                    merged[missingIndices[j]] = result.scores[j + 1]
+                    val dst = missingIndices[j]
+                    merged[dst] = result.scores[j + 1]
+                    if (result.tokenLogProbs.size == querySurfaces.size) {
+                        mergedSpans[dst] = result.tokenLogProbs[j + 1]
+                    }
+                }
+                if (mergedSpans.any { it != null }) {
+                    resolvedTokenLogProbs = mergedSpans
                 }
                 merged
             } else {
@@ -640,6 +723,13 @@ class ProseBayesianCandidateReranker(
                     expectedRevision = expectedRevision,
                 ) ?: return null
                 if (result.timedOut || result.scores.size != candidates.size) return null
+                if (result.tokenLogProbs.size == candidates.size) {
+                    resolvedTokenLogProbs = if (windowed.didWindow && windowed.cutOffset > 0) {
+                        result.tokenLogProbs.map { it?.shifted(windowed.cutOffset) }
+                    } else {
+                        result.tokenLogProbs
+                    }
+                }
                 result.scores
             }
         } else {
@@ -653,6 +743,13 @@ class ProseBayesianCandidateReranker(
                 expectedRevision = expectedRevision,
             ) ?: return null
             if (result.timedOut || result.scores.size != candidates.size) return null
+            if (result.tokenLogProbs.size == candidates.size) {
+                resolvedTokenLogProbs = if (windowed.didWindow && windowed.cutOffset > 0) {
+                    result.tokenLogProbs.map { it?.shifted(windowed.cutOffset) }
+                } else {
+                    result.tokenLogProbs
+                }
+            }
             result.scores
         }
         val hasExtCtx = JointCandidateFusion.hasEffectiveExternalContext(clippedLeft, clippedRight)
@@ -665,6 +762,7 @@ class ProseBayesianCandidateReranker(
             hasRightContext = clippedRight.isNotBlank(),
             style = style,
             posClassTable = posClassTableProvider(),
+            tokenLogProbs = resolvedTokenLogProbs,
         ) ?: return null
         val fused = fusionResult.ranked
         if (com.kazumaproject.markdownhelperkeyboard.BuildConfig.DEBUG && fused.size >= 2) {

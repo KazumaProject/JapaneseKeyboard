@@ -217,6 +217,17 @@ object JointCandidateFusion {
         val lmShortWordExtraNats: Float = 3.5f,
         val lmSuppressedTypoPruneNats: Float = 4.0f,
         val lmHardPruneMaxViterbiAdvantage: Int = 500,
+        /**
+         * Layer 3 semantic collocation gate (Rule 3A same-prefix + Rule 3B same-suffix tail log-prob).
+         * Requires Kanji on BOTH sides of the differing span and excludes proper nouns, protected
+         * origins, literal kana echoes, standalone unigrams, and numeral orthography twins.
+         */
+        val enableLmCollocationGate: Boolean = true,
+        val lmCollocationSamePrefixMinGapNats: Float = 5.5f,
+        val lmCollocationSamePrefixDoubleLoserMinGapNats: Float = 3.8f,
+        val lmCollocationSamePrefixDoubleLoserGlobalGapNats: Float = 7.0f,
+        val lmCollocationSameSuffixMinTailGapNats: Float = 5.0f,
+        val lmCollocationSameSuffixMinFullGapNats: Float = 5.5f,
     )
 
     const val DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS: Int = 500
@@ -248,6 +259,105 @@ object JointCandidateFusion {
         val lastChar = leftContext.last()
         if (lastChar.isWhitespace()) return false
         return lastChar !in WEAK_LEFT_BOUNDARY_CHARS
+    }
+
+    /**
+     * Zero-IPC helper returning `true` when [leftContext] ends mid-sentence (non-empty after
+     * trimming trailing whitespace and not ending at a sentence/clause boundary or opening bracket).
+     */
+    fun hasMidSentenceLeftContext(leftContext: String): Boolean {
+        val trimmed = leftContext.trimEnd()
+        if (trimmed.isEmpty()) return false
+        return trimmed.last() !in WEAK_LEFT_BOUNDARY_CHARS
+    }
+
+    private const val CASE_PARTICLES: String = "をがにでへ"
+    private const val EXCLUDED_PREV_CHARS_3A: String = "をがにでへ、。！？「」『』（）・ "
+
+    private fun isCopulaDeAt(s: String, idx: Int): Boolean {
+        if (idx < 0 || idx >= s.length || s[idx] != 'で' || idx + 1 >= s.length) return false
+        val next = s[idx + 1]
+        return next == 'す' || next == 'し' || next == 'は' || next == 'も'
+    }
+
+    private fun isKanjiOrKatakana(ch: Char): Boolean =
+        ch in '\u4E00'..'\u9FFF' || ch == '々' || ch in '\u30A1'..'\u30F6' || ch == 'ー'
+
+    internal fun isDominatedBySamePrefixCollocation(
+        refSurface: String,
+        candSurface: String,
+        pairGap: Float,
+        globalGap: Float,
+        config: Config,
+    ): Boolean {
+        val minLen = minOf(refSurface.length, candSurface.length)
+        var lcpLen = 0
+        while (lcpLen < minLen && refSurface[lcpLen] == candSurface[lcpLen]) lcpLen++
+        if (lcpLen < 2 || lcpLen >= refSurface.length || lcpLen >= candSurface.length) return false
+        val partChar = candSurface[lcpLen - 1]
+        if (partChar !in CASE_PARTICLES || isCopulaDeAt(candSurface, lcpLen - 1)) return false
+        if (candSurface[lcpLen - 2] in EXCLUDED_PREV_CHARS_3A) return false
+        val maxLcs = minOf(refSurface.length - lcpLen, candSurface.length - lcpLen)
+        var lcsLen = 0
+        while (lcsLen < maxLcs &&
+            refSurface[refSurface.length - 1 - lcsLen] == candSurface[candSurface.length - 1 - lcsLen]
+        ) {
+            lcsLen++
+        }
+        if (lcsLen > 0) {
+            val lcsStart = candSurface.length - lcsLen
+            var p = 0
+            while (p < lcsLen && isKanjiOrKatakana(candSurface[lcsStart + p])) p++
+            if (p < lcsLen) {
+                val cPos = lcsStart + p
+                if (candSurface[cPos] in CASE_PARTICLES && !isCopulaDeAt(candSurface, cPos)) {
+                    return false
+                }
+            }
+        }
+        val diffRef = refSurface.substring(lcpLen, refSurface.length - lcsLen)
+        val diffCand = candSurface.substring(lcpLen, candSurface.length - lcsLen)
+        if (!containsKanji(diffRef) || !containsKanji(diffCand)) return false
+        return pairGap >= config.lmCollocationSamePrefixMinGapNats ||
+            (pairGap >= config.lmCollocationSamePrefixDoubleLoserMinGapNats &&
+                globalGap >= config.lmCollocationSamePrefixDoubleLoserGlobalGapNats)
+    }
+
+    internal fun isDominatedBySameSuffixTailCollocation(
+        refSurface: String,
+        candSurface: String,
+        refSpan: CandidateTokenLogProbs?,
+        candSpan: CandidateTokenLogProbs?,
+        pairGap: Float,
+        config: Config,
+    ): Boolean {
+        if (refSpan == null || candSpan == null) return false
+        if (pairGap < config.lmCollocationSameSuffixMinFullGapNats) return false
+        val minLen = minOf(refSurface.length, candSurface.length)
+        var lcpLen = 0
+        while (lcpLen < minLen && refSurface[lcpLen] == candSurface[lcpLen]) lcpLen++
+        val maxLcs = minOf(refSurface.length - lcpLen, candSurface.length - lcpLen)
+        var lcsLen = 0
+        while (lcsLen < maxLcs &&
+            refSurface[refSurface.length - 1 - lcsLen] == candSurface[candSurface.length - 1 - lcsLen]
+        ) {
+            lcsLen++
+        }
+        if (lcsLen < 2) return false
+        val candLcsStart = candSurface.length - lcsLen
+        var pRel = 0
+        while (pRel < lcsLen && isKanjiOrKatakana(candSurface[candLcsStart + pRel])) pRel++
+        if (pRel >= lcsLen - 1) return false
+        val partPos = candLcsStart + pRel
+        if (candSurface[partPos] !in CASE_PARTICLES || isCopulaDeAt(candSurface, partPos)) return false
+        val tailLen = lcsLen - (pRel + 1)
+        if (tailLen < 2 && !containsKanji(candSurface.substring(candSurface.length - tailLen))) return false
+        val diffRef = refSurface.substring(lcpLen, refSurface.length - lcsLen)
+        val diffCand = candSurface.substring(lcpLen, candSurface.length - lcsLen)
+        if (!containsKanji(diffRef) || !containsKanji(diffCand)) return false
+        val tailLpRef = refSpan.exactTailLogProbFrom(refSurface.length - tailLen) ?: return false
+        val tailLpCand = candSpan.exactTailLogProbFrom(candSurface.length - tailLen) ?: return false
+        return (tailLpRef - tailLpCand) >= config.lmCollocationSameSuffixMinTailGapNats
     }
 
     internal fun isAllHiragana(text: String): Boolean =
@@ -416,6 +526,7 @@ object JointCandidateFusion {
         learningStrength: LearningStrength = LearningStrength.HIGH,
         style: String = "standard",
         posClassTable: PosClassTable? = null,
+        tokenLogProbs: List<CandidateTokenLogProbs?> = emptyList(),
     ): FusionResult? {
         if (candidates.isEmpty() || lmScores.size != candidates.size) return null
         for (s in lmScores) {
@@ -833,6 +944,15 @@ object JointCandidateFusion {
         if (!config.enableLmNaturalnessGate || combined.size <= 1) {
             return FusionResult(ranked = combined, prunedSurfaces = emptySet())
         }
+        val tokenSpanBySurface = if (config.enableLmCollocationGate && tokenLogProbs.size == candidates.size) {
+            HashMap<String, CandidateTokenLogProbs>(candidates.size * 2).apply {
+                for (i in candidates.indices) {
+                    tokenLogProbs[i]?.let { put(candidates[i].surface, it) }
+                }
+            }
+        } else {
+            null
+        }
         val refLm = maxOf(combined[0].lmScore, maxActiveLm)
         val refVit = minActiveVit
         val rank1 = combined[0]
@@ -875,7 +995,7 @@ object JointCandidateFusion {
             }
             val lmGap = refLm - item.lmScore
             val vitDelta = c.viterbiCost - refVit
-            val isPerson = posClassTable?.let { pct ->
+            val isPerson = cand.hasProperNounPerson || posClassTable?.let { pct ->
                 cand.leftId?.let { lid ->
                     (pct.flagsFor(lid.toInt()) and PosClassFlags.PROPER_NOUN_PERSON) != 0L
                 } == true
@@ -885,9 +1005,40 @@ object JointCandidateFusion {
             val hardThreshold = config.lmHardPruneBaseNats + config.lmHardPrunePerCharNats * rawInputLength + extraNats
             val jointThreshold = config.lmJointPruneNats + config.lmJointPrunePerCharNats * rawInputLength + extraNats
             val isSuppressed = item.finalScore <= -1000f
-            val shouldPrune = (isSuppressed && lmGap >= config.lmSuppressedTypoPruneNats) ||
+            var shouldPrune = (isSuppressed && lmGap >= config.lmSuppressedTypoPruneNats) ||
                 (lmGap >= hardThreshold && c.viterbiCost >= anchorVit - config.lmHardPruneMaxViterbiAdvantage) ||
                 (!isPerson && lmGap >= jointThreshold && vitDelta >= config.lmJointPruneMinViterbiDelta)
+            if (!shouldPrune &&
+                config.enableLmCollocationGate &&
+                !isPerson &&
+                !isSuppressed &&
+                c.viterbiCost >= anchorVit - config.lmHardPruneMaxViterbiAdvantage
+            ) {
+                val candSpan = tokenSpanBySurface?.get(c.surface)
+                for (kIdx in kept.indices) {
+                    val ref = kept[kIdx]
+                    if (ref.finalScore <= -1000f || ref.lmScore <= item.lmScore) continue
+                    val pairGap = ref.lmScore - item.lmScore
+                    val dominated = isDominatedBySamePrefixCollocation(
+                        refSurface = ref.input.surface,
+                        candSurface = c.surface,
+                        pairGap = pairGap,
+                        globalGap = lmGap,
+                        config = config,
+                    ) || isDominatedBySameSuffixTailCollocation(
+                        refSurface = ref.input.surface,
+                        candSurface = c.surface,
+                        refSpan = tokenSpanBySurface?.get(ref.input.surface),
+                        candSpan = candSpan,
+                        pairGap = pairGap,
+                        config = config,
+                    )
+                    if (dominated) {
+                        shouldPrune = true
+                        break
+                    }
+                }
+            }
             if (shouldPrune) {
                 prunedSurfaces.add(c.surface)
             } else {

@@ -848,6 +848,7 @@ private class LazyAiRuntimeCandidateReranker(
         precomputedLmScores: Map<String, Float>,
         timeoutMs: Long,
         expectedRevision: Long,
+        precomputedTokenLogProbs: Map<String, CandidateTokenLogProbs>,
     ): RerankOutcome? {
         if (!isReady || candidates.size <= 1) return null
         val effectiveStyle = style.ifEmpty { "standard" }
@@ -864,6 +865,7 @@ private class LazyAiRuntimeCandidateReranker(
             precomputedLmScores = precomputedLmScores,
             timeoutMs = timeoutMs,
             expectedRevision = expectedRevision,
+            precomputedTokenLogProbs = precomputedTokenLogProbs,
         )
         val elapsedMs = (System.nanoTime() - t0) / 1e6
         if (outcome != null) {
