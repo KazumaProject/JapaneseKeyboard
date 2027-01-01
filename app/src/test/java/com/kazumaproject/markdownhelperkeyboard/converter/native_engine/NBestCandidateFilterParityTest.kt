@@ -6,6 +6,8 @@ import com.kazumaproject.markdownhelperkeyboard.converter.TestEngineFactory
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTableReader
+import com.kazumaproject.markdownhelperkeyboard.converter.ngram.CompositeSystemNgramDictionary
+import com.kazumaproject.markdownhelperkeyboard.converter.ngram.PackedSystemNgramDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.session.CandidateQueryMode
 import com.kazumaproject.markdownhelperkeyboard.converter.session.ConversionBackend
 import com.kazumaproject.markdownhelperkeyboard.converter.session.KanaKanjiConversionSession
@@ -149,6 +151,54 @@ class NBestCandidateFilterParityTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun splitPatternSearchKeepsTopPathForHomophoneFiltering() = runBlocking {
+        assumeTrue("Host libconverter_native must be available", ConverterNativeBridge.isAvailable)
+        val ngrams = CompositeSystemNgramDictionary(
+            listOf(
+                PackedSystemNgramDictionary.read(assetsDir.resolve("ngram/system_ngram.dat").readBytes()),
+                PackedSystemNgramDictionary.readStandalone(
+                    assetsDir.resolve("ngram/system_ngram_standalone_unigram.dat").readBytes(),
+                ),
+                PackedSystemNgramDictionary.read(assetsDir.resolve("ngram/system_ngram_unigram.dat").readBytes()),
+            )
+        )
+        val localEngine = TestEngineFactory.create(
+            posClassTable = posClassTable,
+            systemNgramDictionaryProvider = { ngrams },
+        )
+        // With no applicable n-gram, the split-pattern search runs between A* and injection.
+        val request = KanaKanjiQueryRequest(
+            input = "くるはずがない",
+            mode = CandidateQueryMode.CONVERSION,
+            bunsetsuSeparation = true,
+            n = 8,
+            beamWidth = 20,
+            userDictionaryRepository = emptyUserDict,
+            learnRepository = null,
+            omissionSearchEnabled = false,
+            typoCorrectionJapaneseFlickEnabled = false,
+            typoCorrectionQwertyEnglishEnabled = false,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+        )
+        suspend fun query() =
+            KanaKanjiConversionSession(localEngine, ConversionBackend.INCREMENTAL_SESSION).use {
+                val result = it.query(request)
+                if (!ConverterNativeBridge.disableResidentSessionForTest) {
+                    assertTrue("Expected resident session", it.lastResidentExactHit())
+                }
+                result.candidates.take(request.n).map { c -> c.string to c.score }
+            }
+        val resident = query()
+        assertEquals(request.n, resident.size)
+        ConverterNativeBridge.disableResidentSessionForTest = true
+        ConverterNativeBridge.forceKotlinFallbackForTest = true
+        assertEquals("Kotlin fallback", resident, query())
+        ConverterNativeBridge.forceKotlinFallbackForTest = false
+        assertEquals("Native A* with Kotlin postprocessing", resident, query())
     }
 
     @Test

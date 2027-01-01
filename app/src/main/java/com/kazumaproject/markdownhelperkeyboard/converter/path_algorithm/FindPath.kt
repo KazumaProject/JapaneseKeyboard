@@ -440,7 +440,6 @@ class FindPath(
             bestBackwardCostByState.clear()
             bestSplitCostsByState.clear()
             charPathArena.reset()
-            filterState.reset()
             queueElementCount = 0
             stateRejectionCount = 0
             expansionCacheHitCount = 0

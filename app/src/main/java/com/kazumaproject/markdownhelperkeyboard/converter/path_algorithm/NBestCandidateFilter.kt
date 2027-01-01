@@ -143,13 +143,11 @@ internal object NBestCandidateFilter {
             originalInput: String?,
             hasLeftContext: Boolean = false,
         ) {
-            hasTop1 = false
+            // The split-pattern search reuses the A* scratch before homophone injection.
+            // Only a new candidate search should clear the accepted top path.
+            reset()
             this.hasLeftContext = hasLeftContext
             topCost = 0
-            topIntSyn = 0
-            topPrefPen = 0
-            topSuffPen = 0
-            topEosCost = 0
             topSynInt = 0
             topSynFull = 0
             topRawFull = 0
@@ -157,7 +155,6 @@ internal object NBestCandidateFilter {
             topBunsetsuCount = 1
             topMaxEdge = 0
             topIsClean = true
-            topIsPureKata = false
             topIsTailPred = false
             topHasUnknown = false
             topHasIdiom = false
@@ -165,9 +162,6 @@ internal object NBestCandidateFilter {
             topFirstFlags = 0L
             topLastFlags = 0L
             topHasSuffixOrConj = false
-            topSpanCount = 0
-            topEdgeCount = 0
-            filterTrials = 0
             maxFilterTrials = (nRequested * 4).coerceAtLeast(64).coerceAtMost(192)
             inputHasDigit = false
             if (originalInput != null) {
