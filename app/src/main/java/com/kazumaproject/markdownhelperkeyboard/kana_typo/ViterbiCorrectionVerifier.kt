@@ -444,147 +444,58 @@ object ViterbiCorrectionVerifier {
             ConversionCorrection.TAIL_PREDICTION -> if (!yomi.startsWith(input)) return false
             else -> return false
         }
-        val uncertain = !edit.viaTwoAxis && edit.confidence < config.highConfidenceThreshold
-        // A prediction can both append a kana and replace one inside the typed prefix.
-        // Only protect the latter. Pure completions and missing interior kana stay eligible.
+        // Compare only overlapping typed text. A pure completion or an
+        // insertion inside the reading isn't a replacement of a typed kana.
         val extra = edit.reading.length - input.length
-        // A complete path is not necessarily plausible: the lattice can cover an
-        // ungrammatical inflection by splitting it into unrelated words. Only lift the
-        // guard when the decoder and the normalized path costs agree on an interior
-        // repair. Leave short inputs, exact words and completions protected.
-        if (extra in -1..0 && edit.editCount == 1 && !edit.touchesTrailingEdge &&
-            input.length > 6 && original.correctionMask == 0 &&
-            input.regionMatches(0, edit.reading, 0, 2) &&
-            !original.standaloneUnigramMatched && !KanaTypoUserProtection.isProtectedCandidate(original)
-        ) {
-            val healthy = verified.viterbiScore / edit.reading.length <= config.healthyReadingMaxPerCharCost
-            val primary = edit.isPrimary && !edit.viaBranch
-            val margin = verified.costImprovement
-            val strong = margin >= config.healthyReadingMinUncertainImprovement
-            val weakPath = original.score / input.length > config.healthyReadingMaxPerCharCost
-            val lowKeep = edit.maxKeepProbAtEdits <= 0.22f
-            if (healthy && lowKeep && primary && uncertain && strong &&
-                !original.hasProperNounPerson && weakPath
-            ) return false
-
-            // A deletion already saves the cost of one input character. Require additional
-            // evidence before shortening a grammatical expression, even on a double tap.
-            val deletion = extra == -1
-            val corroborated = if (deletion) {
-                // Compare over the same typed span. We charge the removed
-                // character in the margin instead of charging it a second time.
-                verified.viterbiScore / input.length <= config.healthyReadingMaxPerCharCost &&
-                    margin.toLong() >= config.healthyReadingMaxPerCharCost.toLong() +
-                        config.healthyReadingMinUncertainImprovement
-            } else {
-                // Two-axis decoding alone does not establish confidence. Require
-                // an independent neural margin or a gain on both cost scales.
-                val decisive = edit.confidence >= 0.97f && margin >= config.healthyReadingMaxPerCharCost
-                val perCharGain = margin / input.length
-                healthy && primary && !original.hasProperNounPerson &&
-                    (decisive || strong && perCharGain >= config.minPerCharOmissionImprovement)
-            }
-            if (healthy && !original.hasProperNounPerson) {
-                val before = original.string
-                val after = verified.candidate.string
-                if (deletion && weakPath && corroborated &&
-                    (isBounceOrSokuonDelete(input, edit.reading) ||
-                        lowKeep && edit.viaBranch && before.firstOrNull() == after.firstOrNull() &&
-                            before.lastOrNull() == after.lastOrNull())
-                ) return false
-                if (!deletion && primary && !uncertain && edit.maxKeepProbAtEdits <= 0.05f &&
-                    margin >= config.mediumBranchMinImprovement && isFragmentRepair(before, after)
-                ) return false
-            }
-            if (lowKeep && corroborated) {
-                if (isLocalKanaRepair(input, original, verified, deletion)) return false
-                if (!deletion && strong && edit.maxKeepProbAtEdits <= 0.05f &&
-                    restoresOkurigana(input, original.string, verified.candidate.string, edit.reading)
-                ) return false
-            }
-        }
-        if (extra == -1) return edit.editCount == 1 && uncertain
-        if (extra !in 0..1 || edit.editCount != 1 + extra) return false
-        val index = input.indices.firstOrNull { input[it] != edit.reading[it] } ?: return false
+        if (extra !in -1..1 || edit.editCount != 1 + maxOf(extra, 0)) return false
+        val index = input.commonPrefixWith(edit.reading).length
+        if (index >= minOf(input.length, edit.reading.length)) return false
         if (extra == 1 && (!edit.touchesTrailingEdge || index == input.lastIndex ||
                 !input.regionMatches(index + 1, edit.reading, index + 1, input.lastIndex - index))) return false
-        if (KanaFlickLayout.baseOf(input[index]) == KanaFlickLayout.baseOf(edit.reading[index])) return false
+        if (extra >= 0 && KanaFlickLayout.baseOf(input[index]) == KanaFlickLayout.baseOf(edit.reading[index])) return false
+        val uncertain = !edit.viaTwoAxis && edit.confidence < config.highConfidenceThreshold
         val interior = extra == 1 || (!edit.touchesTrailingEdge && !original.tailIncompleteSignal)
-        return uncertain || (interior && original.score / yomi.length <= config.healthyReadingMaxPerCharCost)
-    }
+        val plausible = original.score / yomi.length <= config.healthyReadingMaxPerCharCost
+        if (!uncertain && (extra < 0 || !interior || !plausible)) return false
+        if (extra == 1 || original.standaloneUnigramMatched ||
+            KanaTypoUserProtection.isProtectedCandidate(original)) return true
 
-    // Re-segmentation can absorb an isolated noun or katakana fragment.
-    // Preserve ordinary changes of inflection and written verb stems: they
-    // can express a different intended meaning even with a high model score.
-    private fun isFragmentRepair(before: String, after: String): Boolean {
-        val start = before.commonPrefixWith(after).length
-        val tail = before.commonSuffixWith(after).length
-        val oldEnd = before.length - tail
-        val newEnd = after.length - tail
-        if (start == 0 || tail == 0 || oldEnd <= start || newEnd <= start) return false
-        val removed = before.substring(start, oldEnd)
-        val added = after.substring(start, newEnd)
-        if (removed.all { it in 'ぁ'..'ん' } && added.all { it in 'ぁ'..'ん' }) {
-            return removed.length != added.length
+        // The decoder and dictionary have already admitted the edit. Add a
+        // literal alternative only for a competing word, not an entire
+        // sentence whose average cost can hide an isolated bad transition.
+        val literal = original.string
+        val proposed = verified.candidate.string
+        val start = literal.commonPrefixWith(proposed).length
+        val suffix = literal.commonSuffixWith(proposed).length
+        val keep = edit.maxKeepProbAtEdits
+        if (extra == -1) {
+            // An initial repetition may itself be an interjection or part
+            // of a name. Distinguish that from a stray kana before a word.
+            if (index == 1 && input[0] == input[1] &&
+                (literal.startsWith(input.substring(0, 2)) || literal.all { it in '一'..'鿿' }) &&
+                keep >= 0.12f) return true
+            // Deleting a kana naturally saves one character's cost. Protect
+            // a well-formed span unless the remaining gain and edit agree.
+            val netGain = verified.costImprovement.toLong() - config.healthyReadingMaxPerCharCost
+            return plausible && keep > 0.05f && netGain < config.healthyReadingMinUncertainImprovement
         }
-        if (before[start] in '一'..'鿿' && before[start + 1] in 'ぁ'..'ん' &&
-            after[start] in 'ぁ'..'ん'
-        ) return false
-        return true
-    }
 
-    // A single substitution may cause a noun or a katakana fragment to
-    // replace an inflected word. Require an unchanged context on both sides
-    // and a written kana ending at exactly the changed position in the reading.
-    private fun restoresOkurigana(input: String, before: String, after: String, corrected: String): Boolean {
-        val offset = input.indices.firstOrNull { input[it] != corrected[it] } ?: return false
-        if (!input.regionMatches(offset + 1, corrected, offset + 1, input.lastIndex - offset)) return false
-        val start = before.commonPrefixWith(after).length
-        val tail = before.commonSuffixWith(after).length
-        val oldEnd = before.length - tail
-        val newEnd = after.length - tail
-        if (start == 0 || tail == 0 || oldEnd <= start || newEnd <= start + 1 ||
-            after[start] !in '一'..'鿿' || after[newEnd - 1] != corrected[offset] ||
-            corrected[offset] !in 'ぁ'..'ん'
-        ) return false
-        val fragment = before.substring(start, oldEnd)
-        return (fragment.length == 1 && fragment.first() in '一'..'鿿' ||
-            fragment.all { it in 'ァ'..'ー' }) && after.substring(start + 1, newEnd).all { it in 'ぁ'..'ん' }
-    }
+        if (literal.length != proposed.length || start + 1 + suffix != literal.length) return false
+        if (literal[start] in 'ァ'..'ー' && proposed[start] in 'ァ'..'ー') return uncertain
+        if (start == 0 || suffix == 0 || proposed[start] !in 'ぁ'..'ん' ||
+            !literal.substring(start + 1).all { it in 'ぁ'..'ん' }) return false
 
-    // Whole-sentence averages can hide a stray kana. Both the reading and the
-    // written form must show the same single edit, with the rest unchanged.
-    private fun isLocalKanaRepair(
-        input: String, original: Candidate, verified: VerifiedCandidate, deletion: Boolean,
-    ): Boolean {
-        val before = original.string
-        val after = verified.candidate.string
-        val corrected = verified.readingCandidate.reading
-        val removed = input.length - corrected.length
-        if (before.length - after.length != removed) return false
-        val i = after.indices.firstOrNull { before[it] != after[it] } ?: return false
-        val offset = corrected.indices.firstOrNull { input[it] != corrected[it] } ?: return false
-        if (i == 0 || i == before.lastIndex || before[i] !in 'ぁ'..'ん' ||
-            before[i] != input[offset] || (!deletion && after[i] != corrected[offset]) ||
-            !before.regionMatches(i + 1, after, i + 1 - removed, before.lastIndex - i) ||
-            !input.regionMatches(offset + 1, corrected, offset + 1 - removed, input.lastIndex - offset)
-        ) return false
-        if (deletion) {
-            // A name elsewhere in the sentence is only safe if we leave its
-            // spelling intact and remove a repeated kana outside it.
-            val doubled = before[i - 1] == before[i] && input[offset - 1] == input[offset]
-            return before[i] !in "ぁぃぅぇぉっゃゅょゎ" &&
-                (doubled || !original.hasProperNounPerson && before[i - 1] == 'っ')
-        }
-        if (after[i] !in 'ぁ'..'ん') return false
-        // A neighbouring written word anchors the kana boundary. Inside a
-        // kana span contractions can be intentional, so require low keep
-        // probability and leave nasal / geminate sequences alone.
-        val prev = before[i - 1]
-        val next = before[i + 1]
-        return prev in '一'..'鿿' || next in '一'..'鿿' ||
-            (prev in 'ぁ'..'ん' && prev != 'っ' && prev != 'ん' && next in 'ぁ'..'ん' &&
-                verified.readingCandidate.maxKeepProbAtEdits <= 0.05f)
+        // Two predicates may differ in their stem but have the same written
+        // ending. A frequent alternative can score higher in both models.
+        val strongRepair = edit.isPrimary && !edit.viaBranch && keep <= 0.12f &&
+            !original.hasProperNounPerson && !plausible &&
+            verified.viterbiScore / edit.reading.length <= config.healthyReadingMaxPerCharCost &&
+            verified.costImprovement >= config.healthyReadingMinUncertainImprovement
+        if (strongRepair) return false
+        return literal[start] in '一'..'鿿' || keep > 0.05f ||
+            (edit.viaTwoAxis && (original.hasProperNounPerson ||
+                verified.costImprovement < config.healthyReadingMinUncertainImprovement)) ||
+            (literal[start - 1] in 'ぁ'..'ん' && verified.costImprovement < config.healthyReadingMinUncertainImprovement)
     }
 
     /**
