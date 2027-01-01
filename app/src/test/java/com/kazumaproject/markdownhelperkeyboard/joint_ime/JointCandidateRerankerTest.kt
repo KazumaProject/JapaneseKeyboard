@@ -729,6 +729,32 @@ class JointCandidateRerankerTest {
     }
 
     @Test
+    fun strongManualCorrectionStaysSelectableImmediatelyAfterTheLiteralWinner() {
+        val input = "じかんがたりません"
+        val original = cand("時間が足りません", 11627, input, input.length)
+        val spelling = cand("時間がたりません", 11700, input, input.length)
+        val reading = "じかんがありません"
+        val other = cand("時間がありません", 6845, reading, input.length)
+        val edit = ReadingCandidate(
+            reading, confidence = 0.981672f, maxKeepProbAtEdits = 0.00360829f,
+            isPrimary = true, viaTwoAxis = false, viaBranch = false, editCount = 1,
+        )
+        val originals = listOf(original, spelling)
+        val verified = ViterbiCorrectionVerifier.verifyAndSelect(
+            input, input, originals,
+            listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, listOf(other))),
+        )
+        assertTrue(verified.single().suggestionOnly)
+        val pool = JointCandidatePoolBuilder.buildPool(input, originals, verified)
+        val lm = mapOf(original.string to -20.08f, spelling.string to -21f, other.string to -13.71f)
+        val order = JointCandidateFusion.fuseAndRank(
+            pool, pool.map { lm.getValue(it.surface) }.toFloatArray(),
+            config = JointCandidateFusion.Config(enableLmNaturalnessGate = false),
+        )!!.map { it.input.surface }
+        assertEquals(listOf(original.string, other.string, spelling.string), order)
+    }
+
+    @Test
     fun secondaryMatchSurvivesWholeSentenceCapWithoutLosingItsDictionaryMetadata() {
         val input = "じかんがたりません"
         val exact = cand("時間が足りません", 11627, input, input.length)
