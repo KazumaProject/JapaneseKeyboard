@@ -7383,8 +7383,17 @@ void NativeConversionSession::extractChunkLattice(
     const int32_t L = static_cast<int32_t>(input_u16_.size());
     if (L < 8 || top_path_nodes.size() < 2) return;
 
-    auto isBoundaryParticle = [](const uint16_t* s, int32_t len) -> bool {
+    auto isBoundaryPunct = [](const uint16_t* s, int32_t len) -> bool {
+        if (len != 1) return false;
+        switch (s[0]) {
+            case 0x3001: case 0x3002: case 0x30FB: case 0x002C: case 0x002E: // 、 。 ・ , .
+                return true;
+            default: return false;
+        }
+    };
+    auto isBoundaryParticle = [&](const uint16_t* s, int32_t len) -> bool {
         if (len == 1) {
+            if (isBoundaryPunct(s, len)) return true;
             switch (s[0]) {
                 case 0x306F: case 0x304C: case 0x3092: case 0x306B: // は が を に
                 case 0x3067: case 0x306E: case 0x3068: case 0x3066: // で の と て
@@ -7414,10 +7423,14 @@ void NativeConversionSession::extractChunkLattice(
         return false;
     };
 
-    // 1. computeChunkBoundaries (exact match of ChunkLattice.kt:206-267)
-    const int32_t max_chunk_len = std::max(4, (L + 2) / 3);
+    // 1. computeChunkBoundaries (exact match of ChunkLattice.kt maxChunksForLength & computeChunkBoundaries)
+    const int32_t max_chunks = (L <= 18) ? 3
+        : (L <= 28) ? 4
+        : (L <= 44) ? 5
+        : 6;
+    const int32_t max_chunk_len = std::max(4, std::min(10, (L + max_chunks - 1) / max_chunks));
     std::vector<int32_t> cuts;
-    cuts.reserve(6);
+    cuts.reserve(static_cast<size_t>(max_chunks + 4));
     cuts.push_back(0);
     int32_t current_start = 0;
     for (int32_t nid : top_path_nodes) {
@@ -7428,6 +7441,12 @@ void NativeConversionSession::extractChunkLattice(
         const uint16_t* tptr = nullptr;
         int32_t tlen = 0;
         getTangoSpan(nid, tptr, tlen);
+        if (node_len_[nid] == 1 && isBoundaryPunct(tptr, tlen) &&
+            cuts.size() > 1 && span_len == 1 && remaining >= 2) {
+            cuts.back() = end_pos;
+            current_start = end_pos;
+            continue;
+        }
         const bool is_part = (node_len_[nid] == 1 && isBoundaryParticle(tptr, tlen)) ||
             (tlen >= 2 && isBoundaryParticle(tptr, tlen));
         const bool should_split = (remaining >= 2) && ((is_part && span_len >= 3) || span_len >= max_chunk_len);
@@ -7437,7 +7456,7 @@ void NativeConversionSession::extractChunkLattice(
         }
     }
     if (cuts.back() != L) cuts.push_back(L);
-    while (static_cast<int32_t>(cuts.size()) - 1 > 3) {
+    while (static_cast<int32_t>(cuts.size()) - 1 > max_chunks) {
         size_t best_idx = 1;
         int32_t best_comb = INT32_MAX;
         for (size_t i = 1; i + 1 < cuts.size(); ++i) {
@@ -7473,6 +7492,8 @@ void NativeConversionSession::extractChunkLattice(
         std::u16string surface;
         std::u16string yomi;
         int32_t internal_cost = 0;
+        int32_t first_lex_id = -1;
+        int32_t last_lex_id = -1;
         int16_t left_id = 0;
         int16_t right_id = 0;
         int32_t corr_mask = 0;
@@ -7498,10 +7519,62 @@ void NativeConversionSession::extractChunkLattice(
         }
     };
 
+    const bool use_lex = (lex_ != nullptr && lex_->isReady());
     uint64_t* ccache = local_conn_cache_.data();
+    uint64_t* lcache = local_lex_cache_.data();
     const bool has_cats = !cat_links_.empty();
     const size_t chunk_count = cuts.size() - 1;
     std::vector<std::vector<ChunkCandTmp>> chunks(chunk_count);
+
+    // Precompute boundary anchors from the Viterbi Top-1 path so local DP / A* selects the
+    // grammatically valid POS homograph at chunk edges (matching Kotlin ChunkLatticeExtractor).
+    std::vector<int32_t> top_end_idx(static_cast<size_t>(L + 1), -1);
+    std::vector<int32_t> top_start_idx(static_cast<size_t>(L + 1), -1);
+    std::vector<int32_t> top_last_lex_after;
+    std::vector<int32_t> top_first_lex_from;
+    if (use_lex) {
+        top_last_lex_after.assign(top_path_nodes.size(), -1);
+        top_first_lex_from.assign(top_path_nodes.size(), -1);
+    }
+    for (size_t i = 0; i < top_path_nodes.size(); ++i) {
+        const int32_t nid = top_path_nodes[i];
+        if (nid <= 0) continue;
+        const int32_t spos = node_spos_[nid];
+        const int32_t epos = std::min(L, spos + static_cast<int32_t>(node_len_[nid]));
+        if (spos >= 0 && spos <= L && top_start_idx[static_cast<size_t>(spos)] < 0) {
+            top_start_idx[static_cast<size_t>(spos)] = static_cast<int32_t>(i);
+        }
+        if (epos >= 0 && epos <= L) {
+            top_end_idx[static_cast<size_t>(epos)] = static_cast<int32_t>(i);
+        }
+    }
+    if (use_lex) {
+        int32_t run_lex = -1;
+        for (size_t i = 0; i < top_path_nodes.size(); ++i) {
+            const int32_t nid = top_path_nodes[i];
+            if (nid > 0) {
+                const int32_t lid = node_lex_id_[nid];
+                const bool is_br = (lid < 0) && ((node_flags_[nid] & kFlagIsBridge) != 0);
+                run_lex = (lid >= 0) ? lid : (is_br ? run_lex : -1);
+            } else {
+                run_lex = -1;
+            }
+            top_last_lex_after[i] = run_lex;
+        }
+        int32_t next_lex = -1;
+        for (size_t i = top_path_nodes.size(); i > 0; --i) {
+            const size_t idx = i - 1;
+            const int32_t nid = top_path_nodes[idx];
+            if (nid > 0) {
+                const int32_t lid = node_lex_id_[nid];
+                const bool is_br = (lid < 0) && ((node_flags_[nid] & kFlagIsBridge) != 0);
+                next_lex = (lid >= 0) ? lid : (is_br ? next_lex : -1);
+            } else {
+                next_lex = -1;
+            }
+            top_first_lex_from[idx] = next_lex;
+        }
+    }
 
     auto selectDiverse = [&](const std::vector<ChunkCandTmp>& list, size_t cap) -> std::vector<ChunkCandTmp> {
         if (list.size() <= cap) return list;
@@ -7536,10 +7609,25 @@ void NativeConversionSession::extractChunkLattice(
         if (span_len <= 0) return;
         const bool is_final = (t + 1 == chunk_count);
         const bool allow_tail = is_final && tail_pred_active;
+        const int32_t left_anchor_idx = (span_start > 0) ? top_end_idx[static_cast<size_t>(span_start)] : -1;
+        const int32_t left_anchor_rid = (span_start == 0)
+            ? 0
+            : (left_anchor_idx >= 0 ? static_cast<int32_t>(node_r_[top_path_nodes[static_cast<size_t>(left_anchor_idx)]]) : -1);
+        const int32_t left_anchor_last_lex = (use_lex && span_start > 0 && left_anchor_idx >= 0)
+            ? top_last_lex_after[static_cast<size_t>(left_anchor_idx)]
+            : -1;
+        const int32_t right_anchor_idx = (span_end < L) ? top_start_idx[static_cast<size_t>(span_end)] : -1;
+        const int32_t right_anchor_lid = (span_end == L)
+            ? 0
+            : (right_anchor_idx >= 0 ? static_cast<int32_t>(node_l_[top_path_nodes[static_cast<size_t>(right_anchor_idx)]]) : -1);
+        const int32_t right_anchor_first_lex = (use_lex && span_end < L && right_anchor_idx >= 0)
+            ? top_first_lex_from[static_cast<size_t>(right_anchor_idx)]
+            : -1;
 
         struct SpanBeamNode {
             int32_t nid;
             int32_t f;
+            int32_t last_lex;
         };
         std::vector<std::vector<SpanBeamNode>> local_nodes(static_cast<size_t>(span_len + 1));
 
@@ -7554,27 +7642,45 @@ void NativeConversionSession::extractChunkLattice(
                 if (nid <= 0 || node_spos_[nid] < span_start) continue;
                 const bool is_tail = (node_corr_mask_[nid] & 4) != 0;
                 if (is_tail && !allow_tail) continue;
+                const int32_t curr_lex = use_lex ? node_lex_id_[nid] : -1;
+                const bool is_bridge = use_lex && curr_lex < 0 && (node_flags_[nid] & kFlagIsBridge) != 0;
                 const int32_t rel_start = node_spos_[nid] - span_start;
                 int32_t f_cost = INT32_MAX;
+                int32_t best_prev_lex = -1;
                 if (rel_start == 0) {
-                    const int32_t bos_add = (span_start == 0)
-                        ? conn_->costFast(0, static_cast<int32_t>(node_l_[nid]), ccache, kConnCacheMask)
-                        : 0;
-                    f_cost = bos_add + node_cost_[nid];
+                    int32_t left_add = 0;
+                    if (left_anchor_rid >= 0) {
+                        left_add = conn_->costFast(left_anchor_rid, static_cast<int32_t>(node_l_[nid]), ccache, kConnCacheMask);
+                        if (use_lex && left_anchor_last_lex >= 0 && curr_lex >= 0) {
+                            left_add += lex_->edgeCostFast(left_anchor_last_lex, curr_lex, lcache, kLexCacheMask);
+                        }
+                    }
+                    best_prev_lex = (use_lex && span_start > 0) ? left_anchor_last_lex : -1;
+                    f_cost = left_add + node_cost_[nid];
                 } else {
                     const auto& prevs = local_nodes[static_cast<size_t>(rel_start)];
                     if (prevs.empty()) continue;
                     int32_t best = INT32_MAX;
                     for (const SpanBeamNode& prev : prevs) {
+                        const int32_t lex_c = (use_lex && prev.last_lex >= 0 && curr_lex >= 0)
+                            ? lex_->edgeCostFast(prev.last_lex, curr_lex, lcache, kLexCacheMask)
+                            : 0;
                         const int32_t c = prev.f +
                             conn_->costFast(static_cast<int32_t>(node_r_[prev.nid]), static_cast<int32_t>(node_l_[nid]), ccache, kConnCacheMask) +
+                            lex_c +
                             node_cost_[nid];
-                        if (c < best) best = c;
+                        if (c < best) {
+                            best = c;
+                            best_prev_lex = prev.last_lex;
+                        }
                     }
                     if (best == INT32_MAX) continue;
                     f_cost = best;
                 }
-                valid_list.push_back(SpanBeamNode{nid, f_cost});
+                const int32_t out_last_lex = use_lex
+                    ? ((curr_lex >= 0) ? curr_lex : (is_bridge ? best_prev_lex : -1))
+                    : -1;
+                valid_list.push_back(SpanBeamNode{nid, f_cost, out_last_lex});
             }
         }
 
@@ -7587,12 +7693,16 @@ void NativeConversionSession::extractChunkLattice(
         std::priority_queue<LocalHeapItem, std::vector<LocalHeapItem>, std::greater<LocalHeapItem>> pq;
         uint32_t seq = 0;
         for (const SpanBeamNode& en : end_nodes) {
-            const int32_t eos_add = is_final_span
-                ? conn_->costFast(static_cast<int32_t>(node_r_[en.nid]), 0, ccache, kConnCacheMask)
-                : 0;
+            int32_t right_add = 0;
+            if (right_anchor_lid >= 0) {
+                right_add = conn_->costFast(static_cast<int32_t>(node_r_[en.nid]), right_anchor_lid, ccache, kConnCacheMask);
+                if (use_lex && en.last_lex >= 0 && right_anchor_first_lex >= 0) {
+                    right_add += lex_->edgeCostFast(en.last_lex, right_anchor_first_lex, lcache, kLexCacheMask);
+                }
+            }
             const int32_t idx = static_cast<int32_t>(pool.size());
-            pool.push_back(LocalState{en.nid, en.f, eos_add, -1, seq});
-            pq.push(LocalHeapItem{en.f + eos_add, seq++, idx});
+            pool.push_back(LocalState{en.nid, en.f, right_add, -1, seq});
+            pq.push(LocalHeapItem{en.f + right_add, seq++, idx});
         }
 
         const size_t target_limit = allow_tail ? 8u : 6u;
@@ -7621,6 +7731,8 @@ void NativeConversionSession::extractChunkLattice(
                 cand.yomi.clear();
                 cand.cats.clear();
                 cand.internal_cost = 0;
+                cand.first_lex_id = -1;
+                cand.last_lex_id = -1;
                 cand.left_id = 0;
                 cand.right_id = 0;
                 cand.corr_mask = 0;
@@ -7629,16 +7741,35 @@ void NativeConversionSession::extractChunkLattice(
                 cand.is_tail_pred = false;
                 int32_t prev_nid = -1;
                 int32_t last_nid = nid;
+                int32_t running_lex = -1;
+                int32_t first_lex = -1;
+                bool seen_non_bridge = false;
                 int32_t walk = top.pool_idx;
                 while (walk >= 0) {
                     const int32_t wn = pool[static_cast<size_t>(walk)].nid;
                     chunk_nodes.push_back(wn);
+                    const int32_t wlex = use_lex ? node_lex_id_[wn] : -1;
+                    const bool wbridge = use_lex && wlex < 0 && (node_flags_[wn] & kFlagIsBridge) != 0;
+                    if (use_lex && !seen_non_bridge) {
+                        if (wlex >= 0) {
+                            first_lex = wlex;
+                            seen_non_bridge = true;
+                        } else if (!wbridge) {
+                            seen_non_bridge = true;
+                        }
+                    }
                     if (prev_nid >= 0) {
                         cand.internal_cost += conn_->costFast(
                             static_cast<int32_t>(node_r_[prev_nid]),
                             static_cast<int32_t>(node_l_[wn]),
                             ccache, kConnCacheMask
                         );
+                        if (use_lex && running_lex >= 0 && wlex >= 0) {
+                            cand.internal_cost += lex_->edgeCostFast(running_lex, wlex, lcache, kLexCacheMask);
+                        }
+                    }
+                    if (use_lex) {
+                        running_lex = (wlex >= 0) ? wlex : (wbridge ? running_lex : -1);
                     }
                     cand.internal_cost += node_cost_[wn];
                     const uint16_t* tptr = nullptr;
@@ -7679,6 +7810,8 @@ void NativeConversionSession::extractChunkLattice(
                     last_nid = wn;
                     walk = pool[static_cast<size_t>(walk)].next_idx;
                 }
+                cand.first_lex_id = first_lex;
+                cand.last_lex_id = running_lex;
                 cand.left_id = node_l_[nid];
                 cand.right_id = node_r_[last_nid];
                 cand.is_tail_pred = (cand.corr_mask & 4) != 0;
@@ -7741,12 +7874,16 @@ void NativeConversionSession::extractChunkLattice(
             } else {
                 const int32_t rel_start = node_spos_[nid] - span_start;
                 const auto& prevs = local_nodes[static_cast<size_t>(rel_start)];
+                const int32_t curr_lex = use_lex ? node_lex_id_[nid] : -1;
                 for (const SpanBeamNode& prev : prevs) {
+                    const int32_t lex_c = (use_lex && prev.last_lex >= 0 && curr_lex >= 0)
+                        ? lex_->edgeCostFast(prev.last_lex, curr_lex, lcache, kLexCacheMask)
+                        : 0;
                     const int32_t step = conn_->costFast(
                         static_cast<int32_t>(node_r_[prev.nid]),
                         static_cast<int32_t>(node_l_[nid]),
                         ccache, kConnCacheMask
-                    ) + node_cost_[nid];
+                    ) + lex_c + node_cost_[nid];
                     const int32_t new_g = cur.g + step;
                     const int32_t nidx = static_cast<int32_t>(pool.size());
                     pool.push_back(LocalState{prev.nid, prev.f, new_g, top.pool_idx, seq});
@@ -7839,7 +7976,10 @@ void NativeConversionSession::extractChunkLattice(
         for (const auto& pc : prev_ch) {
             const int32_t rid = static_cast<int32_t>(pc.right_id);
             for (const auto& nc : next_ch) {
-                out.conn_costs.push_back(conn_->costFast(rid, static_cast<int32_t>(nc.left_id), ccache, kConnCacheMask));
+                const int32_t lex_b = (use_lex && pc.last_lex_id >= 0 && nc.first_lex_id >= 0)
+                    ? lex_->edgeCostFast(pc.last_lex_id, nc.first_lex_id, lcache, kLexCacheMask)
+                    : 0;
+                out.conn_costs.push_back(conn_->costFast(rid, static_cast<int32_t>(nc.left_id), ccache, kConnCacheMask) + lex_b);
             }
         }
     }

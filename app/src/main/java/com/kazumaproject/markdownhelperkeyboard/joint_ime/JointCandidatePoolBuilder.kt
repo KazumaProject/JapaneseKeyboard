@@ -187,6 +187,11 @@ object JointCandidatePoolBuilder {
                 (cand.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0 &&
                     cand.score <= maxEligibleTailScore
             }
+        val normalizedBeamCandidates = if (beamCandidates.isNotEmpty()) {
+            NumeralCounterOrthography.normalize(rawInput, beamCandidates)
+        } else {
+            emptyList()
+        }
         val layerB = layerBVerified
             .filter { it.candidate.string.isNotBlank() }
             .take(maxPerBucket)
@@ -223,7 +228,7 @@ object JointCandidatePoolBuilder {
         val reservedLayerB = minOf(newLayerBSurfaceCount, maxLayerBReserve)
         val pass1CapBeforeLayerB = (maxPoolSize - reservedLayerB).coerceAtLeast(1)
         val hasCompetingPass1Buckets = allLayerATail.isNotEmpty() ||
-            beamCandidates.any { it.string.isNotBlank() && it.string !in unreservedBasePrefix }
+            normalizedBeamCandidates.any { it.string.isNotBlank() && it.string !in unreservedBasePrefix }
         val baseQuotaTargetSlots = if (hasCompetingPass1Buckets) {
             minOf(maxPerBucket, pass1CapBeforeLayerB)
         } else {
@@ -261,6 +266,7 @@ object JointCandidatePoolBuilder {
             rawItem: RerankCandidateInput,
             enforceDiversity: Boolean,
             bypassCharBudget: Boolean = false,
+            isBeamCandidate: Boolean = false,
         ): Boolean {
             val item = if (!pinLearnedExact && rawItem.isLearnedExactOnly) {
                 rawItem.copy(isUserOrLearnedExact = false)
@@ -309,7 +315,7 @@ object JointCandidatePoolBuilder {
                 // retain distinct EditChannel routes in `alternateHypotheses` (best per channel)
                 // because CLEAN / PURE_OMISSION / FLICK_OR_TAIL / LAYER_B_NEURAL have different
                 // suppression rules and edit-channel penalties inside JointCandidateFusion.
-                val preferNew = !existing.isUserOrLearnedExact && when {
+                val preferNew = !existing.isUserOrLearnedExact && !isBeamCandidate && when {
                     existingIsClean && !itemIsClean -> false
                     itemIsClean && !existingIsClean -> true
                     else -> item.viterbiCost < existing.viterbiCost
@@ -400,19 +406,46 @@ object JointCandidatePoolBuilder {
         }
         // Admit Phase 1b Nazuna chunk-beam candidates (preserving exact correctionMask bucket so
         // JointCandidateFusion enforces identical clean-input & typo-channel safeguards).
+        // Whenever a beam candidate also exists anywhere in Layer A (including Rank #5..#20),
+        // promote Layer A's authoritative Candidate (preserving its true Viterbi cost, standalone
+        // unigram flag, proper-noun flag, and dictionary origins). For genuinely brand-new clean
+        // beam candidates absent from Layer A, clamp their Viterbi cost at >= Layer A's clean
+        // incumbent so they can never artificially drop `minActiveVit` below Rank #1.
+        val layerABySurface = HashMap<String, Candidate>(eligibleLayerA.size * 2)
+        for (c in eligibleLayerA) {
+            layerABySurface.putIfAbsent(c.string, c)
+        }
         var beamAdded = 0
-        for (cand in beamCandidates) {
+        for (cand in normalizedBeamCandidates) {
             if (cand.string.isBlank()) continue
-            val isDuplicate = cand.string in bySurface
-            if (!isDuplicate && (beamAdded >= maxPerBucket || bySurface.size >= maxPoolSize)) continue
-            val isTail = (cand.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
-            val bucket = if (isTail) {
-                CandidatePoolBucket.LAYER_A_TAIL_PREDICTION
+            if (cand.string in bySurface) continue
+            if (beamAdded >= maxPerBucket || bySurface.size >= maxPoolSize) continue
+            val layerAMatch = layerABySurface[cand.string]
+            if (layerAMatch != null) {
+                val matchIsTail = (layerAMatch.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
+                val matchBucket = if (matchIsTail) {
+                    CandidatePoolBucket.LAYER_A_TAIL_PREDICTION
+                } else {
+                    CandidatePoolBucket.LAYER_A_BASE
+                }
+                if (offer(fromLayerACandidate(rawInput, layerAMatch, matchBucket), enforceDiversity = true, bypassCharBudget = true, isBeamCandidate = false)) {
+                    beamAdded++
+                }
             } else {
-                CandidatePoolBucket.LAYER_A_BASE
-            }
-            if (offer(fromLayerACandidate(rawInput, cand, bucket), enforceDiversity = true, bypassCharBudget = true)) {
-                beamAdded++
+                val isTail = (cand.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
+                val bucket = if (isTail) {
+                    CandidatePoolBucket.LAYER_A_TAIL_PREDICTION
+                } else {
+                    CandidatePoolBucket.LAYER_A_BASE
+                }
+                val safeCand = if (!isTail && cand.correctionMask == 0 && incumbentBaseIsClean && cand.score < incumbentBase!!.score) {
+                    cand.copy(score = incumbentBase.score)
+                } else {
+                    cand
+                }
+                if (offer(fromLayerACandidate(rawInput, safeCand, bucket), enforceDiversity = true, bypassCharBudget = true, isBeamCandidate = true)) {
+                    beamAdded++
+                }
             }
         }
         // Beam candidates augment the pool and must never evict Layer A rank #5..#8 out of the
