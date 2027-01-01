@@ -1,5 +1,30 @@
 [
   {
+    "versionName": "1.7.215",
+    "versionCode": 1038,
+    "date": "2027-01",
+    "headline": "What's new in v1.7.215",
+    "summary": "We updated suggestions for longer Japanese sentences and numbers, and fixed issues with drag selection and Fit keyboards.",
+    "items": [
+      {
+        "type": "improvement",
+        "text": "Suggestions for longer sentences now take connections between phrases into account. You can also choose between more kanji and hiragana spellings."
+      },
+      {
+        "type": "improvement",
+        "text": "New suggestions pair numbers with units. For example, type じゅうにふんご to get 12分後."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed an issue where the conversion range kept moving after you lifted your finger from the text field."
+      },
+      {
+        "type": "fix",
+        "text": "In Fit’s Stealth mode, labels stay centered after layout adjustments, and tapping the center of a key enters the character shown."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.214",
     "versionCode": 1035,
     "date": "2026-12",
@@ -46,27 +71,6 @@
       {
         "type": "fix",
         "text": "Fixed a crash that could occur when typing with two fingers on the kana keypad."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.212",
-    "versionCode": 1029,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.212",
-    "summary": "Add Susu the cat or Mugi the dog to your current keyboard theme.",
-    "items": [
-      {
-        "type": "feature",
-        "text": "Open Keyboard pet in the theme settings and turn on Show on keyboard. Your pet will sit at the edge of the suggestion bar."
-      },
-      {
-        "type": "feature",
-        "text": "Your pet reaches for the keys you tap on kana and QWERTY keyboards. Tap your pet to see a heart."
-      },
-      {
-        "type": "feature",
-        "text": "Choose a coat color and pattern for each pet. Try a solid color, stripes, patches or spots in the interactive preview."
       }
     ]
   }
