@@ -9,6 +9,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import com.kazumaproject.markdownhelperkeyboard.dictionary_override.DictionaryCategory
 import java.util.PriorityQueue
 
@@ -141,6 +142,8 @@ internal object ChunkLatticeExtractor {
         connectionMatrix: ConnectionMatrix.CostTable,
         topPathNodes: List<Node>,
         tailPredActive: Boolean,
+        posClassTable: PosClassTable? = null,
+        originalInput: String? = null,
     ): ChunkLattice? {
         if (length < MIN_INPUT_LENGTH || topPathNodes.size < 2) return null
 
@@ -160,6 +163,8 @@ internal object ChunkLatticeExtractor {
                 totalLength = length,
                 connectionMatrix = connectionMatrix,
                 allowTailPred = isFinal && tailPredActive,
+                posClassTable = posClassTable,
+                originalInput = originalInput,
             )
             if (cands.isEmpty()) return null
             chunks.add(cands)
@@ -291,6 +296,8 @@ internal object ChunkLatticeExtractor {
         totalLength: Int,
         connectionMatrix: ConnectionMatrix.CostTable,
         allowTailPred: Boolean,
+        posClassTable: PosClassTable? = null,
+        originalInput: String? = null,
     ): List<ChunkCandidate> {
         val spanLen = spanEnd - spanStart
         if (spanLen <= 0) return emptyList()
@@ -355,6 +362,15 @@ internal object ChunkLatticeExtractor {
             pops++
             val node = cur.node
             if (node.sPos == spanStart) {
+                val pathNodes = ArrayList<Node>(4)
+                var walk: LocalState? = cur
+                while (walk != null) {
+                    pathNodes.add(walk.node)
+                    walk = walk.next
+                }
+                if (!NBestCandidateFilter.isChunkHardValid(pathNodes, posClassTable, originalInput)) {
+                    continue
+                }
                 val cand = buildChunkCandidate(cur, totalLength, connectionMatrix)
                 if (seenSurfaces.add(cand.surface)) {
                     if (cand.isTailPred) {

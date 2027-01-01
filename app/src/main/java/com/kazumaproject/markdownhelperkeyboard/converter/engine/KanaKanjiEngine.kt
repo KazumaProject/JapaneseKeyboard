@@ -410,6 +410,7 @@ class KanaKanjiEngine {
             ngramRuleScorer = ngramScorer,
             lexicalScorer = scorer,
             mozcSegmenter = mozcTarget,
+            posClassTable = posClassTableForCurrentDictionary(),
         )
     }
 
@@ -426,6 +427,7 @@ class KanaKanjiEngine {
         val mozcEnabled = useMozcSegmenter && isMozcParityEnabled()
         val mozcHandle = if (mozcEnabled) mozcSegmenter?.nativeHandle ?: 0L else 0L
         val mozcMode = if (mozcEnabled && mozcHandle != 0L) 3 else 0
+        val posClassHandle = posClassTableForCurrentDictionary()?.nativeHandle ?: 0L
         val keepAllNodes = isMozcParityEnabled()
         val existing = state.residentSession
         if (
@@ -439,7 +441,8 @@ class KanaKanjiEngine {
             existing.keepAllNodes == keepAllNodes &&
             existing.lexHandle == scorer.nativeHandle &&
             existing.vocabHandle == scorer.nativeVocabHandle &&
-            existing.ngramRuleScorerIdentity === ngramScorer
+            existing.ngramRuleScorerIdentity === ngramScorer &&
+            existing.posClassTableHandle == posClassHandle
         ) {
             return existing
         }
@@ -2584,6 +2587,7 @@ class KanaKanjiEngine {
                 }
             },
             mozcBoundaryModeProvider = { MozcBoundaryMode.ONLY_EDGE },
+            posClassTableProvider = ::posClassTableForCurrentDictionary,
         )
 
         // System

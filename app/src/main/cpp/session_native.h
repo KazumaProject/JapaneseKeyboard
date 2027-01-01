@@ -326,6 +326,9 @@ public:
             if (!input_u16_.empty()) reset();
         }
     }
+    void setPosClassTable(const NativePosClassTable* table) {
+        pos_class_table_ = table;
+    }
     void setSystemNgram(const NativeSystemNgramDictionary* sys_ngram) {
         if (sys_ngram_ != sys_ngram) {
             sys_ngram_ = sys_ngram;
@@ -601,6 +604,7 @@ private:
     const NativeLexicalVocab* vocab_ = nullptr;
     const NativeNgramRuleSet* ngram_rules_ = nullptr;
     const NativeMozcSegmenter* mozc_seg_ = nullptr;
+    const NativePosClassTable* pos_class_table_ = nullptr;
     const NativeSystemNgramDictionary* sys_ngram_ = nullptr;
     const NativeKds2Bundle* kds2_ = nullptr;
     uint64_t kds2_instance_id_ = 0;

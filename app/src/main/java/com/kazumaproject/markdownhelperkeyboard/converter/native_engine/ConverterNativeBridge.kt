@@ -181,6 +181,10 @@ object ConverterNativeBridge {
         tangoOffsets: IntArray,
         tangoLens: IntArray,
         ngramRulesFlat: IntArray?,
+        posClassTableHandle: Long = 0L,
+        inputUtf16: CharArray? = null,
+        nodeRawScore: IntArray? = null,
+        nodeCorrMask: IntArray? = null,
     ): IntArray?
 
     external fun nativeOpenMappedSystemDictionary(
@@ -243,6 +247,7 @@ object ConverterNativeBridge {
         ngramRulesFlat: IntArray?,
         ngramWordHashes: LongArray?,
         ngramWordClasses: IntArray?,
+        posClassTableHandle: Long = 0L,
     ): Long
 
     external fun nativeReleaseConversionSession(handle: Long)
@@ -1531,6 +1536,7 @@ object ConverterNativeBridge {
         val lexHandle: Long = 0L,
         val vocabHandle: Long = 0L,
         val ngramRuleScorerIdentity: Any? = null,
+        val posClassTableHandle: Long = 0L,
     ) : AutoCloseable {
         // Serializes all C++ NativeConversionSession mutating/solving operations while leaving
         // setCancelRevision() lock-free (~10 ns via handleLock.read only).
@@ -2471,6 +2477,7 @@ object ConverterNativeBridge {
         ngramRuleScorer: com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.NgramRuleScorer? = null,
         lexicalScorer: com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.LexicalEdgeScorer? = null,
         mozcSegmenter: com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter? = null,
+        posClassTable: com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable? = null,
     ): NativeResidentSession? {
         if (!isAvailable || connectionMatrix.isNativeHandleReleased) return null
         drainExpiredSessionHandles(fullScan = false)
@@ -2489,6 +2496,7 @@ object ConverterNativeBridge {
         var resolvedVocabHandle = vocabHandle
         var resolvedMozcHandle = mozcSegmenterHandle
         var resolvedMozcMode = mozcBoundaryMode
+        var resolvedPosClassHandle = 0L
         val h = systemDictLock.read {
             val activeDictHandle = synchronized(systemDictMapLock) {
                 systemDictCache[yomiTrie]
@@ -2506,6 +2514,7 @@ object ConverterNativeBridge {
                 resolvedMozcHandle = mozcSegmenter.nativeHandle
                 resolvedMozcMode = if (resolvedMozcHandle != 0L) mozcBoundaryMode else 0
             }
+            resolvedPosClassHandle = posClassTable?.nativeHandle ?: 0L
             capturedGen = systemDictGeneration.get()
             nativeCreateConversionSession(
                 dictHandle = activeDictHandle,
@@ -2522,6 +2531,7 @@ object ConverterNativeBridge {
                 ngramRulesFlat = ngramRuleScorer?.serializedRulesForNative,
                 ngramWordHashes = ngramRuleScorer?.relevantWordHashesForNative,
                 ngramWordClasses = ngramRuleScorer?.relevantWordClassesForNative,
+                posClassTableHandle = resolvedPosClassHandle,
             )
         }
         return if (h != 0L) {
@@ -2537,6 +2547,7 @@ object ConverterNativeBridge {
                 lexHandle = resolvedLexHandle,
                 vocabHandle = resolvedVocabHandle,
                 ngramRuleScorerIdentity = ngramRuleScorer,
+                posClassTableHandle = resolvedPosClassHandle,
             )
         } else {
             null

@@ -1,5 +1,6 @@
 #include "converter_native.h"
 #include "louds_native.h"
+#include "nbest_candidate_filter.h"
 
 #include <algorithm>
 #include <chrono>
@@ -7,6 +8,7 @@
 #include <cstring>
 #include <limits>
 #include <unordered_map>
+#include <unordered_set>
 
 #if defined(__aarch64__) || defined(_M_ARM64)
 #include <arm_neon.h>
@@ -37,6 +39,7 @@ constexpr int32_t kFlagEos = 1 << 1;
 constexpr int32_t kFlagTailPred = 1 << 2;
 constexpr int32_t kFlagIsBridge = 1 << 3;
 constexpr int32_t kFlagStandaloneMatch = 1 << 4;
+constexpr int32_t kFlagUnknown = 1 << 22;
 
 inline bool hasArmDotProd() {
 #if !CONV_CAN_RUNTIME_DOTPROD
@@ -506,11 +509,14 @@ struct SolverScratch {
     std::vector<int32_t> non_pred_tmp;
     std::vector<int32_t> tail_pred_tmp;
     std::unordered_map<int32_t, int32_t> found_path_ids;
+    std::unordered_set<int32_t> rejected_path_ids;
+    nbest_filter::FilterState filter_state;
 
     void shrinkIfOversized() {
         char_arena.shrinkIfOversized();
         state_table.shrinkIfOversized();
         heap.shrinkIfOversized();
+        filter_state.shrinkIfOversized();
         if (pool.capacity() > 8192u) {
             pool.clear();
             pool.shrink_to_fit();
@@ -532,6 +538,11 @@ struct SolverScratch {
             std::unordered_map<int32_t, int32_t>().swap(found_path_ids);
         } else {
             found_path_ids.clear();
+        }
+        if (rejected_path_ids.bucket_count() > 1024u) {
+            std::unordered_set<int32_t>().swap(rejected_path_ids);
+        } else {
+            rejected_path_ids.clear();
         }
     }
 };
@@ -963,6 +974,8 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
     scratch.heap.clear();
     scratch.pool.clear();
     scratch.found_path_ids.clear();
+    scratch.rejected_path_ids.clear();
+    scratch.filter_state.begin(in.search_count, in.input_utf16, in.input_len);
 
     out.path_node_ids.clear();
     out.path_offsets.clear();
@@ -999,8 +1012,104 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
     int32_t tail_pred_count = 0;
     int32_t distinct_bos_paths = 0;
     bool matched_any_standalone = false;
+    bool has_fallback = false;
+    int32_t first_retries = 0;
+    std::vector<int32_t> fallback_nodes;
+    int32_t fallback_cost = 0;
+    int32_t fallback_path_id = 0;
+    int32_t fallback_source_mask = 0;
+    bool fallback_is_tail_pred = false;
+    bool fallback_standalone_hit = false;
     std::vector<int32_t> path_tmp;
     path_tmp.reserve(32);
+
+    auto fillFilterNodes = [&](const std::vector<int32_t>& nids, std::vector<nbest_filter::FilterNode>& dst) {
+        dst.clear();
+        dst.reserve(nids.size());
+        for (int32_t nid : nids) {
+            const int32_t raw_flags = in.node_flags[nid];
+            const int32_t raw_src = (raw_flags >> 8) & 0xFF;
+            uint8_t norm_src = 0u;
+            if ((raw_src & 1) != 0) norm_src |= nbest_filter::kSrcLearned;
+            if ((raw_src & 2) != 0) norm_src |= nbest_filter::kSrcUser;
+            if ((raw_flags & kFlagUnknown) != 0) norm_src |= nbest_filter::kSrcUnknown;
+            dst.push_back(nbest_filter::FilterNode{
+                in.node_spos[nid],
+                in.node_spos[nid] + static_cast<int32_t>(in.node_len[nid]),
+                static_cast<int32_t>(in.node_l[nid]),
+                static_cast<int32_t>(in.node_r[nid]),
+                in.node_raw_score ? in.node_raw_score[nid] : in.node_adj_score[nid],
+                in.node_corr_mask ? in.node_corr_mask[nid] : 0,
+                norm_src,
+                in.tango_utf16 + in.tango_offsets[nid],
+                in.tango_lens[nid],
+            });
+        }
+    };
+    auto isAllUserOrLearned = [](const std::vector<nbest_filter::FilterNode>& nodes) -> bool {
+        if (nodes.empty()) return false;
+        for (const auto& nd : nodes) {
+            if ((nd.src_mask & (nbest_filter::kSrcUser | nbest_filter::kSrcLearned)) == 0u) return false;
+        }
+        return true;
+    };
+    auto emitPath = [&](
+        const std::vector<int32_t>& nodes,
+        int32_t cost,
+        int32_t path_id,
+        int32_t src_mask,
+        bool is_tail_pred,
+        bool s_hit
+    ) {
+        auto inserted = scratch.found_path_ids.emplace(path_id, -1);
+        if (!inserted.second) {
+            if (s_hit && inserted.first->second >= 0) {
+                out.path_flags[static_cast<size_t>(inserted.first->second)] |= 2;
+            }
+            return;
+        }
+        ++distinct_bos_paths;
+        const bool should_keep = !in.tail_pred_active || !is_tail_pred || (tail_pred_count < in.max_tail_pred_kept);
+        if (should_keep) {
+            const int32_t out_idx = static_cast<int32_t>(out.path_flags.size());
+            inserted.first->second = out_idx;
+            for (int32_t nid : nodes) {
+                out.path_node_ids.push_back(nid);
+            }
+            out.path_offsets.push_back(static_cast<int32_t>(out.path_node_ids.size()));
+            out.path_costs.push_back(cost);
+            const int32_t pflags = (src_mask << 8) |
+                (is_tail_pred ? 1 : 0) |
+                (s_hit ? 2 : 0);
+            out.path_flags.push_back(pflags);
+            if (is_tail_pred) ++tail_pred_count;
+            else ++non_pred_count;
+        }
+    };
+    auto shouldStopAfterBosPop = [&]() -> bool {
+        const int32_t kept_count = static_cast<int32_t>(out.path_costs.size());
+        const bool tail_quota_ok = !in.tail_pred_active ||
+            non_pred_count >= in.min_required_non_pred ||
+            distinct_bos_paths >= in.max_tail_pred_pops;
+        return (kept_count >= in.search_count && tail_quota_ok) ||
+            (in.tail_pred_active && distinct_bos_paths >= in.max_tail_pred_pops) ||
+            (!in.disable_early_standalone_break && !in.tail_pred_active && kept_count >= in.n && matched_any_standalone);
+    };
+    auto flushFallback = [&]() {
+        if (!has_fallback || scratch.filter_state.has_top1) return;
+        has_fallback = false;
+        fillFilterNodes(fallback_nodes, scratch.filter_state.node_buf);
+        nbest_filter::recordTop1(
+            scratch.filter_state,
+            scratch.filter_state.node_buf.data(),
+            scratch.filter_state.node_buf.size(),
+            fallback_cost,
+            in.conn,
+            in.mozc_segmenter,
+            in.pos_class_table
+        );
+        emitPath(fallback_nodes, fallback_cost, fallback_path_id, fallback_source_mask, fallback_is_tail_pred, fallback_standalone_hit);
+    };
 
     bool has_wildcard_curr_rules = false;
     for (int32_t r = 0; r < in.num_ngram_rules; ++r) {
@@ -1042,47 +1151,132 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
                 }
             }
 
-            auto inserted = scratch.found_path_ids.emplace(elem.output_path_id, -1);
-            if (inserted.second) {
-                ++distinct_bos_paths;
-                bool is_tail_pred = false;
-                path_tmp.clear();
-                int32_t walk = elem.next_elem_idx;
-                while (walk >= 0) {
-                    const int32_t nid = scratch.pool[static_cast<size_t>(walk)].node_id;
-                    if ((in.node_flags[nid] & kFlagEos) != 0) break;
-                    if ((in.node_flags[nid] & kFlagTailPred) != 0) is_tail_pred = true;
-                    path_tmp.push_back(nid);
-                    walk = scratch.pool[static_cast<size_t>(walk)].next_elem_idx;
+            auto existing = scratch.found_path_ids.find(elem.output_path_id);
+            if (existing != scratch.found_path_ids.end()) {
+                if (standalone_hit && existing->second >= 0) {
+                    out.path_flags[static_cast<size_t>(existing->second)] |= 2;
                 }
-
-                const bool should_keep = !in.tail_pred_active || !is_tail_pred || (tail_pred_count < in.max_tail_pred_kept);
-                if (should_keep) {
-                    const int32_t out_idx = static_cast<int32_t>(out.path_flags.size());
-                    inserted.first->second = out_idx;
-                    for (int32_t nid : path_tmp) {
-                        out.path_node_ids.push_back(nid);
-                    }
-                    out.path_offsets.push_back(static_cast<int32_t>(out.path_node_ids.size()));
-                    out.path_costs.push_back(elem.priority_cost);
-                    int32_t pflags = (elem.source_mask << 8) |
-                        (is_tail_pred ? 1 : 0) |
-                        (standalone_hit ? 2 : 0);
-                    out.path_flags.push_back(pflags);
-                    if (is_tail_pred) ++tail_pred_count;
-                    else ++non_pred_count;
-                }
-            } else if (standalone_hit && inserted.first->second >= 0) {
-                out.path_flags[static_cast<size_t>(inserted.first->second)] |= 2;
+                if (shouldStopAfterBosPop()) break;
+                continue;
             }
 
-            const int32_t kept_count = static_cast<int32_t>(out.path_costs.size());
-            const bool tail_quota_ok = !in.tail_pred_active ||
-                non_pred_count >= in.min_required_non_pred ||
-                distinct_bos_paths >= in.max_tail_pred_pops;
-            if ((kept_count >= in.search_count && tail_quota_ok) ||
-                (in.tail_pred_active && distinct_bos_paths >= in.max_tail_pred_pops) ||
-                (!in.disable_early_standalone_break && !in.tail_pred_active && kept_count >= in.n && matched_any_standalone)) {
+            bool is_tail_pred = false;
+            path_tmp.clear();
+            int32_t walk = elem.next_elem_idx;
+            while (walk >= 0) {
+                const int32_t nid = scratch.pool[static_cast<size_t>(walk)].node_id;
+                if ((in.node_flags[nid] & kFlagEos) != 0) break;
+                if ((in.node_flags[nid] & kFlagTailPred) != 0) is_tail_pred = true;
+                path_tmp.push_back(nid);
+                walk = scratch.pool[static_cast<size_t>(walk)].next_elem_idx;
+            }
+
+            fillFilterNodes(path_tmp, scratch.filter_state.node_buf);
+            if (scratch.filter_state.has_top1 &&
+                path_tmp.size() >= 2 &&
+                !standalone_hit &&
+                !isAllUserOrLearned(scratch.filter_state.node_buf) &&
+                scratch.rejected_path_ids.count(elem.output_path_id) != 0) {
+                continue;
+            }
+            if (!scratch.filter_state.has_top1) {
+                const bool within_retry_window = !has_fallback ||
+                    ((elem.priority_cost - fallback_cost <= nbest_filter::kTop1RetryCostCap) &&
+                     (first_retries < nbest_filter::kMaxFirstPathRetries));
+                if (within_retry_window) {
+                    const bool clean_top1 = standalone_hit || isAllUserOrLearned(scratch.filter_state.node_buf) ||
+                        nbest_filter::passesTop1HardMorphotactics(
+                            scratch.filter_state.node_buf.data(),
+                            scratch.filter_state.node_buf.size(),
+                            in.pos_class_table,
+                            in.input_utf16,
+                            in.input_len,
+                            scratch.filter_state.input_has_digit
+                        );
+                    if (clean_top1) {
+                        nbest_filter::recordTop1(
+                            scratch.filter_state,
+                            scratch.filter_state.node_buf.data(),
+                            scratch.filter_state.node_buf.size(),
+                            elem.priority_cost,
+                            in.conn,
+                            in.mozc_segmenter,
+                            in.pos_class_table
+                        );
+                        has_fallback = false;
+                        emitPath(path_tmp, elem.priority_cost, elem.output_path_id, elem.source_mask, is_tail_pred, standalone_hit);
+                        if (shouldStopAfterBosPop()) break;
+                        continue;
+                    } else if (!has_fallback) {
+                        has_fallback = true;
+                        first_retries = 0;
+                        fallback_nodes = path_tmp;
+                        fallback_cost = elem.priority_cost;
+                        fallback_path_id = elem.output_path_id;
+                        fallback_source_mask = elem.source_mask;
+                        fallback_is_tail_pred = is_tail_pred;
+                        fallback_standalone_hit = standalone_hit;
+                        continue;
+                    } else {
+                        ++first_retries;
+                        if (first_retries < nbest_filter::kMaxFirstPathRetries) {
+                            continue;
+                        }
+                        flushFallback();
+                        if (shouldStopAfterBosPop()) break;
+                        if (elem.output_path_id == fallback_path_id) {
+                            if (standalone_hit) {
+                                auto fb_it = scratch.found_path_ids.find(fallback_path_id);
+                                if (fb_it != scratch.found_path_ids.end() && fb_it->second >= 0) {
+                                    out.path_flags[static_cast<size_t>(fb_it->second)] |= 2;
+                                }
+                            }
+                            continue;
+                        }
+                        fillFilterNodes(path_tmp, scratch.filter_state.node_buf);
+                    }
+                } else {
+                    flushFallback();
+                    if (shouldStopAfterBosPop()) break;
+                    if (elem.output_path_id == fallback_path_id) {
+                        if (standalone_hit) {
+                            auto fb_it = scratch.found_path_ids.find(fallback_path_id);
+                            if (fb_it != scratch.found_path_ids.end() && fb_it->second >= 0) {
+                                out.path_flags[static_cast<size_t>(fb_it->second)] |= 2;
+                            }
+                        }
+                        continue;
+                    }
+                    fillFilterNodes(path_tmp, scratch.filter_state.node_buf);
+                }
+            }
+
+            const nbest_filter::Verdict verdict = nbest_filter::evaluateCandidate(
+                scratch.filter_state,
+                scratch.filter_state.node_buf.data(),
+                scratch.filter_state.node_buf.size(),
+                elem.priority_cost,
+                in.conn,
+                in.mozc_segmenter,
+                in.pos_class_table,
+                in.input_utf16,
+                in.input_len,
+                standalone_hit,
+                /*count_trial_and_allow_stop=*/true,
+                /*allow_stop_enumeration=*/true
+            );
+            if (verdict == nbest_filter::Verdict::kStopEnumeration) {
+                break;
+            }
+            if (verdict == nbest_filter::Verdict::kBadCandidate) {
+                if (path_tmp.size() >= 2) {
+                    scratch.rejected_path_ids.insert(elem.output_path_id);
+                }
+                continue;
+            }
+
+            emitPath(path_tmp, elem.priority_cost, elem.output_path_id, elem.source_mask, is_tail_pred, standalone_hit);
+            if (shouldStopAfterBosPop()) {
                 break;
             }
             continue;
@@ -1162,6 +1356,10 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
             });
             scratch.heap.push(new_elem_idx, scratch.pool);
         }
+    }
+
+    if (has_fallback && !scratch.filter_state.has_top1) {
+        flushFallback();
     }
 
     const auto t_bwd1 = Clock::now();

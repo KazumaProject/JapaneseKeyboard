@@ -1,4 +1,5 @@
 #include "session_native.h"
+#include "nbest_candidate_filter.h"
 
 #include <algorithm>
 #include <chrono>
@@ -722,6 +723,12 @@ struct DensePathIdSet {
         }
     }
 
+    inline bool contains(int32_t id) const {
+        if (id < 0) return false;
+        const size_t uid = static_cast<size_t>(id);
+        return uid < stamps.size() && stamps[uid] == gen;
+    }
+
     inline bool insertNew(int32_t id) {
         if (id < 0) return false;
         const size_t uid = static_cast<size_t>(id);
@@ -944,6 +951,7 @@ struct NativeConversionSession::AStarScratch {
     SessionMinHeap heap;
     std::vector<AStarElem> pool;
     DensePathIdSet found_path_ids;
+    DensePathIdSet rejected_path_ids;
     std::vector<int32_t> path_tmp;
     std::vector<PendingPath> pending_paths;
     std::vector<int32_t> pending_order;
@@ -954,6 +962,7 @@ struct NativeConversionSession::AStarScratch {
     std::vector<uint8_t> must_have_digit;
     FlatU16Set flat_set_a;
     FlatU16Set flat_set_b;
+    nbest_filter::FilterState filter_state;
 };
 
 NativeConversionSession::NativeConversionSession(
@@ -4535,6 +4544,7 @@ void NativeConversionSession::shrinkAStarIfOversized() {
         astar_->pool.reserve(2048u);
     }
     astar_->found_path_ids.shrinkIfOversized();
+    astar_->rejected_path_ids.shrinkIfOversized();
     if (astar_->path_tmp.capacity() > 1024u) {
         astar_->path_tmp.clear();
         astar_->path_tmp.shrink_to_fit();
@@ -4568,6 +4578,7 @@ void NativeConversionSession::shrinkAStarIfOversized() {
     astar_->sys_pair_cache.shrinkIfOversized();
     astar_->flat_set_a.shrinkIfOversized();
     astar_->flat_set_b.shrinkIfOversized();
+    astar_->filter_state.shrinkIfOversized();
     if (astar_->must_have_digit.capacity() > 16384u) {
         std::vector<uint8_t>().swap(astar_->must_have_digit);
     }
@@ -5727,6 +5738,45 @@ void NativeConversionSession::solveRich(
     constexpr int32_t kVirtualEosId = -100;
     constexpr int32_t kVirtualEosFlags = (1 << 1) | (NativeMozcSegmenter::kNodeTypeEos << 16);
 
+    auto fillFilterNodes = [&](const std::vector<int32_t>& nids, std::vector<nbest_filter::FilterNode>& dst) {
+        // Pass 1: decode all lazily encoded tangos BEFORE taking pointers into tango_arena_,
+        // because ensureTangoDecoded() may reallocate tango_arena_.
+        for (int32_t nid : nids) {
+            if (node_tango_off_[nid] < 0) ensureTangoDecoded(nid);
+        }
+        // Pass 2: read stable tango pointers and normalize session_native source flags.
+        dst.clear();
+        dst.reserve(nids.size());
+        for (int32_t nid : nids) {
+            const uint16_t* tptr = nullptr;
+            int32_t tlen = 0;
+            getTangoSpan(nid, tptr, tlen);
+            const int32_t raw_src = (node_flags_[nid] >> 8) & 0xFF;
+            uint8_t norm_src = 0u;
+            if ((raw_src & 8) != 0) norm_src |= nbest_filter::kSrcLearned;
+            if ((raw_src & 4) != 0) norm_src |= nbest_filter::kSrcUser;
+            if ((raw_src & 2) != 0) norm_src |= nbest_filter::kSrcUnknown;
+            dst.push_back(nbest_filter::FilterNode{
+                node_spos_[nid],
+                node_spos_[nid] + static_cast<int32_t>(node_len_[nid]),
+                static_cast<int32_t>(node_l_[nid]),
+                static_cast<int32_t>(node_r_[nid]),
+                node_base_cost_[nid],
+                node_corr_mask_[nid],
+                norm_src,
+                tptr,
+                tlen,
+            });
+        }
+    };
+    auto isAllUserOrLearned = [](const std::vector<nbest_filter::FilterNode>& nodes) -> bool {
+        if (nodes.empty()) return false;
+        for (const auto& nd : nodes) {
+            if ((nd.src_mask & (nbest_filter::kSrcUser | nbest_filter::kSrcLearned)) == 0u) return false;
+        }
+        return true;
+    };
+
     // Mode 0: Ultra-fast Best-1 (A* bypass, ~1-2 us, 100% Top-1 exact!)
     const bool checking_mode0_unique = (mode == 0);
     if (mode == 0) {
@@ -5775,6 +5825,27 @@ void NativeConversionSession::solveRich(
         }
         if (!need_exact_astar) {
             std::reverse(backtrack_tmp_.begin(), backtrack_tmp_.end());
+            bool input_has_digit_m0 = false;
+            for (int32_t i = 0; i < L; ++i) {
+                if (isBmpUnicodeDigit(input_u16_[static_cast<size_t>(i)])) {
+                    input_has_digit_m0 = true;
+                    break;
+                }
+            }
+            fillFilterNodes(backtrack_tmp_, astar_->filter_state.node_buf);
+            if (!isAllUserOrLearned(astar_->filter_state.node_buf) &&
+                !nbest_filter::passesTop1HardMorphotactics(
+                    astar_->filter_state.node_buf.data(),
+                    astar_->filter_state.node_buf.size(),
+                    pos_class_table_,
+                    input_u16_.data(),
+                    L,
+                    input_has_digit_m0
+                )) {
+                need_exact_astar = true;
+            }
+        }
+        if (!need_exact_astar) {
             out.best1_strict_unique = unique_min;
             emitPathNodes(backtrack_tmp_, eos_cost, 0);
             out.solve_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count();
@@ -5814,6 +5885,8 @@ void NativeConversionSession::solveRich(
     sc.heap.clear();
     sc.pool.clear();
     sc.found_path_ids.clear();
+    sc.rejected_path_ids.clear();
+    sc.filter_state.begin(n_best, input_u16_.data(), L);
 
     const bool use_lex = (lex_ != nullptr && lex_->isReady());
     uint64_t* ccache = local_conn_cache_.data();
@@ -6089,6 +6162,113 @@ void NativeConversionSession::solveRich(
     bool mode0_awaiting_tie_check = false;
     int32_t mode0_best_cost = 0;
     std::vector<int32_t> chunk_top_path;
+    bool has_fallback = false;
+    int32_t first_retries = 0;
+    std::vector<int32_t> fallback_nodes;
+    int32_t fallback_cost = 0;
+    int32_t fallback_path_id = 0;
+    bool fallback_is_tail_pred = false;
+    bool fallback_standalone_hit = false;
+
+    auto acceptAndStorePath = [&](
+        const std::vector<int32_t>& nodes,
+        int32_t cost,
+        int32_t path_id,
+        bool is_tail_pred,
+        bool cur_standalone_hit
+    ) {
+        if (!sc.found_path_ids.insertNew(path_id)) return;
+        ++distinct_bos_paths;
+        const bool should_keep = !tail_pred_active || !is_tail_pred || (tail_pred_count < max_tail_pred_kept);
+        if (should_keep) {
+            if (collect_chunk_lattice && chunk_top_path.empty() && nodes.size() >= 2) {
+                chunk_top_path = nodes;
+            }
+            if (buffer_paths) {
+                if (pending_count >= static_cast<int32_t>(sc.pending_paths.size())) {
+                    sc.pending_paths.resize(static_cast<size_t>(pending_count + 16));
+                }
+                const int32_t slot_idx = pending_count++;
+                auto& slot = sc.pending_paths[static_cast<size_t>(slot_idx)];
+                slot.nodes = nodes;
+                slot.cost = cost;
+                slot.is_tail_pred = is_tail_pred ? 1 : 0;
+                bool path_standalone = false;
+                const bool path_sys = sys_ngram_active && matchPathSystemNgram(slot.nodes, &path_standalone);
+                slot.sys_hit = static_cast<uint8_t>(
+                    (path_sys ? 1u : 0u) | ((sys_ngram_standalone_only && (path_standalone || cur_standalone_hit)) ? 2u : 0u)
+                );
+                if (path_sys) ++sys_hit_count;
+                if (path_standalone || cur_standalone_hit) standalone_matched = true;
+                if (homophone_active &&
+                    static_cast<int32_t>(homophone_seed_indices.size()) < kMaxHomophoneSeedPaths &&
+                    slot.nodes.size() >= 2) {
+                    const int32_t half_cap = kMaxHomophoneSeedPaths / 2;
+                    const bool need_kind = !tail_pred_active ||
+                        (is_tail_pred ? (seed_tail_count < half_cap) : (seed_non_tail_count < half_cap));
+                    if (need_kind) {
+                        homophone_seed_indices.push_back(slot_idx);
+                        if (is_tail_pred) ++seed_tail_count;
+                        else ++seed_non_tail_count;
+                    }
+                }
+            } else {
+                emitPathNodes(nodes, cost, 0);
+            }
+            if (is_tail_pred) ++tail_pred_count;
+            else ++non_pred_count;
+        }
+    };
+    auto checkEarlyExitAfterBos = [&](int32_t last_cost) -> bool {
+        const int32_t kept_total = buffer_paths ? pending_count : static_cast<int32_t>(out.costs.size());
+        const bool tail_quota_ok = !tail_pred_active ||
+            non_pred_count >= min_required_non_pred ||
+            distinct_bos_paths >= max_tail_pred_pops;
+        const bool can_early_exit_sys_ngram =
+            !collect_splits &&
+            !tail_pred_active &&
+            !homophone_active &&
+            sys_ngram_active &&
+            !use_lex &&
+            (!ngram_rules_ || ngram_rules_->empty()) &&
+            sys_hit_count >= sys_ngram_return_limit;
+        const bool can_early_exit_bunsetsu_sys_ngram =
+            collect_splits &&
+            !tail_pred_active &&
+            sys_ngram_active &&
+            kept_total >= sys_ngram_return_limit &&
+            sys_hit_count > 0 &&
+            (!standalone_may_match || standalone_matched);
+        if (can_early_exit_sys_ngram ||
+            can_early_exit_bunsetsu_sys_ngram ||
+            (kept_total >= n_best && tail_quota_ok) ||
+            (tail_pred_active && distinct_bos_paths >= max_tail_pred_pops)) {
+            if (checking_mode0_unique && !mode0_awaiting_tie_check && kept_total == 1) {
+                mode0_awaiting_tie_check = true;
+                mode0_best_cost = last_cost;
+                out.best1_strict_unique = true;
+                return false;
+            }
+            exited_early_for_splits = true;
+            return true;
+        }
+        return false;
+    };
+    auto flushFallback = [&]() {
+        if (!has_fallback || sc.filter_state.has_top1) return;
+        has_fallback = false;
+        fillFilterNodes(fallback_nodes, sc.filter_state.node_buf);
+        nbest_filter::recordTop1(
+            sc.filter_state,
+            sc.filter_state.node_buf.data(),
+            sc.filter_state.node_buf.size(),
+            fallback_cost,
+            conn_,
+            mozc_seg_,
+            pos_class_table_
+        );
+        acceptAndStorePath(fallback_nodes, fallback_cost, fallback_path_id, fallback_is_tail_pred, fallback_standalone_hit);
+    };
     while (!sc.heap.empty()) {
         // Lock-free cooperative cancellation every 64 pops (never corrupts resident lattice!)
         if ((++pop_counter & 63u) == 0u && expected_rev != 0ull) {
@@ -6120,6 +6300,7 @@ void NativeConversionSession::solveRich(
         if (curr_id == stop_nid) {
             // Standalone matching evaluates all popped 1-node paths even when an identical surface
             // already popped earlier via a multi-morpheme or different-POS path (FindPath.kt:2865).
+            bool cur_standalone_hit = false;
             if (sys_ngram_active && standalone_may_match && frozen_prefix_nodes.empty() && elem.next_elem_idx >= 0) {
                 const AStarElem& first_el = sc.pool[static_cast<size_t>(elem.next_elem_idx)];
                 if (first_el.node_id > 0 && first_el.next_elem_idx >= 0 &&
@@ -6133,6 +6314,7 @@ void NativeConversionSession::solveRich(
                         SysNgramNodeView sv{0, L, node_l_[snid], stptr, stlen};
                         if (sys_ngram_->matchesStandaloneNode(
                                 sv, input_u16_.data(), L, sc.sys_query_buf.data(), sc.sys_record_buf.data())) {
+                            cur_standalone_hit = true;
                             standalone_matched = true;
                             if (buffer_paths) {
                                 for (int32_t pi = 0; pi < pending_count; ++pi) {
@@ -6164,14 +6346,7 @@ void NativeConversionSession::solveRich(
                     }
                 }
             }
-            if (sc.found_path_ids.insertNew(elem.output_path_id)) {
-                if (mode0_awaiting_tie_check) {
-                    if (elem.priority_cost == mode0_best_cost) {
-                        out.best1_strict_unique = false;
-                    }
-                    break;
-                }
-                ++distinct_bos_paths;
+            if (!sc.found_path_ids.contains(elem.output_path_id)) {
                 sc.path_tmp.clear();
                 if (!frozen_prefix_nodes.empty()) {
                     sc.path_tmp.insert(sc.path_tmp.end(), frozen_prefix_nodes.begin(), frozen_prefix_nodes.end());
@@ -6185,75 +6360,104 @@ void NativeConversionSession::solveRich(
                     sc.path_tmp.push_back(nid);
                     walk = sc.pool[static_cast<size_t>(walk)].next_elem_idx;
                 }
-                const bool should_keep = !tail_pred_active || !is_tail_pred || (tail_pred_count < max_tail_pred_kept);
-                if (should_keep) {
-                    if (collect_chunk_lattice && chunk_top_path.empty() && sc.path_tmp.size() >= 2) {
-                        chunk_top_path = sc.path_tmp;
-                    }
-                    if (buffer_paths) {
-                        if (pending_count >= static_cast<int32_t>(sc.pending_paths.size())) {
-                            sc.pending_paths.resize(static_cast<size_t>(pending_count + 16));
-                        }
-                        const int32_t slot_idx = pending_count++;
-                        auto& slot = sc.pending_paths[static_cast<size_t>(slot_idx)];
-                        slot.nodes = sc.path_tmp;
-                        slot.cost = elem.priority_cost;
-                        slot.is_tail_pred = is_tail_pred ? 1 : 0;
-                        bool path_standalone = false;
-                        const bool path_sys = sys_ngram_active && matchPathSystemNgram(slot.nodes, &path_standalone);
-                        slot.sys_hit = static_cast<uint8_t>(
-                            (path_sys ? 1u : 0u) | ((sys_ngram_standalone_only && path_standalone) ? 2u : 0u)
-                        );
-                        if (path_sys) ++sys_hit_count;
-                        if (path_standalone) standalone_matched = true;
-                        if (homophone_active &&
-                            static_cast<int32_t>(homophone_seed_indices.size()) < kMaxHomophoneSeedPaths &&
-                            slot.nodes.size() >= 2) {
-                            const int32_t half_cap = kMaxHomophoneSeedPaths / 2;
-                            const bool need_kind = !tail_pred_active ||
-                                (is_tail_pred ? (seed_tail_count < half_cap) : (seed_non_tail_count < half_cap));
-                            if (need_kind) {
-                                homophone_seed_indices.push_back(slot_idx);
-                                if (is_tail_pred) ++seed_tail_count;
-                                else ++seed_non_tail_count;
+
+                fillFilterNodes(sc.path_tmp, sc.filter_state.node_buf);
+                if (sc.filter_state.has_top1 &&
+                    sc.path_tmp.size() >= 2 &&
+                    !cur_standalone_hit &&
+                    !isAllUserOrLearned(sc.filter_state.node_buf) &&
+                    sc.rejected_path_ids.contains(elem.output_path_id)) {
+                    continue;
+                }
+                if (!sc.filter_state.has_top1) {
+                    const bool within_retry_window = !has_fallback ||
+                        ((elem.priority_cost - fallback_cost <= nbest_filter::kTop1RetryCostCap) &&
+                         (first_retries < nbest_filter::kMaxFirstPathRetries));
+                    if (within_retry_window) {
+                        const bool clean_top1 = cur_standalone_hit || isAllUserOrLearned(sc.filter_state.node_buf) ||
+                            nbest_filter::passesTop1HardMorphotactics(
+                                sc.filter_state.node_buf.data(),
+                                sc.filter_state.node_buf.size(),
+                                pos_class_table_,
+                                input_u16_.data(),
+                                L,
+                                sc.filter_state.input_has_digit
+                            );
+                        if (clean_top1) {
+                            nbest_filter::recordTop1(
+                                sc.filter_state,
+                                sc.filter_state.node_buf.data(),
+                                sc.filter_state.node_buf.size(),
+                                elem.priority_cost,
+                                conn_,
+                                mozc_seg_,
+                                pos_class_table_
+                            );
+                            has_fallback = false;
+                            acceptAndStorePath(sc.path_tmp, elem.priority_cost, elem.output_path_id, is_tail_pred, cur_standalone_hit);
+                            if (checkEarlyExitAfterBos(elem.priority_cost)) break;
+                            continue;
+                        } else if (!has_fallback) {
+                            has_fallback = true;
+                            first_retries = 0;
+                            fallback_nodes = sc.path_tmp;
+                            fallback_cost = elem.priority_cost;
+                            fallback_path_id = elem.output_path_id;
+                            fallback_is_tail_pred = is_tail_pred;
+                            fallback_standalone_hit = cur_standalone_hit;
+                            continue;
+                        } else {
+                            ++first_retries;
+                            if (first_retries < nbest_filter::kMaxFirstPathRetries) {
+                                continue;
                             }
+                            flushFallback();
+                            if (checkEarlyExitAfterBos(fallback_cost)) break;
+                            if (elem.output_path_id == fallback_path_id) continue;
+                            fillFilterNodes(sc.path_tmp, sc.filter_state.node_buf);
                         }
                     } else {
-                        emitPathNodes(sc.path_tmp, elem.priority_cost, 0);
+                        flushFallback();
+                        if (checkEarlyExitAfterBos(fallback_cost)) break;
+                        if (elem.output_path_id == fallback_path_id) continue;
+                        fillFilterNodes(sc.path_tmp, sc.filter_state.node_buf);
                     }
-                    if (is_tail_pred) ++tail_pred_count;
-                    else ++non_pred_count;
                 }
-                const int32_t kept_total = buffer_paths ? pending_count : static_cast<int32_t>(out.costs.size());
-                const bool tail_quota_ok = !tail_pred_active ||
-                    non_pred_count >= min_required_non_pred ||
-                    distinct_bos_paths >= max_tail_pred_pops;
-                const bool can_early_exit_sys_ngram =
-                    !collect_splits &&
-                    !tail_pred_active &&
-                    !homophone_active &&
-                    sys_ngram_active &&
-                    !use_lex &&
-                    (!ngram_rules_ || ngram_rules_->empty()) &&
-                    sys_hit_count >= sys_ngram_return_limit;
-                const bool can_early_exit_bunsetsu_sys_ngram =
-                    collect_splits &&
-                    !tail_pred_active &&
-                    sys_ngram_active &&
-                    kept_total >= sys_ngram_return_limit &&
-                    sys_hit_count > 0 &&
-                    (!standalone_may_match || standalone_matched);
-                if (can_early_exit_sys_ngram ||
-                    can_early_exit_bunsetsu_sys_ngram ||
-                    (kept_total >= n_best && tail_quota_ok) ||
-                    (tail_pred_active && distinct_bos_paths >= max_tail_pred_pops)) {
-                    if (checking_mode0_unique && !mode0_awaiting_tie_check && kept_total == 1) {
-                        mode0_awaiting_tie_check = true;
-                        mode0_best_cost = elem.priority_cost;
-                        out.best1_strict_unique = true;
-                        continue;
+
+                if (mode0_awaiting_tie_check && elem.priority_cost > mode0_best_cost) {
+                    break;
+                }
+                const nbest_filter::Verdict verdict = nbest_filter::evaluateCandidate(
+                    sc.filter_state,
+                    sc.filter_state.node_buf.data(),
+                    sc.filter_state.node_buf.size(),
+                    elem.priority_cost,
+                    conn_,
+                    mozc_seg_,
+                    pos_class_table_,
+                    input_u16_.data(),
+                    L,
+                    cur_standalone_hit,
+                    /*count_trial_and_allow_stop=*/true,
+                    /*allow_stop_enumeration=*/true
+                );
+                if (verdict == nbest_filter::Verdict::kStopEnumeration) {
+                    break;
+                }
+                if (verdict == nbest_filter::Verdict::kBadCandidate) {
+                    if (sc.path_tmp.size() >= 2) {
+                        sc.rejected_path_ids.insertNew(elem.output_path_id);
                     }
-                    exited_early_for_splits = true;
+                    continue;
+                }
+                if (mode0_awaiting_tie_check) {
+                    if (elem.priority_cost == mode0_best_cost) {
+                        out.best1_strict_unique = false;
+                    }
+                    break;
+                }
+                acceptAndStorePath(sc.path_tmp, elem.priority_cost, elem.output_path_id, is_tail_pred, cur_standalone_hit);
+                if (checkEarlyExitAfterBos(elem.priority_cost)) {
                     break;
                 }
             } else if (!mode0_awaiting_tie_check && !checking_mode0_unique) {
@@ -6359,6 +6563,10 @@ void NativeConversionSession::solveRich(
                 expandPrev(beam_nodes_[static_cast<size_t>(bi)]);
             }
         }
+    }
+
+    if (!out.cancelled && has_fallback && !sc.filter_state.has_top1) {
+        flushFallback();
     }
 
     // Guarantee at least one exact-length non-prediction candidate when tail predictions
@@ -6600,6 +6808,24 @@ void NativeConversionSession::solveRich(
                             standalone_hit = 2u;
                         }
                     }
+                }
+
+                fillFilterNodes(replaced_nodes, sc.filter_state.node_buf);
+                if (nbest_filter::evaluateCandidate(
+                        sc.filter_state,
+                        sc.filter_state.node_buf.data(),
+                        sc.filter_state.node_buf.size(),
+                        total_cost,
+                        conn_,
+                        mozc_seg_,
+                        pos_class_table_,
+                        input_u16_.data(),
+                        L,
+                        standalone_hit != 0u,
+                        /*count_trial_and_allow_stop=*/false,
+                        /*allow_stop_enumeration=*/false
+                    ) != nbest_filter::Verdict::kGood) {
+                    return;
                 }
 
                 HomophoneCandidate hc;
@@ -7370,6 +7596,8 @@ void NativeConversionSession::extractChunkLattice(
         ChunkCandTmp cand;
         cand.surface.reserve(32u);
         cand.yomi.reserve(32u);
+        std::vector<int32_t> chunk_nodes;
+        chunk_nodes.reserve(8u);
         int32_t pops = 0;
 
         while (!pq.empty() && pops < 72) {
@@ -7379,6 +7607,7 @@ void NativeConversionSession::extractChunkLattice(
             const LocalState cur = pool[static_cast<size_t>(top.pool_idx)];
             const int32_t nid = cur.nid;
             if (node_spos_[nid] == span_start) {
+                chunk_nodes.clear();
                 cand.surface.clear();
                 cand.yomi.clear();
                 cand.cats.clear();
@@ -7394,6 +7623,7 @@ void NativeConversionSession::extractChunkLattice(
                 int32_t walk = top.pool_idx;
                 while (walk >= 0) {
                     const int32_t wn = pool[static_cast<size_t>(walk)].nid;
+                    chunk_nodes.push_back(wn);
                     if (prev_nid >= 0) {
                         cand.internal_cost += conn_->costFast(
                             static_cast<int32_t>(node_r_[prev_nid]),
@@ -7452,6 +7682,36 @@ void NativeConversionSession::extractChunkLattice(
                     (node_len_[last_nid] == 1 && eos_c >= 350) ||
                     (node_len_[last_nid] <= 2 && node_base_cost_[last_nid] >= 6500)
                 );
+                for (int32_t cnid : chunk_nodes) {
+                    if (node_tango_off_[cnid] < 0) ensureTangoDecoded(cnid);
+                }
+                auto& fbuf = astar_->filter_state.node_buf;
+                fbuf.clear();
+                fbuf.reserve(chunk_nodes.size());
+                for (int32_t cnid : chunk_nodes) {
+                    const uint16_t* ctptr = nullptr;
+                    int32_t ctlen = 0;
+                    getTangoSpan(cnid, ctptr, ctlen);
+                    const int32_t c_raw_src = (node_flags_[cnid] >> 8) & 0xFF;
+                    uint8_t c_norm_src = 0u;
+                    if ((c_raw_src & 8) != 0) c_norm_src |= nbest_filter::kSrcLearned;
+                    if ((c_raw_src & 4) != 0) c_norm_src |= nbest_filter::kSrcUser;
+                    if ((c_raw_src & 2) != 0) c_norm_src |= nbest_filter::kSrcUnknown;
+                    fbuf.push_back(nbest_filter::FilterNode{
+                        node_spos_[cnid],
+                        node_spos_[cnid] + static_cast<int32_t>(node_len_[cnid]),
+                        static_cast<int32_t>(node_l_[cnid]),
+                        static_cast<int32_t>(node_r_[cnid]),
+                        node_base_cost_[cnid],
+                        node_corr_mask_[cnid],
+                        c_norm_src,
+                        ctptr,
+                        ctlen,
+                    });
+                }
+                if (!nbest_filter::isChunkHardValid(fbuf.data(), fbuf.size(), pos_class_table_, input_u16_.data(), L)) {
+                    continue;
+                }
                 if (seen_surfaces.insertU16(cand.surface)) {
                     if (cand.is_tail_pred) raw_tail_pred.push_back(cand);
                     else raw_non_pred.push_back(cand);

@@ -436,13 +436,18 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jcharArray j_tango_utf16,
     jintArray j_tango_offsets,
     jintArray j_tango_lens,
-    jintArray j_ngram_rules_flat
+    jintArray j_ngram_rules_flat,
+    jlong pos_class_table_handle,
+    jcharArray j_input_utf16,
+    jintArray j_node_raw_score,
+    jintArray j_node_corr_mask
 ) {
     auto* conn = reinterpret_cast<const NativeConnectionMatrix*>(conn_handle);
     if (!conn || !j_params || !j_pos_offsets || !j_node_l) return nullptr;
 
     auto* lex = reinterpret_cast<const NativeLexicalScorer*>(lex_handle);
     auto* mozc_seg = reinterpret_cast<const NativeMozcSegmenter*>(mozc_segmenter_handle);
+    auto* pos_table = reinterpret_cast<const NativePosClassTable*>(pos_class_table_handle);
 
     const jsize params_len = env->GetArrayLength(j_params);
     jint params[14] = {0};
@@ -466,6 +471,16 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jchar* tango_utf16 = env->GetCharArrayElements(j_tango_utf16, nullptr);
     jint* tango_offsets = env->GetIntArrayElements(j_tango_offsets, nullptr);
     jint* tango_lens = env->GetIntArrayElements(j_tango_lens, nullptr);
+    jsize input_len = 0;
+    jchar* input_utf16 = nullptr;
+    if (j_input_utf16) {
+        input_len = env->GetArrayLength(j_input_utf16);
+        if (input_len > 0) {
+            input_utf16 = env->GetCharArrayElements(j_input_utf16, nullptr);
+        }
+    }
+    jint* node_raw_score = j_node_raw_score ? env->GetIntArrayElements(j_node_raw_score, nullptr) : nullptr;
+    jint* node_corr_mask = j_node_corr_mask ? env->GetIntArrayElements(j_node_corr_mask, nullptr) : nullptr;
 
     std::vector<FlatNgramRule> rules;
     if (j_ngram_rules_flat) {
@@ -526,10 +541,18 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     in.mozc_segmenter = mozc_seg;
     in.mozc_boundary_mode = (params_len >= 13) ? params[12] : 0;
     in.disable_early_standalone_break = (params_len >= 14) ? (params[13] != 0) : false;
+    in.pos_class_table = pos_table;
+    in.input_utf16 = reinterpret_cast<const uint16_t*>(input_utf16);
+    in.input_len = static_cast<int32_t>(input_len);
+    in.node_raw_score = reinterpret_cast<const int32_t*>(node_raw_score);
+    in.node_corr_mask = reinterpret_cast<const int32_t*>(node_corr_mask);
 
     LatticeOutput out;
     const bool ok = solveViterbiAStar(in, out);
 
+    if (node_corr_mask) env->ReleaseIntArrayElements(j_node_corr_mask, node_corr_mask, JNI_ABORT);
+    if (node_raw_score) env->ReleaseIntArrayElements(j_node_raw_score, node_raw_score, JNI_ABORT);
+    if (input_utf16) env->ReleaseCharArrayElements(j_input_utf16, input_utf16, JNI_ABORT);
     env->ReleaseIntArrayElements(j_pos_offsets, pos_offsets, JNI_ABORT);
     env->ReleaseShortArrayElements(j_node_l, node_l, JNI_ABORT);
     env->ReleaseShortArrayElements(j_node_r, node_r, JNI_ABORT);
@@ -999,7 +1022,8 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jboolean use_custom_ngram_rules,
     jintArray j_ngram_rules_flat,
     jlongArray j_ngram_word_hashes,
-    jintArray j_ngram_word_classes
+    jintArray j_ngram_word_classes,
+    jlong pos_class_table_handle
 ) {
     auto* dict = reinterpret_cast<const NativeSystemDictionary*>(dict_handle);
     auto* conn = reinterpret_cast<const NativeConnectionMatrix*>(conn_handle);
@@ -1007,6 +1031,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     auto* lex = reinterpret_cast<const NativeLexicalScorer*>(lex_handle);
     auto* vocab = reinterpret_cast<const NativeLexicalVocab*>(vocab_handle);
     auto* mozc = reinterpret_cast<const NativeMozcSegmenter*>(mozc_segmenter_handle);
+    auto* pos_table = reinterpret_cast<const NativePosClassTable*>(pos_class_table_handle);
 
     auto* wrapper = new JniResidentSession();
     if (use_custom_ngram_rules == JNI_TRUE) {
@@ -1061,6 +1086,9 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     );
     if (mozc != nullptr) {
         wrapper->session->setMozcSegmenter(mozc, static_cast<int32_t>(mozc_boundary_mode));
+    }
+    if (pos_table != nullptr) {
+        wrapper->session->setPosClassTable(pos_table);
     }
     wrapper->session->setBeamWidth(static_cast<int32_t>(beam_width));
     wrapper->session->setEnableOmission(enable_omission == JNI_TRUE);
