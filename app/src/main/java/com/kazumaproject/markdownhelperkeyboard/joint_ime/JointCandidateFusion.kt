@@ -678,7 +678,7 @@ object JointCandidateFusion {
                     c.surface != incumbent.surface && c.reading != incumbent.reading
                 else -> false
             }
-            val suppress = isAltOfCleanIncumbent || (
+            val suppress = isAltOfCleanIncumbent || c.suggestionOnly || (
                 requiresRescue &&
                     !isPinnedExact(c) &&
                     !canRescueByLm &&
