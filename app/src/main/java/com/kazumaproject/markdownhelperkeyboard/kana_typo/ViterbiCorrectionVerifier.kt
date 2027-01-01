@@ -124,16 +124,28 @@ object ViterbiCorrectionVerifier {
 
         // Best Viterbi score among confident (non-soft-rescue) candidates, used as baseline so a
         // soft-rescue candidate extending a primary edit must beat the primary edit itself by a wide margin.
-        val bestNonSoftScore = evaluatedReadings
+        val comparableReadings = evaluatedReadings.map { eval ->
+            val surfaces = eval.convertedCandidates.filter {
+                it.type != CANDIDATE_TYPE_PARTIAL && it.string.isNotBlank()
+            }
+            // Restoring a within-reading discount can invert the first two
+            // surfaces. Use the same stable order for both verification passes.
+            if (surfaces.any { it.initialParticleDiscount != 0 }) {
+                eval.copy(convertedCandidates = surfaces.map { it.forVerification() }.sortedBy { it.score })
+            } else {
+                eval.copy(convertedCandidates = surfaces)
+            }
+        }
+        val bestNonSoftScore = comparableReadings
             .asSequence()
             .filter { !it.readingCandidate.viaSoftRescue }
-            .mapNotNull { bestFullCandidate(it.convertedCandidates)?.forVerification()?.score }
+            .mapNotNull { it.convertedCandidates.firstOrNull()?.score }
             .minOrNull() ?: Int.MAX_VALUE
         val softBaselineScore = minOf(originalScore, bestNonSoftScore)
 
         val accepted = ArrayList<VerifiedCandidate>()
 
-        for (eval in evaluatedReadings) {
+        for (eval in comparableReadings) {
             val rc = eval.readingCandidate
             if (rc.reading.isBlank() || rc.reading == originalNormalized || rc.reading == originalInput) {
                 continue
@@ -142,10 +154,7 @@ object ViterbiCorrectionVerifier {
             if (layer2EditCount > 0 && rc.reading == layer2ResolvedYomi) {
                 continue
             }
-            val fullConverted = eval.convertedCandidates.mapNotNull { candidate ->
-                if (candidate.type == CANDIDATE_TYPE_PARTIAL || candidate.string.isBlank()) null
-                else candidate.forVerification()
-            }
+            val fullConverted = eval.convertedCandidates
             val topConverted = fullConverted.firstOrNull() ?: continue
             val correctedScore = topConverted.score
             val correctedHasAscii = containsAsciiLower(rc.reading)
@@ -463,9 +472,21 @@ object ViterbiCorrectionVerifier {
             0 -> edit.hasSwapEdit && i < input.lastIndex &&
                 input[i] == corrected[i + 1] && input[i + 1] == corrected[i] &&
                 input.regionMatches(i + 2, corrected, i + 2, input.length - i - 2)
-            1 -> input.regionMatches(i, corrected, i + 1, input.length - i)
+            1 -> input.regionMatches(i, corrected, i + 1, input.length - i) &&
+                !replacesKanjiWithKana(original.string, verified.candidate.string)
             else -> false
         }
+    }
+
+    // An unchanged kana at the cursor may just be a particle. Preserving
+    // that kana is insufficient if an entire written stem disappears.
+    private fun replacesKanjiWithKana(literal: String, proposed: String): Boolean {
+        val start = literal.commonPrefixWith(proposed).length
+        if (start == literal.length || start == proposed.length || literal[start] !in '一'..'鿿') return false
+        val suffix = literal.length - start - 1
+        val end = proposed.length - suffix
+        return end > start && literal.regionMatches(start + 1, proposed, end, suffix) &&
+            (start until end).all { proposed[it] in 'ぁ'..'ん' }
     }
 
     // A more frequent spelling can win both dictionary and language-model scores even
@@ -519,8 +540,35 @@ object ViterbiCorrectionVerifier {
             val local = start < proposed.length && literal.length == proposed.length + 1 &&
                 literal.regionMatches(start + 1, proposed, start, proposed.length - start)
             val lexical = start < Long.SIZE_BITS && original.lexicalKanaDeletionMask and (1L shl start) != 0L
+            val repeat = isBounceOrSokuonDelete(input, edit.reading)
+            if (!repeat && uncertain && keep > 0.12f && lexical &&
+                replacesKanjiWithKana(literal, proposed)
+            ) return true
+            if (local && literal[start] in '一'..'鿿') {
+                val previous = literal.getOrNull(start - 1)
+                val next = literal[start + 1]
+                // A noun following a loanword can be independent in the
+                // dictionary. Require positive evidence before removing it.
+                if (!repeat && uncertain && weakGain && previous != null &&
+                    previous in 'ァ'..'ー' && next in 'ぁ'..'ん'
+                ) return true
+                if (lexical && previous != null) {
+                    // A deleted verb stem leaves only its kana inflection.
+                    // A repeated tap or a large independent gain can still
+                    // justify automatic repair of a fragmented input.
+                    if (!repeat && previous in 'ぁ'..'ん' && next in 'ぁ'..'ん' &&
+                        literal.substring(start + 1).all { it in 'ぁ'..'ん' } &&
+                        netGain < 2L * config.healthyReadingMinUncertainImprovement
+                    ) return true
+                    // Repeated kana need not be repeated *words*. A new
+                    // kanji in the middle of a compound can have exactly
+                    // the same reading as the preceding syllable.
+                    if (repeat && uncertain && plausible && previous in '一'..'鿿' && next in '一'..'鿿' &&
+                        literal[start] != previous && literal[start] != next
+                    ) return true
+                }
+            }
             if (local && lexical && literal[start] in '一'..'鿿' && (plausible || original.hasProperNounPerson)) {
-                val repeat = isBounceOrSokuonDelete(input, edit.reading)
                 val prefix = literal[start + 1] in 'ァ'..'ー'
                 val ambiguousDeletion = !repeat || prefix || original.hasProperNounPerson
                 if (ambiguousDeletion && (weakGain || (uncertain && keep > 0.05f &&
@@ -536,7 +584,7 @@ object ViterbiCorrectionVerifier {
             if (!local || start == 0 || literal[start] != input[index] ||
                 literal[start - 1] !in 'ぁ'..'ん') return false
             val next = literal[start + 1]
-            if (isBounceOrSokuonDelete(input, edit.reading)) return plausible && weakGain && keep > 0.05f
+            if (repeat) return plausible && weakGain && keep > 0.05f
             return edit.viaBranch && keep > 0.12f && next in '一'..'鿿' &&
                 literal.take(start).all { it in 'ぁ'..'ん' }
         }

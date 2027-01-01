@@ -867,12 +867,15 @@ class JointCandidateRerankerTest {
             input: String, original: String, cost: Int,
             reading: String, surface: String, correctedCost: Int,
             confidence: Float, keep: Float, promote: Boolean, containsName: Boolean = false,
+            mask: Long = 0, branch: Boolean = false,
         ) {
-            val source = cand(original, cost, input, input.length).copy(hasProperNounPerson = containsName)
+            val source = cand(original, cost, input, input.length).copy(
+                hasProperNounPerson = containsName, lexicalKanaDeletionMask = mask,
+            )
             val corrected = cand(surface, correctedCost, reading, input.length)
             val edit = ReadingCandidate(
                 reading = reading, confidence = confidence, maxKeepProbAtEdits = keep,
-                isPrimary = true, viaTwoAxis = false, viaBranch = false, editCount = 1,
+                isPrimary = !branch, viaTwoAxis = false, viaBranch = branch, editCount = 1,
                 lengthDelta = reading.length - input.length, hasDeleteEdit = reading.length < input.length,
             )
             val result = ViterbiCorrectionVerifier.verifyAndSelect(
@@ -888,6 +891,26 @@ class JointCandidateRerankerTest {
             "しゅうまつはりょこうにいけよてい", "週末は旅行に池予定", 23434,
             "しゅうまつはりょこうにいくよてい", "週末は旅行に行く予定", 18921,
             0.90486693f, 0.014909281f, promote = true,
+        )
+        check(
+            "ぼうふううけいほうが", "暴風雨警報が", 14910,
+            "ぼうふうけいほうが", "暴風警報が", 9690,
+            0.86890227f, 0.04780036f, promote = false, mask = 31,
+        )
+        check(
+            "ぱすたやにいったんだ", "パスタ屋に行ったんだ", 16707,
+            "ぱすたにいったんだ", "パスタに行ったんだ", 12717,
+            0.72909766f, 0.2287048f, promote = false, mask = 103, branch = true,
+        )
+        check(
+            "しょかにかけてさきます", "初夏にかけて咲きます", 17743,
+            "しょかにかけてきます", "初夏にかけてきます", 13458,
+            0.9060342f, 0.064949125f, promote = false, mask = 987,
+        )
+        check(
+            "きょうはひまだ", "今日は暇だ", 12002,
+            "きょうはまだ", "今日はまだ", 7866,
+            0.62770694f, 0.29783154f, promote = false, mask = 27, branch = true,
         )
         check(
             "げんきんでしか", "現金でしか", 10011,
@@ -965,6 +988,10 @@ class JointCandidateRerankerTest {
         check(
             "これはめずらい", "これはめづらい", 15284, "これはめずらしい", "これは珍しい", 9022,
             0.9939101f, 0.0022649209f, auto = true,
+        )
+        check(
+            "ないているこを", "泣いている子を", 12072, "ないていることを", "泣いていることを", 9240,
+            0.954716f, 0.011426f, auto = false,
         )
         check(
             "しごとにたえうる", "仕事に耐えうる", 13739, "しごとにたえる", "仕事に耐える", 10906,

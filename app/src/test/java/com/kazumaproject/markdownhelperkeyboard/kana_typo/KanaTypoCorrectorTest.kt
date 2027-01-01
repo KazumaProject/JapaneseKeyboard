@@ -149,6 +149,14 @@ class KanaTypoCorrectorTest {
         }
         assertEquals(verified, verify(original, edited))
         assertEquals(verified, verify(discounted, edited))
+        // A discounted alternative can arrive first even though its raw
+        // dictionary cost would not pass the automatic repair gate.
+        val first = evaluated.first()
+        val better = first.convertedCandidates.single()
+        val rival = better.copy(string = "明日15時に渋谷のカフェで待ってるよ！", score = 4600)
+        val raw = first.copy(convertedCandidates = listOf(better, rival.copy(score = 5800)))
+        val reordered = first.copy(convertedCandidates = listOf(rival.copy(initialParticleDiscount = 1200), better))
+        assertEquals(verify(original, listOf(raw)), verify(original, listOf(reordered)))
         assertEquals(original.score - 300, discounted.score)
         val high = original.copy(score = Int.MAX_VALUE - 1, initialParticleDiscount = 65535)
         assertEquals(verify(original.copy(score = Int.MAX_VALUE), evaluated), verify(high, evaluated))
