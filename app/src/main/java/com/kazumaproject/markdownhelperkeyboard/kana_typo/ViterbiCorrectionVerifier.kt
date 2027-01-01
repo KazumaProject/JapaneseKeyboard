@@ -470,10 +470,15 @@ object ViterbiCorrectionVerifier {
             // evidence before shortening a grammatical expression, even on a double tap.
             val deletion = extra == -1
             val corroborated = if (deletion) {
-                margin - config.healthyReadingMaxPerCharCost >= config.healthyReadingMinUncertainImprovement
+                margin.toLong() >= config.healthyReadingMaxPerCharCost.toLong() +
+                    config.healthyReadingMinUncertainImprovement
             } else {
+                // Two-axis decoding alone does not establish confidence. Require
+                // an independent neural margin or a gain on both cost scales.
+                val decisive = edit.confidence >= 0.97f && margin >= config.healthyReadingMaxPerCharCost
+                val perCharGain = margin / input.length
                 primary && !original.hasProperNounPerson &&
-                    (strong || (!uncertain && margin >= config.minPerCharOmissionImprovement * input.length))
+                    (decisive || strong && perCharGain >= config.minPerCharOmissionImprovement)
             }
             if (corroborated && isLocalKanaRepair(input, original, verified, deletion)) return false
         }
@@ -500,7 +505,7 @@ object ViterbiCorrectionVerifier {
         val i = after.indices.firstOrNull { before[it] != after[it] } ?: return false
         val offset = corrected.indices.firstOrNull { input[it] != corrected[it] } ?: return false
         if (i == 0 || i == before.lastIndex || before[i] !in 'ぁ'..'ん' ||
-            before[i] != input[offset] || after[i] != corrected[offset] && !deletion ||
+            before[i] != input[offset] || (!deletion && after[i] != corrected[offset]) ||
             !before.regionMatches(i + 1, after, i + 1 - removed, before.lastIndex - i) ||
             !input.regionMatches(offset + 1, corrected, offset + 1 - removed, input.lastIndex - offset)
         ) return false
