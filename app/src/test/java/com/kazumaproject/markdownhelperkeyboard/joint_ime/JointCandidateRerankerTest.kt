@@ -720,15 +720,27 @@ class JointCandidateRerankerTest {
         val merged = KanaTypoCandidateMerger.mergeWithOriginal(
             listOf(exact, other, alternate), listOf(proposed),
         )
-        assertEquals(listOf(exact, alternate, other), merged)
+        val promoted = alternate.copy(rankBeforeCorrection = 3)
+        assertEquals(listOf(exact, promoted, other), merged)
         val primary = proposed.copy(score = KanaTypoCandidateMerger.SCORE_PRIMARY_CORRECTION_BASE)
         assertEquals(
-            listOf(alternate, exact, other),
+            listOf(promoted, exact, other),
             KanaTypoCandidateMerger.mergeWithOriginal(listOf(exact, other, alternate), listOf(primary)),
         )
         assertEquals(
-            listOf(exact, alternate),
+            listOf(exact, promoted, other),
             WholeSentenceDisplayLimitPolicy.apply(input, merged, maxWholeSentenceCount = 2),
+        )
+        assertEquals(
+            listOf(exact, promoted),
+            WholeSentenceDisplayLimitPolicy.apply(input, merged, maxWholeSentenceCount = 1),
+        )
+        val alreadyVisible = KanaTypoCandidateMerger.mergeWithOriginal(
+            listOf(exact, alternate, other), listOf(proposed),
+        )
+        assertEquals(
+            listOf(exact, alternate.copy(rankBeforeCorrection = 2)),
+            WholeSentenceDisplayLimitPolicy.apply(input, alreadyVisible, maxWholeSentenceCount = 2),
         )
     }
 

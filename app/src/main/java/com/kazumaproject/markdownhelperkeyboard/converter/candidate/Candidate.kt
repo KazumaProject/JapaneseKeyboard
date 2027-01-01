@@ -44,6 +44,8 @@ data class Candidate(
     val hasProperNounPerson: Boolean = false,
     /** Initial connection cost removed during path search. Retained across copies for typo verification. */
     val initialParticleDiscount: Int = 0,
+    /** One-based dictionary rank before a verified correction moved this entry. Zero when not promoted. */
+    val rankBeforeCorrection: Int = 0,
 ) {
     /**
      * Exact reading length without 8-bit `UByte` wraparound on 256+ char inputs.

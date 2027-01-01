@@ -126,7 +126,10 @@ object KanaTypoCandidateMerger {
                         it.commitText == correction.commitText && it.sourceId == correction.sourceId
                 }
                 if (existing < 0) add(correction)
-                else if (promoted.add(existing)) add(withoutExistingCorrection[existing])
+                else if (promoted.add(existing)) {
+                    val entry = withoutExistingCorrection[existing]
+                    add(entry.copy(rankBeforeCorrection = existing + 1))
+                }
             }
             primaryCorrections.forEach(::addVerified)
             if (firstCandidate != null) add(firstCandidate)
