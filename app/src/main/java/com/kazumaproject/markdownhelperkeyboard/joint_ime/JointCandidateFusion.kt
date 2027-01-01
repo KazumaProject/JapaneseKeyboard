@@ -383,6 +383,54 @@ object JointCandidateFusion {
         else -> NotationStyle.STANDARD
     }
 
+    internal fun isShortFormalReading(style: String, input: String): Boolean =
+        input.length in 1..SHORT_KANA_GUARD_MAX_LENGTH &&
+            parseNotationStyle(style) == NotationStyle.FORMAL && isAllHiragana(input)
+
+    /**
+     * A formal prompt can prefer a different word merely because it is written in kanji.
+     * When short, unedited homophones have different dictionary parts of speech, score
+     * their context with the standard prompt. The requested orthography prior still
+     * applies in fusion. Keep the formal prompt for matching or unknown parts of speech.
+     */
+    internal fun contextualModelStyle(
+        style: String,
+        input: String,
+        candidates: List<RerankCandidateInput>,
+        hasExternalContext: Boolean,
+        config: Config,
+    ): String {
+        if (!hasExternalContext || !isShortFormalReading(style, input)) return style
+        val first = candidates.firstOrNull() ?: return style
+        if (first.isUserOrLearnedExact || first.reading != input ||
+            classifyChannel(first) != EditChannel.CLEAN
+        ) return style
+        val pos = first.candidate.leftId ?: return style
+        if (pos <= 0 || pos != first.candidate.rightId) return style
+        val kanji = containsKanji(first.surface)
+        if (!kanji && first.surface != input && !isAllKatakana(first.surface)) return style
+
+        // Compare the first plausible alternative in the other script. An unrelated
+        // lower-ranked homophone must not override a genuine spelling pair.
+        val maxDelta = (config.explicitStyleMaxViterbiDeltaUnits * 1000f).toInt()
+        for (i in 1 until candidates.size) {
+            val other = candidates[i]
+            if (other.reading != input || other.isUserOrLearnedExact ||
+                classifyChannel(other) != EditChannel.CLEAN ||
+                other.viterbiCost - first.viterbiCost > maxDelta
+            ) continue
+            val oppositeScript = if (kanji) {
+                other.surface == input || isAllKatakana(other.surface)
+            } else {
+                containsKanji(other.surface)
+            }
+            if (!oppositeScript) continue
+            val otherPos = other.candidate.leftId ?: return style
+            return if (otherPos > 0 && otherPos == other.candidate.rightId && pos != otherPos) "standard" else style
+        }
+        return style
+    }
+
     private const val SYNTHETIC_KANA_ECHO_SCORE: Int = 6000
 
     private val EXPLICIT_STYLE_POOL_TYPES: Set<Byte> = setOf(
