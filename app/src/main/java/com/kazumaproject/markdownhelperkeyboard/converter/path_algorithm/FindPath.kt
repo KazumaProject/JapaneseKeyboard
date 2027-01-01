@@ -53,8 +53,15 @@ internal inline fun ConnectionMatrix.CostTable.pathEdgeCost(
     ) return edge
 
     val table = posTable() ?: return edge
-    if (table.flagsFor(rid) and PosClassFlags.PARTICLE == 0L) return edge
+    val particle = table.flagsFor(rid)
+    if (particle and PosClassFlags.PARTICLE == 0L) return edge
     val flags = table.flagsFor(lid)
+    // A plain verb can also begin a relative clause. Without a case marker
+    // the boundary is ambiguous, so keep both connection costs.
+    if (flags and PosClassFlags.VERB_INDEPENDENT != 0L &&
+        flags and PosClassFlags.CONJ_BASE != 0L &&
+        particle and PosClassFlags.CASE_PARTICLE == 0L
+    ) return edge
     if (flags and (PosClassFlags.VERB_INDEPENDENT or PosClassFlags.ADJECTIVE) == 0L ||
         flags and (PosClassFlags.NON_INDEPENDENT or PosClassFlags.ADJECTIVE_SUFFIX) != 0L ||
         flags and (PosClassFlags.CONJ_BASE or PosClassFlags.CONJ_IMPERATIVE) == 0L ||

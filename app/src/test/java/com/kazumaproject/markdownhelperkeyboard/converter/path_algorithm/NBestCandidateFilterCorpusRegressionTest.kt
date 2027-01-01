@@ -663,6 +663,21 @@ class NBestCandidateFilterCorpusRegressionTest {
     }
 
     @Test
+    fun aNonCaseParticleDoesNotDisplaceAnIntactVerbDuringRetyping() {
+        for (bunsetsu in listOf(false, true)) {
+            KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                for (reading in listOf("も", "もう", "もうけ", "もうける", "もうけ", "もうける")) {
+                    val candidates = queryCandidates(reading, n = 20, bunsetsu = bunsetsu, session = session)
+                    if (reading == "もうける") {
+                        assertEquals("設ける", candidates.first().commitText)
+                        assertEquals(0, candidates.first().initialParticleDiscount)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun initialCaseParticleAndAdjectiveKeepTheirLeadAndTheHomophoneRemainsSelectable() {
         for (bunsetsu in listOf(false, true)) {
             for (n in listOf(4, 20)) {

@@ -95,8 +95,10 @@ inline int32_t initialParticleEdgeCost(
     int32_t rid, int32_t lid, int32_t edge
 ) {
     using namespace pos_flags;
-    if ((table.flagsFor(rid) & kParticle) == 0) return edge;
+    const auto particle = table.flagsFor(rid);
+    if ((particle & kParticle) == 0) return edge;
     const auto flags = table.flagsFor(lid);
+    if ((flags & kVerbIndependent) && (flags & kConjBase) && !(particle & kCaseParticle)) return edge;
     if ((flags & (kVerbIndependent | kAdjective)) == 0 ||
         (flags & (kNonIndependent | kAdjectiveSuffix)) != 0 ||
         (flags & (kConjBase | kConjImperative)) == 0) return edge;
