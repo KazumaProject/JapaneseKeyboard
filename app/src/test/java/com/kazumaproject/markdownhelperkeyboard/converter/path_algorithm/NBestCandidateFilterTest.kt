@@ -560,6 +560,88 @@ class NBestCandidateFilterTest {
     }
 
     @Test
+    fun generalLinguisticRelaxations_suffixChainsPrefixVerbAdjAndTop1Preservation() {
+        val table = buildTable()
+        val conn = buildConn()
+
+        // 1. NOUN_SUFFIX + NOUN_SUFFIX chains (e.g. 参加者数 = 参加+者+数, 部長賞 = 部+長+賞, 展示会等 = 展示+会+等)
+        assertTrue(
+            NBestCandidateFilter.passesTop1HardMorphotactics(
+                listOf(
+                    node("参加", 0, 3, ID_NOUN),
+                    node("者", 3, 3, ID_NOUN_SUFFIX_GEN),
+                    node("数", 6, 2, ID_NOUN_SUFFIX_GEN),
+                ),
+                table, "さんかしゃすう", inputHasDigit = false,
+            )
+        )
+        // 2. NOUN_PREFIX + VERB / ADJECTIVE (e.g. お話し, お忙しい)
+        assertTrue(
+            NBestCandidateFilter.passesTop1HardMorphotactics(
+                listOf(node("お", 0, 1, ID_NOUN_PREFIX), node("忙しい", 1, 5, ID_ADJ_BASE)),
+                table, "おいそがしい", inputHasDigit = false,
+            )
+        )
+        assertTrue(
+            NBestCandidateFilter.passesTop1HardMorphotactics(
+                listOf(node("お", 0, 1, ID_NOUN_PREFIX), node("話し", 1, 3, ID_VERB_RENYO)),
+                table, "おはなし", inputHasDigit = false,
+            )
+        )
+        // 3. Rank #2+ keeping Rank #1's own FILLER node (sameAsTopNode) is accepted,
+        //    while introducing a NEW FILLER node is still rejected.
+        val topWithFiller = listOf(
+            node("えーと", 0, 3, ID_FILLER),
+            node("機会", 3, 3, ID_NOUN),
+            node("です", 6, 2, ID_COPULA),
+        )
+        val stFiller = stateWithTop1(topWithFiller, 3000, "えーときかいです", conn, table)
+        val altSameFiller = listOf(
+            node("えーと", 0, 3, ID_FILLER),
+            node("機械", 3, 3, ID_NOUN),
+            node("です", 6, 2, ID_COPULA),
+        )
+        assertEquals(
+            Verdict.GOOD,
+            NBestCandidateFilter.evaluateCandidate(stFiller, altSameFiller, 3500, conn, null, table, "えーときかいです", false),
+        )
+        val topNoFiller = listOf(node("領域", 0, 4, ID_NOUN), node("です", 4, 2, ID_COPULA))
+        val stNoFiller = stateWithTop1(topNoFiller, 3000, "りょういきです", conn, table)
+        val altNewFiller = listOf(node("えー", 0, 4, ID_FILLER), node("です", 4, 2, ID_COPULA))
+        assertEquals(
+            Verdict.BAD_CANDIDATE,
+            NBestCandidateFilter.evaluateCandidate(stNoFiller, altNewFiller, 3500, conn, null, table, "りょういきです", false),
+        )
+        // 4. Rank #2+ preserving an unchanged Top-1 edge (inTopEdges) passes even if 1A would flag it,
+        //    while introducing a NEW invalid adjacent edge is still rejected.
+        val topWithSpecialEdge = listOf(
+            node("書", 0, 1, ID_VERB_TA_CONN),
+            node("本", 1, 1, ID_NOUN),
+            node("機会", 2, 3, ID_NOUN),
+        )
+        val stEdge = stateWithTop1(topWithSpecialEdge, 3000, "かくほんきかい", conn, table)
+        val altKeepEdge = listOf(
+            node("書", 0, 1, ID_VERB_TA_CONN),
+            node("本", 1, 1, ID_NOUN),
+            node("機械", 2, 3, ID_NOUN),
+        )
+        assertEquals(
+            Verdict.GOOD,
+            NBestCandidateFilter.evaluateCandidate(stEdge, altKeepEdge, 3400, conn, null, table, "かくほんきかい", false),
+        )
+        val altNewBadEdge = listOf(
+            node("書", 0, 1, ID_VERB_TA_CONN),
+            node("本", 1, 1, ID_NOUN),
+            node("高", 2, 1, ID_ADJ_BASE),
+            node("た", 3, 2, ID_TA_AUX),
+        )
+        assertEquals(
+            Verdict.BAD_CANDIDATE,
+            NBestCandidateFilter.evaluateCandidate(stEdge, altNewBadEdge, 3400, conn, null, table, "かくほんきかい", false),
+        )
+    }
+
+    @Test
     fun benchmarkPureFilterMicroLatencyAndZeroAllocation() {
         val table = buildTable()
         val conn = buildConn()

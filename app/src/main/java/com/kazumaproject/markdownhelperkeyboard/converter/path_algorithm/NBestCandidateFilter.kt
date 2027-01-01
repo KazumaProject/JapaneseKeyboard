@@ -471,18 +471,12 @@ internal object NBestCandidateFilter {
         }
         if ((pfr and PosClassFlags.CONTENT_NOUN) != 0L && (fl and PosClassFlags.VERB_SUFFIX) != 0L) return false
         if ((pfr and PosClassFlags.NOUN_PREFIX) != 0L &&
-            (fl and (PosClassFlags.CONTENT_NOUN or PosClassFlags.NOUN_SUFFIX or PosClassFlags.NON_INDEPENDENT or PosClassFlags.NUMBER)) == 0L
+            (fl and (PosClassFlags.CONTENT_NOUN or PosClassFlags.NOUN_SUFFIX or PosClassFlags.NON_INDEPENDENT or PosClassFlags.NUMBER or PosClassFlags.VERB or PosClassFlags.ADJECTIVE)) == 0L
         ) {
             return false
         }
         if ((pfr and PosClassFlags.VERB_PREFIX) != 0L && (fl and PosClassFlags.VERB) == 0L) return false
         if ((pfr and PosClassFlags.PREFIX) != 0L && (fl and PosClassFlags.PREFIX) != 0L) return false
-        if ((pfr and PosClassFlags.NOUN_SUFFIX) != 0L &&
-            (pfr and PosClassFlags.COUNTER_SUFFIX) == 0L &&
-            (fl and PosClassFlags.NOUN_SUFFIX) != 0L
-        ) {
-            return false
-        }
         return true
     }
 
@@ -730,61 +724,66 @@ internal object NBestCandidateFilter {
                 }
             }
             if (matchedTopIdx < 0) exactSameSpans = false
+            val sameAsTopNode = matchedTopIdx >= 0 &&
+                state.topSpans[matchedTopIdx].l == l &&
+                state.topSpans[matchedTopIdx].r == r
 
             // --- 1A. Hard Morphotactic Validity Gate ---
             if (!isUL) {
                 if ((src and SRC_UNKNOWN) != 0 && !state.topHasUnknown) {
                     return Verdict.BAD_CANDIDATE
                 }
-                if (m >= 2 && nd.tango.length == 1 && isSmallKanaChar(nd.tango[0])) {
-                    val allowedSameSpan = matchedTopIdx >= 0 && state.topSpans[matchedTopIdx].isSmallKanaSingle
-                    if (!allowedSameSpan) return Verdict.BAD_CANDIDATE
-                }
-                if (posClassTable != null) {
-                    if (m >= 2 && (fl and PosClassFlags.SYMBOL_GENERAL_OR_PUNCT) != 0L &&
-                        isPureHiraganaSpan(originalInput, sPos, ePos)
-                    ) {
-                        return Verdict.BAD_CANDIDATE
+                if (!sameAsTopNode) {
+                    if (m >= 2 && nd.tango.length == 1 && isSmallKanaChar(nd.tango[0])) {
+                        val allowedSameSpan = matchedTopIdx >= 0 && state.topSpans[matchedTopIdx].isSmallKanaSingle
+                        if (!allowedSameSpan) return Verdict.BAD_CANDIDATE
                     }
-                    if (m >= 2 && (fl and PosClassFlags.FILLER) != 0L) {
-                        return Verdict.BAD_CANDIDATE
-                    }
-                    if ((fl and PosClassFlags.ALIEN_FUNC) != 0L) {
-                        val sameAlienInTop = matchedTopIdx >= 0 && state.topSpans[matchedTopIdx].isAlienFunc
-                        if (!sameAlienInTop) return Verdict.BAD_CANDIDATE
-                    }
-                    if (i == 0 && !hasAnyUserOrLearned) {
-                        val t0f = state.topFirstFlags
-                        if (m >= 2 && (fl and PosClassFlags.PARTICLE) != 0L && (t0f and PosClassFlags.PARTICLE) == 0L) {
-                            return Verdict.BAD_CANDIDATE
-                        }
-                        val hardSuffixMask = PosClassFlags.VERB_SUFFIX or
-                            PosClassFlags.ADJECTIVE_SUFFIX or
-                            PosClassFlags.COUNTER_SUFFIX or
-                            PosClassFlags.PERSON_SUFFIX or
-                            PosClassFlags.REGION_SUFFIX
-                        if ((fl and hardSuffixMask) != 0L && (t0f and hardSuffixMask) == 0L) {
-                            return Verdict.BAD_CANDIDATE
-                        }
-                        if ((fl and PosClassFlags.NOUN_SUFFIX_GENERAL) != 0L &&
-                            (t0f and PosClassFlags.NOUN_SUFFIX_GENERAL) == 0L &&
-                            m >= 2
+                    if (posClassTable != null) {
+                        if (m >= 2 && (fl and PosClassFlags.SYMBOL_GENERAL_OR_PUNCT) != 0L &&
+                            isPureHiraganaSpan(originalInput, sPos, ePos)
                         ) {
-                            val nextFlags = posClassTable.flagsFor(nodes[1].l.toInt())
-                            if ((nextFlags and (PosClassFlags.PARTICLE or PosClassFlags.COPULA_DESU_DA)) == 0L) {
-                                return Verdict.BAD_CANDIDATE
-                            }
-                        }
-                    }
-                    if (!state.inputHasDigit && (fr and PosClassFlags.NUMBER_ARABIC) != 0L) {
-                        if (i + 1 < m) {
-                            val nextFlags = posClassTable.flagsFor(nodes[i + 1].l.toInt())
-                            if ((nextFlags and (PosClassFlags.NUMBER or PosClassFlags.COUNTER_SUFFIX)) == 0L) {
-                                return Verdict.BAD_CANDIDATE
-                            }
-                        }
-                        if (!allNodesAreNumber && candBareArabicCount >= 2 && state.topBareArabicCount == 0) {
                             return Verdict.BAD_CANDIDATE
+                        }
+                        if (m >= 2 && (fl and PosClassFlags.FILLER) != 0L) {
+                            return Verdict.BAD_CANDIDATE
+                        }
+                        if ((fl and PosClassFlags.ALIEN_FUNC) != 0L) {
+                            val sameAlienInTop = matchedTopIdx >= 0 && state.topSpans[matchedTopIdx].isAlienFunc
+                            if (!sameAlienInTop) return Verdict.BAD_CANDIDATE
+                        }
+                        if (i == 0 && !hasAnyUserOrLearned) {
+                            val t0f = state.topFirstFlags
+                            if (m >= 2 && (fl and PosClassFlags.PARTICLE) != 0L && (t0f and PosClassFlags.PARTICLE) == 0L) {
+                                return Verdict.BAD_CANDIDATE
+                            }
+                            val hardSuffixMask = PosClassFlags.VERB_SUFFIX or
+                                PosClassFlags.ADJECTIVE_SUFFIX or
+                                PosClassFlags.COUNTER_SUFFIX or
+                                PosClassFlags.PERSON_SUFFIX or
+                                PosClassFlags.REGION_SUFFIX
+                            if ((fl and hardSuffixMask) != 0L && (t0f and hardSuffixMask) == 0L) {
+                                return Verdict.BAD_CANDIDATE
+                            }
+                            if ((fl and PosClassFlags.NOUN_SUFFIX_GENERAL) != 0L &&
+                                (t0f and PosClassFlags.NOUN_SUFFIX_GENERAL) == 0L &&
+                                m >= 2
+                            ) {
+                                val nextFlags = posClassTable.flagsFor(nodes[1].l.toInt())
+                                if ((nextFlags and (PosClassFlags.PARTICLE or PosClassFlags.COPULA_DESU_DA)) == 0L) {
+                                    return Verdict.BAD_CANDIDATE
+                                }
+                            }
+                        }
+                        if (!state.inputHasDigit && (fr and PosClassFlags.NUMBER_ARABIC) != 0L) {
+                            if (i + 1 < m) {
+                                val nextFlags = posClassTable.flagsFor(nodes[i + 1].l.toInt())
+                                if ((nextFlags and (PosClassFlags.NUMBER or PosClassFlags.COUNTER_SUFFIX)) == 0L) {
+                                    return Verdict.BAD_CANDIDATE
+                                }
+                            }
+                            if (!allNodesAreNumber && candBareArabicCount >= 2 && state.topBareArabicCount == 0) {
+                                return Verdict.BAD_CANDIDATE
+                            }
                         }
                     }
                 }
@@ -799,8 +798,17 @@ internal object NBestCandidateFilter {
                 val pfr = posClassTable?.flagsFor(prevR) ?: 0L
                 val isBnd = isBoundary(mozcSegmenter, prevR, l)
 
+                var inTopEdges = false
+                for (te in 0 until state.topEdgeCount) {
+                    val e = state.topEdges[te]
+                    if (e.sPos == sPos && e.prevR == prevR && e.currL == l) {
+                        inTopEdges = true
+                        break
+                    }
+                }
+
                 if (!isUL && !prevUL && posClassTable != null) {
-                    if (!isAdjacentPairMorphotacticallyValid(pfr, fl)) {
+                    if (!inTopEdges && !isAdjacentPairMorphotacticallyValid(pfr, fl)) {
                         return Verdict.BAD_CANDIDATE
                     }
                     if (i == m - 1 && dc >= EOS_DANGLING_MIN_DC &&
@@ -852,24 +860,14 @@ internal object NBestCandidateFilter {
                     val isRanuki = posClassTable != null &&
                         (pfr and PosClassFlags.ICHIDAN_RENYO) != 0L &&
                         (fl and PosClassFlags.SUFFIX_RERU) != 0L
-                    if (!isRanuki && dc >= EDGE_SPIKE_MIN_DC) {
-                        var inTopEdges = false
-                        for (te in 0 until state.topEdgeCount) {
-                            val e = state.topEdges[te]
-                            if (e.sPos == sPos && e.prevR == prevR && e.currL == l) {
-                                inTopEdges = true
-                                break
+                    if (!isRanuki && dc >= EDGE_SPIKE_MIN_DC && !inTopEdges) {
+                        if (posClassTable != null) {
+                            if (ec >= EDGE_SPIKE_MIN_EC && (ec - baseL) >= EDGE_SPIKE_MIN_EXCESS) {
+                                return Verdict.BAD_CANDIDATE
                             }
-                        }
-                        if (!inTopEdges) {
-                            if (posClassTable != null) {
-                                if (ec >= EDGE_SPIKE_MIN_EC && (ec - baseL) >= EDGE_SPIKE_MIN_EXCESS) {
-                                    return Verdict.BAD_CANDIDATE
-                                }
-                            } else {
-                                if (ec >= EDGE_SPIKE_AGNOSTIC_MIN_EC && ec >= state.topMaxEdge + EDGE_SPIKE_AGNOSTIC_DELTA) {
-                                    return Verdict.BAD_CANDIDATE
-                                }
+                        } else {
+                            if (ec >= EDGE_SPIKE_AGNOSTIC_MIN_EC && ec >= state.topMaxEdge + EDGE_SPIKE_AGNOSTIC_DELTA) {
+                                return Verdict.BAD_CANDIDATE
                             }
                         }
                     }

@@ -189,12 +189,11 @@ inline bool isAdjacentPairMorphotacticallyValid(uint64_t pfr, uint64_t fl) noexc
     if ((pfr & kVerbIndependent) != 0ULL && (pfr & kConjRenyo) != 0ULL && (fl & kCopulaDesuDa) != 0ULL) return false;
     if ((pfr & kContentNoun) != 0ULL && (fl & kVerbSuffix) != 0ULL) return false;
     if ((pfr & kNounPrefix) != 0ULL &&
-        (fl & (kContentNoun | kNounSuffix | kNonIndependent | kNumber)) == 0ULL) {
+        (fl & (kContentNoun | kNounSuffix | kNonIndependent | kNumber | kVerb | kAdjective)) == 0ULL) {
         return false;
     }
     if ((pfr & kVerbPrefix) != 0ULL && (fl & kVerb) == 0ULL) return false;
     if ((pfr & kPrefix) != 0ULL && (fl & kPrefix) != 0ULL) return false;
-    if ((pfr & kNounSuffix) != 0ULL && (pfr & kCounterSuffix) == 0ULL && (fl & kNounSuffix) != 0ULL) return false;
     return true;
 }
 
@@ -662,53 +661,58 @@ inline Verdict evaluateCandidate(
             }
         }
         if (matched_top_idx < 0) exact_same_spans = false;
+        const bool same_as_top_node = matched_top_idx >= 0 &&
+            st.top_spans[static_cast<size_t>(matched_top_idx)].l == nd.l &&
+            st.top_spans[static_cast<size_t>(matched_top_idx)].r == nd.r;
 
         // --- 1A. Hard Morphotactics ---
         if (!is_ul) {
             if ((nd.src_mask & kSrcUnknown) != 0u && !st.top_has_unknown) {
                 return Verdict::kBadCandidate;
             }
-            if (m >= 2 && nd.tango_len == 1 && nd.tango && detail::isSmallKanaChar(nd.tango[0])) {
-                const bool allowed_same_span = matched_top_idx >= 0 &&
-                    st.top_spans[static_cast<size_t>(matched_top_idx)].is_small_kana_single;
-                if (!allowed_same_span) return Verdict::kBadCandidate;
-            }
-            if (pos_table) {
-                if (m >= 2 && (fl & kSymbolGeneralOrPunct) != 0ULL &&
-                    detail::isPureHiraganaSpan(input_u16, input_len, nd.s_pos, nd.e_pos)) {
-                    return Verdict::kBadCandidate;
+            if (!same_as_top_node) {
+                if (m >= 2 && nd.tango_len == 1 && nd.tango && detail::isSmallKanaChar(nd.tango[0])) {
+                    const bool allowed_same_span = matched_top_idx >= 0 &&
+                        st.top_spans[static_cast<size_t>(matched_top_idx)].is_small_kana_single;
+                    if (!allowed_same_span) return Verdict::kBadCandidate;
                 }
-                if (m >= 2 && (fl & kFiller) != 0ULL) return Verdict::kBadCandidate;
-                if ((fl & kAlienFunc) != 0ULL) {
-                    const bool same_alien = matched_top_idx >= 0 &&
-                        st.top_spans[static_cast<size_t>(matched_top_idx)].is_alien_func;
-                    if (!same_alien) return Verdict::kBadCandidate;
-                }
-                if (i == 0 && !has_any_ul) {
-                    const uint64_t t0f = st.top_first_flags;
-                    if (m >= 2 && (fl & kParticle) != 0ULL && (t0f & kParticle) == 0ULL) {
+                if (pos_table) {
+                    if (m >= 2 && (fl & kSymbolGeneralOrPunct) != 0ULL &&
+                        detail::isPureHiraganaSpan(input_u16, input_len, nd.s_pos, nd.e_pos)) {
                         return Verdict::kBadCandidate;
                     }
-                    const uint64_t hard_suffix = kVerbSuffix | kAdjectiveSuffix | kCounterSuffix | kPersonSuffix | kRegionSuffix;
-                    if ((fl & hard_suffix) != 0ULL && (t0f & hard_suffix) == 0ULL) {
-                        return Verdict::kBadCandidate;
+                    if (m >= 2 && (fl & kFiller) != 0ULL) return Verdict::kBadCandidate;
+                    if ((fl & kAlienFunc) != 0ULL) {
+                        const bool same_alien = matched_top_idx >= 0 &&
+                            st.top_spans[static_cast<size_t>(matched_top_idx)].is_alien_func;
+                        if (!same_alien) return Verdict::kBadCandidate;
                     }
-                    if ((fl & kNounSuffixGeneral) != 0ULL && (t0f & kNounSuffixGeneral) == 0ULL && m >= 2) {
-                        const uint64_t next_flags = pos_table->flagsFor(nodes[1].l);
-                        if ((next_flags & (kParticle | kCopulaDesuDa)) == 0ULL) {
+                    if (i == 0 && !has_any_ul) {
+                        const uint64_t t0f = st.top_first_flags;
+                        if (m >= 2 && (fl & kParticle) != 0ULL && (t0f & kParticle) == 0ULL) {
                             return Verdict::kBadCandidate;
                         }
-                    }
-                }
-                if (!st.input_has_digit && (fr & kNumberArabic) != 0ULL) {
-                    if (i + 1 < m) {
-                        const uint64_t next_flags = pos_table->flagsFor(nodes[i + 1].l);
-                        if ((next_flags & (kNumber | kCounterSuffix)) == 0ULL) {
+                        const uint64_t hard_suffix = kVerbSuffix | kAdjectiveSuffix | kCounterSuffix | kPersonSuffix | kRegionSuffix;
+                        if ((fl & hard_suffix) != 0ULL && (t0f & hard_suffix) == 0ULL) {
                             return Verdict::kBadCandidate;
                         }
+                        if ((fl & kNounSuffixGeneral) != 0ULL && (t0f & kNounSuffixGeneral) == 0ULL && m >= 2) {
+                            const uint64_t next_flags = pos_table->flagsFor(nodes[1].l);
+                            if ((next_flags & (kParticle | kCopulaDesuDa)) == 0ULL) {
+                                return Verdict::kBadCandidate;
+                            }
+                        }
                     }
-                    if (!all_nodes_are_number && cand_bare_arabic_count >= 2 && st.top_bare_arabic_count == 0) {
-                        return Verdict::kBadCandidate;
+                    if (!st.input_has_digit && (fr & kNumberArabic) != 0ULL) {
+                        if (i + 1 < m) {
+                            const uint64_t next_flags = pos_table->flagsFor(nodes[i + 1].l);
+                            if ((next_flags & (kNumber | kCounterSuffix)) == 0ULL) {
+                                return Verdict::kBadCandidate;
+                            }
+                        }
+                        if (!all_nodes_are_number && cand_bare_arabic_count >= 2 && st.top_bare_arabic_count == 0) {
+                            return Verdict::kBadCandidate;
+                        }
                     }
                 }
             }
@@ -722,8 +726,16 @@ inline Verdict evaluateCandidate(
             const uint64_t pfr = pos_table ? pos_table->flagsFor(prev_r) : 0ULL;
             const bool is_bnd = detail::isSafeBoundary(seg, prev_r, nd.l);
 
+            bool in_top_edges = false;
+            for (const Top1Edge& e : st.top_edges) {
+                if (e.s_pos == nd.s_pos && e.prev_r == prev_r && e.curr_l == nd.l) {
+                    in_top_edges = true;
+                    break;
+                }
+            }
+
             if (!is_ul && !prev_ul && pos_table) {
-                if (!detail::isAdjacentPairMorphotacticallyValid(pfr, fl)) {
+                if (!in_top_edges && !detail::isAdjacentPairMorphotacticallyValid(pfr, fl)) {
                     return Verdict::kBadCandidate;
                 }
                 if (i == m - 1 && dc >= detail::kEosDanglingMinDc &&
@@ -768,24 +780,15 @@ inline Verdict evaluateCandidate(
                 const bool is_ranuki = pos_table &&
                     (pfr & kIchidanRenyo) != 0ULL &&
                     (fl & kSuffixReru) != 0ULL;
-                if (!is_ranuki && dc >= detail::kEdgeSpikeMinDc) {
-                    bool in_top_edges = false;
-                    for (const Top1Edge& e : st.top_edges) {
-                        if (e.s_pos == nd.s_pos && e.prev_r == prev_r && e.curr_l == nd.l) {
-                            in_top_edges = true;
-                            break;
+                if (!is_ranuki && dc >= detail::kEdgeSpikeMinDc && !in_top_edges) {
+                    if (pos_table) {
+                        if (ec >= detail::kEdgeSpikeMinEc && (ec - base_l) >= detail::kEdgeSpikeMinExcess) {
+                            return Verdict::kBadCandidate;
                         }
-                    }
-                    if (!in_top_edges) {
-                        if (pos_table) {
-                            if (ec >= detail::kEdgeSpikeMinEc && (ec - base_l) >= detail::kEdgeSpikeMinExcess) {
-                                return Verdict::kBadCandidate;
-                            }
-                        } else {
-                            if (ec >= detail::kEdgeSpikeAgnosticMinEc &&
-                                ec >= st.top_max_edge + detail::kEdgeSpikeAgnosticDelta) {
-                                return Verdict::kBadCandidate;
-                            }
+                    } else {
+                        if (ec >= detail::kEdgeSpikeAgnosticMinEc &&
+                            ec >= st.top_max_edge + detail::kEdgeSpikeAgnosticDelta) {
+                            return Verdict::kBadCandidate;
                         }
                     }
                 }
