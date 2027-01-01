@@ -390,25 +390,49 @@ object JointCandidateFusion {
 
     private fun isAllKanji(text: String): Boolean = text.isNotEmpty() && text.all(::isKanji)
 
-    /** Only compare unedited homophones with distinct, known parts of speech.
-     * Keep mixed-script forms out: shared okurigana can indicate the same inflection.
+    /**
+     * A formal prompt can prefer a different word merely because it is written in kanji.
+     * When short, unedited homophones have different dictionary parts of speech, score
+     * their context with the standard prompt. The requested orthography prior still
+     * applies in fusion. Keep the formal prompt for matching or unknown parts of speech
+     * and mixed-script spellings, where okurigana may be shared by inflected forms.
      */
-    internal fun isContextualScriptPair(
+    internal fun contextualModelStyle(
+        style: String,
         input: String,
-        kanji: RerankCandidateInput,
-        kana: RerankCandidateInput,
+        candidates: List<RerankCandidateInput>,
+        hasExternalContext: Boolean,
         config: Config,
-    ): Boolean {
-        if (!isAllKanji(kanji.surface) || (kana.surface != input && !isAllKatakana(kana.surface))) {
-            return false
+    ): String {
+        if (!hasExternalContext || !isShortFormalReading(style, input)) return style
+        val first = candidates.firstOrNull() ?: return style
+        if (first.isUserOrLearnedExact || first.reading != input ||
+            classifyChannel(first) != EditChannel.CLEAN
+        ) return style
+        val pos = first.candidate.leftId ?: return style
+        if (pos <= 0 || pos != first.candidate.rightId) return style
+        val kanji = isAllKanji(first.surface)
+        if (!kanji && first.surface != input && !isAllKatakana(first.surface)) return style
+
+        // Compare the first plausible alternative in the other script. An unrelated
+        // lower-ranked homophone must not override a genuine spelling pair.
+        val maxDelta = (config.explicitStyleMaxViterbiDeltaUnits * 1000f).toInt()
+        for (i in 1 until candidates.size) {
+            val other = candidates[i]
+            if (other.reading != input || other.isUserOrLearnedExact ||
+                classifyChannel(other) != EditChannel.CLEAN ||
+                other.viterbiCost - first.viterbiCost > maxDelta
+            ) continue
+            val oppositeScript = if (kanji) {
+                other.surface == input || isAllKatakana(other.surface)
+            } else {
+                isAllKanji(other.surface)
+            }
+            if (!oppositeScript) continue
+            val otherPos = other.candidate.leftId ?: return style
+            return if (otherPos > 0 && otherPos == other.candidate.rightId && pos != otherPos) "standard" else style
         }
-        fun eligible(c: RerankCandidateInput): Boolean =
-            c.reading == input && !c.isUserOrLearnedExact && !c.suggestionOnly &&
-                c.alternateHypotheses.isEmpty() && classifyChannel(c) == EditChannel.CLEAN &&
-                (c.candidate.leftId?.toInt() ?: 0) > 0 && c.candidate.leftId == c.candidate.rightId
-        return eligible(kanji) && eligible(kana) && kanji.candidate.leftId != kana.candidate.leftId &&
-            kotlin.math.abs(kanji.viterbiCost.toLong() - kana.viterbiCost) <=
-                (config.explicitStyleMaxViterbiDeltaUnits * 1000f).toLong()
+        return style
     }
 
     private const val SYNTHETIC_KANA_ECHO_SCORE: Int = 6000

@@ -17,9 +17,12 @@ class CandidateRerankerCacheKeyTest {
         for (pair in listOf(listOf(mixed, kana), listOf(kana, mixed))) {
             val pool = JointCandidatePoolBuilder.buildPool(reading, pair)
             assertEquals(2, pool.size)
-            assertEquals(false, JointCandidateFusion.isContextualScriptPair(
-                reading, pool[0], pool[1], JointCandidateFusion.Config(),
-            ))
+            assertEquals(
+                "formal",
+                JointCandidateFusion.contextualModelStyle(
+                    "formal", reading, pool, hasExternalContext = true, config = JointCandidateFusion.Config(),
+                ),
+            )
         }
     }
 
@@ -59,45 +62,6 @@ class CandidateRerankerCacheKeyTest {
         assertEquals("立地", top("", pool))
         assertEquals("リッチ", top("贅沢で", pool))
         assertEquals(listOf("standard"), prompts)
-    }
-
-    @Test
-    fun formalComparisonPreservesLowerChoicesAndFallsBackOnTimeout() = runBlocking {
-        val reading = "さっき"
-        val pool = JointCandidatePoolBuilder.buildPool(reading, listOf(
-            Candidate(reading, 1, 3u, 5617, reading, leftId = 1909, rightId = 1909),
-            Candidate("殺気", 1, 3u, 7522, reading, leftId = 1851, rightId = 1851),
-            Candidate("察機", 1, 3u, 10220, reading, leftId = 1841, rightId = 1973),
-            Candidate("察器", 1, 3u, 10631, reading, leftId = 1841, rightId = 1961),
-        ))
-        var timeout = false
-        val scorer = object : ProseLmScorer {
-            override val isLoaded = true
-            override suspend fun scoreCandidates(
-                leftContext: String, rightContext: String, rawInput: String,
-                candidates: List<String>, style: String, timeoutMs: Long,
-            ): ProseScoreResult {
-                assertEquals("standard", style)
-                assertEquals(listOf("さっき", "殺気"), candidates)
-                return ProseScoreResult(floatArrayOf(-9.729094f, -14.38218f), 0.0, timeout)
-            }
-        }
-        val scores = mapOf(
-            "さっき" to -13.002092f, "殺気" to -12.120524f,
-            "察機" to -21.0124f, "察器" to -20.995611f,
-        )
-        val reranker = ProseBayesianCandidateReranker(scorer)
-        suspend fun outcome() = reranker.rerankOutcomeWithPrecomputedScores(
-            "ほんの", "", reading, "formal", pool, scores,
-        )!!
-        val compared = outcome()
-        timeout = true
-        val original = outcome()
-        assertEquals(listOf("殺気", "さっき"), original.candidates.take(2).map { it.string })
-        assertEquals(listOf("さっき", "殺気"), compared.candidates.take(2).map { it.string })
-        assertEquals(4, compared.candidates.size)
-        assertEquals(original.candidates.drop(2), compared.candidates.drop(2))
-        assertEquals(original.prunedSurfaces, compared.prunedSurfaces)
     }
 
     @Test

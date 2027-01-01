@@ -3,7 +3,6 @@ package com.kazumaproject.markdownhelperkeyboard.joint_ime
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
-import kotlin.time.TimeSource
 
 /** Outcome of Layer C reranking including surfaces explicitly pruned by the LM naturalness gate. */
 data class RerankOutcome(
@@ -638,18 +637,20 @@ class ProseBayesianCandidateReranker(
         if (!scorer.isLoaded || candidates.size <= 1) return null
         val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
         val clippedRight = CandidateReranker.clipRightContext(rightContext)
-        val compareStart = if (JointCandidateFusion.isShortFormalReading(style, rawInput) &&
-            JointCandidateFusion.hasEffectiveExternalContext(clippedLeft, clippedRight)
-        ) TimeSource.Monotonic.markNow() else null
+        val hasExtCtx = JointCandidateFusion.hasEffectiveExternalContext(clippedLeft, clippedRight)
+        val modelStyle = JointCandidateFusion.contextualModelStyle(
+            style, rawInput, candidates, hasExtCtx, fusionConfig,
+        )
         val surfaces = candidates.map { it.surface }
         val windowed = CandidateReranker.windowUltraLongCandidates(clippedLeft, surfaces)
-        val canReusePrecomputed = !windowed.didWindow &&
+        // Beam scores include the original style prefix.
+        val canReusePrecomputed = modelStyle == style && !windowed.didWindow &&
             precomputedLmScores.isNotEmpty() &&
             CandidateReranker.canSafelyReusePrecomputedScores(
                 clippedLeft = clippedLeft,
                 clippedRight = clippedRight,
                 rawInput = rawInput,
-                style = style,
+                style = modelStyle,
                 precomputedSurfaces = precomputedLmScores.keys,
                 candidateSurfaces = surfaces,
                 isProseMode = scorer.isProseMode,
@@ -693,7 +694,7 @@ class ProseBayesianCandidateReranker(
                     rightContext = clippedRight,
                     rawInput = rawInput,
                     candidates = querySurfaces,
-                    style = style,
+                    style = modelStyle,
                     timeoutMs = timeoutMs,
                     expectedRevision = expectedRevision,
                 ) ?: return null
@@ -724,7 +725,7 @@ class ProseBayesianCandidateReranker(
                     rightContext = clippedRight,
                     rawInput = rawInput,
                     candidates = windowed.candidates,
-                    style = style,
+                    style = modelStyle,
                     timeoutMs = timeoutMs,
                     expectedRevision = expectedRevision,
                 ) ?: return null
@@ -744,7 +745,7 @@ class ProseBayesianCandidateReranker(
                 rightContext = clippedRight,
                 rawInput = rawInput,
                 candidates = windowed.candidates,
-                style = style,
+                style = modelStyle,
                 timeoutMs = timeoutMs,
                 expectedRevision = expectedRevision,
             ) ?: return null
@@ -758,7 +759,6 @@ class ProseBayesianCandidateReranker(
             }
             result.scores
         }
-        val hasExtCtx = JointCandidateFusion.hasEffectiveExternalContext(clippedLeft, clippedRight)
         val fusionResult = JointCandidateFusion.fuseAndRankWithPruning(
             candidates = candidates,
             lmScores = scores,
@@ -770,27 +770,7 @@ class ProseBayesianCandidateReranker(
             posClassTable = posClassTableProvider(),
             tokenLogProbs = resolvedTokenLogProbs,
         ) ?: return null
-        var fused = fusionResult.ranked
-        if (compareStart != null && fused.size >= 2) {
-            val first = fused[0].input
-            val second = fused[1].input
-            val incumbent = candidates.first().surface
-            if ((first.surface == incumbent || second.surface == incumbent) &&
-                JointCandidateFusion.isContextualScriptPair(rawInput, first, second, fusionConfig)
-            ) {
-                // Keep the original prompt's pruning and all lower ranks. Only the first
-                // two surviving candidates can exchange places, within the original budget.
-                val pair = if (first.surface == incumbent) listOf(first, second) else listOf(second, first)
-                val remaining = timeoutMs - compareStart.elapsedNow().inWholeMilliseconds
-                if (remaining > 0 && preferKanaInContext(
-                        clippedLeft, clippedRight, rawInput, style, pair, second.surface,
-                        remaining, expectedRevision,
-                    ) && compareStart.elapsedNow().inWholeMilliseconds < timeoutMs
-                ) {
-                    fused = fused.toMutableList().also { java.util.Collections.swap(it, 0, 1) }
-                }
-            }
-        }
+        val fused = fusionResult.ranked
         if (com.kazumaproject.markdownhelperkeyboard.BuildConfig.DEBUG && fused.size >= 2) {
             if (fused[0].input.surface != candidates.firstOrNull()?.surface) {
                 timber.log.Timber.d(
@@ -830,34 +810,6 @@ class ProseBayesianCandidateReranker(
             candidates = fused.map { it.input.candidate },
             prunedSurfaces = fusionResult.prunedSurfaces,
         )
-    }
-
-    private suspend fun preferKanaInContext(
-        left: String,
-        right: String,
-        input: String,
-        style: String,
-        pair: List<RerankCandidateInput>,
-        kana: String,
-        remainingMs: Long,
-        expectedRevision: Long,
-    ): Boolean {
-        // Beam scores use the formal prefix. Reusing them here would repeat its bias.
-        val neutral = scorer.scoreCandidates(
-            left, right, input, pair.map { it.surface }, "standard", remainingMs, expectedRevision,
-        ) ?: return false
-        if (neutral.timedOut) return false
-        val comparison = JointCandidateFusion.fuseAndRankWithPruning(
-            candidates = pair,
-            lmScores = neutral.scores,
-            config = fusionConfig,
-            hasExternalContext = true,
-            hasRightContext = right.isNotBlank(),
-            rawInputLength = input.length,
-            style = style,
-            posClassTable = posClassTableProvider(),
-        )
-        return comparison?.ranked?.firstOrNull()?.input?.surface == kana
     }
 
     override suspend fun decodeChunkLattice(
