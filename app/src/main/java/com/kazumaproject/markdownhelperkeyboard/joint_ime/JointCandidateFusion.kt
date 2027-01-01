@@ -917,11 +917,15 @@ object JointCandidateFusion {
                     val reference = if (competesWithNumeral &&
                         numeralTwin != null && numeralTwin.finalScore > incumbentCandidate.finalScore
                     ) numeralTwin else incumbentCandidate
+                    val sharedContext = !hasAnyContext && !competesWithNumeral &&
+                        incumbentIsClean && challenger.channel == EditChannel.CLEAN &&
+                        challenger.input.reading.length == rawInputLength &&
+                        hasSharedPhraseContext(incumbent, challenger.input)
                     if (canPromoteChallengerOverIncumbent(
                             challenger = challenger,
                             incumbent = reference,
                             incumbentIsClean = incumbentIsClean,
-                            hasExternalContext = hasExternalContext,
+                            hasExternalContext = hasExternalContext || sharedContext,
                             hasRightContext = hasRightContext,
                             rawInputLength = rawInputLength,
                             config = config,
@@ -1099,6 +1103,48 @@ object JointCandidateFusion {
             }
         }
         return FusionResult(ranked = kept, prunedSurfaces = prunedSurfaces)
+    }
+
+    /**
+     * A sentence can supply its own context. Require a single kanji word between a
+     * shared particle and a shared kana ending. Both boundaries must be unambiguous
+     * in the reading, even when the caller does not collect conversion segments.
+     */
+    private fun hasSharedPhraseContext(a: RerankCandidateInput, b: RerankCandidateInput): Boolean {
+        if (a.reading != b.reading || a.isStandaloneUnigram || b.isStandaloneUnigram ||
+            a.candidate.type != CANDIDATE_TYPE_CONVERSION || b.candidate.type != CANDIDATE_TYPE_CONVERSION ||
+            a.candidate.dictionaryOrigins.isNotEmpty() || b.candidate.dictionaryOrigins.isNotEmpty()
+        ) return false
+        val x = a.surface
+        val y = b.surface
+        val limit = minOf(x.length, y.length)
+        if (limit <= 1 || x[0] != y[0] || x.last() != y.last() || x.last() !in 'ぁ'..'ゖ') return false
+
+        // Match the complete differing word. Preserve the spelling of names that
+        // differ only in part of a kanji compound.
+        fun isKanji(ch: Char) = ch in '\u4E00'..'\u9FFF' || ch == '々'
+        var start = 1
+        while (start < limit && x[start] == y[start]) start++
+        if (start == limit) return false
+        val pos = start - 1
+        if (pos <= 0 || x[pos] !in CASE_PARTICLES + "はも" || !isKanji(x[pos - 1]) ||
+            isCopulaDeAt(x, pos) || isCopulaDeAt(y, pos)
+        ) return false
+
+        var tail = 0
+        while (tail < limit - start && x[x.lastIndex - tail] == y[y.lastIndex - tail]) {
+            if (x[x.lastIndex - tail] !in 'ぁ'..'ゖ') return false
+            tail++
+        }
+        if (tail == 0 || tail == limit - start) return false
+        for (i in start until x.length - tail) if (!isKanji(x[i])) return false
+        for (i in start until y.length - tail) if (!isKanji(y[i])) return false
+
+        val readingEnd = a.reading.length - tail
+        if (!x.regionMatches(x.length - tail, a.reading, readingEnd, tail)) return false
+        val boundary = a.reading.indexOf(x[pos])
+        return boundary > 0 && boundary + 1 < readingEnd &&
+            boundary == a.reading.lastIndexOf(x[pos], readingEnd - 1)
     }
 
     private fun isStandardLongHiraganaKanjiGuard(
