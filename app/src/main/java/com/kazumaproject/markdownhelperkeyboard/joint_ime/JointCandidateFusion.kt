@@ -4,9 +4,16 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_EXACT_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_LITERAL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KATAKANA
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_LEARNED_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_READING_CORRECTION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_TEXT_MACRO
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_TEMPLATE
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassFlags
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.NumeralCounterOrthography
 import kotlin.math.sqrt
@@ -196,6 +203,20 @@ object JointCandidateFusion {
          */
         val pureOmissionWithRightPromotionMarginNats: Float = 1.50f,
         val pureOmissionWithRightMinLmAdvantageNats: Float = 2.00f,
+        /**
+         * Layer 3 LM naturalness pruning gate for Rank #2+ candidates. Never prunes Rank #1,
+         * user/learned/template/macro entries, standalone unigrams, literal kana echoes, or
+         * numeral orthography twins of kept candidates.
+         */
+        val enableLmNaturalnessGate: Boolean = true,
+        val lmHardPruneBaseNats: Float = 10.5f,
+        val lmHardPrunePerCharNats: Float = 0.25f,
+        val lmJointPruneNats: Float = 6.5f,
+        val lmJointPrunePerCharNats: Float = 0.20f,
+        val lmJointPruneMinViterbiDelta: Int = 1500,
+        val lmShortWordExtraNats: Float = 3.5f,
+        val lmSuppressedTypoPruneNats: Float = 4.0f,
+        val lmHardPruneMaxViterbiAdvantage: Int = 500,
     )
 
     const val DEFAULT_CLEAN_TYPO_MAX_VITERBI_EXCESS: Int = 500
@@ -330,6 +351,11 @@ object JointCandidateFusion {
         val channel: EditChannel = EditChannel.CLEAN,
     )
 
+    data class FusionResult(
+        val ranked: List<FusedCandidate>,
+        val prunedSurfaces: Set<String>,
+    )
+
     internal fun classifyChannel(input: RerankCandidateInput): EditChannel {
         if (input.sourceBucket == CandidatePoolBucket.LAYER_B_NEURAL) {
             return EditChannel.LAYER_B_NEURAL
@@ -367,7 +393,30 @@ object JointCandidateFusion {
         hasRightContext: Boolean = false,
         learningStrength: LearningStrength = LearningStrength.HIGH,
         style: String = "standard",
-    ): List<FusedCandidate>? {
+        posClassTable: PosClassTable? = null,
+    ): List<FusedCandidate>? = fuseAndRankWithPruning(
+        candidates = candidates,
+        lmScores = lmScores,
+        config = config,
+        hasExternalContext = hasExternalContext,
+        rawInputLength = rawInputLength,
+        hasRightContext = hasRightContext,
+        learningStrength = learningStrength,
+        style = style,
+        posClassTable = posClassTable,
+    )?.ranked
+
+    fun fuseAndRankWithPruning(
+        candidates: List<RerankCandidateInput>,
+        lmScores: FloatArray,
+        config: Config = Config(),
+        hasExternalContext: Boolean = false,
+        rawInputLength: Int = candidates.firstOrNull()?.reading?.length ?: 0,
+        hasRightContext: Boolean = false,
+        learningStrength: LearningStrength = LearningStrength.HIGH,
+        style: String = "standard",
+        posClassTable: PosClassTable? = null,
+    ): FusionResult? {
         if (candidates.isEmpty() || lmScores.size != candidates.size) return null
         for (s in lmScores) {
             if (s.isNaN() || s.isInfinite()) return null
@@ -781,7 +830,72 @@ object JointCandidateFusion {
             addUnique(unProtected)
             addUnique(suppressed)
         }
-        return combined
+        if (!config.enableLmNaturalnessGate || combined.size <= 1) {
+            return FusionResult(ranked = combined, prunedSurfaces = emptySet())
+        }
+        val refLm = maxOf(combined[0].lmScore, maxActiveLm)
+        val refVit = minActiveVit
+        val rank1 = combined[0]
+        val anchorVit = if (isPinnedExact(rank1.input)) minActiveVit else rank1.input.viterbiCost
+        val kept = ArrayList<FusedCandidate>(combined.size)
+        val keptNumeralRefs = ArrayList<FusedCandidate>(4)
+        val prunedSurfaces = LinkedHashSet<String>()
+        kept.add(rank1)
+        if (NumeralCounterOrthography.mayContainNumeralChar(rank1.input.surface)) {
+            keptNumeralRefs.add(rank1)
+        }
+
+        for (idx in 1 until combined.size) {
+            val item = combined[idx]
+            val c = item.input
+            val cand = c.candidate
+            val isProtectedOrigin = c.isUserOrLearnedExact ||
+                cand.type == CANDIDATE_TYPE_USER_DICTIONARY ||
+                cand.type == CANDIDATE_TYPE_LEARNED_DICTIONARY ||
+                cand.type == CANDIDATE_TYPE_USER_TEMPLATE ||
+                cand.type == CANDIDATE_TYPE_TEXT_MACRO ||
+                CandidateDictionaryOrigin.USER_DICTIONARY in cand.dictionaryOrigins ||
+                CandidateDictionaryOrigin.LEARNED_DICTIONARY in cand.dictionaryOrigins ||
+                CandidateDictionaryOrigin.USER_TEMPLATE in cand.dictionaryOrigins
+            val isLiteralKanaEcho = (c.surface == c.reading && isAllHiragana(c.surface)) ||
+                cand.type == CANDIDATE_TYPE_KANA_LITERAL ||
+                cand.type == CANDIDATE_TYPE_KATAKANA
+            val mayHaveNumeral = NumeralCounterOrthography.mayContainNumeralChar(c.surface)
+            val isNumeralTwin = mayHaveNumeral && keptNumeralRefs.any { ref ->
+                NumeralCounterOrthography.isNumeralOrthographyPair(
+                    surfaceA = c.surface,
+                    surfaceB = ref.input.surface,
+                    reading = c.reading,
+                )
+            }
+            if (isProtectedOrigin || c.isStandaloneUnigram || isLiteralKanaEcho || isNumeralTwin) {
+                kept.add(item)
+                if (mayHaveNumeral) keptNumeralRefs.add(item)
+                continue
+            }
+            val lmGap = refLm - item.lmScore
+            val vitDelta = c.viterbiCost - refVit
+            val isPerson = posClassTable?.let { pct ->
+                cand.leftId?.let { lid ->
+                    (pct.flagsFor(lid.toInt()) and PosClassFlags.PROPER_NOUN_PERSON) != 0L
+                } == true
+            } == true
+            val extraNats = (if (rawInputLength <= SHORT_KANA_GUARD_MAX_LENGTH) config.lmShortWordExtraNats else 0f) +
+                (if (isPerson) config.lmShortWordExtraNats else 0f)
+            val hardThreshold = config.lmHardPruneBaseNats + config.lmHardPrunePerCharNats * rawInputLength + extraNats
+            val jointThreshold = config.lmJointPruneNats + config.lmJointPrunePerCharNats * rawInputLength + extraNats
+            val isSuppressed = item.finalScore <= -1000f
+            val shouldPrune = (isSuppressed && lmGap >= config.lmSuppressedTypoPruneNats) ||
+                (lmGap >= hardThreshold && c.viterbiCost >= anchorVit - config.lmHardPruneMaxViterbiAdvantage) ||
+                (!isPerson && lmGap >= jointThreshold && vitDelta >= config.lmJointPruneMinViterbiDelta)
+            if (shouldPrune) {
+                prunedSurfaces.add(c.surface)
+            } else {
+                kept.add(item)
+                if (mayHaveNumeral) keptNumeralRefs.add(item)
+            }
+        }
+        return FusionResult(ranked = kept, prunedSurfaces = prunedSurfaces)
     }
 
     private fun isStandardLongHiraganaKanjiGuard(

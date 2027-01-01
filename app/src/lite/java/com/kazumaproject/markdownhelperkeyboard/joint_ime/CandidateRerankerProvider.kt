@@ -2,6 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import android.content.Context
 import android.net.Uri
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import java.io.File
 
 /**
@@ -33,6 +34,9 @@ object CandidateRerankerProvider {
 
     fun findInstalledModel(@Suppress("UNUSED_PARAMETER") context: Context): File? = null
 
-    fun create(@Suppress("UNUSED_PARAMETER") context: Context): CandidateReranker =
+    fun create(
+        @Suppress("UNUSED_PARAMETER") context: Context,
+        @Suppress("UNUSED_PARAMETER") posClassTableProvider: () -> PosClassTable? = { null },
+    ): CandidateReranker =
         CandidateReranker.NO_OP
 }

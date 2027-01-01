@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.preference.PreferenceManager
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -256,8 +257,14 @@ object CandidateRerankerProvider {
         return null
     }
 
-    fun create(context: Context): CandidateReranker =
-        LazyAiRuntimeCandidateReranker(context.applicationContext)
+    fun create(
+        context: Context,
+        posClassTableProvider: () -> PosClassTable? = { null },
+    ): CandidateReranker =
+        LazyAiRuntimeCandidateReranker(
+            appContext = context.applicationContext,
+            posClassTableProvider = posClassTableProvider,
+        )
 
     internal fun createForTest(
         context: Context,
@@ -266,6 +273,7 @@ object CandidateRerankerProvider {
         readThreads: () -> Int = { 2 },
         findModel: () -> File?,
         ensureModel: (checkCancelled: () -> Unit) -> File?,
+        posClassTableProvider: () -> PosClassTable? = { null },
     ): CandidateReranker = LazyAiRuntimeCandidateReranker(
         appContext = context,
         scorerOverride = scorer,
@@ -273,6 +281,7 @@ object CandidateRerankerProvider {
         configuredThreadsProvider = readThreads,
         installedModelFinder = findModel,
         ensureModelReadyProvider = ensureModel,
+        posClassTableProvider = posClassTableProvider,
     )
 
     /**
@@ -283,13 +292,14 @@ object CandidateRerankerProvider {
         ggufFile: File,
         threads: Int = 2,
         fusionConfig: JointCandidateFusion.Config = JointCandidateFusion.Config(),
+        posClassTableProvider: () -> PosClassTable? = { null },
     ): Pair<CandidateReranker, AiRuntimeProseLmScorer>? {
         val scorer = AiRuntimeProseLmScorer(defaultThreads = threads)
         if (!scorer.load(ggufFile.absolutePath, threads)) {
             scorer.close()
             return null
         }
-        return ProseBayesianCandidateReranker(scorer, fusionConfig) to scorer
+        return ProseBayesianCandidateReranker(scorer, fusionConfig, posClassTableProvider) to scorer
     }
 
     internal fun buildRerankCacheKey(
@@ -337,6 +347,11 @@ object CandidateRerankerProvider {
         val hypothesisIndex: Int = 0,
     )
 
+    internal data class CachedRerankEntry(
+        val selections: List<CachedRerankSelection>,
+        val prunedSurfaces: Set<String> = emptySet(),
+    )
+
     internal fun encodeRerankCacheSelection(
         reranked: List<Candidate>,
         candidates: List<RerankCandidateInput>,
@@ -379,6 +394,28 @@ object CandidateRerankerProvider {
             resolved.add(cand)
         }
         return if (resolved.size == candidates.size) resolved else null
+    }
+
+    internal fun resolveRerankCacheOutcome(
+        entry: CachedRerankEntry,
+        candidates: List<RerankCandidateInput>,
+    ): RerankOutcome? {
+        val bySurface = candidates.associateBy { it.surface }
+        val resolved = ArrayList<Candidate>(entry.selections.size)
+        val selectedSurfaces = HashSet<String>(entry.selections.size * 2)
+        for (sel in entry.selections) {
+            val item = bySurface[sel.surface] ?: return null
+            val cand = if (sel.hypothesisIndex == 0) {
+                item.candidate
+            } else {
+                item.alternateHypotheses.getOrNull(sel.hypothesisIndex - 1)?.candidate ?: return null
+            }
+            selectedSurfaces.add(sel.surface)
+            resolved.add(cand)
+        }
+        if (entry.prunedSurfaces.any { it !in bySurface || it in selectedSurfaces }) return null
+        if (resolved.size + entry.prunedSurfaces.size != candidates.size) return null
+        return RerankOutcome(candidates = resolved, prunedSurfaces = entry.prunedSurfaces)
     }
 
     internal fun buildBeamCacheKey(
@@ -437,6 +474,7 @@ private class LazyAiRuntimeCandidateReranker(
     private val configuredThreadsProvider: (() -> Int)? = null,
     private val installedModelFinder: (() -> File?)? = null,
     private val ensureModelReadyProvider: ((checkCancelled: () -> Unit) -> File?)? = null,
+    private val posClassTableProvider: () -> PosClassTable? = { null },
 ) : CandidateReranker {
 
     private companion object {
@@ -487,11 +525,11 @@ private class LazyAiRuntimeCandidateReranker(
     @Volatile
     private var closed: Boolean = false
     private val scorer = scorerOverride ?: AiRuntimeProseLmScorer(defaultThreads = threads)
-    private val delegate = ProseBayesianCandidateReranker(scorer, fusionConfig)
+    private val delegate = ProseBayesianCandidateReranker(scorer, fusionConfig, posClassTableProvider)
     private val cacheLock = Any()
-    private val rerankCache = object : LinkedHashMap<String, List<CandidateRerankerProvider.CachedRerankSelection>>(64, 0.75f, true) {
+    private val rerankCache = object : LinkedHashMap<String, CandidateRerankerProvider.CachedRerankEntry>(64, 0.75f, true) {
         override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<String, List<CandidateRerankerProvider.CachedRerankSelection>>?,
+            eldest: MutableMap.MutableEntry<String, CandidateRerankerProvider.CachedRerankEntry>?,
         ): Boolean = size > 64
     }
     // Match the final-order cache so intermediate readings of a long sentence
@@ -541,11 +579,25 @@ private class LazyAiRuntimeCandidateReranker(
         rawInput: String,
         style: String,
         candidates: List<RerankCandidateInput>,
-    ): List<Candidate>? {
+    ): List<Candidate>? = getCachedRerankOutcome(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        style = style,
+        candidates = candidates,
+    )?.candidates
+
+    override fun getCachedRerankOutcome(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String,
+        candidates: List<RerankCandidateInput>,
+    ): RerankOutcome? {
         if (!isReady || candidates.size <= 1) return null
         val key = buildCacheKey(leftContext, rightContext, rawInput, style, candidates)
-        val selections = synchronized(cacheLock) { rerankCache[key] } ?: return null
-        return CandidateRerankerProvider.resolveRerankCacheSelection(selections, candidates)
+        val entry = synchronized(cacheLock) { rerankCache[key] } ?: return null
+        return CandidateRerankerProvider.resolveRerankCacheOutcome(entry, candidates)
     }
 
     override suspend fun syncEnabled(enabled: Boolean): Boolean {
@@ -757,14 +809,53 @@ private class LazyAiRuntimeCandidateReranker(
         precomputedLmScores: Map<String, Float>,
         timeoutMs: Long,
         expectedRevision: Long,
-    ): List<Candidate>? {
+    ): List<Candidate>? = rerankOutcomeWithPrecomputedScores(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        style = style,
+        candidates = candidates,
+        precomputedLmScores = precomputedLmScores,
+        timeoutMs = timeoutMs,
+        expectedRevision = expectedRevision,
+    )?.candidates
+
+    override suspend fun rerankOutcome(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String,
+        candidates: List<RerankCandidateInput>,
+        timeoutMs: Long,
+        expectedRevision: Long,
+    ): RerankOutcome? = rerankOutcomeWithPrecomputedScores(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        style = style,
+        candidates = candidates,
+        precomputedLmScores = emptyMap(),
+        timeoutMs = timeoutMs,
+        expectedRevision = expectedRevision,
+    )
+
+    override suspend fun rerankOutcomeWithPrecomputedScores(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String,
+        candidates: List<RerankCandidateInput>,
+        precomputedLmScores: Map<String, Float>,
+        timeoutMs: Long,
+        expectedRevision: Long,
+    ): RerankOutcome? {
         if (!isReady || candidates.size <= 1) return null
         val effectiveStyle = style.ifEmpty { "standard" }
-        getCachedRerank(leftContext, rightContext, rawInput, effectiveStyle, candidates)?.let { return it }
+        getCachedRerankOutcome(leftContext, rightContext, rawInput, effectiveStyle, candidates)?.let { return it }
         val startGen = disableGeneration.get()
         val t0 = System.nanoTime()
         val beforeTop1 = candidates.firstOrNull()?.surface
-        val reranked = delegate.rerankWithPrecomputedScores(
+        val outcome = delegate.rerankOutcomeWithPrecomputedScores(
             leftContext = leftContext,
             rightContext = rightContext,
             rawInput = rawInput,
@@ -775,22 +866,26 @@ private class LazyAiRuntimeCandidateReranker(
             expectedRevision = expectedRevision,
         )
         val elapsedMs = (System.nanoTime() - t0) / 1e6
-        if (reranked != null) {
+        if (outcome != null) {
             val key = buildCacheKey(leftContext, rightContext, rawInput, effectiveStyle, candidates)
             synchronized(cacheLock) {
                 if (!closed && disableGeneration.get() == startGen && scorer.isLoaded) {
-                    rerankCache[key] = CandidateRerankerProvider.encodeRerankCacheSelection(reranked, candidates)
+                    rerankCache[key] = CandidateRerankerProvider.CachedRerankEntry(
+                        selections = CandidateRerankerProvider.encodeRerankCacheSelection(outcome.candidates, candidates),
+                        prunedSurfaces = if (outcome.prunedSurfaces.isEmpty()) emptySet() else outcome.prunedSurfaces.toSet(),
+                    )
                 }
             }
             Timber.d(
-                "JointReranker: K=%d %.1fms style=%s left='%s'(%d) '%s' -> '%s' (was '%s')",
+                "JointReranker: K=%d pruned=%d %.1fms style=%s left='%s'(%d) '%s' -> '%s' (was '%s')",
                 candidates.size,
+                outcome.prunedSurfaces.size,
                 elapsedMs,
                 effectiveStyle,
                 leftContext.takeLast(8),
                 leftContext.length,
                 rawInput,
-                reranked.firstOrNull()?.string,
+                outcome.candidates.firstOrNull()?.string,
                 beforeTop1,
             )
         } else {
@@ -804,7 +899,7 @@ private class LazyAiRuntimeCandidateReranker(
                 beforeTop1,
             )
         }
-        return reranked
+        return outcome
     }
 
     override suspend fun decodeChunkLattice(

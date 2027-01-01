@@ -1,7 +1,14 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
+
+/** Outcome of Layer C reranking including surfaces explicitly pruned by the LM naturalness gate. */
+data class RerankOutcome(
+    val candidates: List<Candidate>,
+    val prunedSurfaces: Set<String> = emptySet(),
+)
 
 /** Provenance bucket inside the unified Layer A + Layer B candidate pool (scalable K up to 32). */
 enum class CandidatePoolBucket {
@@ -156,6 +163,20 @@ interface CandidateReranker {
         candidates: List<RerankCandidateInput>,
     ): List<Candidate>? = null
 
+    fun getCachedRerankOutcome(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String = "standard",
+        candidates: List<RerankCandidateInput>,
+    ): RerankOutcome? = getCachedRerank(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        style = style,
+        candidates = candidates,
+    )?.let { RerankOutcome(candidates = it) }
+
     suspend fun rerank(
         leftContext: String,
         rightContext: String,
@@ -165,6 +186,24 @@ interface CandidateReranker {
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
         expectedRevision: Long = 0L,
     ): List<Candidate>?
+
+    suspend fun rerankOutcome(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String = "",
+        candidates: List<RerankCandidateInput>,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        expectedRevision: Long = 0L,
+    ): RerankOutcome? = rerank(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        style = style,
+        candidates = candidates,
+        timeoutMs = timeoutMs,
+        expectedRevision = expectedRevision,
+    )?.let { RerankOutcome(candidates = it) }
 
     /**
      * Reranks [candidates] while reusing exact LM log-likelihood scores already computed under the
@@ -189,6 +228,26 @@ interface CandidateReranker {
         timeoutMs = timeoutMs,
         expectedRevision = expectedRevision,
     )
+
+    suspend fun rerankOutcomeWithPrecomputedScores(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String = "",
+        candidates: List<RerankCandidateInput>,
+        precomputedLmScores: Map<String, Float> = emptyMap(),
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        expectedRevision: Long = 0L,
+    ): RerankOutcome? = rerankWithPrecomputedScores(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        style = style,
+        candidates = candidates,
+        precomputedLmScores = precomputedLmScores,
+        timeoutMs = timeoutMs,
+        expectedRevision = expectedRevision,
+    )?.let { RerankOutcome(candidates = it) }
 
     /**
      * Phase 1b (+0 MB): Optional left-to-right chunk-lattice beam decode using the already-loaded
@@ -425,6 +484,7 @@ interface CandidateReranker {
 class ProseBayesianCandidateReranker(
     private val scorer: ProseLmScorer,
     private val fusionConfig: JointCandidateFusion.Config = JointCandidateFusion.Config(),
+    private val posClassTableProvider: () -> PosClassTable? = { null },
 ) : CandidateReranker {
 
     override val isReady: Boolean
@@ -462,7 +522,46 @@ class ProseBayesianCandidateReranker(
         precomputedLmScores: Map<String, Float>,
         timeoutMs: Long,
         expectedRevision: Long,
-    ): List<Candidate>? {
+    ): List<Candidate>? = rerankOutcomeWithPrecomputedScores(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        style = style,
+        candidates = candidates,
+        precomputedLmScores = precomputedLmScores,
+        timeoutMs = timeoutMs,
+        expectedRevision = expectedRevision,
+    )?.candidates
+
+    override suspend fun rerankOutcome(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String,
+        candidates: List<RerankCandidateInput>,
+        timeoutMs: Long,
+        expectedRevision: Long,
+    ): RerankOutcome? = rerankOutcomeWithPrecomputedScores(
+        leftContext = leftContext,
+        rightContext = rightContext,
+        rawInput = rawInput,
+        style = style,
+        candidates = candidates,
+        precomputedLmScores = emptyMap(),
+        timeoutMs = timeoutMs,
+        expectedRevision = expectedRevision,
+    )
+
+    override suspend fun rerankOutcomeWithPrecomputedScores(
+        leftContext: String,
+        rightContext: String,
+        rawInput: String,
+        style: String,
+        candidates: List<RerankCandidateInput>,
+        precomputedLmScores: Map<String, Float>,
+        timeoutMs: Long,
+        expectedRevision: Long,
+    ): RerankOutcome? {
         if (!scorer.isLoaded || candidates.size <= 1) return null
         val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
         val clippedRight = CandidateReranker.clipRightContext(rightContext)
@@ -557,7 +656,7 @@ class ProseBayesianCandidateReranker(
             result.scores
         }
         val hasExtCtx = JointCandidateFusion.hasEffectiveExternalContext(clippedLeft, clippedRight)
-        val fused = JointCandidateFusion.fuseAndRank(
+        val fusionResult = JointCandidateFusion.fuseAndRankWithPruning(
             candidates = candidates,
             lmScores = scores,
             config = fusionConfig,
@@ -565,11 +664,13 @@ class ProseBayesianCandidateReranker(
             rawInputLength = rawInput.length,
             hasRightContext = clippedRight.isNotBlank(),
             style = style,
+            posClassTable = posClassTableProvider(),
         ) ?: return null
+        val fused = fusionResult.ranked
         if (com.kazumaproject.markdownhelperkeyboard.BuildConfig.DEBUG && fused.size >= 2) {
             if (fused[0].input.surface != candidates.firstOrNull()?.surface) {
                 timber.log.Timber.d(
-                    "JointRerankerFlip: '%s' ctx=%b top1=%s(lm=%.2f,vit=%d,fin=%.2f,ch=%s) vs top2=%s(lm=%.2f,vit=%d,fin=%.2f,ch=%s)",
+                    "JointRerankerFlip: '%s' ctx=%b top1=%s(lm=%.2f,vit=%d,fin=%.2f,ch=%s) vs top2=%s(lm=%.2f,vit=%d,fin=%.2f,ch=%s) pruned=%d",
                     rawInput,
                     hasExtCtx,
                     fused[0].input.surface,
@@ -582,10 +683,11 @@ class ProseBayesianCandidateReranker(
                     fused[1].input.viterbiCost,
                     fused[1].finalScore,
                     fused[1].channel,
+                    fusionResult.prunedSurfaces.size,
                 )
             } else if (fused[1].finalScore > fused[0].finalScore) {
                 timber.log.Timber.d(
-                    "JointRerankerHold: '%s' ctx=%b kept=%s(lm=%.2f,vit=%d,fin=%.2f) over=%s(lm=%.2f,vit=%d,fin=%.2f)",
+                    "JointRerankerHold: '%s' ctx=%b kept=%s(lm=%.2f,vit=%d,fin=%.2f) over=%s(lm=%.2f,vit=%d,fin=%.2f) pruned=%d",
                     rawInput,
                     hasExtCtx,
                     fused[0].input.surface,
@@ -596,10 +698,14 @@ class ProseBayesianCandidateReranker(
                     fused[1].lmScore,
                     fused[1].input.viterbiCost,
                     fused[1].finalScore,
+                    fusionResult.prunedSurfaces.size,
                 )
             }
         }
-        return fused.map { it.input.candidate }
+        return RerankOutcome(
+            candidates = fused.map { it.input.candidate },
+            prunedSurfaces = fusionResult.prunedSurfaces,
+        )
     }
 
     override suspend fun decodeChunkLattice(

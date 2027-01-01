@@ -4,6 +4,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.BigramContex
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_EXACT_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_LITERAL
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_TYPO_CORRECTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KATAKANA
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_LEARNED_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_READING_CORRECTION
@@ -11,6 +12,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_TEMPLATE
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CleanOmissionQuotaPolicy
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ExactInputCandidatePromotionPolicy
@@ -450,13 +452,24 @@ object JointCandidatePoolBuilder {
         return ArrayList(bySurface.values)
     }
 
+    private fun isPrunableRemainderCandidate(c: Candidate): Boolean {
+        if (c.type != CANDIDATE_TYPE_CONVERSION && c.type != CANDIDATE_TYPE_KANA_TYPO_CORRECTION) return false
+        if (c.standaloneUnigramMatched) return false
+        return CandidateDictionaryOrigin.USER_DICTIONARY !in c.dictionaryOrigins &&
+            CandidateDictionaryOrigin.LEARNED_DICTIONARY !in c.dictionaryOrigins &&
+            CandidateDictionaryOrigin.USER_TEMPLATE !in c.dictionaryOrigins
+    }
+
     /**
      * Places [rerankedPool] at the head of the candidate list while preserving every other
-     * candidate from [originalCandidates] in its original order (deduplicating by surface string).
+     * candidate from [originalCandidates] in its original order (deduplicating by surface string),
+     * skipping prunable conversion/typo surfaces in [excludedSurfaces] so LM-pruned garbage never
+     * resurrects from the remainder.
      */
     fun mergeRerankedWithRemainder(
         rerankedPool: List<Candidate>,
         originalCandidates: List<Candidate>,
+        excludedSurfaces: Set<String> = emptySet(),
     ): List<Candidate> {
         if (rerankedPool.isEmpty()) return originalCandidates
         val seen = HashSet<String>(rerankedPool.size + originalCandidates.size)
@@ -465,6 +478,9 @@ object JointCandidatePoolBuilder {
             if (seen.add(c.string)) out.add(c)
         }
         for (c in originalCandidates) {
+            if (excludedSurfaces.isNotEmpty() && c.string in excludedSurfaces && isPrunableRemainderCandidate(c)) {
+                continue
+            }
             if (seen.add(c.string)) out.add(c)
         }
         return out
@@ -490,8 +506,9 @@ object JointCandidatePoolBuilder {
         applyExactInputPromotion: Boolean = true,
         hasRightContext: Boolean = false,
         bigramContextBonuses: Map<String, Int> = emptyMap(),
+        excludedSurfaces: Set<String> = emptySet(),
     ): List<Candidate> {
-        val merged = mergeRerankedWithRemainder(rerankedPool, originalCandidates)
+        val merged = mergeRerankedWithRemainder(rerankedPool, originalCandidates, excludedSurfaces)
         val orthographyOrdered = NumeralCounterOrthography.applyPreferenceOrder(
             candidates = merged,
             reading = reading,
