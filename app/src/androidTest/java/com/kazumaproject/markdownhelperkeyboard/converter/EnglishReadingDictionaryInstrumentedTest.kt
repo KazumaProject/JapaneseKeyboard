@@ -115,6 +115,11 @@ class EnglishReadingDictionaryInstrumentedTest {
 
             setEnabled(preferences, false)
             engine.applyDictionaryOverrideState(context)
+            MULTI_BUNSETSU_VALID_ENGLISH_CASES.forEach { (input, word) ->
+                assertFalse(
+                    convert(engine, repository, input).any { it.string == word + input.last() },
+                )
+            }
             val disabledCandidates = convert(engine, repository, "かー")
             assertFalse(
                 "English reading case candidates remained after disabling: $disabledCandidates",
@@ -175,9 +180,22 @@ class EnglishReadingDictionaryInstrumentedTest {
                     "No multi-segment conversion path for $input: $segments",
                     segments.values.any { it.size > 1 },
                 )
+                // The particle belongs to the same bunsetsu. A split in an unrelated
+                // homophone (e.g. カー派) says nothing about the English reading.
+                val expected = expectedWord + input.last()
+                val match = result.candidates.single { it.string == expected }
+                assertEquals(expected, match.commitText)
+                assertEquals(input.length, match.effectiveLength)
+                assertEquals(
+                    listOf(
+                        CandidateConversionSegment(0, input.lastIndex, expectedWord),
+                        CandidateConversionSegment(input.lastIndex, input.length, input.last().toString()),
+                    ),
+                    segments[expected],
+                )
+                assertTrue(result.primarySplitPositions.isEmpty())
                 assertTrue(
-                    "No bunsetsu boundary for $input: ${result.splitPatterns}",
-                    result.splitPatterns.any { it.isNotEmpty() },
+                    convert(engine, repository, input, nBest = 4).any { it.string == expected },
                 )
                 printMultiBunsetsuReport(input, result, segments)
             }

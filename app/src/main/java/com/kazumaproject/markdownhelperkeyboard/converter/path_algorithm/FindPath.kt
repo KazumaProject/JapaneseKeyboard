@@ -1681,7 +1681,8 @@ class FindPath(
                     if (searchScratch.filterState.hasTop1 &&
                         realNodes.size >= 2 &&
                         !curStandalone &&
-                        !allUserOrLearned(realNodes) &&
+                        // A personal segment can change the verdict for the same surface.
+                        element.sourceMask == 0 &&
                         stringFromNode in rejectedStrings
                     ) {
                         continue
@@ -3340,7 +3341,8 @@ class FindPath(
                     if (searchScratch.filterState.hasTop1 &&
                         realNodes.size >= 2 &&
                         !curStandalone &&
-                        !allUserOrLearned(realNodes) &&
+                        // A personal segment can change the verdict for the same surface.
+                        element.sourceMask == 0 &&
                         stringFromNode in rejectedStrings
                     ) {
                         continue
