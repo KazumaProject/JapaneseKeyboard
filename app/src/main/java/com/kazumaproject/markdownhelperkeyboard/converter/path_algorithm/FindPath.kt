@@ -1471,6 +1471,7 @@ class FindPath(
                         tailPredActive = tailPredActive,
                         posClassTable = posClassTable,
                         originalInput = originalInput,
+                        lexicalEdgeScorer = lexicalEdgeScorerProvider(),
                     )?.let(chunkLatticeCollector)
                 }
                 generateBunsetsuHomophoneAlternatives(
@@ -2227,6 +2228,7 @@ class FindPath(
                     tailPredActive = tailPredActive,
                     posClassTable = posClassTable,
                     originalInput = originalInput,
+                    lexicalEdgeScorer = lexicalEdgeScorerProvider(),
                 )?.let(chunkLatticeCollector)
             }
             generateBunsetsuHomophoneAlternatives(
@@ -4970,6 +4972,7 @@ class FindPath(
                 tailPredActive = tailPredActive,
                 posClassTable = posClassTable,
                 originalInput = originalInput,
+                lexicalEdgeScorer = lexicalEdgeScorerProvider(),
             )?.let(chunkLatticeCollector)
         }
         val injected = generateBunsetsuHomophoneAlternatives(
