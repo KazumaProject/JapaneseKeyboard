@@ -505,6 +505,8 @@ object NumeralCounterOrthography {
             }
             "歳", "才" -> {
                 if (numeralVal == 20 && reading.contains("はたち")) return true // 二十歳(はたち)
+                if (numeralVal == 1000 && !reading.contains("せんさい")) return true // 千歳(ちとせ)
+                if (numeralVal == 100 && reading.contains("ももとせ")) return true // 百歳(ももとせ)
             }
             "分" -> {
                 if (numeralVal == 10 &&

@@ -45,8 +45,17 @@ object JointCandidatePoolBuilder {
     const val INLINE_TRIE_CHAR_BUDGET: Int = 64
     const val DEEP_TRIE_CHAR_BUDGET: Int = 128
 
+    /** Length-adaptive inline trie char budget scaling smoothly from 64 (short) to 128 (long). */
+    fun inlineTrieCharBudgetFor(rawInputLength: Int): Int = when {
+        rawInputLength <= 18 -> INLINE_TRIE_CHAR_BUDGET
+        rawInputLength <= 32 -> 96
+        else -> DEEP_TRIE_CHAR_BUDGET
+    }
+
     private const val SYNTHETIC_KANA_ECHO_SCORE: Int = 6000
     private const val MAX_PER_SKELETON_DIVERSE_PASS: Int = 1
+    private const val MAX_PER_RANK1_SKELETON_DIVERSE_PASS: Int = 2
+    private const val RANK1_TWIN_MAX_VITERBI_DELTA: Int = 2500
 
     /**
      * Common kanji/hiragana orthography equivalence pairs that frequently cause N-best pool
@@ -61,6 +70,7 @@ object JointCandidatePoolBuilder {
         "越え" to "超え",
         "下さい" to "ください",
         "出来る" to "できる",
+        "出来" to "でき",
         "分かる" to "わかる",
         "行く" to "いく",
         "行か" to "いか",
@@ -68,9 +78,69 @@ object JointCandidatePoolBuilder {
         "見ら" to "みら",
         "来る" to "くる",
         "言う" to "いう",
-        "事" to "こと",
-        "為" to "ため",
+        "頂い" to "いただい",
+        "頂き" to "いただき",
+        "頂く" to "いただく",
+        "致し" to "いたし",
+        "貰っ" to "もらっ",
+        "貰い" to "もらい",
+        "貰う" to "もらう",
+        "貰え" to "もらえ",
+        "全て" to "すべて",
+        "共に" to "ともに",
+        "更に" to "さらに",
+        "既に" to "すでに",
+        "殆ど" to "ほとんど",
+        "様々" to "さまざま",
+        "暫く" to "しばらく",
+        "直ぐ" to "すぐ",
+        "丁度" to "ちょうど",
+        "沢山" to "たくさん",
+        "通り" to "とおり",
+        "終っ" to "終わっ",
+        "終る" to "終わる",
+        "行な" to "行",
+        "表わ" to "表",
+        "現わ" to "現",
+        "及び" to "および",
+        "又は" to "または",
+        "但し" to "ただし",
+        "所謂" to "いわゆる",
+        "例えば" to "たとえば",
+        "因みに" to "ちなみに",
+        "極めて" to "きわめて",
+        "敢えて" to "あえて",
+        "寧ろ" to "むしろ",
+        "却って" to "かえって",
+        "恐らく" to "おそらく",
+        "漸く" to "ようやく",
+        "従って" to "したがって",
+        "於いて" to "おいて",
+        "就いて" to "ついて",
+        "有難う" to "ありがとう",
+        "宜しく" to "よろしく",
+        "綺麗" to "きれい",
+        "可愛い" to "かわいい",
     )
+
+    /**
+     * Single-kanji orthography equivalences applied ONLY when neither adjacent character is a CJK
+     * ideograph, protecting compound words (`事実`, `行為`, `物語`, `時間`, `場所`, `翻訳`, `程度`, `和尚`).
+     */
+    private val SINGLE_KANJI_ORTHOGRAPHY_EQUIVALENCES: Array<Pair<Char, String>> = arrayOf(
+        '事' to "こと",
+        '為' to "ため",
+        '物' to "もの",
+        '時' to "とき",
+        '所' to "ところ",
+        '訳' to "わけ",
+        '筈' to "はず",
+        '程' to "ほど",
+        '迄' to "まで",
+        '尚' to "なお",
+    )
+
+    private fun isCjkIdeograph(ch: Char): Boolean = ch in '\u4E00'..'\u9FFF' || ch == '々'
 
     /**
      * Trailing polite tense/negation suffixes folded during Pass 1 diversity admission so a single
@@ -100,6 +170,31 @@ object JointCandidatePoolBuilder {
             if (norm.contains(from)) {
                 norm = norm.replace(from, to)
             }
+        }
+        var hasSingleKanjiCandidate = false
+        for (i in norm.indices) {
+            val ch = norm[i]
+            if (SINGLE_KANJI_ORTHOGRAPHY_EQUIVALENCES.any { it.first == ch }) {
+                hasSingleKanjiCandidate = true
+                break
+            }
+        }
+        if (hasSingleKanjiCandidate) {
+            val sb = StringBuilder(norm.length + 4)
+            for (i in norm.indices) {
+                val ch = norm[i]
+                val prevKanji = i > 0 && isCjkIdeograph(norm[i - 1])
+                val nextKanji = i + 1 < norm.length && isCjkIdeograph(norm[i + 1])
+                if (!prevKanji && !nextKanji) {
+                    val replacement = SINGLE_KANJI_ORTHOGRAPHY_EQUIVALENCES.firstOrNull { it.first == ch }?.second
+                    if (replacement != null) {
+                        sb.append(replacement)
+                        continue
+                    }
+                }
+                sb.append(ch)
+            }
+            norm = sb.toString()
         }
         for (suffix in TRAILING_TENSE_SUFFIXES) {
             if (norm.length > suffix.length + 1 && norm.endsWith(suffix)) {
@@ -245,6 +340,8 @@ object JointCandidatePoolBuilder {
         val deferredVariants = ArrayList<RerankCandidateInput>(maxPoolSize * 2)
         var guaranteedMinSlots = minOf(maxPoolSize, MIN_GUARANTEED_POOL_SIZE)
         var estimatedTrieChars = 0
+        var rank1Skeleton: String? = null
+        var rank1ViterbiCost = Int.MAX_VALUE
 
         fun incrementalTrieCharDelta(surface: String): Int {
             // Candidate 0 is the mandatory base spine (hoisted into prefix_tokens by reranker.cpp);
@@ -291,11 +388,24 @@ object JointCandidatePoolBuilder {
                 }
                 val skel = orthographySkeleton(item.surface)
                 if (enforceDiversity && !item.isUserOrLearnedExact && !item.isStandaloneUnigram) {
+                    val allowedForSkel = if (
+                        rank1Skeleton != null &&
+                        skel == rank1Skeleton &&
+                        item.viterbiCost <= rank1ViterbiCost + RANK1_TWIN_MAX_VITERBI_DELTA
+                    ) {
+                        MAX_PER_RANK1_SKELETON_DIVERSE_PASS
+                    } else {
+                        MAX_PER_SKELETON_DIVERSE_PASS
+                    }
                     val count = skeletonCounts[skel] ?: 0
-                    if (count >= MAX_PER_SKELETON_DIVERSE_PASS) {
+                    if (count >= allowedForSkel) {
                         deferredVariants.add(item)
                         return false
                     }
+                }
+                if (bySurface.isEmpty()) {
+                    rank1Skeleton = skel
+                    rank1ViterbiCost = item.viterbiCost
                 }
                 bySurface[item.surface] = item
                 skeletonCounts[skel] = (skeletonCounts[skel] ?: 0) + 1
