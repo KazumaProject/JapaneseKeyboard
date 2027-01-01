@@ -10,6 +10,23 @@ import org.junit.Test
 class CandidateRerankerCacheKeyTest {
 
     @Test
+    fun mixedScriptInflectionsKeepTheFormalPromptInBothOrders() {
+        val reading = "きる"
+        val mixed = Candidate("切る", 1, 2u, 5434, reading, leftId = 837, rightId = 837)
+        val kana = Candidate("きる", 1, 2u, 6359, reading, leftId = 680, rightId = 680)
+        for (pair in listOf(listOf(mixed, kana), listOf(kana, mixed))) {
+            val pool = JointCandidatePoolBuilder.buildPool(reading, pair)
+            assertEquals(2, pool.size)
+            assertEquals(
+                "formal",
+                JointCandidateFusion.contextualModelStyle(
+                    "formal", reading, pool, hasExternalContext = true, config = JointCandidateFusion.Config(),
+                ),
+            )
+        }
+    }
+
+    @Test
     fun contextualHomophonesDoNotReuseScoresFromTheFormalPrompt() = runBlocking {
         val reading = "りっち"
         val kanji = Candidate("立地", 1, 3u, 5522, reading, leftId = 1851, rightId = 1851)

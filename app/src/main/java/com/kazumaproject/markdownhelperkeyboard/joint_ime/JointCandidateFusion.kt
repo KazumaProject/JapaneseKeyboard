@@ -366,8 +366,9 @@ object JointCandidateFusion {
     internal fun isAllKatakana(text: String): Boolean =
         text.isNotEmpty() && text.all { ch -> ch in '\u30A1'..'\u30F6' || ch == 'ー' }
 
-    internal fun containsKanji(text: String): Boolean =
-        text.any { ch -> ch in '\u4E00'..'\u9FFF' || ch == '々' }
+    private fun isKanji(ch: Char): Boolean = ch in '\u4E00'..'\u9FFF' || ch == '々'
+
+    internal fun containsKanji(text: String): Boolean = text.any(::isKanji)
 
     private enum class NotationStyle {
         STANDARD,
@@ -387,11 +388,14 @@ object JointCandidateFusion {
         input.length in 1..SHORT_KANA_GUARD_MAX_LENGTH &&
             parseNotationStyle(style) == NotationStyle.FORMAL && isAllHiragana(input)
 
+    private fun isAllKanji(text: String): Boolean = text.isNotEmpty() && text.all(::isKanji)
+
     /**
      * A formal prompt can prefer a different word merely because it is written in kanji.
      * When short, unedited homophones have different dictionary parts of speech, score
      * their context with the standard prompt. The requested orthography prior still
-     * applies in fusion. Keep the formal prompt for matching or unknown parts of speech.
+     * applies in fusion. Keep the formal prompt for matching or unknown parts of speech
+     * and mixed-script spellings, where okurigana may be shared by inflected forms.
      */
     internal fun contextualModelStyle(
         style: String,
@@ -407,7 +411,7 @@ object JointCandidateFusion {
         ) return style
         val pos = first.candidate.leftId ?: return style
         if (pos <= 0 || pos != first.candidate.rightId) return style
-        val kanji = containsKanji(first.surface)
+        val kanji = isAllKanji(first.surface)
         if (!kanji && first.surface != input && !isAllKatakana(first.surface)) return style
 
         // Compare the first plausible alternative in the other script. An unrelated
@@ -422,7 +426,7 @@ object JointCandidateFusion {
             val oppositeScript = if (kanji) {
                 other.surface == input || isAllKatakana(other.surface)
             } else {
-                containsKanji(other.surface)
+                isAllKanji(other.surface)
             }
             if (!oppositeScript) continue
             val otherPos = other.candidate.leftId ?: return style
