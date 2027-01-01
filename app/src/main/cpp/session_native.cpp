@@ -1,4 +1,5 @@
 #include "session_native.h"
+#include "nbest_candidate_filter.h"
 
 #include <algorithm>
 #include <chrono>
@@ -722,6 +723,12 @@ struct DensePathIdSet {
         }
     }
 
+    inline bool contains(int32_t id) const {
+        if (id < 0) return false;
+        const size_t uid = static_cast<size_t>(id);
+        return uid < stamps.size() && stamps[uid] == gen;
+    }
+
     inline bool insertNew(int32_t id) {
         if (id < 0) return false;
         const size_t uid = static_cast<size_t>(id);
@@ -944,6 +951,7 @@ struct NativeConversionSession::AStarScratch {
     SessionMinHeap heap;
     std::vector<AStarElem> pool;
     DensePathIdSet found_path_ids;
+    DensePathIdSet rejected_path_ids;
     std::vector<int32_t> path_tmp;
     std::vector<PendingPath> pending_paths;
     std::vector<int32_t> pending_order;
@@ -954,6 +962,7 @@ struct NativeConversionSession::AStarScratch {
     std::vector<uint8_t> must_have_digit;
     FlatU16Set flat_set_a;
     FlatU16Set flat_set_b;
+    nbest_filter::FilterState filter_state;
 };
 
 NativeConversionSession::NativeConversionSession(
@@ -1880,10 +1889,11 @@ bool NativeConversionSession::addExternalNodeAtPos(
         }
     }
     if ((flags & kFlagTimeInject) != 0) {
-        // Exact match of JapaneseTimeNodeInjector.addIfAbsent: dedup by (sPos, tango) even in MOZC_KEEP_ALL.
+        // Match the Kotlin time/numeral injectors. A corrected dictionary reading
+        // must not absorb an exact injection with the same surface (e.g. 十二分).
         const int32_t cur_nodes = static_cast<int32_t>(node_l_.size());
         for (int32_t ex = pos_node_start; ex < cur_nodes; ++ex) {
-            if (node_spos_[ex] != s_pos) continue;
+            if (node_spos_[ex] != s_pos || node_corr_mask_[ex] != 0) continue;
             const uint16_t* ex_tptr = nullptr;
             int32_t ex_tlen = 0;
             getTangoSpan(ex, ex_tptr, ex_tlen);
@@ -4535,6 +4545,7 @@ void NativeConversionSession::shrinkAStarIfOversized() {
         astar_->pool.reserve(2048u);
     }
     astar_->found_path_ids.shrinkIfOversized();
+    astar_->rejected_path_ids.shrinkIfOversized();
     if (astar_->path_tmp.capacity() > 1024u) {
         astar_->path_tmp.clear();
         astar_->path_tmp.shrink_to_fit();
@@ -4568,6 +4579,7 @@ void NativeConversionSession::shrinkAStarIfOversized() {
     astar_->sys_pair_cache.shrinkIfOversized();
     astar_->flat_set_a.shrinkIfOversized();
     astar_->flat_set_b.shrinkIfOversized();
+    astar_->filter_state.shrinkIfOversized();
     if (astar_->must_have_digit.capacity() > 16384u) {
         std::vector<uint8_t>().swap(astar_->must_have_digit);
     }
@@ -5540,7 +5552,8 @@ void NativeConversionSession::solveRich(
     int32_t homophone_requested_n,
     bool collect_chunk_lattice,
     bool run_native_tail_pred,
-    int32_t tail_pred_lookahead
+    int32_t tail_pred_lookahead,
+    bool has_left_context
 ) {
     const auto t0 = Clock::now();
     out.cancelled = false;
@@ -5558,6 +5571,7 @@ void NativeConversionSession::solveRich(
     out.source_masks.clear();
     out.correction_masks.clear();
     out.tail_incomplete.clear();
+    out.has_proper_noun_person.clear();
     out.sys_ngram_matched.clear();
     out.cand_cat_offsets.clear();
     out.cand_cat_ids.clear();
@@ -5632,8 +5646,14 @@ void NativeConversionSession::solveRich(
         int32_t src_mask = 0;
         int32_t corr_mask = 0;
         int32_t cur_pos = 0;
+        uint8_t has_person = 0;
         for (size_t idx = 0; idx < path_nodes.size(); ++idx) {
             const int32_t nid = path_nodes[idx];
+            if (!has_person && pos_class_table_ != nullptr &&
+                (pos_class_table_->flagsFor(static_cast<int32_t>(node_l_[nid])) &
+                 converter_native::pos_flags::kProperNounPerson) != 0ULL) {
+                has_person = 1;
+            }
             const uint16_t* tptr = nullptr;
             int32_t tlen = 0;
             getTangoSpan(nid, tptr, tlen);
@@ -5690,6 +5710,7 @@ void NativeConversionSession::solveRich(
             }
         }
         out.tail_incomplete.push_back(tail_inc);
+        out.has_proper_noun_person.push_back(has_person);
         out.sys_ngram_matched.push_back(sys_hit);
         if (track_cats) {
             const size_t cat_start = out.cand_cat_ids.size();
@@ -5726,6 +5747,45 @@ void NativeConversionSession::solveRich(
 
     constexpr int32_t kVirtualEosId = -100;
     constexpr int32_t kVirtualEosFlags = (1 << 1) | (NativeMozcSegmenter::kNodeTypeEos << 16);
+
+    auto fillFilterNodes = [&](const std::vector<int32_t>& nids, std::vector<nbest_filter::FilterNode>& dst) {
+        // Pass 1: decode all lazily encoded tangos BEFORE taking pointers into tango_arena_,
+        // because ensureTangoDecoded() may reallocate tango_arena_.
+        for (int32_t nid : nids) {
+            if (node_tango_off_[nid] < 0) ensureTangoDecoded(nid);
+        }
+        // Pass 2: read stable tango pointers and normalize session_native source flags.
+        dst.clear();
+        dst.reserve(nids.size());
+        for (int32_t nid : nids) {
+            const uint16_t* tptr = nullptr;
+            int32_t tlen = 0;
+            getTangoSpan(nid, tptr, tlen);
+            const int32_t raw_src = (node_flags_[nid] >> 8) & 0xFF;
+            uint8_t norm_src = 0u;
+            if ((raw_src & 8) != 0) norm_src |= nbest_filter::kSrcLearned;
+            if ((raw_src & 4) != 0) norm_src |= nbest_filter::kSrcUser;
+            if ((raw_src & 2) != 0) norm_src |= nbest_filter::kSrcUnknown;
+            dst.push_back(nbest_filter::FilterNode{
+                node_spos_[nid],
+                node_spos_[nid] + static_cast<int32_t>(node_len_[nid]),
+                static_cast<int32_t>(node_l_[nid]),
+                static_cast<int32_t>(node_r_[nid]),
+                node_base_cost_[nid],
+                node_corr_mask_[nid],
+                norm_src,
+                tptr,
+                tlen,
+            });
+        }
+    };
+    auto isAllUserOrLearned = [](const std::vector<nbest_filter::FilterNode>& nodes) -> bool {
+        if (nodes.empty()) return false;
+        for (const auto& nd : nodes) {
+            if ((nd.src_mask & (nbest_filter::kSrcUser | nbest_filter::kSrcLearned)) == 0u) return false;
+        }
+        return true;
+    };
 
     // Mode 0: Ultra-fast Best-1 (A* bypass, ~1-2 us, 100% Top-1 exact!)
     const bool checking_mode0_unique = (mode == 0);
@@ -5775,6 +5835,27 @@ void NativeConversionSession::solveRich(
         }
         if (!need_exact_astar) {
             std::reverse(backtrack_tmp_.begin(), backtrack_tmp_.end());
+            bool input_has_digit_m0 = false;
+            for (int32_t i = 0; i < L; ++i) {
+                if (isBmpUnicodeDigit(input_u16_[static_cast<size_t>(i)])) {
+                    input_has_digit_m0 = true;
+                    break;
+                }
+            }
+            fillFilterNodes(backtrack_tmp_, astar_->filter_state.node_buf);
+            if (!isAllUserOrLearned(astar_->filter_state.node_buf) &&
+                !nbest_filter::passesTop1HardMorphotactics(
+                    astar_->filter_state.node_buf.data(),
+                    astar_->filter_state.node_buf.size(),
+                    pos_class_table_,
+                    input_u16_.data(),
+                    L,
+                    input_has_digit_m0
+                )) {
+                need_exact_astar = true;
+            }
+        }
+        if (!need_exact_astar) {
             out.best1_strict_unique = unique_min;
             emitPathNodes(backtrack_tmp_, eos_cost, 0);
             out.solve_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count();
@@ -5814,6 +5895,8 @@ void NativeConversionSession::solveRich(
     sc.heap.clear();
     sc.pool.clear();
     sc.found_path_ids.clear();
+    sc.rejected_path_ids.clear();
+    sc.filter_state.begin(n_best, input_u16_.data(), L, has_left_context);
 
     const bool use_lex = (lex_ != nullptr && lex_->isReady());
     uint64_t* ccache = local_conn_cache_.data();
@@ -6089,6 +6172,113 @@ void NativeConversionSession::solveRich(
     bool mode0_awaiting_tie_check = false;
     int32_t mode0_best_cost = 0;
     std::vector<int32_t> chunk_top_path;
+    bool has_fallback = false;
+    int32_t first_retries = 0;
+    std::vector<int32_t> fallback_nodes;
+    int32_t fallback_cost = 0;
+    int32_t fallback_path_id = 0;
+    bool fallback_is_tail_pred = false;
+    bool fallback_standalone_hit = false;
+
+    auto acceptAndStorePath = [&](
+        const std::vector<int32_t>& nodes,
+        int32_t cost,
+        int32_t path_id,
+        bool is_tail_pred,
+        bool cur_standalone_hit
+    ) {
+        if (!sc.found_path_ids.insertNew(path_id)) return;
+        ++distinct_bos_paths;
+        const bool should_keep = !tail_pred_active || !is_tail_pred || (tail_pred_count < max_tail_pred_kept);
+        if (should_keep) {
+            if (collect_chunk_lattice && chunk_top_path.empty() && nodes.size() >= 2) {
+                chunk_top_path = nodes;
+            }
+            if (buffer_paths) {
+                if (pending_count >= static_cast<int32_t>(sc.pending_paths.size())) {
+                    sc.pending_paths.resize(static_cast<size_t>(pending_count + 16));
+                }
+                const int32_t slot_idx = pending_count++;
+                auto& slot = sc.pending_paths[static_cast<size_t>(slot_idx)];
+                slot.nodes = nodes;
+                slot.cost = cost;
+                slot.is_tail_pred = is_tail_pred ? 1 : 0;
+                bool path_standalone = false;
+                const bool path_sys = sys_ngram_active && matchPathSystemNgram(slot.nodes, &path_standalone);
+                slot.sys_hit = static_cast<uint8_t>(
+                    (path_sys ? 1u : 0u) | ((sys_ngram_standalone_only && (path_standalone || cur_standalone_hit)) ? 2u : 0u)
+                );
+                if (path_sys) ++sys_hit_count;
+                if (path_standalone || cur_standalone_hit) standalone_matched = true;
+                if (homophone_active &&
+                    static_cast<int32_t>(homophone_seed_indices.size()) < kMaxHomophoneSeedPaths &&
+                    slot.nodes.size() >= 2) {
+                    const int32_t half_cap = kMaxHomophoneSeedPaths / 2;
+                    const bool need_kind = !tail_pred_active ||
+                        (is_tail_pred ? (seed_tail_count < half_cap) : (seed_non_tail_count < half_cap));
+                    if (need_kind) {
+                        homophone_seed_indices.push_back(slot_idx);
+                        if (is_tail_pred) ++seed_tail_count;
+                        else ++seed_non_tail_count;
+                    }
+                }
+            } else {
+                emitPathNodes(nodes, cost, 0);
+            }
+            if (is_tail_pred) ++tail_pred_count;
+            else ++non_pred_count;
+        }
+    };
+    auto checkEarlyExitAfterBos = [&](int32_t last_cost) -> bool {
+        const int32_t kept_total = buffer_paths ? pending_count : static_cast<int32_t>(out.costs.size());
+        const bool tail_quota_ok = !tail_pred_active ||
+            non_pred_count >= min_required_non_pred ||
+            distinct_bos_paths >= max_tail_pred_pops;
+        const bool can_early_exit_sys_ngram =
+            !collect_splits &&
+            !tail_pred_active &&
+            !homophone_active &&
+            sys_ngram_active &&
+            !use_lex &&
+            (!ngram_rules_ || ngram_rules_->empty()) &&
+            sys_hit_count >= sys_ngram_return_limit;
+        const bool can_early_exit_bunsetsu_sys_ngram =
+            collect_splits &&
+            !tail_pred_active &&
+            sys_ngram_active &&
+            kept_total >= sys_ngram_return_limit &&
+            sys_hit_count > 0 &&
+            (!standalone_may_match || standalone_matched);
+        if (can_early_exit_sys_ngram ||
+            can_early_exit_bunsetsu_sys_ngram ||
+            (kept_total >= n_best && tail_quota_ok) ||
+            (tail_pred_active && distinct_bos_paths >= max_tail_pred_pops)) {
+            if (checking_mode0_unique && !mode0_awaiting_tie_check && kept_total == 1) {
+                mode0_awaiting_tie_check = true;
+                mode0_best_cost = last_cost;
+                out.best1_strict_unique = true;
+                return false;
+            }
+            exited_early_for_splits = true;
+            return true;
+        }
+        return false;
+    };
+    auto flushFallback = [&]() {
+        if (!has_fallback || sc.filter_state.has_top1) return;
+        has_fallback = false;
+        fillFilterNodes(fallback_nodes, sc.filter_state.node_buf);
+        nbest_filter::recordTop1(
+            sc.filter_state,
+            sc.filter_state.node_buf.data(),
+            sc.filter_state.node_buf.size(),
+            fallback_cost,
+            conn_,
+            mozc_seg_,
+            pos_class_table_
+        );
+        acceptAndStorePath(fallback_nodes, fallback_cost, fallback_path_id, fallback_is_tail_pred, fallback_standalone_hit);
+    };
     while (!sc.heap.empty()) {
         // Lock-free cooperative cancellation every 64 pops (never corrupts resident lattice!)
         if ((++pop_counter & 63u) == 0u && expected_rev != 0ull) {
@@ -6120,6 +6310,7 @@ void NativeConversionSession::solveRich(
         if (curr_id == stop_nid) {
             // Standalone matching evaluates all popped 1-node paths even when an identical surface
             // already popped earlier via a multi-morpheme or different-POS path (FindPath.kt:2865).
+            bool cur_standalone_hit = false;
             if (sys_ngram_active && standalone_may_match && frozen_prefix_nodes.empty() && elem.next_elem_idx >= 0) {
                 const AStarElem& first_el = sc.pool[static_cast<size_t>(elem.next_elem_idx)];
                 if (first_el.node_id > 0 && first_el.next_elem_idx >= 0 &&
@@ -6133,6 +6324,7 @@ void NativeConversionSession::solveRich(
                         SysNgramNodeView sv{0, L, node_l_[snid], stptr, stlen};
                         if (sys_ngram_->matchesStandaloneNode(
                                 sv, input_u16_.data(), L, sc.sys_query_buf.data(), sc.sys_record_buf.data())) {
+                            cur_standalone_hit = true;
                             standalone_matched = true;
                             if (buffer_paths) {
                                 for (int32_t pi = 0; pi < pending_count; ++pi) {
@@ -6164,14 +6356,7 @@ void NativeConversionSession::solveRich(
                     }
                 }
             }
-            if (sc.found_path_ids.insertNew(elem.output_path_id)) {
-                if (mode0_awaiting_tie_check) {
-                    if (elem.priority_cost == mode0_best_cost) {
-                        out.best1_strict_unique = false;
-                    }
-                    break;
-                }
-                ++distinct_bos_paths;
+            if (!sc.found_path_ids.contains(elem.output_path_id)) {
                 sc.path_tmp.clear();
                 if (!frozen_prefix_nodes.empty()) {
                     sc.path_tmp.insert(sc.path_tmp.end(), frozen_prefix_nodes.begin(), frozen_prefix_nodes.end());
@@ -6185,75 +6370,104 @@ void NativeConversionSession::solveRich(
                     sc.path_tmp.push_back(nid);
                     walk = sc.pool[static_cast<size_t>(walk)].next_elem_idx;
                 }
-                const bool should_keep = !tail_pred_active || !is_tail_pred || (tail_pred_count < max_tail_pred_kept);
-                if (should_keep) {
-                    if (collect_chunk_lattice && chunk_top_path.empty() && sc.path_tmp.size() >= 2) {
-                        chunk_top_path = sc.path_tmp;
-                    }
-                    if (buffer_paths) {
-                        if (pending_count >= static_cast<int32_t>(sc.pending_paths.size())) {
-                            sc.pending_paths.resize(static_cast<size_t>(pending_count + 16));
-                        }
-                        const int32_t slot_idx = pending_count++;
-                        auto& slot = sc.pending_paths[static_cast<size_t>(slot_idx)];
-                        slot.nodes = sc.path_tmp;
-                        slot.cost = elem.priority_cost;
-                        slot.is_tail_pred = is_tail_pred ? 1 : 0;
-                        bool path_standalone = false;
-                        const bool path_sys = sys_ngram_active && matchPathSystemNgram(slot.nodes, &path_standalone);
-                        slot.sys_hit = static_cast<uint8_t>(
-                            (path_sys ? 1u : 0u) | ((sys_ngram_standalone_only && path_standalone) ? 2u : 0u)
-                        );
-                        if (path_sys) ++sys_hit_count;
-                        if (path_standalone) standalone_matched = true;
-                        if (homophone_active &&
-                            static_cast<int32_t>(homophone_seed_indices.size()) < kMaxHomophoneSeedPaths &&
-                            slot.nodes.size() >= 2) {
-                            const int32_t half_cap = kMaxHomophoneSeedPaths / 2;
-                            const bool need_kind = !tail_pred_active ||
-                                (is_tail_pred ? (seed_tail_count < half_cap) : (seed_non_tail_count < half_cap));
-                            if (need_kind) {
-                                homophone_seed_indices.push_back(slot_idx);
-                                if (is_tail_pred) ++seed_tail_count;
-                                else ++seed_non_tail_count;
+
+                fillFilterNodes(sc.path_tmp, sc.filter_state.node_buf);
+                if (sc.filter_state.has_top1 &&
+                    sc.path_tmp.size() >= 2 &&
+                    !cur_standalone_hit &&
+                    !isAllUserOrLearned(sc.filter_state.node_buf) &&
+                    sc.rejected_path_ids.contains(elem.output_path_id)) {
+                    continue;
+                }
+                if (!sc.filter_state.has_top1) {
+                    const bool within_retry_window = !has_fallback ||
+                        ((elem.priority_cost - fallback_cost <= nbest_filter::kTop1RetryCostCap) &&
+                         (first_retries < nbest_filter::kMaxFirstPathRetries));
+                    if (within_retry_window) {
+                        const bool clean_top1 = cur_standalone_hit || isAllUserOrLearned(sc.filter_state.node_buf) ||
+                            nbest_filter::passesTop1HardMorphotactics(
+                                sc.filter_state.node_buf.data(),
+                                sc.filter_state.node_buf.size(),
+                                pos_class_table_,
+                                input_u16_.data(),
+                                L,
+                                sc.filter_state.input_has_digit
+                            );
+                        if (clean_top1) {
+                            nbest_filter::recordTop1(
+                                sc.filter_state,
+                                sc.filter_state.node_buf.data(),
+                                sc.filter_state.node_buf.size(),
+                                elem.priority_cost,
+                                conn_,
+                                mozc_seg_,
+                                pos_class_table_
+                            );
+                            has_fallback = false;
+                            acceptAndStorePath(sc.path_tmp, elem.priority_cost, elem.output_path_id, is_tail_pred, cur_standalone_hit);
+                            if (checkEarlyExitAfterBos(elem.priority_cost)) break;
+                            continue;
+                        } else if (!has_fallback) {
+                            has_fallback = true;
+                            first_retries = 0;
+                            fallback_nodes = sc.path_tmp;
+                            fallback_cost = elem.priority_cost;
+                            fallback_path_id = elem.output_path_id;
+                            fallback_is_tail_pred = is_tail_pred;
+                            fallback_standalone_hit = cur_standalone_hit;
+                            continue;
+                        } else {
+                            ++first_retries;
+                            if (first_retries < nbest_filter::kMaxFirstPathRetries) {
+                                continue;
                             }
+                            flushFallback();
+                            if (checkEarlyExitAfterBos(fallback_cost)) break;
+                            if (elem.output_path_id == fallback_path_id) continue;
+                            fillFilterNodes(sc.path_tmp, sc.filter_state.node_buf);
                         }
                     } else {
-                        emitPathNodes(sc.path_tmp, elem.priority_cost, 0);
+                        flushFallback();
+                        if (checkEarlyExitAfterBos(fallback_cost)) break;
+                        if (elem.output_path_id == fallback_path_id) continue;
+                        fillFilterNodes(sc.path_tmp, sc.filter_state.node_buf);
                     }
-                    if (is_tail_pred) ++tail_pred_count;
-                    else ++non_pred_count;
                 }
-                const int32_t kept_total = buffer_paths ? pending_count : static_cast<int32_t>(out.costs.size());
-                const bool tail_quota_ok = !tail_pred_active ||
-                    non_pred_count >= min_required_non_pred ||
-                    distinct_bos_paths >= max_tail_pred_pops;
-                const bool can_early_exit_sys_ngram =
-                    !collect_splits &&
-                    !tail_pred_active &&
-                    !homophone_active &&
-                    sys_ngram_active &&
-                    !use_lex &&
-                    (!ngram_rules_ || ngram_rules_->empty()) &&
-                    sys_hit_count >= sys_ngram_return_limit;
-                const bool can_early_exit_bunsetsu_sys_ngram =
-                    collect_splits &&
-                    !tail_pred_active &&
-                    sys_ngram_active &&
-                    kept_total >= sys_ngram_return_limit &&
-                    sys_hit_count > 0 &&
-                    (!standalone_may_match || standalone_matched);
-                if (can_early_exit_sys_ngram ||
-                    can_early_exit_bunsetsu_sys_ngram ||
-                    (kept_total >= n_best && tail_quota_ok) ||
-                    (tail_pred_active && distinct_bos_paths >= max_tail_pred_pops)) {
-                    if (checking_mode0_unique && !mode0_awaiting_tie_check && kept_total == 1) {
-                        mode0_awaiting_tie_check = true;
-                        mode0_best_cost = elem.priority_cost;
-                        out.best1_strict_unique = true;
-                        continue;
+
+                if (mode0_awaiting_tie_check && elem.priority_cost > mode0_best_cost) {
+                    break;
+                }
+                const nbest_filter::Verdict verdict = nbest_filter::evaluateCandidate(
+                    sc.filter_state,
+                    sc.filter_state.node_buf.data(),
+                    sc.filter_state.node_buf.size(),
+                    elem.priority_cost,
+                    conn_,
+                    mozc_seg_,
+                    pos_class_table_,
+                    input_u16_.data(),
+                    L,
+                    cur_standalone_hit,
+                    /*count_trial_and_allow_stop=*/true,
+                    /*allow_stop_enumeration=*/true
+                );
+                if (verdict == nbest_filter::Verdict::kStopEnumeration) {
+                    break;
+                }
+                if (verdict == nbest_filter::Verdict::kBadCandidate) {
+                    if (sc.path_tmp.size() >= 2) {
+                        sc.rejected_path_ids.insertNew(elem.output_path_id);
                     }
-                    exited_early_for_splits = true;
+                    continue;
+                }
+                if (mode0_awaiting_tie_check) {
+                    if (elem.priority_cost == mode0_best_cost) {
+                        out.best1_strict_unique = false;
+                    }
+                    break;
+                }
+                acceptAndStorePath(sc.path_tmp, elem.priority_cost, elem.output_path_id, is_tail_pred, cur_standalone_hit);
+                if (checkEarlyExitAfterBos(elem.priority_cost)) {
                     break;
                 }
             } else if (!mode0_awaiting_tie_check && !checking_mode0_unique) {
@@ -6359,6 +6573,10 @@ void NativeConversionSession::solveRich(
                 expandPrev(beam_nodes_[static_cast<size_t>(bi)]);
             }
         }
+    }
+
+    if (!out.cancelled && has_fallback && !sc.filter_state.has_top1) {
+        flushFallback();
     }
 
     // Guarantee at least one exact-length non-prediction candidate when tail predictions
@@ -6600,6 +6818,24 @@ void NativeConversionSession::solveRich(
                             standalone_hit = 2u;
                         }
                     }
+                }
+
+                fillFilterNodes(replaced_nodes, sc.filter_state.node_buf);
+                if (nbest_filter::evaluateCandidate(
+                        sc.filter_state,
+                        sc.filter_state.node_buf.data(),
+                        sc.filter_state.node_buf.size(),
+                        total_cost,
+                        conn_,
+                        mozc_seg_,
+                        pos_class_table_,
+                        input_u16_.data(),
+                        L,
+                        standalone_hit != 0u,
+                        /*count_trial_and_allow_stop=*/false,
+                        /*allow_stop_enumeration=*/false
+                    ) != nbest_filter::Verdict::kGood) {
+                    return;
                 }
 
                 HomophoneCandidate hc;
@@ -7148,8 +7384,17 @@ void NativeConversionSession::extractChunkLattice(
     const int32_t L = static_cast<int32_t>(input_u16_.size());
     if (L < 8 || top_path_nodes.size() < 2) return;
 
-    auto isBoundaryParticle = [](const uint16_t* s, int32_t len) -> bool {
+    auto isBoundaryPunct = [](const uint16_t* s, int32_t len) -> bool {
+        if (len != 1) return false;
+        switch (s[0]) {
+            case 0x3001: case 0x3002: case 0x30FB: case 0x002C: case 0x002E: // 、 。 ・ , .
+                return true;
+            default: return false;
+        }
+    };
+    auto isBoundaryParticle = [&](const uint16_t* s, int32_t len) -> bool {
         if (len == 1) {
+            if (isBoundaryPunct(s, len)) return true;
             switch (s[0]) {
                 case 0x306F: case 0x304C: case 0x3092: case 0x306B: // は が を に
                 case 0x3067: case 0x306E: case 0x3068: case 0x3066: // で の と て
@@ -7179,10 +7424,14 @@ void NativeConversionSession::extractChunkLattice(
         return false;
     };
 
-    // 1. computeChunkBoundaries (exact match of ChunkLattice.kt:206-267)
-    const int32_t max_chunk_len = std::max(4, (L + 2) / 3);
+    // 1. computeChunkBoundaries (exact match of ChunkLattice.kt maxChunksForLength & computeChunkBoundaries)
+    const int32_t max_chunks = (L <= 18) ? 3
+        : (L <= 28) ? 4
+        : (L <= 44) ? 5
+        : 6;
+    const int32_t max_chunk_len = std::max(4, std::min(10, (L + max_chunks - 1) / max_chunks));
     std::vector<int32_t> cuts;
-    cuts.reserve(6);
+    cuts.reserve(static_cast<size_t>(max_chunks + 4));
     cuts.push_back(0);
     int32_t current_start = 0;
     for (int32_t nid : top_path_nodes) {
@@ -7193,6 +7442,12 @@ void NativeConversionSession::extractChunkLattice(
         const uint16_t* tptr = nullptr;
         int32_t tlen = 0;
         getTangoSpan(nid, tptr, tlen);
+        if (node_len_[nid] == 1 && isBoundaryPunct(tptr, tlen) &&
+            cuts.size() > 1 && span_len == 1 && remaining >= 2) {
+            cuts.back() = end_pos;
+            current_start = end_pos;
+            continue;
+        }
         const bool is_part = (node_len_[nid] == 1 && isBoundaryParticle(tptr, tlen)) ||
             (tlen >= 2 && isBoundaryParticle(tptr, tlen));
         const bool should_split = (remaining >= 2) && ((is_part && span_len >= 3) || span_len >= max_chunk_len);
@@ -7202,7 +7457,7 @@ void NativeConversionSession::extractChunkLattice(
         }
     }
     if (cuts.back() != L) cuts.push_back(L);
-    while (static_cast<int32_t>(cuts.size()) - 1 > 3) {
+    while (static_cast<int32_t>(cuts.size()) - 1 > max_chunks) {
         size_t best_idx = 1;
         int32_t best_comb = INT32_MAX;
         for (size_t i = 1; i + 1 < cuts.size(); ++i) {
@@ -7238,6 +7493,8 @@ void NativeConversionSession::extractChunkLattice(
         std::u16string surface;
         std::u16string yomi;
         int32_t internal_cost = 0;
+        int32_t first_lex_id = -1;
+        int32_t last_lex_id = -1;
         int16_t left_id = 0;
         int16_t right_id = 0;
         int32_t corr_mask = 0;
@@ -7263,10 +7520,62 @@ void NativeConversionSession::extractChunkLattice(
         }
     };
 
+    const bool use_lex = (lex_ != nullptr && lex_->isReady());
     uint64_t* ccache = local_conn_cache_.data();
+    uint64_t* lcache = local_lex_cache_.data();
     const bool has_cats = !cat_links_.empty();
     const size_t chunk_count = cuts.size() - 1;
     std::vector<std::vector<ChunkCandTmp>> chunks(chunk_count);
+
+    // Precompute boundary anchors from the Viterbi Top-1 path so local DP / A* selects the
+    // grammatically valid POS homograph at chunk edges (matching Kotlin ChunkLatticeExtractor).
+    std::vector<int32_t> top_end_idx(static_cast<size_t>(L + 1), -1);
+    std::vector<int32_t> top_start_idx(static_cast<size_t>(L + 1), -1);
+    std::vector<int32_t> top_last_lex_after;
+    std::vector<int32_t> top_first_lex_from;
+    if (use_lex) {
+        top_last_lex_after.assign(top_path_nodes.size(), -1);
+        top_first_lex_from.assign(top_path_nodes.size(), -1);
+    }
+    for (size_t i = 0; i < top_path_nodes.size(); ++i) {
+        const int32_t nid = top_path_nodes[i];
+        if (nid <= 0) continue;
+        const int32_t spos = node_spos_[nid];
+        const int32_t epos = std::min(L, spos + static_cast<int32_t>(node_len_[nid]));
+        if (spos >= 0 && spos <= L && top_start_idx[static_cast<size_t>(spos)] < 0) {
+            top_start_idx[static_cast<size_t>(spos)] = static_cast<int32_t>(i);
+        }
+        if (epos >= 0 && epos <= L) {
+            top_end_idx[static_cast<size_t>(epos)] = static_cast<int32_t>(i);
+        }
+    }
+    if (use_lex) {
+        int32_t run_lex = -1;
+        for (size_t i = 0; i < top_path_nodes.size(); ++i) {
+            const int32_t nid = top_path_nodes[i];
+            if (nid > 0) {
+                const int32_t lid = node_lex_id_[nid];
+                const bool is_br = (lid < 0) && ((node_flags_[nid] & kFlagIsBridge) != 0);
+                run_lex = (lid >= 0) ? lid : (is_br ? run_lex : -1);
+            } else {
+                run_lex = -1;
+            }
+            top_last_lex_after[i] = run_lex;
+        }
+        int32_t next_lex = -1;
+        for (size_t i = top_path_nodes.size(); i > 0; --i) {
+            const size_t idx = i - 1;
+            const int32_t nid = top_path_nodes[idx];
+            if (nid > 0) {
+                const int32_t lid = node_lex_id_[nid];
+                const bool is_br = (lid < 0) && ((node_flags_[nid] & kFlagIsBridge) != 0);
+                next_lex = (lid >= 0) ? lid : (is_br ? next_lex : -1);
+            } else {
+                next_lex = -1;
+            }
+            top_first_lex_from[idx] = next_lex;
+        }
+    }
 
     auto selectDiverse = [&](const std::vector<ChunkCandTmp>& list, size_t cap) -> std::vector<ChunkCandTmp> {
         if (list.size() <= cap) return list;
@@ -7301,10 +7610,25 @@ void NativeConversionSession::extractChunkLattice(
         if (span_len <= 0) return;
         const bool is_final = (t + 1 == chunk_count);
         const bool allow_tail = is_final && tail_pred_active;
+        const int32_t left_anchor_idx = (span_start > 0) ? top_end_idx[static_cast<size_t>(span_start)] : -1;
+        const int32_t left_anchor_rid = (span_start == 0)
+            ? 0
+            : (left_anchor_idx >= 0 ? static_cast<int32_t>(node_r_[top_path_nodes[static_cast<size_t>(left_anchor_idx)]]) : -1);
+        const int32_t left_anchor_last_lex = (use_lex && span_start > 0 && left_anchor_idx >= 0)
+            ? top_last_lex_after[static_cast<size_t>(left_anchor_idx)]
+            : -1;
+        const int32_t right_anchor_idx = (span_end < L) ? top_start_idx[static_cast<size_t>(span_end)] : -1;
+        const int32_t right_anchor_lid = (span_end == L)
+            ? 0
+            : (right_anchor_idx >= 0 ? static_cast<int32_t>(node_l_[top_path_nodes[static_cast<size_t>(right_anchor_idx)]]) : -1);
+        const int32_t right_anchor_first_lex = (use_lex && span_end < L && right_anchor_idx >= 0)
+            ? top_first_lex_from[static_cast<size_t>(right_anchor_idx)]
+            : -1;
 
         struct SpanBeamNode {
             int32_t nid;
             int32_t f;
+            int32_t last_lex;
         };
         std::vector<std::vector<SpanBeamNode>> local_nodes(static_cast<size_t>(span_len + 1));
 
@@ -7319,27 +7643,45 @@ void NativeConversionSession::extractChunkLattice(
                 if (nid <= 0 || node_spos_[nid] < span_start) continue;
                 const bool is_tail = (node_corr_mask_[nid] & 4) != 0;
                 if (is_tail && !allow_tail) continue;
+                const int32_t curr_lex = use_lex ? node_lex_id_[nid] : -1;
+                const bool is_bridge = use_lex && curr_lex < 0 && (node_flags_[nid] & kFlagIsBridge) != 0;
                 const int32_t rel_start = node_spos_[nid] - span_start;
                 int32_t f_cost = INT32_MAX;
+                int32_t best_prev_lex = -1;
                 if (rel_start == 0) {
-                    const int32_t bos_add = (span_start == 0)
-                        ? conn_->costFast(0, static_cast<int32_t>(node_l_[nid]), ccache, kConnCacheMask)
-                        : 0;
-                    f_cost = bos_add + node_cost_[nid];
+                    int32_t left_add = 0;
+                    if (left_anchor_rid >= 0) {
+                        left_add = conn_->costFast(left_anchor_rid, static_cast<int32_t>(node_l_[nid]), ccache, kConnCacheMask);
+                        if (use_lex && left_anchor_last_lex >= 0 && curr_lex >= 0) {
+                            left_add += lex_->edgeCostFast(left_anchor_last_lex, curr_lex, lcache, kLexCacheMask);
+                        }
+                    }
+                    best_prev_lex = (use_lex && span_start > 0) ? left_anchor_last_lex : -1;
+                    f_cost = left_add + node_cost_[nid];
                 } else {
                     const auto& prevs = local_nodes[static_cast<size_t>(rel_start)];
                     if (prevs.empty()) continue;
                     int32_t best = INT32_MAX;
                     for (const SpanBeamNode& prev : prevs) {
+                        const int32_t lex_c = (use_lex && prev.last_lex >= 0 && curr_lex >= 0)
+                            ? lex_->edgeCostFast(prev.last_lex, curr_lex, lcache, kLexCacheMask)
+                            : 0;
                         const int32_t c = prev.f +
                             conn_->costFast(static_cast<int32_t>(node_r_[prev.nid]), static_cast<int32_t>(node_l_[nid]), ccache, kConnCacheMask) +
+                            lex_c +
                             node_cost_[nid];
-                        if (c < best) best = c;
+                        if (c < best) {
+                            best = c;
+                            best_prev_lex = prev.last_lex;
+                        }
                     }
                     if (best == INT32_MAX) continue;
                     f_cost = best;
                 }
-                valid_list.push_back(SpanBeamNode{nid, f_cost});
+                const int32_t out_last_lex = use_lex
+                    ? ((curr_lex >= 0) ? curr_lex : (is_bridge ? best_prev_lex : -1))
+                    : -1;
+                valid_list.push_back(SpanBeamNode{nid, f_cost, out_last_lex});
             }
         }
 
@@ -7352,12 +7694,16 @@ void NativeConversionSession::extractChunkLattice(
         std::priority_queue<LocalHeapItem, std::vector<LocalHeapItem>, std::greater<LocalHeapItem>> pq;
         uint32_t seq = 0;
         for (const SpanBeamNode& en : end_nodes) {
-            const int32_t eos_add = is_final_span
-                ? conn_->costFast(static_cast<int32_t>(node_r_[en.nid]), 0, ccache, kConnCacheMask)
-                : 0;
+            int32_t right_add = 0;
+            if (right_anchor_lid >= 0) {
+                right_add = conn_->costFast(static_cast<int32_t>(node_r_[en.nid]), right_anchor_lid, ccache, kConnCacheMask);
+                if (use_lex && en.last_lex >= 0 && right_anchor_first_lex >= 0) {
+                    right_add += lex_->edgeCostFast(en.last_lex, right_anchor_first_lex, lcache, kLexCacheMask);
+                }
+            }
             const int32_t idx = static_cast<int32_t>(pool.size());
-            pool.push_back(LocalState{en.nid, en.f, eos_add, -1, seq});
-            pq.push(LocalHeapItem{en.f + eos_add, seq++, idx});
+            pool.push_back(LocalState{en.nid, en.f, right_add, -1, seq});
+            pq.push(LocalHeapItem{en.f + right_add, seq++, idx});
         }
 
         const size_t target_limit = allow_tail ? 8u : 6u;
@@ -7370,6 +7716,8 @@ void NativeConversionSession::extractChunkLattice(
         ChunkCandTmp cand;
         cand.surface.reserve(32u);
         cand.yomi.reserve(32u);
+        std::vector<int32_t> chunk_nodes;
+        chunk_nodes.reserve(8u);
         int32_t pops = 0;
 
         while (!pq.empty() && pops < 72) {
@@ -7379,10 +7727,13 @@ void NativeConversionSession::extractChunkLattice(
             const LocalState cur = pool[static_cast<size_t>(top.pool_idx)];
             const int32_t nid = cur.nid;
             if (node_spos_[nid] == span_start) {
+                chunk_nodes.clear();
                 cand.surface.clear();
                 cand.yomi.clear();
                 cand.cats.clear();
                 cand.internal_cost = 0;
+                cand.first_lex_id = -1;
+                cand.last_lex_id = -1;
                 cand.left_id = 0;
                 cand.right_id = 0;
                 cand.corr_mask = 0;
@@ -7391,15 +7742,35 @@ void NativeConversionSession::extractChunkLattice(
                 cand.is_tail_pred = false;
                 int32_t prev_nid = -1;
                 int32_t last_nid = nid;
+                int32_t running_lex = -1;
+                int32_t first_lex = -1;
+                bool seen_non_bridge = false;
                 int32_t walk = top.pool_idx;
                 while (walk >= 0) {
                     const int32_t wn = pool[static_cast<size_t>(walk)].nid;
+                    chunk_nodes.push_back(wn);
+                    const int32_t wlex = use_lex ? node_lex_id_[wn] : -1;
+                    const bool wbridge = use_lex && wlex < 0 && (node_flags_[wn] & kFlagIsBridge) != 0;
+                    if (use_lex && !seen_non_bridge) {
+                        if (wlex >= 0) {
+                            first_lex = wlex;
+                            seen_non_bridge = true;
+                        } else if (!wbridge) {
+                            seen_non_bridge = true;
+                        }
+                    }
                     if (prev_nid >= 0) {
                         cand.internal_cost += conn_->costFast(
                             static_cast<int32_t>(node_r_[prev_nid]),
                             static_cast<int32_t>(node_l_[wn]),
                             ccache, kConnCacheMask
                         );
+                        if (use_lex && running_lex >= 0 && wlex >= 0) {
+                            cand.internal_cost += lex_->edgeCostFast(running_lex, wlex, lcache, kLexCacheMask);
+                        }
+                    }
+                    if (use_lex) {
+                        running_lex = (wlex >= 0) ? wlex : (wbridge ? running_lex : -1);
                     }
                     cand.internal_cost += node_cost_[wn];
                     const uint16_t* tptr = nullptr;
@@ -7440,6 +7811,8 @@ void NativeConversionSession::extractChunkLattice(
                     last_nid = wn;
                     walk = pool[static_cast<size_t>(walk)].next_idx;
                 }
+                cand.first_lex_id = first_lex;
+                cand.last_lex_id = running_lex;
                 cand.left_id = node_l_[nid];
                 cand.right_id = node_r_[last_nid];
                 cand.is_tail_pred = (cand.corr_mask & 4) != 0;
@@ -7452,6 +7825,36 @@ void NativeConversionSession::extractChunkLattice(
                     (node_len_[last_nid] == 1 && eos_c >= 350) ||
                     (node_len_[last_nid] <= 2 && node_base_cost_[last_nid] >= 6500)
                 );
+                for (int32_t cnid : chunk_nodes) {
+                    if (node_tango_off_[cnid] < 0) ensureTangoDecoded(cnid);
+                }
+                auto& fbuf = astar_->filter_state.node_buf;
+                fbuf.clear();
+                fbuf.reserve(chunk_nodes.size());
+                for (int32_t cnid : chunk_nodes) {
+                    const uint16_t* ctptr = nullptr;
+                    int32_t ctlen = 0;
+                    getTangoSpan(cnid, ctptr, ctlen);
+                    const int32_t c_raw_src = (node_flags_[cnid] >> 8) & 0xFF;
+                    uint8_t c_norm_src = 0u;
+                    if ((c_raw_src & 8) != 0) c_norm_src |= nbest_filter::kSrcLearned;
+                    if ((c_raw_src & 4) != 0) c_norm_src |= nbest_filter::kSrcUser;
+                    if ((c_raw_src & 2) != 0) c_norm_src |= nbest_filter::kSrcUnknown;
+                    fbuf.push_back(nbest_filter::FilterNode{
+                        node_spos_[cnid],
+                        node_spos_[cnid] + static_cast<int32_t>(node_len_[cnid]),
+                        static_cast<int32_t>(node_l_[cnid]),
+                        static_cast<int32_t>(node_r_[cnid]),
+                        node_base_cost_[cnid],
+                        node_corr_mask_[cnid],
+                        c_norm_src,
+                        ctptr,
+                        ctlen,
+                    });
+                }
+                if (!nbest_filter::isChunkHardValid(fbuf.data(), fbuf.size(), pos_class_table_, input_u16_.data(), L)) {
+                    continue;
+                }
                 if (seen_surfaces.insertU16(cand.surface)) {
                     if (cand.is_tail_pred) raw_tail_pred.push_back(cand);
                     else raw_non_pred.push_back(cand);
@@ -7472,12 +7875,16 @@ void NativeConversionSession::extractChunkLattice(
             } else {
                 const int32_t rel_start = node_spos_[nid] - span_start;
                 const auto& prevs = local_nodes[static_cast<size_t>(rel_start)];
+                const int32_t curr_lex = use_lex ? node_lex_id_[nid] : -1;
                 for (const SpanBeamNode& prev : prevs) {
+                    const int32_t lex_c = (use_lex && prev.last_lex >= 0 && curr_lex >= 0)
+                        ? lex_->edgeCostFast(prev.last_lex, curr_lex, lcache, kLexCacheMask)
+                        : 0;
                     const int32_t step = conn_->costFast(
                         static_cast<int32_t>(node_r_[prev.nid]),
                         static_cast<int32_t>(node_l_[nid]),
                         ccache, kConnCacheMask
-                    ) + node_cost_[nid];
+                    ) + lex_c + node_cost_[nid];
                     const int32_t new_g = cur.g + step;
                     const int32_t nidx = static_cast<int32_t>(pool.size());
                     pool.push_back(LocalState{prev.nid, prev.f, new_g, top.pool_idx, seq});
@@ -7570,7 +7977,10 @@ void NativeConversionSession::extractChunkLattice(
         for (const auto& pc : prev_ch) {
             const int32_t rid = static_cast<int32_t>(pc.right_id);
             for (const auto& nc : next_ch) {
-                out.conn_costs.push_back(conn_->costFast(rid, static_cast<int32_t>(nc.left_id), ccache, kConnCacheMask));
+                const int32_t lex_b = (use_lex && pc.last_lex_id >= 0 && nc.first_lex_id >= 0)
+                    ? lex_->edgeCostFast(pc.last_lex_id, nc.first_lex_id, lcache, kLexCacheMask)
+                    : 0;
+                out.conn_costs.push_back(conn_->costFast(rid, static_cast<int32_t>(nc.left_id), ccache, kConnCacheMask) + lex_b);
             }
         }
     }

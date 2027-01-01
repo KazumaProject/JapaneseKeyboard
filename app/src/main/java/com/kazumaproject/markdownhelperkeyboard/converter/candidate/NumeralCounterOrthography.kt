@@ -28,32 +28,51 @@ object NumeralCounterOrthography {
      */
     internal const val DIGIT_COUNTER_REBATE: Int = 1200
 
-    private const val MAX_PAIR_SCAN_INDEX: Int = 8
-    private const val MAX_SYNTHESIZED_CANDIDATES: Int = 4
+    private const val MAX_PAIR_SCAN_INDEX: Int = 12
+    private const val MAX_SYNTHESIZED_CANDIDATES: Int = 8
 
     // Longest-first counter alternation covering common Japanese ordinals (`〜目`), measurement
-    // counters, and numeric units. Multi-char ordinals (`番目`, `つ目`, `日目`, `人目`, `度目`,
-    // `杯目`, etc.) precede their shorter stems so e.g. `1番目`/`1度目`/`1杯目`/`1日目` normalize
-    // to Arabic while idiomatic bare forms (`一番`, `一度`, `一杯`, `一日`, `一人`, `二人`) stay
-    // protected via [isIdiomaticException].
+    // counters, technical units, and numeric units. Multi-char ordinals (`番目`, `つ目`, `日目`,
+    // `人目`, `度目`, `杯目`, etc.) precede their shorter stems so e.g. `1番目`/`1度目`/`1杯目`/
+    // `1日目` normalize to Arabic while idiomatic bare forms (`一番`, `一度`, `一杯`, `一日`,
+    // `一人`, `二人`) stay protected via [isIdiomaticException].
     private const val COUNTER_ALTERNATION =
-        "ページ目|週間目|時間目|文字目|か月目|ヶ月目|カ月目|箇月目|" +
+        "パーセント|メートル|リットル|ポイント|ピクセル|週間目|時間目|文字目|か月目|ヶ月目|カ月目|箇月目|ページ目|" +
+            "ヶ月間|か月間|カ月間|ビット|バイト|センチ|グラム|ワット|ボルト|ヘルツ|番地|丁目|秒間|日間|億円|千円|ユーロ|ポンド|周年|世紀|画素|キロ|ミリ|" +
             "週間|か月|ヶ月|カ月|箇月|年間|時間|分間|万円|ページ|文字|種類|箇所|ヶ所|か所|通り|" +
             "番目|つ目|日目|人目|行目|列目|週目|年目|回目|度目|本目|枚目|冊目|個目|件目|軒目|杯目|台目|話目|章目|曲目|階目|段目|問目|着目|" +
-            "km|cm|mm|kg|%|" +
-            "台|年|月|週|分|秒|回|個|本|枚|冊|件|社|名|円|ドル|万|億|度|階|歳|才|割|軒|匹|頭|羽|杯|袋|箱|足|着|曲|話|章|" +
-            "位|号|問|組|行|列|点|番|人|つ"
+            "Mbps|kbps|GHz|MHz|kHz|bps|Hz|GB|MB|KB|TB|km|cm|mm|kg|mg|ml|kW|℃|％|%|" +
+            "m|g|t|L|W|V|A|" +
+            "台|年|月|日|週|分|秒|回|個|本|枚|冊|件|社|名|円|ドル|万|億|度|階|歳|才|割|軒|匹|頭|羽|杯|袋|箱|足|着|曲|話|章|" +
+            "位|号|問|組|行|列|点|番|人|つ|" +
+            "基|大|戦|勝|敗|倍|世|代|期|条|項|節|編|巻|集|弾|版|型|種|品|口|票|席|室|棟|区|班|隊|艦|機|両|隻|艘|艇|門|発|丁|畳|坪|寸|尺|丈|合|束|株|粒|滴|玉|房|尾|脚|座|柱|体|面|幅|軸|通|筆|首|句|字|音|拍|系|便"
 
     private const val NUM_LOOKBEHIND = """(?<![0-9０-９〇一二三四五六七八九十百千万億])"""
-    private const val ARABIC_NUM_1_99_PAT = """[1-9][0-9]|[1-9]"""
-    private const val KANJI_NUM_1_99_PAT =
-        """[二三四五六七八九]十[一二三四五六七八九]|[二三四五六七八九]十|十[一二三四五六七八九]|十|[一二三四五六七八九]"""
+    private const val ARABIC_NUM_1_9999_PAT = """[1-9][0-9]{0,3}"""
+    private const val KANJI_THOU_PAT = """(?:[二三四五六七八九]千|千)"""
+    private const val KANJI_HUND_PAT = """(?:[二三四五六七八九]百|百)"""
+    private const val KANJI_TEN_PAT = """(?:[二三四五六七八九]十|十)"""
+    private const val KANJI_ONE_PAT = """[一二三四五六七八九]"""
+    private const val KANJI_PLACE_1_9999_PAT =
+        """$KANJI_THOU_PAT$KANJI_HUND_PAT?$KANJI_TEN_PAT?$KANJI_ONE_PAT?""" +
+            """|$KANJI_HUND_PAT$KANJI_TEN_PAT?$KANJI_ONE_PAT?""" +
+            """|$KANJI_TEN_PAT$KANJI_ONE_PAT?""" +
+            """|$KANJI_ONE_PAT"""
+    private const val KANJI_POSITIONAL_2_4_PAT = """[一二三四五六七八九][〇一二三四五六七八九]{1,3}"""
+    private const val KANJI_NUM_1_9999_PAT = """(?:$KANJI_PLACE_1_9999_PAT|$KANJI_POSITIONAL_2_4_PAT)"""
+    private const val KANJI_COMPOUND_MULTI_PAT =
+        """$KANJI_THOU_PAT$KANJI_HUND_PAT?$KANJI_TEN_PAT?$KANJI_ONE_PAT?""" +
+            """|$KANJI_HUND_PAT$KANJI_TEN_PAT?$KANJI_ONE_PAT?""" +
+            """|$KANJI_TEN_PAT$KANJI_ONE_PAT?"""
 
     private val ARABIC_COUNTER_REGEX = Regex(
-        """$NUM_LOOKBEHIND($ARABIC_NUM_1_99_PAT)($COUNTER_ALTERNATION)""",
+        """$NUM_LOOKBEHIND($ARABIC_NUM_1_9999_PAT)($COUNTER_ALTERNATION)""",
     )
     private val KANJI_COUNTER_REGEX = Regex(
-        """$NUM_LOOKBEHIND($KANJI_NUM_1_99_PAT)($COUNTER_ALTERNATION)""",
+        """$NUM_LOOKBEHIND($KANJI_NUM_1_9999_PAT)($COUNTER_ALTERNATION)""",
+    )
+    private val KANJI_BARE_COMPOUND_REGEX = Regex(
+        """$NUM_LOOKBEHIND($KANJI_COMPOUND_MULTI_PAT)""",
     )
 
     // Clock-time hour (`0..24` / `零..二十四`) and minute (`1..59` / `一..五十九`) patterns.
@@ -212,7 +231,7 @@ object NumeralCounterOrthography {
     internal fun mayContainNumeralChar(text: String): Boolean {
         for (i in 0 until text.length) {
             when (text[i]) {
-                in '0'..'9', '零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十' -> return true
+                in '0'..'9', '〇', '零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '百', '千' -> return true
             }
         }
         return false
@@ -262,14 +281,86 @@ object NumeralCounterOrthography {
         return total
     }
 
+    private fun parseNumeral1To9999(token: String): Int? {
+        if (token.isEmpty()) return null
+        val first = token[0]
+        if (first in '0'..'9') return token.toIntOrNull()?.takeIf { it in 1..9999 }
+        if (token.length == 1) {
+            return when (first) {
+                '十' -> 10
+                '百' -> 100
+                '千' -> 1000
+                else -> kanjiDigitValue(first).takeIf { it > 0 }
+            }
+        }
+        // Check pure positional digit sequence (`一九九一`, `二〇〇五`).
+        var allPositional = true
+        for (i in 0 until token.length) {
+            val ch = token[i]
+            if (ch != '〇' && kanjiDigitValue(ch) < 0) {
+                allPositional = false
+                break
+            }
+        }
+        if (allPositional) {
+            if (token.length !in 2..4) return null
+            var acc = 0
+            for (i in 0 until token.length) {
+                val d = if (token[i] == '〇') 0 else kanjiDigitValue(token[i])
+                if (i == 0 && d == 0) return null
+                acc = acc * 10 + d
+            }
+            return acc.takeIf { it in 1..9999 }
+        }
+        // Place-value sequence (`千九百九十一`, `二千五`, `三百`, `四十五`).
+        var total = 0
+        var pending = 0
+        var lastUnit = Int.MAX_VALUE
+        for (i in 0 until token.length) {
+            val ch = token[i]
+            val d = kanjiDigitValue(ch)
+            if (d > 0) {
+                if (pending != 0) return null
+                pending = d
+            } else {
+                val unit = when (ch) {
+                    '千' -> 1000
+                    '百' -> 100
+                    '十' -> 10
+                    else -> return null
+                }
+                if (unit >= lastUnit) return null
+                val mult = if (pending == 0) 1 else pending
+                if (mult == 1 && pending == 1 && unit >= 10) return null // reject `一十`/`一百`/`一千`
+                total += mult * unit
+                pending = 0
+                lastUnit = unit
+            }
+        }
+        total += pending
+        return total.takeIf { it in 1..9999 }
+    }
+
     private val KANJI_BY_INT: Array<String> = Array(100) { n -> buildKanjiNumeral(n) }
 
     private fun buildKanjiNumeral(n: Int): String {
         if (n == 0) return "零"
         val digits = arrayOf("", "一", "二", "三", "四", "五", "六", "七", "八", "九")
-        val tens = n / 10
+        val sb = StringBuilder(8)
+        val thousands = n / 1000
+        val hundreds = (n % 1000) / 100
+        val tens = (n % 100) / 10
         val ones = n % 10
-        val sb = StringBuilder(3)
+        if (thousands == 1) {
+            sb.append('千')
+        } else if (thousands > 1) {
+            sb.append(digits[thousands]).append('千')
+        }
+        if (hundreds == 1) {
+            sb.append('百')
+        } else if (hundreds > 1) {
+            sb.append(digits[hundreds]).append('百')
+        }
         if (tens == 1) {
             sb.append('十')
         } else if (tens > 1) {
@@ -287,6 +378,31 @@ object NumeralCounterOrthography {
     private fun isCjkIdeograph(ch: Char): Boolean =
         ch in '\u4E00'..'\u9FFF' || ch == '々'
 
+    private val ONE_AMBIGUOUS_COUNTERS: Set<String> = setOf(
+        "大", "戦", "体", "面", "種", "品", "口", "席", "発", "丁",
+        "通", "首", "句", "字", "音", "期", "条", "節", "巻", "世",
+        "代", "機", "両", "区", "室", "棟", "門", "幅", "筆", "拍",
+        "束", "粒", "滴", "玉", "尾", "座", "柱", "寸", "尺", "合",
+        "系", "便",
+    )
+
+    private val IDIOMATIC_COMPOUND_WORDS: Array<String> = arrayOf(
+        "万一", "十中八九", "十人十色",
+        "百貨", "百科", "百聞", "百姓",
+        "千鳥", "千葉", "千代", "千里", "千差万別", "千客万来",
+    )
+
+    private fun isInsideIdiomaticCompound(text: String, numStart: Int, numEnd: Int): Boolean {
+        for (word in IDIOMATIC_COMPOUND_WORDS) {
+            val searchFrom = (numStart - word.length + 1).coerceAtLeast(0)
+            val idx = text.indexOf(word, searchFrom)
+            if (idx >= 0 && idx <= numStart && idx + word.length >= numEnd) {
+                return true
+            }
+        }
+        return false
+    }
+
     /**
      * Returns true when a matched `(numeral, counter)` span is an idiomatic non-numeric Japanese
      * compound whose Kanji notation must not be rewritten to Arabic digits.
@@ -301,6 +417,19 @@ object NumeralCounterOrthography {
     ): Boolean {
         val prevChar = if (numStart > 0) text[numStart - 1] else '\u0000'
         val nextChar = if (counterEnd < text.length) text[counterEnd] else '\u0000'
+        if (counter.length == 1 && counter[0] in 'A'..'z' && nextChar in 'A'..'z') {
+            return true
+        }
+        if (isInsideIdiomaticCompound(text, numStart, counterEnd)) {
+            return true
+        }
+        if (numeralVal == 1 && counter in ONE_AMBIGUOUS_COUNTERS) {
+            return true
+        }
+        if (counter == "大" && isCjkIdeograph(nextChar)) {
+            // Protect `三大都市`? Actually `3大都市` is valid; only protect `五大湖`? Keep `2..99` allowed.
+            if (numeralVal == 1) return true
+        }
         when (counter) {
             "度" -> {
                 if (numeralVal == 1) return true // 一度 (once)
@@ -321,6 +450,22 @@ object NumeralCounterOrthography {
                 if (numeralVal !in 1..12) return true
                 // Protect 一月(ひとつき) / 二月(ふたつき) / 三月(みつき) / いっげつ; require がつ when reading is known.
                 if (reading.isNotEmpty() && !reading.contains("がつ")) return true
+            }
+            "日" -> {
+                if (numeralVal !in 1..31) return true
+                if (numeralVal == 1) return true // 一日 (いちにち / ついたち)
+                if (numeralVal == 20 && reading.contains("はつか")) return true // 二十日 (はつか)
+                if (isCjkIdeograph(nextChar)) return true // 三日月 / 十五夜 / 百日紅
+                if (numeralVal in 2..10 && reading.isNotEmpty() && !reading.contains("にち")) return true
+                if (reading.isNotEmpty() && !reading.contains("にち") && !reading.contains("か")) return true
+            }
+            "字" -> {
+                if (isCjkIdeograph(nextChar)) return true // 十字路 / 四字熟語 / 二字熟語 / 十字軍
+                if (text[numStart] == '十' && numeralVal == 10 && isCjkIdeograph(prevChar)) return true // 赤十字
+            }
+            "面" -> if (isCjkIdeograph(nextChar)) return true // 四面楚歌 / 三面鏡
+            "合" -> if (text[numStart] == '百' && numeralVal == 100 && !reading.contains("ひゃくごう")) {
+                return true // 百合 (ゆり)
             }
             "つ" -> {
                 if (numeralVal !in 1..9) return true
@@ -365,8 +510,13 @@ object NumeralCounterOrthography {
             }
             "歳", "才" -> {
                 if (numeralVal == 20 && reading.contains("はたち")) return true // 二十歳(はたち)
+                if (numeralVal == 1000 && !reading.contains("せんさい")) return true // 千歳(ちとせ)
+                if (numeralVal == 100 && reading.contains("ももとせ")) return true // 百歳(ももとせ)
             }
             "分" -> {
+                if (text[numStart] == '十' && numeralVal == 12 && !reading.contains("じゅうにふん")) {
+                    return true // 十二分 (じゅうにぶん = more than enough)
+                }
                 if (numeralVal == 10 &&
                     (reading.isEmpty() || (!reading.contains("ぷん") && !reading.contains("ふん")))
                 ) {
@@ -416,13 +566,18 @@ object NumeralCounterOrthography {
         if (text.length < 2) return null
         var hasAsciiDigit = false
         var hasKanjiNumeral = false
+        var hasPlaceValueKanji = false
         var hasJi = false
         var hasGetsu = false
         var hasNichi = false
         for (i in 0 until text.length) {
             when (val ch = text[i]) {
                 in '0'..'9' -> hasAsciiDigit = true
-                '零', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十' -> hasKanjiNumeral = true
+                '〇', '零', '一', '二', '三', '四', '五', '六', '七', '八', '九' -> hasKanjiNumeral = true
+                '十', '百', '千' -> {
+                    hasKanjiNumeral = true
+                    hasPlaceValueKanji = true
+                }
                 '時' -> hasJi = true
                 '月' -> hasGetsu = true
                 '日' -> hasNichi = true
@@ -483,12 +638,12 @@ object NumeralCounterOrthography {
             }
         }
 
-        // 4. Ordinals & measurement counters (`1..99` / `一..九十九` + `番目`, `週間`, `時間`, `ヶ月`, `年`, `分`, `回`, `個`, ...).
-        if (hasAsciiDigit && hasStandalone1Or2DigitRun(text)) {
+        // 4. Ordinals & measurement counters (`1..9999` / `一..九千九百九十九` + `番目`, `週間`, `年`, `ビット`, `基`, ...).
+        if (hasAsciiDigit && hasStandalone1To4DigitRun(text)) {
             for (m in ARABIC_COUNTER_REGEX.findAll(text)) {
                 val numGroup = m.groups[1] ?: continue
                 val numVal = numGroup.value.toIntOrNull() ?: continue
-                if (numVal !in 1..99) continue
+                if (numVal !in 1..9999) continue
                 val counter = m.groupValues[2]
                 if (isIdiomaticException(text, numVal, counter, numGroup.range.first, m.range.last + 1, reading)) continue
                 tryAddSpan(numGroup.range.first, numGroup.range.last + 1, numGroup.value, intToKanji(numVal))
@@ -497,11 +652,27 @@ object NumeralCounterOrthography {
         if (hasKanjiNumeral) {
             for (m in KANJI_COUNTER_REGEX.findAll(text)) {
                 val numGroup = m.groups[1] ?: continue
-                val numVal = parseSmallNumeral(numGroup.value) ?: continue
-                if (numVal !in 1..99) continue
+                val numVal = parseNumeral1To9999(numGroup.value) ?: continue
+                if (numVal !in 1..9999) continue
                 val counter = m.groupValues[2]
                 if (isIdiomaticException(text, numVal, counter, numGroup.range.first, m.range.last + 1, reading)) continue
                 tryAddSpan(numGroup.range.first, numGroup.range.last + 1, numVal.toString(), numGroup.value)
+            }
+            // 4b. Compound multi-digit bare Kanji numerals (`>= 11`, containing `十`/`百`/`千`)
+            // NOT followed by a CJK ideograph (e.g. `三百メガヘルツ`, `千九百九十一から`, `四十五`).
+            if (hasPlaceValueKanji) {
+                for (m in KANJI_BARE_COMPOUND_REGEX.findAll(text)) {
+                    val numGroup = m.groups[1] ?: continue
+                    val start = numGroup.range.first
+                    val end = numGroup.range.last + 1
+                    if (numGroup.value.length < 2) continue
+                    val nextChar = if (end < text.length) text[end] else '\u0000'
+                    if (isCjkIdeograph(nextChar)) continue
+                    val numVal = parseNumeral1To9999(numGroup.value) ?: continue
+                    if (numVal !in 11..9999) continue
+                    if (isInsideIdiomaticCompound(text, start, end)) continue
+                    tryAddSpan(start, end, numVal.toString(), numGroup.value)
+                }
             }
         }
 
@@ -564,7 +735,7 @@ object NumeralCounterOrthography {
         else -> false
     }
 
-    private fun hasStandalone1Or2DigitRun(text: String): Boolean {
+    private fun hasStandalone1To4DigitRun(text: String): Boolean {
         val len = text.length
         var i = 0
         while (i < len) {
@@ -573,7 +744,7 @@ object NumeralCounterOrthography {
                 val start = i
                 while (i < len && text[i] in '0'..'9') i++
                 val runLen = i - start
-                if (runLen in 1..2 && text[start] != '0' && i < len &&
+                if (runLen in 1..4 && text[start] != '0' && i < len &&
                     (start == 0 || !isLookbehindNumeralChar(text[start - 1]))
                 ) {
                     return true

@@ -427,7 +427,8 @@ class GraphBuilder {
                 // prefix, so rebuild this transition instead of publishing a stale short token.
                 str.substring((candidate.input.length - 1).coerceAtLeast(0))
                     .windowed(2)
-                    .none { pair -> pair[0].isAsciiAlphabet() && pair[1].isAsciiAlphabet() }
+                    .none { pair -> pair[0].isAsciiAlphabet() && pair[1].isAsciiAlphabet() } &&
+                !JapaneseNumeralNodeInjector.affectsReusablePrefix(candidate.input, str, candidate.input.length)
 
         fun matchesTruncatePrefix(candidate: CachedGraph): Boolean =
             graphNodeTrace == null &&
@@ -450,8 +451,9 @@ class GraphBuilder {
                 // `hasNConsecutiveChars(4)` skips omission search for suffixes with 4+ identical chars.
                 (!isOmissionSearchEnable || !candidate.input.hasNConsecutiveChars(4)) &&
                 spatialPriorsPrefixMatches(candidate.spatialPriors, spatialPriors, str.length) &&
-                // Do not split a maximal ASCII alphabet run across the truncation boundary.
-                !(str.last().isAsciiAlphabet() && candidate.input[str.length].isAsciiAlphabet())
+                // Do not split a maximal ASCII alphabet run or numeral lookahead tail across the truncation boundary.
+                !(str.last().isAsciiAlphabet() && candidate.input[str.length].isAsciiAlphabet()) &&
+                !JapaneseNumeralNodeInjector.affectsReusablePrefix(candidate.input, str, str.length)
 
         val activeCache = if (sessionState != null) sessionState.cachedGraph else cachedGraph
         // Fast path for backspace/delete: truncate the existing session lattice in-place with zero
@@ -1642,6 +1644,12 @@ class GraphBuilder {
             }
         }
         JapaneseTimeNodeInjector.inject(
+            str = str,
+            reusablePrefixLength = reusablePrefixLength,
+            graph = graph,
+            mozcAttributesFor = ::mozcAttributesFor,
+        )
+        JapaneseNumeralNodeInjector.inject(
             str = str,
             reusablePrefixLength = reusablePrefixLength,
             graph = graph,
