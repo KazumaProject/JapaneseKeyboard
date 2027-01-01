@@ -1,5 +1,30 @@
 [
   {
+    "versionName": "1.7.216",
+    "versionCode": 1041,
+    "date": "2027-01",
+    "headline": "What's new in v1.7.216",
+    "summary": "Flick input is less likely to change a valid reading. It’s also easier to choose saved words and English spellings within a sentence.",
+    "items": [
+      {
+        "type": "fix",
+        "text": "Typing じかんがたりません now favors 時間が足りません over 時間がありません. You can still select the suggested correction."
+      },
+      {
+        "type": "fix",
+        "text": "Fixed an issue that could hide suggestions containing words from your personal dictionary or words the keyboard learned."
+      },
+      {
+        "type": "improvement",
+        "text": "With the English reading dictionary enabled, you can choose an English spelling followed by a Japanese particle, such as galleryへ for ぎゃらりーへ."
+      },
+      {
+        "type": "improvement",
+        "text": "Suggestions that start with a particle, such as は待て for はまて, now rank more consistently when you switch phrase splitting on or off."
+      }
+    ]
+  },
+  {
     "versionName": "1.7.215",
     "versionCode": 1038,
     "date": "2027-01",
@@ -46,31 +71,6 @@
       {
         "type": "fix",
         "text": "Fixed an issue that could confirm text unexpectedly when you pressed and held it in the text field and dragged your finger."
-      }
-    ]
-  },
-  {
-    "versionName": "1.7.213",
-    "versionCode": 1032,
-    "date": "2026-12",
-    "headline": "What's new in v1.7.213",
-    "summary": "Susu and Mugi follow your fingers as you type. Tap your pet to see more suggestions.",
-    "items": [
-      {
-        "type": "feature",
-        "text": "When suggestions are available, tap your pet to open the full list. Tap again to return to the keyboard."
-      },
-      {
-        "type": "improvement",
-        "text": "Hold a key and slide your finger. Your pet follows until you lift your finger, even when you use two fingers at once."
-      },
-      {
-        "type": "fix",
-        "text": "Your pet stays the same size when you start typing and stays visible when you move the cursor to the start of unconfirmed text."
-      },
-      {
-        "type": "fix",
-        "text": "Fixed a crash that could occur when typing with two fingers on the kana keypad."
       }
     ]
   }
