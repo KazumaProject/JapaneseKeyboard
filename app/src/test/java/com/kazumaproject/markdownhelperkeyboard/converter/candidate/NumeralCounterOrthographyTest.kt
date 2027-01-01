@@ -84,6 +84,24 @@ class NumeralCounterOrthographyTest {
     }
 
     @Test
+    fun distinguishesCounterReadingsFromWordsWhenSynthesizingCommitText() {
+        fun commits(surface: String, reading: String) = NumeralCounterOrthography.normalize(
+            reading,
+            listOf(cand(surface, score = 5000, yomi = reading, length = reading.length)),
+        ).map { it.commitText }
+
+        assertEquals(listOf("百合"), commits("百合", "ゆり"))
+        assertEquals(listOf("100合", "百合"), commits("百合", "ひゃくごう"))
+        assertEquals(listOf("赤十字"), commits("赤十字", "せきじゅうじ"))
+        assertEquals(listOf("10字", "十字"), commits("十字", "じゅうじ"))
+        assertEquals(listOf("四面楚歌"), commits("四面楚歌", "しめんそか"))
+        assertEquals(listOf("4面", "四面"), commits("四面", "よんめん"))
+        assertEquals(listOf("十二分"), commits("十二分", "じゅうにぶん"))
+        assertEquals(listOf("12分", "十二分"), commits("十二分", "じゅうにふん"))
+        assertEquals(listOf("12分後", "十二分後"), commits("十二分後", "じゅうにふんご"))
+    }
+
+    @Test
     fun protectsIdiomaticKanjiCompoundsAndNonNumericWords() {
         assertNull(NumeralCounterOrthography.extractNumeralForms("一人", "ひとり"))
         assertNull(NumeralCounterOrthography.extractNumeralForms("二人", "ふたり"))
@@ -116,6 +134,12 @@ class NumeralCounterOrthographyTest {
         assertNull(NumeralCounterOrthography.extractNumeralForms("一点張り", "いってんばり"))
         assertNull(NumeralCounterOrthography.extractNumeralForms("一点突破", "いってんとっぱ"))
         assertNull(NumeralCounterOrthography.extractNumeralForms("二十歳", "はたち"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("千歳発羽田行き", "ちとせはつはねだいき"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("千歳空港", "ちとせくうこう"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("百歳", "ももとせ"))
+        val thousandYearsOld = NumeralCounterOrthography.extractNumeralForms("千歳", "せんさい")
+        assertEquals("1000歳", thousandYearsOld?.arabic)
+        assertEquals("千歳", thousandYearsOld?.kanji)
         assertNull(NumeralCounterOrthography.extractNumeralForms("三分の一", "さんぶんのいち"))
         assertNull(NumeralCounterOrthography.extractNumeralForms("二分の一", "にぶんのいち"))
         assertNull(NumeralCounterOrthography.extractNumeralForms("三つ編み", "みつあみ"))
@@ -125,9 +149,68 @@ class NumeralCounterOrthographyTest {
         assertNull(NumeralCounterOrthography.extractNumeralForms("八つ当たり", "やつあたり"))
         assertNull(NumeralCounterOrthography.extractNumeralForms("一つ目小僧", "ひとつめこぞう"))
         assertNull(NumeralCounterOrthography.extractNumeralForms("一月", "ひとつき"))
-        assertNull(NumeralCounterOrthography.extractNumeralForms("100週間", "ひゃくしゅうかん"))
-        assertNull(NumeralCounterOrthography.extractNumeralForms("2026年", "にせんにじゅうろくねん"))
-        assertNull(NumeralCounterOrthography.extractNumeralForms("百二十年", "ひゃくにじゅうねん"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("万一", "まんいち"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("十二分", "じゅうにぶん"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("十中八九", "じっちゅうはっく"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("百科事典", "ひゃっかじてん"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("千葉", "ちば"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("千里", "せんり"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("一体", "いったい"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("一面", "いちめん"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("一種", "いっしゅ"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("一口", "ひとくち"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("一発", "いっぱつ"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("二重の", "にじゅうの"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("100main", "ひゃくめいん"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("四字熟語", "よじじゅくご"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("十字路を", "じゅうじろを"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("二十日", "はつか"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("十五夜", "じゅうごや"))
+        assertNull(NumeralCounterOrthography.extractNumeralForms("三日", "みっか"))
+        val day15 = NumeralCounterOrthography.extractNumeralForms("十五日", "じゅうごにち")
+        assertEquals("15日", day15?.arabic)
+        assertEquals("十五日", day15?.kanji)
+
+        // 3-4 digit numerals (100..9999) and technical/general counters ARE normalized.
+        val hundredWeeks = NumeralCounterOrthography.extractNumeralForms("100週間", "ひゃくしゅうかん")
+        assertEquals("100週間", hundredWeeks?.arabic)
+        assertEquals("百週間", hundredWeeks?.kanji)
+        val year2026 = NumeralCounterOrthography.extractNumeralForms("2026年", "にせんにじゅうろくねん")
+        assertEquals("2026年", year2026?.arabic)
+        assertEquals("二千二十六年", year2026?.kanji)
+        val year1991Kanji = NumeralCounterOrthography.extractNumeralForms("千九百九十一年", "せんきゅうひゃくきゅうじゅういちねん")
+        assertEquals("1991年", year1991Kanji?.arabic)
+        assertEquals("千九百九十一年", year1991Kanji?.kanji)
+        val year1991Positional = NumeralCounterOrthography.extractNumeralForms("一九九一年", "せんきゅうひゃくきゅうじゅういちねん")
+        assertEquals("1991年", year1991Positional?.arabic)
+        assertEquals("一九九一年", year1991Positional?.kanji)
+        val hundredTwentyYears = NumeralCounterOrthography.extractNumeralForms("百二十年", "ひゃくにじゅうねん")
+        assertEquals("120年", hundredTwentyYears?.arabic)
+        assertEquals("百二十年", hundredTwentyYears?.kanji)
+        val bit64 = NumeralCounterOrthography.extractNumeralForms("六十四ビット", "ろくじゅうよんびっと")
+        assertEquals("64ビット", bit64?.arabic)
+        assertEquals("六十四ビット", bit64?.kanji)
+        val twoUnits = NumeralCounterOrthography.extractNumeralForms("二基", "にき")
+        assertEquals("2基", twoUnits?.arabic)
+        assertEquals("二基", twoUnits?.kanji)
+        val pct = NumeralCounterOrthography.extractNumeralForms("三十五％", "さんじゅうごぱーせんと")
+        assertEquals("35％", pct?.arabic)
+        assertEquals("三十五％", pct?.kanji)
+        val temp = NumeralCounterOrthography.extractNumeralForms("38℃", "さんじゅうはちど")
+        assertEquals("38℃", temp?.arabic)
+        assertEquals("三十八℃", temp?.kanji)
+        val dist = NumeralCounterOrthography.extractNumeralForms("四十五km", "よんじゅうごきろ")
+        assertEquals("45km", dist?.arabic)
+        assertEquals("四十五km", dist?.kanji)
+        val num18 = NumeralCounterOrthography.extractNumeralForms("十八番", "じゅうはちばん")
+        assertEquals("18番", num18?.arabic)
+        assertEquals("十八番", num18?.kanji)
+        val bare300 = NumeralCounterOrthography.extractNumeralForms("三百メガヘルツ", "さんびゃくめがへるつ")
+        assertEquals("300メガヘルツ", bare300?.arabic)
+        assertEquals("三百メガヘルツ", bare300?.kanji)
+        val compoundDate2005 = NumeralCounterOrthography.extractNumeralForms("二千五年九月二十六日", "にせんごねんくがつにじゅうろくにち")
+        assertEquals("2005年9月26日", compoundDate2005?.arabic)
+        assertEquals("二千五年九月二十六日", compoundDate2005?.kanji)
 
         // Multi-digit (11..99) counters and ordinals ARE normalized.
         val twelveWeeks = NumeralCounterOrthography.extractNumeralForms("12週間", "じゅうにしゅうかん")
@@ -358,6 +441,7 @@ class NumeralCounterOrthographyTest {
             "いっこ" to ("1個" to "一個"),
             "じゅっぷん" to ("10分" to "十分"),
             "ごふん" to ("5分" to "五分"),
+            "じゅうにふんご" to ("12分後" to "十二分後"),
             "じゅうごふん" to ("15分" to "十五分"),
             "さんじ" to ("3時" to "三時"),
             "よじ" to ("4時" to "四時"),
@@ -472,6 +556,8 @@ class NumeralCounterOrthographyTest {
             "にじげん" to "二次元",
             "さんじげん" to "三次元",
             "よじじゅくご" to "四字熟語",
+            "せきじゅうじ" to "赤十字",
+            "しめんそか" to "四面楚歌",
             "ごじだつじ" to "誤字脱字",
             "いちじしけん" to "一次試験",
         )

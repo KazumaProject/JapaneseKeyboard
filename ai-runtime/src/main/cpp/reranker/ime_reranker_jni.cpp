@@ -251,6 +251,145 @@ Java_com_kazumaproject_ai_ImeRerankerEngine_nativeScore(
     return out;
 }
 
+/**
+ * Extended scoring JNI entry point returning a single packed float[]:
+ *   [0] = elapsed_ms
+ *   [1] = timed_out (1.0f / 0.0f)
+ *   [2 .. 2+K-1] = scores[k]
+ *   [2+K .. 2+2K-1] = token_counts[k] (0 if unavailable)
+ *   [2+2K .. 2+3K-1] = hoisted_utf16_ends[k] (-1 if unavailable)
+ *   Followed by K contiguous blocks of 2 * token_counts[k] floats: (utf16_end, log_prob).
+ */
+JNIEXPORT jfloatArray JNICALL
+Java_com_kazumaproject_ai_ImeRerankerEngine_nativeScoreWithTokenSpans(
+    JNIEnv * env,
+    jobject /*thiz*/,
+    jlong handle_id,
+    jstring left_context,
+    jstring right_context,
+    jstring reading,
+    jobjectArray candidates,
+    jfloat length_penalty,
+    jdouble timeout_ms,
+    jstring style,
+    jlong expected_revision
+) {
+    auto holder = get_handle(handle_id);
+    if (!holder || !candidates) return nullptr;
+
+    const int64_t exp_rev = static_cast<int64_t>(expected_revision);
+    {
+        const int64_t cur_rev = holder->cancel_revision.load(std::memory_order_relaxed);
+        if (cur_rev == INT64_MAX || (exp_rev > 0 && cur_rev > 0 && cur_rev != exp_rev)) {
+            return nullptr;
+        }
+    }
+
+    const jsize count = env->GetArrayLength(candidates);
+    if (count <= 0) return nullptr;
+
+    const std::string left = jstring_to_utf8(env, left_context);
+    const std::string right = jstring_to_utf8(env, right_context);
+    const std::string yomi = jstring_to_utf8(env, reading);
+    const std::string style_str = jstring_to_utf8(env, style);
+
+    std::vector<std::string> cands;
+    cands.reserve(static_cast<size_t>(count));
+    for (jsize i = 0; i < count; ++i) {
+        auto * elem = static_cast<jstring>(env->GetObjectArrayElement(candidates, i));
+        cands.push_back(jstring_to_utf8(env, elem));
+        if (elem) env->DeleteLocalRef(elem);
+    }
+
+    ime::ScoreResult res;
+    try {
+        std::lock_guard<std::mutex> lock(holder->mu);
+        if (!holder->reranker.is_loaded()) return nullptr;
+        {
+            const int64_t cur_rev = holder->cancel_revision.load(std::memory_order_relaxed);
+            if (cur_rev == INT64_MAX || (exp_rev > 0 && cur_rev > 0 && cur_rev != exp_rev)) {
+                return nullptr;
+            }
+        }
+        res = holder->reranker.score_with_metrics(
+            left,
+            right,
+            yomi,
+            cands,
+            static_cast<float>(length_penalty),
+            static_cast<double>(timeout_ms),
+            style_str,
+            &holder->cancel_revision,
+            exp_rev,
+            /*collect_token_logprobs=*/true
+        );
+    } catch (...) {
+        return nullptr;
+    }
+
+    if (static_cast<jsize>(res.scores.size()) != count) return nullptr;
+
+    size_t extra_pairs = 0;
+    const bool has_spans =
+        !res.timed_out &&
+        static_cast<jsize>(res.token_utf16_ends.size()) == count &&
+        static_cast<jsize>(res.token_log_probs.size()) == count &&
+        static_cast<jsize>(res.hoisted_utf16_ends.size()) == count;
+    if (has_spans) {
+        for (jsize i = 0; i < count; ++i) {
+            const size_t n_tok = res.token_utf16_ends[static_cast<size_t>(i)].size();
+            if (n_tok > 0 && n_tok == res.token_log_probs[static_cast<size_t>(i)].size() &&
+                res.hoisted_utf16_ends[static_cast<size_t>(i)] >= 0) {
+                extra_pairs += n_tok;
+            }
+        }
+    }
+
+    const size_t header = 2u + static_cast<size_t>(count) * 3u;
+    std::vector<jfloat> packed;
+    packed.reserve(header + extra_pairs * 2u);
+    packed.push_back(static_cast<jfloat>(res.elapsed_ms));
+    packed.push_back(res.timed_out ? 1.0f : 0.0f);
+    for (jsize i = 0; i < count; ++i) {
+        packed.push_back(static_cast<jfloat>(res.scores[static_cast<size_t>(i)]));
+    }
+    for (jsize i = 0; i < count; ++i) {
+        const size_t k = static_cast<size_t>(i);
+        const bool ok = has_spans &&
+            !res.token_utf16_ends[k].empty() &&
+            res.token_utf16_ends[k].size() == res.token_log_probs[k].size() &&
+            res.hoisted_utf16_ends[k] >= 0;
+        packed.push_back(ok ? static_cast<jfloat>(res.token_utf16_ends[k].size()) : 0.0f);
+    }
+    for (jsize i = 0; i < count; ++i) {
+        const size_t k = static_cast<size_t>(i);
+        const bool ok = has_spans &&
+            !res.token_utf16_ends[k].empty() &&
+            res.token_utf16_ends[k].size() == res.token_log_probs[k].size() &&
+            res.hoisted_utf16_ends[k] >= 0;
+        packed.push_back(ok ? static_cast<jfloat>(res.hoisted_utf16_ends[k]) : -1.0f);
+    }
+    if (has_spans) {
+        for (jsize i = 0; i < count; ++i) {
+            const size_t k = static_cast<size_t>(i);
+            const auto & ends = res.token_utf16_ends[k];
+            const auto & lps = res.token_log_probs[k];
+            if (ends.empty() || ends.size() != lps.size() || res.hoisted_utf16_ends[k] < 0) {
+                continue;
+            }
+            for (size_t j = 0; j < ends.size(); ++j) {
+                packed.push_back(static_cast<jfloat>(ends[j]));
+                packed.push_back(static_cast<jfloat>(lps[j]));
+            }
+        }
+    }
+
+    jfloatArray out = env->NewFloatArray(static_cast<jsize>(packed.size()));
+    if (!out) return nullptr;
+    env->SetFloatArrayRegion(out, 0, static_cast<jsize>(packed.size()), packed.data());
+    return out;
+}
+
 JNIEXPORT void JNICALL
 Java_com_kazumaproject_ai_ImeRerankerEngine_nativeUnload(
     JNIEnv * /*env*/,
