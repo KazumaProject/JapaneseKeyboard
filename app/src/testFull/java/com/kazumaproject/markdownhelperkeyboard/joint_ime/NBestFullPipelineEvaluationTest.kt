@@ -30,6 +30,7 @@ import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWor
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWordDao
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeNoException
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -561,6 +562,12 @@ class NBestFullPipelineEvaluationTest {
         ).firstOrNull { it.isFile }
         assumeTrue("GGUF model not found", gguf != null)
 
+        // Full builds bundle the model even when the optional desktop JNI is absent.
+        try {
+            ImeRerankerEngine.ensureLibraryLoaded()
+        } catch (missing: UnsatisfiedLinkError) {
+            assumeNoException("Native reranker JNI unavailable on host", missing)
+        }
         val handle = ImeRerankerEngine.load(gguf!!.absolutePath, threads = 4, mode = ImeRerankerEngine.MODE_PROSE, defaultStyle = "standard")
         assertTrue("Expected native reranker handle", handle != 0L)
         try {
