@@ -11,6 +11,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.WholeSentenceDisplayLimitPolicy
 import com.kazumaproject.graph.Node
 import com.kazumaproject.markdownhelperkeyboard.converter.Other.BOS
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate
@@ -701,6 +702,29 @@ class JointCandidateRerankerTest {
             hasRightContext = false,
         )
         assertEquals("橋", fusedBridge?.first()?.input?.surface)
+    }
+
+    @Test
+    fun secondaryMatchSurvivesWholeSentenceCapWithoutLosingItsDictionaryMetadata() {
+        val input = "じかんがたりません"
+        val exact = cand("時間が足りません", 11627, input, input.length)
+        val other = cand("時間がたりません", 11700, input, input.length)
+        val alternate = cand(
+            "時間がありません", 11798, "じかんがありません", input.length,
+            mask = ConversionCorrection.JAPANESE_FLICK,
+        )
+        val proposed = alternate.copy(
+            type = CANDIDATE_TYPE_KANA_TYPO_CORRECTION, correctionMask = 0,
+            score = KanaTypoCandidateMerger.SCORE_SECONDARY_CORRECTION_BASE,
+        )
+        val merged = KanaTypoCandidateMerger.mergeWithOriginal(
+            listOf(exact, other, alternate), listOf(proposed),
+        )
+        assertEquals(listOf(exact, alternate, other), merged)
+        assertEquals(
+            listOf(exact, alternate),
+            WholeSentenceDisplayLimitPolicy.apply(input, merged, maxWholeSentenceCount = 2),
+        )
     }
 
     @Test
