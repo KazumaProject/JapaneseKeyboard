@@ -2,11 +2,67 @@ package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class CandidateRerankerCacheKeyTest {
+
+    @Test
+    fun mixedScriptInflectionsKeepTheFormalPromptInBothOrders() {
+        val reading = "きる"
+        val mixed = Candidate("切る", 1, 2u, 5434, reading, leftId = 837, rightId = 837)
+        val kana = Candidate("きる", 1, 2u, 6359, reading, leftId = 680, rightId = 680)
+        for (pair in listOf(listOf(mixed, kana), listOf(kana, mixed))) {
+            val pool = JointCandidatePoolBuilder.buildPool(reading, pair)
+            assertEquals(2, pool.size)
+            assertEquals(
+                "formal",
+                JointCandidateFusion.contextualModelStyle(
+                    "formal", reading, pool, hasExternalContext = true, config = JointCandidateFusion.Config(),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun contextualHomophonesDoNotReuseScoresFromTheFormalPrompt() = runBlocking {
+        val reading = "りっち"
+        val kanji = Candidate("立地", 1, 3u, 5522, reading, leftId = 1851, rightId = 1851)
+        val kana = Candidate("リッチ", 4, 3u, 6038, reading, leftId = 1931, rightId = 1931)
+        val pool = JointCandidatePoolBuilder.buildPool(reading, listOf(kanji, kana))
+        val unknown = JointCandidatePoolBuilder.buildPool(reading, listOf(kanji, kana.copy(rightId = null)))
+        fun key(items: List<RerankCandidateInput>) =
+            CandidateRerankerProvider.buildRerankCacheKey("贅沢で", "", reading, "formal", items)
+        assertNotEquals(key(unknown), key(pool))
+
+        val prompts = mutableListOf<String>()
+        val scorer = object : ProseLmScorer {
+            override val isLoaded = true
+            override suspend fun scoreCandidates(
+                leftContext: String,
+                rightContext: String,
+                rawInput: String,
+                candidates: List<String>,
+                style: String,
+                timeoutMs: Long,
+            ): ProseScoreResult {
+                prompts.add(style)
+                return ProseScoreResult(floatArrayOf(-9.420581f, -8.132861f), 0.0, false)
+            }
+        }
+        val reranker = ProseBayesianCandidateReranker(scorer)
+        val formalScores = mapOf("立地" to -11.901694f, "リッチ" to -11.848163f)
+        suspend fun top(left: String, items: List<RerankCandidateInput>) = reranker.rerankWithPrecomputedScores(
+            left, "", reading, "formal", items, formalScores,
+        )!!.first().string
+
+        assertEquals("立地", top("贅沢で", unknown))
+        assertEquals("立地", top("", pool))
+        assertEquals("リッチ", top("贅沢で", pool))
+        assertEquals(listOf("standard"), prompts)
+    }
 
     @Test
     fun cacheKeyChangesWhenTypoChannelCostChanges() {

@@ -637,15 +637,20 @@ class ProseBayesianCandidateReranker(
         if (!scorer.isLoaded || candidates.size <= 1) return null
         val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
         val clippedRight = CandidateReranker.clipRightContext(rightContext)
+        val hasExtCtx = JointCandidateFusion.hasEffectiveExternalContext(clippedLeft, clippedRight)
+        val modelStyle = JointCandidateFusion.contextualModelStyle(
+            style, rawInput, candidates, hasExtCtx, fusionConfig,
+        )
         val surfaces = candidates.map { it.surface }
         val windowed = CandidateReranker.windowUltraLongCandidates(clippedLeft, surfaces)
-        val canReusePrecomputed = !windowed.didWindow &&
+        // Beam scores include the original style prefix.
+        val canReusePrecomputed = modelStyle == style && !windowed.didWindow &&
             precomputedLmScores.isNotEmpty() &&
             CandidateReranker.canSafelyReusePrecomputedScores(
                 clippedLeft = clippedLeft,
                 clippedRight = clippedRight,
                 rawInput = rawInput,
-                style = style,
+                style = modelStyle,
                 precomputedSurfaces = precomputedLmScores.keys,
                 candidateSurfaces = surfaces,
                 isProseMode = scorer.isProseMode,
@@ -689,7 +694,7 @@ class ProseBayesianCandidateReranker(
                     rightContext = clippedRight,
                     rawInput = rawInput,
                     candidates = querySurfaces,
-                    style = style,
+                    style = modelStyle,
                     timeoutMs = timeoutMs,
                     expectedRevision = expectedRevision,
                 ) ?: return null
@@ -720,7 +725,7 @@ class ProseBayesianCandidateReranker(
                     rightContext = clippedRight,
                     rawInput = rawInput,
                     candidates = windowed.candidates,
-                    style = style,
+                    style = modelStyle,
                     timeoutMs = timeoutMs,
                     expectedRevision = expectedRevision,
                 ) ?: return null
@@ -740,7 +745,7 @@ class ProseBayesianCandidateReranker(
                 rightContext = clippedRight,
                 rawInput = rawInput,
                 candidates = windowed.candidates,
-                style = style,
+                style = modelStyle,
                 timeoutMs = timeoutMs,
                 expectedRevision = expectedRevision,
             ) ?: return null
@@ -754,7 +759,6 @@ class ProseBayesianCandidateReranker(
             }
             result.scores
         }
-        val hasExtCtx = JointCandidateFusion.hasEffectiveExternalContext(clippedLeft, clippedRight)
         val fusionResult = JointCandidateFusion.fuseAndRankWithPruning(
             candidates = candidates,
             lmScores = scores,

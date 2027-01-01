@@ -328,6 +328,35 @@ class NumeralCounterOrthographyTest {
     }
 
     @Test
+    fun kanaStyleCanRecoverAnIsolatedCounterFromAParticleSplit() {
+        // Bundled model scores for the two competing parses at the start of a line.
+        val reading = "にじかん"
+        val split = cand("に時間", 5410, reading, reading.length)
+        val counter = cand("2時間", 7687, reading, reading.length)
+        fun winner(
+            first: Candidate = split,
+            second: Candidate = counter,
+            lm: Float = -13.445f,
+        ): String {
+            val pool = JointCandidatePoolBuilder.buildPool(reading, listOf(first, second))
+            return JointCandidateFusion.fuseAndRank(
+                candidates = pool,
+                lmScores = floatArrayOf(-15.576f, lm),
+                style = "kana",
+            )!!.first().input.surface
+        }
+
+        assertEquals("2時間", winner())
+        assertEquals("二時間", winner(second = cand("二時間", 7688, reading, reading.length)))
+        assertEquals("に時間", winner(first = split.copy(standaloneUnigramMatched = true)))
+        assertEquals("に時間", winner(first = split.copy(type = CANDIDATE_TYPE_LEARNED_DICTIONARY)))
+        assertEquals("に次官", winner(first = cand("に次官", 5410, reading, reading.length)))
+        // Even a positive fused lead cannot bypass the raw LM floor or the minimum margin.
+        assertEquals("に時間", winner(second = counter.copy(score = 6600), lm = -14.0f))
+        assertEquals("に時間", winner(second = counter.copy(score = 8000)))
+    }
+
+    @Test
     fun applyPreferenceOrderUnifiesArabicAcrossAllStylesWhileProtectingLearnedDict() {
         val nazunaFormalWeek = listOf(
             cand("一週間", score = 6000, yomi = "いっしゅうかん"),
