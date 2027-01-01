@@ -494,6 +494,72 @@ class NBestCandidateFilterTest {
     }
 
     @Test
+    fun numeralRegressions_nullPosTableAndCounterTerminatedArabicRuns() {
+        val table = buildTable()
+
+        // Bug A: With posClassTable == null, raw connection costs (no baseline subtraction)
+        // must not reject 3+時 (bos=2508, ec=2279, dc=1189) against 1-node 惨事 (bos=1066).
+        val connSanji = buildConn(
+            mapOf(
+                (ID_BOS to ID_NOUN) to 1066,
+                (ID_NOUN to ID_BOS) to 0,
+                (ID_BOS to ID_ARABIC_NUM) to 2508,
+                (ID_ARABIC_NUM to ID_COUNTER) to 2279,
+                (ID_COUNTER to ID_BOS) to 0,
+            )
+        )
+        val topSanji = listOf(node("惨事", 0, 3, ID_NOUN))
+        val stSanjiNull = stateWithTop1(topSanji, 6778, "さんじ", connSanji, table = null)
+        val cand3Ji = listOf(node("3", 0, 2, ID_ARABIC_NUM), node("時", 2, 1, ID_COUNTER))
+        assertEquals(
+            Verdict.GOOD,
+            NBestCandidateFilter.evaluateCandidate(stSanjiNull, cand3Ji, 7967, connSanji, null, null, "さんじ", false),
+        )
+
+        // Bug B: With posClassTable != null, counter-terminated multi-Arabic (4時5分) must pass
+        // against Kanji Top-1 (四時五分), pure-number (1+2) must pass against 十二, while mixed
+        // bare Arabic (領+1+3) must still be rejected.
+        val conn = buildConn()
+        val top4ji5fun = listOf(
+            node("四", 0, 1, ID_NOUN),
+            node("時", 1, 1, ID_COUNTER),
+            node("五", 2, 1, ID_NOUN),
+            node("分", 3, 2, ID_COUNTER),
+        )
+        val st4ji5fun = stateWithTop1(top4ji5fun, 5000, "よじごふん", conn, table)
+        val cand4ji5fun = listOf(
+            node("4", 0, 1, ID_ARABIC_NUM),
+            node("時", 1, 1, ID_COUNTER),
+            node("5", 2, 1, ID_ARABIC_NUM),
+            node("分", 3, 2, ID_COUNTER),
+        )
+        assertEquals(
+            Verdict.GOOD,
+            NBestCandidateFilter.evaluateCandidate(st4ji5fun, cand4ji5fun, 6200, conn, null, table, "よじごふん", false),
+        )
+
+        val top12 = listOf(node("十二", 0, 4, ID_NOUN))
+        val st12 = stateWithTop1(top12, 3000, "じゅうに", conn, table)
+        val cand12 = listOf(node("1", 0, 2, ID_ARABIC_NUM), node("2", 2, 2, ID_ARABIC_NUM))
+        assertEquals(
+            Verdict.GOOD,
+            NBestCandidateFilter.evaluateCandidate(st12, cand12, 3500, conn, null, table, "じゅうに", false),
+        )
+
+        val topMixed = listOf(node("領域", 0, 4, ID_NOUN))
+        val stMixed = stateWithTop1(topMixed, 3000, "りょういき", conn, table)
+        val badMixedBareArabic = listOf(
+            node("領", 0, 2, ID_NOUN),
+            node("1", 2, 1, ID_ARABIC_NUM),
+            node("3", 3, 1, ID_ARABIC_NUM),
+        )
+        assertEquals(
+            Verdict.BAD_CANDIDATE,
+            NBestCandidateFilter.evaluateCandidate(stMixed, badMixedBareArabic, 3500, conn, null, table, "りょういき", false),
+        )
+    }
+
+    @Test
     fun benchmarkPureFilterMicroLatencyAndZeroAllocation() {
         val table = buildTable()
         val conn = buildConn()

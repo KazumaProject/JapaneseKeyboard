@@ -279,6 +279,18 @@ internal object NBestCandidateFilter {
     private fun isNaiKanjiSwap(topTango: String, candTango: String): Boolean =
         topTango == "ない" && candTango == "無い"
 
+    private fun isCounterTerminatedArabicRun(
+        nodes: List<Node>,
+        idx: Int,
+        posClassTable: PosClassTable,
+    ): Boolean {
+        var j = idx + 1
+        while (j < nodes.size && (posClassTable.flagsFor(nodes[j].l.toInt()) and PosClassFlags.NUMBER) != 0L) {
+            j++
+        }
+        return j < nodes.size && (posClassTable.flagsFor(nodes[j].l.toInt()) and PosClassFlags.COUNTER_SUFFIX) != 0L
+    }
+
     private fun normalizedSourceMask(node: Node): Int = when (node.candidateSource) {
         CandidateSource.LEARNED_DICTIONARY -> SRC_LEARNED
         CandidateSource.USER_DICTIONARY -> SRC_USER
@@ -557,7 +569,12 @@ internal object NBestCandidateFilter {
             if (nd.tango.length >= 4 && !pureHira && containsHiragana(nd.tango)) {
                 state.topHasIdiom = true
             }
-            if ((fr and PosClassFlags.NUMBER_ARABIC) != 0L) state.topBareArabicCount++
+            if (posClassTable != null &&
+                (fr and PosClassFlags.NUMBER_ARABIC) != 0L &&
+                !isCounterTerminatedArabicRun(nodes, i, posClassTable)
+            ) {
+                state.topBareArabicCount++
+            }
             if ((fl and (PosClassFlags.NOUN_SUFFIX or PosClassFlags.CONJUNCTION)) != 0L) {
                 state.topHasSuffixOrConj = true
             }
@@ -620,6 +637,7 @@ internal object NBestCandidateFilter {
         var allUserOrLearned = true
         var candMask = 0
         var candBareArabicCount = 0
+        var allNodesAreNumber = m > 0 && posClassTable != null
         var candHasPerson = false
         var candHasSuffixOrConj = false
         var candHasLongHira = false
@@ -633,7 +651,12 @@ internal object NBestCandidateFilter {
             if (posClassTable != null) {
                 val fl = posClassTable.flagsFor(nd.l.toInt())
                 val fr = posClassTable.flagsFor(nd.r.toInt())
-                if ((fr and PosClassFlags.NUMBER_ARABIC) != 0L) candBareArabicCount++
+                if ((fl and PosClassFlags.NUMBER) == 0L) allNodesAreNumber = false
+                if ((fr and PosClassFlags.NUMBER_ARABIC) != 0L &&
+                    !isCounterTerminatedArabicRun(nodes, i, posClassTable)
+                ) {
+                    candBareArabicCount++
+                }
                 if ((fl and PosClassFlags.PROPER_NOUN_PERSON) != 0L) candHasPerson = true
                 if ((fl and (PosClassFlags.NOUN_SUFFIX or PosClassFlags.CONJUNCTION)) != 0L) {
                     candHasSuffixOrConj = true
@@ -760,7 +783,7 @@ internal object NBestCandidateFilter {
                                 return Verdict.BAD_CANDIDATE
                             }
                         }
-                        if (candBareArabicCount >= 2 && state.topBareArabicCount == 0) {
+                        if (!allNodesAreNumber && candBareArabicCount >= 2 && state.topBareArabicCount == 0) {
                             return Verdict.BAD_CANDIDATE
                         }
                     }
@@ -893,7 +916,7 @@ internal object NBestCandidateFilter {
             if (missingFuncCount > 0 && dc >= TYPO_CLEAN_FUNC_LOSS_MIN_DC) {
                 return Verdict.BAD_CANDIDATE
             }
-            if (dc > TYPO_CLEAN_MAX_DC || (dsynInt > TYPO_CLEAN_MAX_DSYN_INT && dc > TYPO_CLEAN_HIGH_SYN_MAX_DC)) {
+            if (dc > TYPO_CLEAN_MAX_DC || (posClassTable != null && dsynInt > TYPO_CLEAN_MAX_DSYN_INT && dc > TYPO_CLEAN_HIGH_SYN_MAX_DC)) {
                 return Verdict.BAD_CANDIDATE
             }
         }
@@ -945,8 +968,9 @@ internal object NBestCandidateFilter {
         val bosIsStandaloneAffix = posClassTable != null &&
             nodes[0].l == nodes[0].r &&
             (bosFlags and (PosClassFlags.PREFIX or PosClassFlags.NOUN_SUFFIX)) != 0L
+        val hasNormalizedSyn = posClassTable != null
         val effDsyn = if (hasShatteredTopNode || bosIsStandaloneAffix) dsynFull else dsynInt
-        val sameStruct = exactSameSpans && effDsyn <= SAME_STRUCT_MAX_DSYN && missingFuncCount == 0
+        val sameStruct = exactSameSpans && (!hasNormalizedSyn || effDsyn <= SAME_STRUCT_MAX_DSYN) && missingFuncCount == 0
         val bunsetsuSteps = (state.topBunsetsuCount - 1).coerceIn(0, MAX_BUNSETSU_BONUS_STEPS)
 
         if (sameStruct) {
@@ -955,12 +979,14 @@ internal object NBestCandidateFilter {
                 if (candHasPerson) SAME_STRUCT_PERSON_BONUS else 0
             if (dc > cap) return Verdict.BAD_CANDIDATE
         } else {
-            val maxDsyn = when {
-                state.topHasIdiom -> DIFF_MAX_DSYN_IDIOM
-                !hasShatteredTopNode -> DIFF_MAX_DSYN_NON_SHATTER
-                else -> DIFF_MAX_DSYN_SHATTER
+            if (hasNormalizedSyn) {
+                val maxDsyn = when {
+                    state.topHasIdiom -> DIFF_MAX_DSYN_IDIOM
+                    !hasShatteredTopNode -> DIFF_MAX_DSYN_NON_SHATTER
+                    else -> DIFF_MAX_DSYN_SHATTER
+                }
+                if (effDsyn > maxDsyn) return Verdict.BAD_CANDIDATE
             }
-            if (effDsyn > maxDsyn) return Verdict.BAD_CANDIDATE
             val idiomBonus = if (state.topHasIdiom && state.topNodeCount >= 2 && candHasLongHira) {
                 DIFF_IDIOM_KANA_BONUS
             } else {
@@ -969,7 +995,7 @@ internal object NBestCandidateFilter {
             val jointCap = (if (state.topHasIdiom) DIFF_JOINT_CAP_IDIOM else DIFF_JOINT_CAP_BASE) +
                 DIFF_JOINT_CAP_PER_BUNSETSU * bunsetsuSteps +
                 idiomBonus
-            val synPenalty = if (effDsyn > 0) effDsyn / 2 else 0
+            val synPenalty = if (hasNormalizedSyn && effDsyn > 0) effDsyn / 2 else 0
             if (dc + synPenalty > jointCap) return Verdict.BAD_CANDIDATE
         }
 

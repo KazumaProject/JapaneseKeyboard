@@ -411,6 +411,20 @@ inline bool isChunkHardValid(
     return true;
 }
 
+inline bool isCounterTerminatedArabicRun(
+    const FilterNode* nodes,
+    size_t m,
+    size_t idx,
+    const NativePosClassTable* pos_table
+) noexcept {
+    using namespace pos_flags;
+    size_t j = idx + 1;
+    while (j < m && (pos_table->flagsFor(nodes[j].l) & kNumber) != 0ULL) {
+        ++j;
+    }
+    return j < m && (pos_table->flagsFor(nodes[j].l) & kCounterSuffix) != 0ULL;
+}
+
 inline void recordTop1(
     FilterState& st,
     const FilterNode* nodes,
@@ -490,7 +504,10 @@ inline void recordTop1(
         if (nd.tango_len >= 4 && !pure_hira && detail::containsHiragana(nd.tango, nd.tango_len)) {
             st.top_has_idiom = true;
         }
-        if ((fr & kNumberArabic) != 0ULL) ++st.top_bare_arabic_count;
+        if (pos_table && (fr & kNumberArabic) != 0ULL &&
+            !isCounterTerminatedArabicRun(nodes, m, i, pos_table)) {
+            ++st.top_bare_arabic_count;
+        }
         if ((fl & (kNounSuffix | kConjunction)) != 0ULL) st.top_has_suffix_or_conj = true;
 
         const int32_t toff = static_cast<int32_t>(st.top_tango_buf.size());
@@ -553,6 +570,7 @@ inline Verdict evaluateCandidate(
     bool all_ul = true;
     int32_t cand_mask = 0;
     int32_t cand_bare_arabic_count = 0;
+    bool all_nodes_are_number = (m > 0 && pos_table != nullptr);
     bool cand_has_person = false;
     bool cand_has_suffix_or_conj = false;
     bool cand_has_long_hira = false;
@@ -567,7 +585,11 @@ inline Verdict evaluateCandidate(
         if (pos_table) {
             const uint64_t fl = pos_table->flagsFor(nd.l);
             const uint64_t fr = pos_table->flagsFor(nd.r);
-            if ((fr & kNumberArabic) != 0ULL) ++cand_bare_arabic_count;
+            if ((fl & kNumber) == 0ULL) all_nodes_are_number = false;
+            if ((fr & kNumberArabic) != 0ULL &&
+                !isCounterTerminatedArabicRun(nodes, m, i, pos_table)) {
+                ++cand_bare_arabic_count;
+            }
             if ((fl & kProperNounPerson) != 0ULL) cand_has_person = true;
             if ((fl & (kNounSuffix | kConjunction)) != 0ULL) cand_has_suffix_or_conj = true;
         }
@@ -685,7 +707,7 @@ inline Verdict evaluateCandidate(
                             return Verdict::kBadCandidate;
                         }
                     }
-                    if (cand_bare_arabic_count >= 2 && st.top_bare_arabic_count == 0) {
+                    if (!all_nodes_are_number && cand_bare_arabic_count >= 2 && st.top_bare_arabic_count == 0) {
                         return Verdict::kBadCandidate;
                     }
                 }
@@ -802,7 +824,7 @@ inline Verdict evaluateCandidate(
         if (missing_func_count > 0 && dc >= detail::kTypoCleanFuncLossMinDc) {
             return Verdict::kBadCandidate;
         }
-        if (dc > detail::kTypoCleanMaxDc || (dsyn_int > detail::kTypoCleanMaxDsynInt && dc > detail::kTypoCleanHighSynMaxDc)) {
+        if (dc > detail::kTypoCleanMaxDc || (pos_table && dsyn_int > detail::kTypoCleanMaxDsynInt && dc > detail::kTypoCleanHighSynMaxDc)) {
             return Verdict::kBadCandidate;
         }
     }
@@ -849,8 +871,9 @@ inline Verdict evaluateCandidate(
     const bool bos_is_standalone_affix = pos_table &&
         nodes[0].l == nodes[0].r &&
         (bos_flags & (kPrefix | kNounSuffix)) != 0ULL;
+    const bool has_normalized_syn = (pos_table != nullptr);
     const int32_t eff_dsyn = (has_shattered_top_node || bos_is_standalone_affix) ? dsyn_full : dsyn_int;
-    const bool same_struct = exact_same_spans && eff_dsyn <= detail::kSameStructMaxDsyn && missing_func_count == 0;
+    const bool same_struct = exact_same_spans && (!has_normalized_syn || eff_dsyn <= detail::kSameStructMaxDsyn) && missing_func_count == 0;
     const int32_t b_steps = std::clamp(st.top_bunsetsu_count - 1, 0, detail::kMaxBunsetsuBonusSteps);
 
     if (same_struct) {
@@ -859,17 +882,19 @@ inline Verdict evaluateCandidate(
             (cand_has_person ? detail::kSameStructPersonBonus : 0);
         if (dc > cap) return Verdict::kBadCandidate;
     } else {
-        const int32_t max_dsyn = st.top_has_idiom
-            ? detail::kDiffMaxDsynIdiom
-            : (!has_shattered_top_node ? detail::kDiffMaxDsynNonShatter : detail::kDiffMaxDsynShatter);
-        if (eff_dsyn > max_dsyn) return Verdict::kBadCandidate;
+        if (has_normalized_syn) {
+            const int32_t max_dsyn = st.top_has_idiom
+                ? detail::kDiffMaxDsynIdiom
+                : (!has_shattered_top_node ? detail::kDiffMaxDsynNonShatter : detail::kDiffMaxDsynShatter);
+            if (eff_dsyn > max_dsyn) return Verdict::kBadCandidate;
+        }
         const int32_t idiom_bonus = (st.top_has_idiom && st.top_node_count >= 2 && cand_has_long_hira)
             ? detail::kDiffIdiomKanaBonus
             : 0;
         const int32_t joint_cap = (st.top_has_idiom ? detail::kDiffJointCapIdiom : detail::kDiffJointCapBase) +
             detail::kDiffJointCapPerBunsetsu * b_steps +
             idiom_bonus;
-        const int32_t syn_pen = (eff_dsyn > 0) ? (eff_dsyn / 2) : 0;
+        const int32_t syn_pen = (has_normalized_syn && eff_dsyn > 0) ? (eff_dsyn / 2) : 0;
         if (dc + syn_pen > joint_cap) return Verdict::kBadCandidate;
     }
 

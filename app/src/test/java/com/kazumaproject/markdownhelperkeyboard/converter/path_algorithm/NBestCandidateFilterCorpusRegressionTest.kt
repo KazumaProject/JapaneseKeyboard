@@ -562,6 +562,46 @@ class NBestCandidateFilterCorpusRegressionTest {
         }
     }
 
+    @Test
+    fun corpusDim7_numeralCounterConsistencyWithPosClassTable() {
+        val cases = listOf(
+            "さんじ" to ("3時" to "三時"),
+            "よじ" to ("4時" to "四時"),
+            "ごしゅうかん" to ("5週間" to "五週間"),
+            "にしゅうかん" to ("2週間" to "二週間"),
+            "さんしゅうかん" to ("3週間" to "三週間"),
+            "よじごふん" to ("4時5分" to "四時五分"),
+            "よじごふんにおきる" to ("4時5分に起きる" to "四時五分に起きる"),
+            "さんがつみっか" to ("3月3日" to "三月三日"),
+            "じゅうにじ" to ("12時" to "十二時"),
+            "いちじじゅうごふん" to ("1時15分" to "一時十五分"),
+        )
+        val session = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
+        val failures = ArrayList<String>()
+        try {
+            for (bunsetsu in listOf(false, true)) {
+                for ((reading, pair) in cases) {
+                    val top = queryCandidates(
+                        input = reading,
+                        n = 20,
+                        bunsetsu = bunsetsu,
+                        omission = true,
+                        flick = false,
+                        session = session,
+                    ).take(8).map { it.string }
+                    if (top.firstOrNull() != pair.first) {
+                        failures.add("bunsetsu=$bunsetsu reading=$reading rank1=$top expected=${pair.first}")
+                    } else if (pair.second !in top.take(3)) {
+                        failures.add("bunsetsu=$bunsetsu reading=$reading missingKanji=${pair.second} in top3=$top")
+                    }
+                }
+            }
+        } finally {
+            session.close()
+        }
+        assertTrue("Numeral+counter regressions:\n${failures.joinToString("\n")}", failures.isEmpty())
+    }
+
     private class InMemoryUserWordDao(
         initialWords: List<UserWord> = emptyList(),
     ) : UserWordDao {
