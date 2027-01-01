@@ -126,15 +126,32 @@ class KanaTypoCorrectorTest {
                 listOf(Candidate("明日15時に渋谷のカフェで持ってるよ", CANDIDATE_TYPE_CONVERSION, 20u, 6200)),
             ),
         )
-        val verified = ViterbiCorrectionVerifier.verifyAndSelect(
-            originalInput = "あした15じにしぶやのかふぇでmってるよ",
-            originalNormalized = "あした15じにしぶやのかふぇでmってるよ",
-            originalConverted = listOf(Candidate("明日15時に渋谷のカフェでmってるよ", CANDIDATE_TYPE_CONVERSION, 20u, 15200)),
-            evaluatedReadings = evaluated,
-        )
+        val original = Candidate("明日15時に渋谷のカフェでmってるよ", CANDIDATE_TYPE_CONVERSION, 20u, 15200)
+        fun verify(base: Candidate, edits: List<ViterbiCorrectionVerifier.EvaluatedReading>) =
+            ViterbiCorrectionVerifier.verifyAndSelect(
+                originalInput = "あした15じにしぶやのかふぇでmってるよ",
+                originalNormalized = "あした15じにしぶやのかふぇでmってるよ",
+                originalConverted = listOf(base),
+                evaluatedReadings = edits,
+            )
+        val verified = verify(original, evaluated)
         assertTrue(verified.isNotEmpty())
         assertEquals("明日15時に渋谷のカフェで待ってるよ", verified[0].candidate.string)
         assertEquals(CANDIDATE_TYPE_KANA_TYPO_CORRECTION, verified[0].candidate.type)
+
+        // A cached copy must compare identically when either path received a search discount.
+        val discounted = original.copy(score = original.score - 300, initialParticleDiscount = 300)
+        assertEquals(verified, verify(discounted.copy(), evaluated))
+        val edited = evaluated.map { branch ->
+            branch.copy(convertedCandidates = branch.convertedCandidates.map {
+                it.copy(score = it.score - 500, initialParticleDiscount = 500)
+            })
+        }
+        assertEquals(verified, verify(original, edited))
+        assertEquals(verified, verify(discounted, edited))
+        assertEquals(original.score - 300, discounted.score)
+        val high = original.copy(score = Int.MAX_VALUE - 1, initialParticleDiscount = 65535)
+        assertEquals(verify(original.copy(score = Int.MAX_VALUE), evaluated), verify(high, evaluated))
     }
 
     @Test
