@@ -314,6 +314,8 @@ object CandidateRerankerProvider {
         val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
         val clippedRight = CandidateReranker.clipRightContext(rightContext)
         val normalizedStyle = style.ifEmpty { "standard" }
+        val includePos = JointCandidateFusion.isShortFormalReading(normalizedStyle, rawInput) &&
+            JointCandidateFusion.hasEffectiveExternalContext(clippedLeft, clippedRight)
         return buildString(clippedLeft.length + clippedRight.length + rawInput.length + normalizedStyle.length + candidates.size * 32) {
             append(normalizedStyle).append('\u001F')
             append(clippedLeft).append('\u001F')
@@ -336,6 +338,10 @@ object CandidateRerankerProvider {
                 append(c.candidate.correctionMask).append('\u001D')
                 append(c.sourceBucket.ordinal)
                 if (c.suggestionOnly) append('s')
+                // The prompt for short homophones can depend on the dictionary POS pair.
+                if (includePos) {
+                    append('\u001D').append(c.candidate.leftId).append('/').append(c.candidate.rightId)
+                }
             }
             for (c in candidates) {
                 appendCandidateFeatures(c)

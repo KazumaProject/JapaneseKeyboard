@@ -366,8 +366,9 @@ object JointCandidateFusion {
     internal fun isAllKatakana(text: String): Boolean =
         text.isNotEmpty() && text.all { ch -> ch in '\u30A1'..'\u30F6' || ch == 'ー' }
 
-    internal fun containsKanji(text: String): Boolean =
-        text.any { ch -> ch in '\u4E00'..'\u9FFF' || ch == '々' }
+    private fun isKanji(ch: Char): Boolean = ch in '\u4E00'..'\u9FFF' || ch == '々'
+
+    internal fun containsKanji(text: String): Boolean = text.any(::isKanji)
 
     private enum class NotationStyle {
         STANDARD,
@@ -381,6 +382,57 @@ object JointCandidateFusion {
         "kana", "soft", "hiragana", "かな", "表記:かな", "[表記:かな]" -> NotationStyle.KANA
         "none", "default", "neutral", "なし" -> NotationStyle.NONE
         else -> NotationStyle.STANDARD
+    }
+
+    internal fun isShortFormalReading(style: String, input: String): Boolean =
+        input.length in 1..SHORT_KANA_GUARD_MAX_LENGTH &&
+            parseNotationStyle(style) == NotationStyle.FORMAL && isAllHiragana(input)
+
+    private fun isAllKanji(text: String): Boolean = text.isNotEmpty() && text.all(::isKanji)
+
+    /**
+     * A formal prompt can prefer a different word merely because it is written in kanji.
+     * When short, unedited homophones have different dictionary parts of speech, score
+     * their context with the standard prompt. The requested orthography prior still
+     * applies in fusion. Keep the formal prompt for matching or unknown parts of speech
+     * and mixed-script spellings, where okurigana may be shared by inflected forms.
+     */
+    internal fun contextualModelStyle(
+        style: String,
+        input: String,
+        candidates: List<RerankCandidateInput>,
+        hasExternalContext: Boolean,
+        config: Config,
+    ): String {
+        if (!hasExternalContext || !isShortFormalReading(style, input)) return style
+        val first = candidates.firstOrNull() ?: return style
+        if (first.isUserOrLearnedExact || first.reading != input ||
+            classifyChannel(first) != EditChannel.CLEAN
+        ) return style
+        val pos = first.candidate.leftId ?: return style
+        if (pos <= 0 || pos != first.candidate.rightId) return style
+        val kanji = isAllKanji(first.surface)
+        if (!kanji && first.surface != input && !isAllKatakana(first.surface)) return style
+
+        // Compare the first plausible alternative in the other script. An unrelated
+        // lower-ranked homophone must not override a genuine spelling pair.
+        val maxDelta = (config.explicitStyleMaxViterbiDeltaUnits * 1000f).toInt()
+        for (i in 1 until candidates.size) {
+            val other = candidates[i]
+            if (other.reading != input || other.isUserOrLearnedExact ||
+                classifyChannel(other) != EditChannel.CLEAN ||
+                other.viterbiCost - first.viterbiCost > maxDelta
+            ) continue
+            val oppositeScript = if (kanji) {
+                other.surface == input || isAllKatakana(other.surface)
+            } else {
+                isAllKanji(other.surface)
+            }
+            if (!oppositeScript) continue
+            val otherPos = other.candidate.leftId ?: return style
+            return if (otherPos > 0 && otherPos == other.candidate.rightId && pos != otherPos) "standard" else style
+        }
+        return style
     }
 
     private const val SYNTHETIC_KANA_ECHO_SCORE: Int = 6000
