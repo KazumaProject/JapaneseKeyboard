@@ -1522,6 +1522,8 @@ object ConverterNativeBridge {
         val candCatsFlat: IntArray? = null,
         val chunkLatticePack: Array<Any?>? = null,
         val tailPredActive: Boolean = false,
+        /** Per-candidate lexical protection bits indexed by UTF-16 offset in the surface (0..63). */
+        val lexicalKanaDeletionMasks: LongArray = LongArray(0),
     )
 
     class NativeResidentSession internal constructor(
@@ -2400,6 +2402,7 @@ object ConverterNativeBridge {
                     candCatsFlat = candCatsFlat,
                     chunkLatticePack = chunkLatticePack,
                     tailPredActive = tailPredActive,
+                    lexicalKanaDeletionMasks = raw.getOrNull(11) as? LongArray ?: LongArray(0),
                 )
             }
         }

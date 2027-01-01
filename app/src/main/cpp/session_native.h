@@ -174,6 +174,7 @@ struct SessionSolveRichResult {
     std::vector<uint8_t> tail_incomplete;
     std::vector<uint8_t> has_proper_noun_person;
     std::vector<uint16_t> initial_particle_discounts;
+    std::vector<uint64_t> lexical_kana_deletion_masks; // one bit per surface UTF-16 offset (0..63)
     std::vector<uint8_t> sys_ngram_matched;
     // Per-candidate dictionary category ordinals (flat; empty when no classified dict active)
     std::vector<int32_t> cand_cat_offsets; // size = count + 1 (or empty if no categories)
@@ -215,6 +216,7 @@ struct SessionSolveRichResult {
         tail_incomplete.clear();
         has_proper_noun_person.clear();
         initial_particle_discounts.clear();
+        lexical_kana_deletion_masks.clear();
         sys_ngram_matched.clear();
         cand_cat_offsets.clear();
         cand_cat_ids.clear();
@@ -245,6 +247,7 @@ struct SessionSolveRichResult {
         shrinkVec(yomi_u16, 16384u);
         shrinkVec(split_positions, 4096u);
         shrinkVec(unique_split_positions, 1024u);
+        shrinkVec(lexical_kana_deletion_masks, 1024u);
         shrinkVec(seg_spos, 4096u);
         shrinkVec(seg_epos, 4096u);
         shrinkVec(seg_lr, 4096u);

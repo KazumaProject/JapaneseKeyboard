@@ -1579,6 +1579,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jintArray j_unique_splits = nullptr;
     jintArray j_cand_cats = nullptr;
     jobjectArray j_chunk_lattice = nullptr;
+    jlongArray j_lexical_masks = nullptr;
     jobjectArray ret = nullptr;
 
     j_surf_u16 = env->NewCharArray(static_cast<jsize>(res.surface_u16.size()));
@@ -1971,7 +1972,17 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     }
 
     if (ok) {
-        ret = env->NewObjectArray(11, obj_cls, nullptr);
+        j_lexical_masks = env->NewLongArray(count);
+        if (!j_lexical_masks || env->ExceptionCheck()) {
+            ok = false;
+        } else if (count > 0) {
+            env->SetLongArrayRegion(j_lexical_masks, 0, count,
+                                    reinterpret_cast<const jlong*>(res.lexical_kana_deletion_masks.data()));
+            if (env->ExceptionCheck()) ok = false;
+        }
+    }
+    if (ok) {
+        ret = env->NewObjectArray(12, obj_cls, nullptr);
         if (!ret || env->ExceptionCheck()) {
             if (ret) {
                 env->DeleteLocalRef(ret);
@@ -1989,6 +2000,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
             env->SetObjectArrayElement(ret, 8, j_unique_splits);
             env->SetObjectArrayElement(ret, 9, j_cand_cats);
             env->SetObjectArrayElement(ret, 10, j_chunk_lattice);
+            env->SetObjectArrayElement(ret, 11, j_lexical_masks);
         }
     }
     if (j_surf_u16) env->DeleteLocalRef(j_surf_u16);
@@ -2002,6 +2014,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     if (j_unique_splits) env->DeleteLocalRef(j_unique_splits);
     if (j_cand_cats) env->DeleteLocalRef(j_cand_cats);
     if (j_chunk_lattice) env->DeleteLocalRef(j_chunk_lattice);
+    if (j_lexical_masks) env->DeleteLocalRef(j_lexical_masks);
     if (!g_object_cls) env->DeleteLocalRef(obj_cls);
     res.shrinkIfOversized();
     return ret;

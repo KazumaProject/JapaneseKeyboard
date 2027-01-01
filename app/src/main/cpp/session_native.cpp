@@ -5593,6 +5593,7 @@ void NativeConversionSession::solveRich(
     out.tail_incomplete.clear();
     out.has_proper_noun_person.clear();
     out.initial_particle_discounts.clear();
+    out.lexical_kana_deletion_masks.clear();
     out.sys_ngram_matched.clear();
     out.cand_cat_offsets.clear();
     out.cand_cat_ids.clear();
@@ -5668,16 +5669,26 @@ void NativeConversionSession::solveRich(
         int32_t corr_mask = 0;
         int32_t cur_pos = 0;
         uint8_t has_person = 0;
+        uint64_t lexical_mask = 0;
+        const size_t surface_start = out.surface_u16.size();
         for (size_t idx = 0; idx < path_nodes.size(); ++idx) {
             const int32_t nid = path_nodes[idx];
-            if (!has_person && pos_class_table_ != nullptr &&
-                (pos_class_table_->flagsFor(static_cast<int32_t>(node_l_[nid])) &
-                 converter_native::pos_flags::kProperNounPerson) != 0ULL) {
-                has_person = 1;
-            }
+            const uint64_t flags = pos_class_table_ ? pos_class_table_->flagsFor(node_l_[nid]) : 0;
+            if (flags & pos_flags::kProperNounPerson) has_person = 1;
             const uint16_t* tptr = nullptr;
             int32_t tlen = 0;
             getTangoSpan(nid, tptr, tlen);
+            // Use the emitted surface, not the length of the reading consumed by the node.
+            const size_t offset = out.surface_u16.size() - surface_start;
+            const int32_t source = (node_flags_[nid] >> 8) & 0xFF;
+            constexpr uint64_t excluded_suffixes = pos_flags::kNounSuffixGeneral |
+                pos_flags::kCounterSuffix | pos_flags::kRegionSuffix | pos_flags::kPersonSuffix;
+            const bool lexical_suffix = (flags & pos_flags::kNounSuffix) && !(flags & excluded_suffixes);
+            if (offset < 64 && tlen > 0 && !(source & 2) && // exclude UNKNOWN nodes
+                (tlen > 1 || (flags & pos_flags::kNounPrefix) || lexical_suffix)) {
+                const size_t width = std::min<size_t>(tlen, 64 - offset);
+                lexical_mask |= (UINT64_MAX >> (64 - width)) << offset;
+            }
             out.surface_u16.insert(out.surface_u16.end(), tptr, tptr + tlen);
 
             const uint16_t* yptr = node_yomi_in_input_[nid]
@@ -5686,7 +5697,7 @@ void NativeConversionSession::solveRich(
             const int32_t ylen = node_yomi_len_[nid];
             out.yomi_u16.insert(out.yomi_u16.end(), yptr, yptr + ylen);
 
-            src_mask |= ((node_flags_[nid] >> 8) & 0xFF);
+            src_mask |= source;
             corr_mask |= node_corr_mask_[nid];
 
             if (collect_splits && cur_pos > 0 && isIndependentWordNative(node_l_[nid])) {
@@ -5714,6 +5725,7 @@ void NativeConversionSession::solveRich(
             initial_discount = static_cast<uint16_t>(raw - pathEdgeCost(a, b));
         }
         out.initial_particle_discounts.push_back(initial_discount);
+        out.lexical_kana_deletion_masks.push_back(lexical_mask);
         out.left_ids.push_back(path_nodes.empty() ? 0 : node_l_[path_nodes.front()]);
         out.right_ids.push_back(path_nodes.empty() ? 0 : node_r_[path_nodes.back()]);
         out.source_masks.push_back(src_mask);
