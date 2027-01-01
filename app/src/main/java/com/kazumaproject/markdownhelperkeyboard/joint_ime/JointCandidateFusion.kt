@@ -385,6 +385,57 @@ object JointCandidateFusion {
         else -> NotationStyle.STANDARD
     }
 
+    internal fun isShortFormalReading(style: String, input: String): Boolean =
+        input.length in 1..SHORT_KANA_GUARD_MAX_LENGTH &&
+            parseNotationStyle(style) == NotationStyle.FORMAL && isAllHiragana(input)
+
+    private fun isAllKanji(text: String): Boolean = text.isNotEmpty() && text.all(::isKanji)
+
+    /**
+     * A formal prompt can prefer a different word merely because it is written in kanji.
+     * When short, unedited homophones have different dictionary parts of speech, score
+     * their context with the standard prompt. The requested orthography prior still
+     * applies in fusion. Keep the formal prompt for matching or unknown parts of speech
+     * and mixed-script spellings, where okurigana may be shared by inflected forms.
+     */
+    internal fun contextualModelStyle(
+        style: String,
+        input: String,
+        candidates: List<RerankCandidateInput>,
+        hasExternalContext: Boolean,
+        config: Config,
+    ): String {
+        if (!hasExternalContext || !isShortFormalReading(style, input)) return style
+        val first = candidates.firstOrNull() ?: return style
+        if (first.isUserOrLearnedExact || first.reading != input ||
+            classifyChannel(first) != EditChannel.CLEAN
+        ) return style
+        val pos = first.candidate.leftId ?: return style
+        if (pos <= 0 || pos != first.candidate.rightId) return style
+        val kanji = isAllKanji(first.surface)
+        if (!kanji && first.surface != input && !isAllKatakana(first.surface)) return style
+
+        // Compare the first plausible alternative in the other script. An unrelated
+        // lower-ranked homophone must not override a genuine spelling pair.
+        val maxDelta = (config.explicitStyleMaxViterbiDeltaUnits * 1000f).toInt()
+        for (i in 1 until candidates.size) {
+            val other = candidates[i]
+            if (other.reading != input || other.isUserOrLearnedExact ||
+                classifyChannel(other) != EditChannel.CLEAN ||
+                other.viterbiCost - first.viterbiCost > maxDelta
+            ) continue
+            val oppositeScript = if (kanji) {
+                other.surface == input || isAllKatakana(other.surface)
+            } else {
+                isAllKanji(other.surface)
+            }
+            if (!oppositeScript) continue
+            val otherPos = other.candidate.leftId ?: return style
+            return if (otherPos > 0 && otherPos == other.candidate.rightId && pos != otherPos) "standard" else style
+        }
+        return style
+    }
+
     private const val SYNTHETIC_KANA_ECHO_SCORE: Int = 6000
 
     private val EXPLICIT_STYLE_POOL_TYPES: Set<Byte> = setOf(
@@ -867,11 +918,15 @@ object JointCandidateFusion {
                     val reference = if (competesWithNumeral &&
                         numeralTwin != null && numeralTwin.finalScore > incumbentCandidate.finalScore
                     ) numeralTwin else incumbentCandidate
+                    val sharedContext = !hasAnyContext && !competesWithNumeral &&
+                        incumbentIsClean && challenger.channel == EditChannel.CLEAN &&
+                        challenger.input.reading.length == rawInputLength &&
+                        hasSharedPhraseContext(incumbent, challenger.input)
                     if (canPromoteChallengerOverIncumbent(
                             challenger = challenger,
                             incumbent = reference,
                             incumbentIsClean = incumbentIsClean,
-                            hasExternalContext = hasExternalContext,
+                            hasExternalContext = hasExternalContext || sharedContext,
                             hasRightContext = hasRightContext,
                             rawInputLength = rawInputLength,
                             config = config,
@@ -1051,6 +1106,48 @@ object JointCandidateFusion {
         return FusionResult(ranked = kept, prunedSurfaces = prunedSurfaces)
     }
 
+    /**
+     * A sentence can supply its own context. Require a single kanji word between a
+     * shared particle and a shared kana ending. Both boundaries must be unambiguous
+     * in the reading, even when the caller does not collect conversion segments.
+     */
+    private fun hasSharedPhraseContext(a: RerankCandidateInput, b: RerankCandidateInput): Boolean {
+        if (a.reading != b.reading || a.isStandaloneUnigram || b.isStandaloneUnigram ||
+            a.candidate.type != CANDIDATE_TYPE_CONVERSION || b.candidate.type != CANDIDATE_TYPE_CONVERSION ||
+            a.candidate.dictionaryOrigins.isNotEmpty() || b.candidate.dictionaryOrigins.isNotEmpty()
+        ) return false
+        val x = a.surface
+        val y = b.surface
+        val limit = minOf(x.length, y.length)
+        if (limit <= 1 || x[0] != y[0] || x.last() != y.last() || x.last() !in 'ぁ'..'ゖ') return false
+
+        // Match the complete differing word. Preserve the spelling of names that
+        // differ only in part of a kanji compound.
+        fun isKanji(ch: Char) = ch in '\u4E00'..'\u9FFF' || ch == '々'
+        var start = 1
+        while (start < limit && x[start] == y[start]) start++
+        if (start == limit) return false
+        val pos = start - 1
+        if (pos <= 0 || x[pos] !in CASE_PARTICLES + "はも" || !isKanji(x[pos - 1]) ||
+            isCopulaDeAt(x, pos) || isCopulaDeAt(y, pos)
+        ) return false
+
+        var tail = 0
+        while (tail < limit - start && x[x.lastIndex - tail] == y[y.lastIndex - tail]) {
+            if (x[x.lastIndex - tail] !in 'ぁ'..'ゖ') return false
+            tail++
+        }
+        if (tail == 0 || tail == limit - start) return false
+        for (i in start until x.length - tail) if (!isKanji(x[i])) return false
+        for (i in start until y.length - tail) if (!isKanji(y[i])) return false
+
+        val readingEnd = a.reading.length - tail
+        if (!x.regionMatches(x.length - tail, a.reading, readingEnd, tail)) return false
+        val boundary = a.reading.indexOf(x[pos])
+        return boundary > 0 && boundary + 1 < readingEnd &&
+            boundary == a.reading.lastIndexOf(x[pos], readingEnd - 1)
+    }
+
     private fun isStandardLongHiraganaKanjiGuard(
         challenger: FusedCandidate,
         incumbent: FusedCandidate,
@@ -1175,10 +1272,20 @@ object JointCandidateFusion {
             else -> config.minPromotionMarginNats
         }
         if (applyCleanGate) {
-            effectivePromotionMargin = maxOf(
-                effectivePromotionMargin,
-                config.cleanPromotionMarginNats,
-            )
+            // At line start, a leading case particle may be the mis-segmented reading of a
+            // numeral. Keep the clean LM floor and the base fused margin for this exact split.
+            val isIsolatedCounter = notationStyle == NotationStyle.KANA && !hasRightContext &&
+                incumbentIsClean && challenger.channel == EditChannel.CLEAN && sameReadingSwap &&
+                !incumbent.input.isStandaloneUnigram &&
+                incumbent.input.candidate.type == CANDIDATE_TYPE_CONVERSION &&
+                challenger.input.candidate.type == CANDIDATE_TYPE_CONVERSION &&
+                incumbent.input.surface.isNotEmpty() && incumbent.input.surface[0] in CASE_PARTICLES &&
+                NumeralCounterOrthography.matchesKanaCounterSplit(
+                    incumbent.input.surface, challenger.input.surface, challenger.input.reading,
+                )
+            if (!isIsolatedCounter) {
+                effectivePromotionMargin = maxOf(effectivePromotionMargin, config.cleanPromotionMarginNats)
+            }
         } else if (
             (incumbentIsClean || sameReadingSwap) &&
             hasExternalContext &&
