@@ -387,7 +387,7 @@ internal object JapaneseNumeralNodeInjector {
             val bucket = graph.computeIfAbsent(end) { mutableListOf() }
             for (idx in bucket.indices) {
                 val existing = bucket[idx]
-                if (existing.sPos == start && existing.tango == tango) {
+                if (existing.sPos == start && existing.tango == tango && existing.correctionMask == 0) {
                     if (existing.score <= cost) return
                     bucket[idx] = existing.copy(
                         l = POS_NUMERAL_KANJI_LEFT,

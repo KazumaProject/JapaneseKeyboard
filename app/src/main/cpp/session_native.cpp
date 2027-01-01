@@ -1889,10 +1889,11 @@ bool NativeConversionSession::addExternalNodeAtPos(
         }
     }
     if ((flags & kFlagTimeInject) != 0) {
-        // Exact match of JapaneseTimeNodeInjector.addIfAbsent: dedup by (sPos, tango) even in MOZC_KEEP_ALL.
+        // Match the Kotlin time/numeral injectors. A corrected dictionary reading
+        // must not absorb an exact injection with the same surface (e.g. 十二分).
         const int32_t cur_nodes = static_cast<int32_t>(node_l_.size());
         for (int32_t ex = pos_node_start; ex < cur_nodes; ++ex) {
-            if (node_spos_[ex] != s_pos) continue;
+            if (node_spos_[ex] != s_pos || node_corr_mask_[ex] != 0) continue;
             const uint16_t* ex_tptr = nullptr;
             int32_t ex_tlen = 0;
             getTangoSpan(ex, ex_tptr, ex_tlen);

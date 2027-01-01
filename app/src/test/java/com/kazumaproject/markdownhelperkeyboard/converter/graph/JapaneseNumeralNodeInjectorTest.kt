@@ -9,6 +9,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.session.CandidateQuery
 import com.kazumaproject.markdownhelperkeyboard.converter.session.ConversionBackend
 import com.kazumaproject.markdownhelperkeyboard.converter.session.KanaKanjiConversionSession
 import com.kazumaproject.markdownhelperkeyboard.converter.session.KanaKanjiQueryRequest
+import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWord
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWordDao
@@ -155,6 +156,53 @@ class JapaneseNumeralNodeInjectorTest {
         }
 
         assertTrue("Numeral injector check failed:\n${failures.joinToString("\n")}", failures.isEmpty())
+    }
+
+    @Test
+    fun exactMinutesSurviveAnOmissionMatchWithTheSameKanji() = runBlocking {
+        val engine = TestEngineFactory.create()
+        val repo = UserDictionaryRepository(EmptyUserWordDao()).also { it.warmConversionSnapshot() }
+        val request = KanaKanjiQueryRequest(
+            input = "じゅうにふんご",
+            mode = CandidateQueryMode.NO_TAB_DEFAULT,
+            bunsetsuSeparation = false,
+            n = 20,
+            userDictionaryRepository = repo,
+            learnRepository = null,
+            learningStrength = LearningStrength.OFF,
+            omissionSearchEnabled = true,
+            typoCorrectionJapaneseFlickEnabled = false,
+            typoCorrectionQwertyEnglishEnabled = false,
+            typoCorrectionOffsetScore = 3000,
+            omissionSearchOffsetScore = 1900,
+            beamWidth = 20,
+            collectCandidateSegments = true,
+        )
+        val previous = ConverterNativeBridge.forceKotlinFallbackForTest
+        try {
+            for (forceKotlin in listOf(false, true)) {
+                ConverterNativeBridge.forceKotlinFallbackForTest = forceKotlin
+                if (!forceKotlin && !ConverterNativeBridge.isAvailable) continue
+                KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                    for (step in listOf("じゅうにふ", "じゅうにふｎ", "じゅうにふんｇ")) {
+                        session.query(request.copy(input = step))
+                    }
+                    val result = session.query(request)
+                    if (!forceKotlin) assertTrue(session.lastResidentExactHit())
+                    val first = result.candidates.first()
+                    assertEquals("12分後", first.string)
+                    assertEquals("12分後", first.commitText)
+                    assertEquals(request.input, first.yomi)
+                    assertEquals(0, first.correctionMask)
+                    val segments = result.candidateSegmentsByString.getValue(first.string)
+                    assertEquals("12分後", segments.joinToString("") { it.output })
+                    assertEquals("12分", session.query(request.copy(input = "じゅうにふん")).candidates.first().string)
+                    assertEquals("十二分", session.query(request.copy(input = "じゅうにぶん")).candidates.first().string)
+                }
+            }
+        } finally {
+            ConverterNativeBridge.forceKotlinFallbackForTest = previous
+        }
     }
 
     @Test
