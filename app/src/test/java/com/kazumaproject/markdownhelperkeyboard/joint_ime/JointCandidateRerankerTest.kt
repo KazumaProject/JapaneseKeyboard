@@ -704,6 +704,77 @@ class JointCandidateRerankerTest {
     }
 
     @Test
+    fun singleEditsStaySelectableBehindPlausibleReadingsWithAndWithoutReranking() {
+        fun checkRanking(
+            original: Candidate,
+            correction: Candidate,
+            confidence: Float,
+            keepProb: Float,
+            scores: FloatArray,
+            primary: Boolean = false,
+            completing: Boolean = false,
+            existing: Candidate? = null,
+        ) {
+            val input = requireNotNull(original.yomi).take(original.effectiveLength)
+            val reading = requireNotNull(correction.yomi)
+            val edit = ReadingCandidate(
+                reading = reading,
+                confidence = confidence,
+                maxKeepProbAtEdits = keepProb,
+                isPrimary = primary,
+                viaTwoAxis = false,
+                viaBranch = !primary,
+                editCount = if (completing) 2 else 1,
+                lengthDelta = reading.length - input.length,
+                hasDeleteEdit = reading.length < input.length,
+                touchesTrailingEdge = completing,
+            )
+            val verified = ViterbiCorrectionVerifier.verifyAndSelect(
+                input, input, listOf(original),
+                listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, listOf(correction))),
+            )
+            assertTrue(input, verified.single().suggestionOnly)
+            val originals = listOfNotNull(original, existing)
+            val expected = listOf(original.string, correction.string)
+            val merged = KanaTypoCandidateMerger.mergeWithOriginal(originals, verified.map { it.candidate })
+            assertEquals(input, expected, merged.map { it.string })
+            if (existing != null) assertEquals(existing, merged.last())
+
+            val pool = JointCandidatePoolBuilder.buildPool(input, originals, verified)
+            val ranked = JointCandidateFusion.fuseAndRank(pool, scores)!!
+            assertEquals(input, expected, ranked.map { it.input.surface })
+        }
+
+        // Replay dictionary costs and model scores observed with the bundled models.
+        checkRanking(
+            cand("新しい例がいります", 15985, "あたらしいれいがいります", 12),
+            cand("新しい例があります", 11974, "あたらしいれいがあります", 12),
+            0.66691786f, 0.11823735f, floatArrayOf(-21.05f, -15.57f),
+        )
+        checkRanking(
+            cand("阿相一郎", 13418, "ああいいちろう", 7),
+            cand("愛一郎", 8568, "あいいちろう", 6),
+            0.61553806f, 0.33795223f, floatArrayOf(-23.85f, -16.66f),
+        )
+        checkRanking(
+            cand("時間が足りません", 11627, "じかんがたりません", 9),
+            cand("時間がありません", 6845, "じかんがありません", 9),
+            0.981672f, 0.00360829f, floatArrayOf(-20.08f, -13.71f), primary = true,
+            existing = cand("時間がありません", 11798, "じかんがありません", 9, mask = ConversionCorrection.JAPANESE_FLICK),
+        )
+        checkRanking(
+            cand("時間が足ります", 11276, "じかんがたります", 7, mask = ConversionCorrection.TAIL_PREDICTION),
+            cand("時間があります", 6381, "じかんがあります", 8),
+            0.9144641f, 0.017042266f, floatArrayOf(-20.19f, -14.72f), primary = true, completing = true,
+        )
+        checkRanking(
+            cand("時間が足りませ", 11627, "じかんがたりませ", 8),
+            cand("時間がありません", 6845, "じかんがありません", 9),
+            0.88104814f, 0.035228364f, floatArrayOf(-21.87f, -13.71f), primary = true, completing = true,
+        )
+    }
+
+    @Test
     fun omittedSmallKanaKeepsShiteAheadOfShitaBeforeThePeriod() {
         val input = "しゆうせいして。"
         val original = cand("修正して。", 11049, "しゅうせいして。", input.length, mask = ConversionCorrection.OMISSION)

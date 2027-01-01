@@ -100,7 +100,16 @@ object KanaTypoCandidateMerger {
             KanaTypoUserProtection.isProtectedCandidate(firstCandidate) ||
                 (firstCandidate.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
             )
-        val effectiveCorrections = correctionCandidates.filterNot { it.string == firstOriginal }
+        // Keep the original conversion (including its segments) when a secondary
+        // suggestion is already selectable for the same reading and input range.
+        val effectiveCorrections = correctionCandidates.filterNot { correction ->
+            correction.string == firstOriginal || (
+                correction.score >= SCORE_SECONDARY_CORRECTION_BASE && withoutExistingCorrection.any {
+                    it.string == correction.string && it.yomi == correction.yomi &&
+                        it.effectiveLength == correction.effectiveLength
+                }
+            )
+        }
         if (effectiveCorrections.isEmpty()) return withoutExistingCorrection
 
         val primaryCorrections = if (firstIsProtected) {

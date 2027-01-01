@@ -3,6 +3,8 @@ package com.kazumaproject.markdownhelperkeyboard.kana_typo
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_TYPO_CORRECTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PARTIAL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
+import com.kazumaproject.markdownhelperkeyboard.converter.graph.KanaFlickLayout
 
 /**
  * Model-agnostic hybrid verifier that validates Top-K neural reading candidates using
@@ -68,6 +70,7 @@ object ViterbiCorrectionVerifier {
         val viterbiScore: Int,
         val costImprovement: Int,
         val combinedRankScore: Int,
+        val suggestionOnly: Boolean = false,
     )
 
     fun verifyAndSelect(
@@ -383,7 +386,9 @@ object ViterbiCorrectionVerifier {
                     !rc.viaSpatialRescue &&
                     rc.confidence < 0.78f &&
                     item.costImprovement < uncertainPrimaryMargin
-                val placeAtSecondary = rc.viaSoftRescue ||
+                val suggestionOnly = !originalHasAscii && originalBest != null &&
+                    shouldPreserveReading(originalNormalized, originalBest, rc, config)
+                val placeAtSecondary = suggestionOnly || rc.viaSoftRescue ||
                     isUncertainBranchLowMargin ||
                     (rc.touchesTrailingEdge &&
                         !isHighConfSameLenReplace &&
@@ -400,13 +405,43 @@ object ViterbiCorrectionVerifier {
                 }
                 selected.add(
                     item.copy(
-                        candidate = item.candidate.copy(score = baseScore + selected.size)
+                        candidate = item.candidate.copy(score = baseScore + selected.size),
+                        suggestionOnly = suggestionOnly,
                     )
                 )
                 if (selected.size >= config.maxCorrectionCandidates) break
             }
         }
         return selected
+    }
+
+    // A more frequent spelling can win both dictionary and language-model scores even
+    // when the original reading is valid. Keep the edit available for explicit selection.
+    private fun shouldPreserveReading(
+        input: String,
+        original: Candidate,
+        edit: ReadingCandidate,
+        config: Config,
+    ): Boolean {
+        val yomi = original.yomi ?: return false
+        if (edit.hasSwapEdit || edit.viaSpatialRescue || edit.viaSoftRescue) return false
+        when (original.correctionMask) {
+            0 -> if (yomi != input) return false
+            ConversionCorrection.TAIL_PREDICTION -> if (!yomi.startsWith(input)) return false
+            else -> return false
+        }
+        val uncertain = !edit.viaTwoAxis && edit.confidence < config.highConfidenceThreshold
+        // A prediction can both append a kana and replace one inside the typed prefix.
+        // Only protect the latter. Pure completions and missing interior kana stay eligible.
+        val extra = edit.reading.length - input.length
+        if (extra == -1) return edit.editCount == 1 && uncertain
+        if (extra !in 0..1 || edit.editCount != 1 + extra) return false
+        val index = input.indices.firstOrNull { input[it] != edit.reading[it] } ?: return false
+        if (extra == 1 && (!edit.touchesTrailingEdge || index == input.lastIndex ||
+                !input.regionMatches(index + 1, edit.reading, index + 1, input.lastIndex - index))) return false
+        if (KanaFlickLayout.baseOf(input[index]) == KanaFlickLayout.baseOf(edit.reading[index])) return false
+        val interior = extra == 1 || (!edit.touchesTrailingEdge && !original.tailIncompleteSignal)
+        return uncertain || (interior && original.score / yomi.length <= config.healthyReadingMaxPerCharCost)
     }
 
     /**
