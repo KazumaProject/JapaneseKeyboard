@@ -451,18 +451,18 @@ object ViterbiCorrectionVerifier {
         // A complete path is not necessarily plausible: the lattice can cover an
         // ungrammatical inflection by splitting it into unrelated words. Only lift the
         // guard when the decoder and the normalized path costs agree on an interior
-        // repair. Leave short inputs, names, exact words and completions protected.
+        // repair. Leave short inputs, exact words and completions protected.
         if (extra in -1..0 && edit.editCount == 1 && !edit.touchesTrailingEdge &&
             input.length > 6 && original.correctionMask == 0 &&
             input.regionMatches(0, edit.reading, 0, 2) &&
             !original.standaloneUnigramMatched && !KanaTypoUserProtection.isProtectedCandidate(original) &&
-            edit.maxKeepProbAtEdits <= 0.22f &&
-            verified.viterbiScore / edit.reading.length <= config.healthyReadingMaxPerCharCost
+            edit.maxKeepProbAtEdits <= 0.22f
         ) {
+            val healthy = verified.viterbiScore / edit.reading.length <= config.healthyReadingMaxPerCharCost
             val primary = edit.isPrimary && !edit.viaBranch
             val margin = verified.costImprovement
             val strong = margin >= config.healthyReadingMinUncertainImprovement
-            if (primary && uncertain && strong && !original.hasProperNounPerson &&
+            if (healthy && primary && uncertain && strong && !original.hasProperNounPerson &&
                 original.score / input.length > config.healthyReadingMaxPerCharCost
             ) return false
 
@@ -470,17 +470,25 @@ object ViterbiCorrectionVerifier {
             // evidence before shortening a grammatical expression, even on a double tap.
             val deletion = extra == -1
             val corroborated = if (deletion) {
-                margin.toLong() >= config.healthyReadingMaxPerCharCost.toLong() +
-                    config.healthyReadingMinUncertainImprovement
+                // Compare over the same typed span. We charge the removed
+                // character in the margin instead of charging it a second time.
+                verified.viterbiScore / input.length <= config.healthyReadingMaxPerCharCost &&
+                    margin.toLong() >= config.healthyReadingMaxPerCharCost.toLong() +
+                        config.healthyReadingMinUncertainImprovement
             } else {
                 // Two-axis decoding alone does not establish confidence. Require
                 // an independent neural margin or a gain on both cost scales.
                 val decisive = edit.confidence >= 0.97f && margin >= config.healthyReadingMaxPerCharCost
                 val perCharGain = margin / input.length
-                primary && !original.hasProperNounPerson &&
+                healthy && primary && !original.hasProperNounPerson &&
                     (decisive || strong && perCharGain >= config.minPerCharOmissionImprovement)
             }
-            if (corroborated && isLocalKanaRepair(input, original, verified, deletion)) return false
+            if (corroborated) {
+                if (isLocalKanaRepair(input, original, verified, deletion)) return false
+                if (!deletion && strong && edit.maxKeepProbAtEdits <= 0.05f &&
+                    restoresOkurigana(input, original.string, verified.candidate.string, edit.reading)
+                ) return false
+            }
         }
         if (extra == -1) return edit.editCount == 1 && uncertain
         if (extra !in 0..1 || edit.editCount != 1 + extra) return false
@@ -490,6 +498,25 @@ object ViterbiCorrectionVerifier {
         if (KanaFlickLayout.baseOf(input[index]) == KanaFlickLayout.baseOf(edit.reading[index])) return false
         val interior = extra == 1 || (!edit.touchesTrailingEdge && !original.tailIncompleteSignal)
         return uncertain || (interior && original.score / yomi.length <= config.healthyReadingMaxPerCharCost)
+    }
+
+    // A single substitution may cause a noun or a katakana fragment to
+    // replace an inflected word. Require an unchanged context on both sides
+    // and a written kana ending at exactly the changed position in the reading.
+    private fun restoresOkurigana(input: String, before: String, after: String, corrected: String): Boolean {
+        val offset = input.indices.firstOrNull { input[it] != corrected[it] } ?: return false
+        if (!input.regionMatches(offset + 1, corrected, offset + 1, input.lastIndex - offset)) return false
+        val start = before.commonPrefixWith(after).length
+        val tail = before.commonSuffixWith(after).length
+        val oldEnd = before.length - tail
+        val newEnd = after.length - tail
+        if (start == 0 || tail == 0 || oldEnd <= start || newEnd <= start + 1 ||
+            after[start] !in '一'..'鿿' || after[newEnd - 1] != corrected[offset] ||
+            corrected[offset] !in 'ぁ'..'ん'
+        ) return false
+        val fragment = before.substring(start, oldEnd)
+        return (fragment.length == 1 && fragment.first() in '一'..'鿿' ||
+            fragment.all { it in 'ァ'..'ー' }) && after.substring(start + 1, newEnd).all { it in 'ぁ'..'ん' }
     }
 
     // Whole-sentence averages can hide a stray kana. Both the reading and the
