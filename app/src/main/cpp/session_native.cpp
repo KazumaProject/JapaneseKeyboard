@@ -6375,8 +6375,12 @@ void NativeConversionSession::solveRich(
                 if (sc.filter_state.has_top1 &&
                     sc.path_tmp.size() >= 2 &&
                     !cur_standalone_hit &&
-                    !isAllUserOrLearned(sc.filter_state.node_buf) &&
-                    sc.rejected_path_ids.contains(elem.output_path_id)) {
+                    sc.rejected_path_ids.contains(elem.output_path_id) &&
+                    // A personal segment can change the verdict for the same surface.
+                    std::none_of(sc.filter_state.node_buf.begin(), sc.filter_state.node_buf.end(),
+                        [](const nbest_filter::FilterNode& node) {
+                            return (node.src_mask & (nbest_filter::kSrcUser | nbest_filter::kSrcLearned)) != 0u;
+                        })) {
                     continue;
                 }
                 if (!sc.filter_state.has_top1) {
