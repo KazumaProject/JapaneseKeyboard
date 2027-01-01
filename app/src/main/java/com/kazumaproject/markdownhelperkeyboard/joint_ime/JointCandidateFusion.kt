@@ -891,10 +891,30 @@ object JointCandidateFusion {
                             )
                     }
                 } else null
+                // The kana preference is a spelling choice. Without surrounding
+                // context, keep an exact initial particle + predicate together
+                // when both its written and kana spellings are in the dictionary.
+                val particle = incumbent.candidate.leftId
+                val hasParticleSpellingPair = !hasAnyContext && applyExplicitScriptPrior &&
+                    notationStyle == NotationStyle.KANA && incumbent.candidate.initialParticleDiscount > 0 &&
+                    particle != null && particle > 0 && incumbent.reading.length == rawInputLength &&
+                    unProtected.any { other ->
+                        other.channel == EditChannel.CLEAN && other.input.reading == incumbent.reading &&
+                            other.input.surface == incumbent.reading && other.input.candidate.leftId == particle &&
+                            other.input.candidate.rightId != null && other.input.predictedExtraChars == 0 &&
+                            other.zVit <= config.explicitStyleMaxViterbiDeltaUnits
+                    }
                 var winnerIdx: Int? = null
                 var blockedStandardKanjiVariant = false
                 for (candidateIdx in 0 until incIdx) {
                     val challenger = unProtected[candidateIdx]
+                    val word = challenger.input.candidate
+                    if (hasParticleSpellingPair && challenger.channel == EditChannel.CLEAN &&
+                        challenger.input.reading == incumbent.reading && challenger.input.predictedExtraChars == 0 &&
+                        !challenger.input.isUserOrLearnedExact && !word.hasProperNounPerson &&
+                        word.type == CANDIDATE_TYPE_CONVERSION && word.leftId != null &&
+                        word.leftId != particle && word.leftId == word.rightId && containsKanji(challenger.input.surface)
+                    ) continue
                     // If a higher-scoring clean kanji challenger was held back by the standard
                     // hiragana-incumbent stability guard (e.g. `お勧めの` over `おすすめの`), skip
                     // lower-scoring same-reading non-kanji stylistic variants (`オススメの`) while

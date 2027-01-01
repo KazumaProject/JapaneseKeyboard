@@ -705,6 +705,30 @@ class JointCandidateRerankerTest {
     }
 
     @Test
+    fun kanaStyleKeepsTheParticleReadingWithoutHidingTheStandaloneHomophone() {
+        val reading = "がよい"
+        val predicate = cand("が良い", 6955, reading, 3).copy(
+            leftId = 369, rightId = 2429, initialParticleDiscount = 1292,
+        )
+        val homophone = cand("通い", 7528, reading, 3).copy(leftId = 829, rightId = 829)
+        val kana = cand(reading, 8855, reading, 3).copy(leftId = 369, rightId = 2427)
+        fun rank(first: Candidate, alternate: Candidate, context: Boolean = false): List<String> {
+            val pool = JointCandidatePoolBuilder.buildPool(reading, listOf(first, homophone, alternate))
+            val scores = mapOf("が良い" to -18.875443f, "通い" to -12.64958f, reading to -15.040538f)
+            return JointCandidateFusion.fuseAndRank(
+                pool, pool.map { scores.getValue(it.surface) }.toFloatArray(),
+                style = "kana", rawInputLength = reading.length, hasExternalContext = context,
+            )!!.map { it.input.surface }
+        }
+        val order = rank(predicate, kana)
+        assertEquals(reading, order.first())
+        assertEquals(setOf(reading, "が良い", "通い"), order.toSet())
+        assertEquals("通い", rank(predicate.copy(initialParticleDiscount = 0), kana).first())
+        assertEquals("通い", rank(predicate, kana.copy(leftId = null)).first())
+        assertEquals("通い", rank(predicate, kana, context = true).first())
+    }
+
+    @Test
     fun secondaryMatchSurvivesWholeSentenceCapWithoutLosingItsDictionaryMetadata() {
         val input = "じかんがたりません"
         val exact = cand("時間が足りません", 11627, input, input.length)

@@ -10,6 +10,20 @@ import org.junit.Test
 class CandidateRerankerCacheKeyTest {
 
     @Test
+    fun distinguishParticlePathsAndThePartOfSpeechOfTheirKanaAlternatives() {
+        val input = "がよい"
+        val first = Candidate("が良い", 1, 3u, 6955, input, leftId = 369, rightId = 2429)
+        val kana = Candidate(input, 1, 3u, 8855, input, leftId = 369, rightId = 2427)
+        val adjusted = first.copy(initialParticleDiscount = 1292)
+        fun key(a: Candidate, b: Candidate) = CandidateRerankerProvider.buildRerankCacheKey(
+            leftContext = "", rightContext = "", rawInput = input, style = "kana",
+            candidates = JointCandidatePoolBuilder.buildPool(input, listOf(a, b)),
+        )
+        assertNotEquals(key(first, kana), key(adjusted, kana))
+        assertNotEquals(key(adjusted, kana), key(adjusted, kana.copy(leftId = null)))
+    }
+
+    @Test
     fun mixedScriptInflectionsKeepTheFormalPromptInBothOrders() {
         val reading = "きる"
         val mixed = Candidate("切る", 1, 2u, 5434, reading, leftId = 837, rightId = 837)
