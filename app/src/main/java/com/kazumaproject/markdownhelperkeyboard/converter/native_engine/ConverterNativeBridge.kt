@@ -1508,7 +1508,7 @@ object ConverterNativeBridge {
     data class NativeRichSolveResult(
         val surfaces: Array<String>,
         val yomis: Array<String>,
-        val meta: IntArray, // 5 ints per candidate: cost, (l<<16)|(r&0xFFFF), srcMask, corrMask, flags(bit0=tailInc, bit1=sysNgramHit, bit2=standaloneHit, bit3=best1StrictUnique, bit4=hasProperNounPerson)
+        val meta: IntArray, // 5 ints per candidate: cost, (l<<16)|(r&0xFFFF), srcMask, corrMask, flags(bit0=tailInc, bit1=sysNgramHit, bit2=standaloneHit, bit3=best1StrictUnique, bit4=hasProperNounPerson, bits8..23=initialParticleDiscount)
         val splitsFlat: IntArray?,
         val segBounds: IntArray?,
         val segTangos: Array<String>?,
