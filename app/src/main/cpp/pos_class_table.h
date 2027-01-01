@@ -55,6 +55,7 @@ constexpr uint64_t kSuffixReru           = 1ULL << 39;
 constexpr uint64_t kKagyoTaVerb          = 1ULL << 40;
 constexpr uint64_t kWagyoRenyoVerb       = 1ULL << 41;
 constexpr uint64_t kTeSuffix             = 1ULL << 42;
+constexpr uint64_t kBindingParticle      = 1ULL << 43;
 } // namespace pos_flags
 
 /**

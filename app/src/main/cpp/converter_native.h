@@ -96,12 +96,12 @@ inline int32_t initialParticleEdgeCost(
 ) {
     using namespace pos_flags;
     const auto particle = table.flagsFor(rid);
-    if ((particle & kParticle) == 0) return edge;
+    if ((particle & (kCaseParticle | kBindingParticle)) == 0) return edge;
     const auto flags = table.flagsFor(lid);
-    if ((flags & kVerbIndependent) && (flags & kConjBase) && !(particle & kCaseParticle)) return edge;
-    if ((flags & (kVerbIndependent | kAdjective)) == 0 ||
-        (flags & (kNonIndependent | kAdjectiveSuffix)) != 0 ||
-        (flags & (kConjBase | kConjImperative)) == 0) return edge;
+    const bool adjective = (flags & kAdjective) && (flags & kConjBase);
+    const bool command = (particle & kBindingParticle) && (flags & kVerbIndependent) && (flags & kConjImperative);
+    if ((!adjective && !command) || (flags & (kNonIndependent | kAdjectiveSuffix))) return edge;
+    if (edge >= conn.cost(0, lid)) return edge;
     const int32_t excess = edge - std::max(0, table.baselineInCostFor(lid));
     if (excess <= 0) return edge;
     const int32_t bos_excess = std::max(0, conn.cost(0, rid) - table.baselineInCostFor(rid));

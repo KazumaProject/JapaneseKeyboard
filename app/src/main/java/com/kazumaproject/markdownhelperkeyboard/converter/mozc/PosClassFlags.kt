@@ -52,4 +52,5 @@ object PosClassFlags {
     const val KAGYO_TA_VERB: Long = 1L shl 40
     const val WAGYO_RENYO_VERB: Long = 1L shl 41
     const val TE_SUFFIX: Long = 1L shl 42
+    const val BINDING_PARTICLE: Long = 1L shl 43
 }

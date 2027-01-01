@@ -54,20 +54,22 @@ internal inline fun ConnectionMatrix.CostTable.pathEdgeCost(
 
     val table = posTable() ?: return edge
     val particle = table.flagsFor(rid)
-    if (particle and PosClassFlags.PARTICLE == 0L) return edge
+    if (particle and (PosClassFlags.CASE_PARTICLE or PosClassFlags.BINDING_PARTICLE) == 0L) return edge
     val flags = table.flagsFor(lid)
-    // A plain verb can also begin a relative clause. Without a case marker
-    // the boundary is ambiguous, so keep both connection costs.
-    if (flags and PosClassFlags.VERB_INDEPENDENT != 0L &&
-        flags and PosClassFlags.CONJ_BASE != 0L &&
-        particle and PosClassFlags.CASE_PARTICLE == 0L
-    ) return edge
-    if (flags and (PosClassFlags.VERB_INDEPENDENT or PosClassFlags.ADJECTIVE) == 0L ||
+    // The start of a word is often itself a case particle followed by a
+    // dictionary-form verb. That ambiguity is not evidence of a boundary.
+    // Reward only adjectival predicates and explicitly topicalized commands.
+    val adjective = flags and PosClassFlags.ADJECTIVE != 0L && flags and PosClassFlags.CONJ_BASE != 0L
+    val command = particle and PosClassFlags.BINDING_PARTICLE != 0L &&
+        flags and PosClassFlags.VERB_INDEPENDENT != 0L && flags and PosClassFlags.CONJ_IMPERATIVE != 0L
+    if ((!adjective && !command) ||
         flags and (PosClassFlags.NON_INDEPENDENT or PosClassFlags.ADJECTIVE_SUFFIX) != 0L ||
-        flags and (PosClassFlags.CONJ_BASE or PosClassFlags.CONJ_IMPERATIVE) == 0L ||
         NBestCandidateFilter.isPureHiragana(curr.tango)
     ) return edge
 
+    // Do not reward a boundary if the predicate connects at least as
+    // naturally directly to BOS as it does to this particle.
+    if (edge >= cost(0, lid)) return edge
     val excess = edge - table.baselineInCostFor(lid).coerceAtLeast(0)
     if (excess <= 0) return edge
     val bosExcess = (cost(0, rid) - table.baselineInCostFor(rid)).coerceAtLeast(0)

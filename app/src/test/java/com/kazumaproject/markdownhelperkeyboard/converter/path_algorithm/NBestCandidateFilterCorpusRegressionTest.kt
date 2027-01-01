@@ -663,6 +663,32 @@ class NBestCandidateFilterCorpusRegressionTest {
     }
 
     @Test
+    fun particleSplitsDoNotDisplaceIntactPredicatesOrAdverbs() {
+        val examples = mapOf(
+            "からかうのはいい" to "からかうのはいい",
+            "にぎれって" to "握れって",
+            "でなおせ" to "出直せ",
+            "でやすいです" to "出やすいです",
+            "かみにくいのです" to "噛みにくいのです",
+            "とかくふしぜんな" to "とかく不自然な",
+            "かいたいんだ" to "買いたいんだ",
+        )
+        for (bunsetsu in listOf(false, true)) {
+            KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                for ((reading, expected) in examples) {
+                    for (input in listOf(reading, reading.dropLast(1), reading)) {
+                        val candidates = queryCandidates(input, n = 20, bunsetsu = bunsetsu, session = session)
+                        if (input != reading) continue
+                        val detail = "bunsetsu=$bunsetsu $reading " + candidates.map { it.commitText }
+                        assertEquals(detail, expected, candidates.first().commitText)
+                        assertEquals(0, candidates.first().initialParticleDiscount)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun aNonCaseParticleDoesNotDisplaceAnIntactVerbDuringRetyping() {
         for (bunsetsu in listOf(false, true)) {
             KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
