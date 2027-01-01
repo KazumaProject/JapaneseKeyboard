@@ -29,6 +29,7 @@ object BunsetsuNazunaBeamDecoder {
         val elapsedMs: Double,
         val timedOut: Boolean,
         val finalStepLmScores: Map<String, Float> = emptyMap(),
+        val finalStepTokenLogProbs: Map<String, CandidateTokenLogProbs> = emptyMap(),
     )
 
     private data class BeamState(
@@ -63,6 +64,12 @@ object BunsetsuNazunaBeamDecoder {
         val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
         val clippedRight = CandidateReranker.clipRightContext(rightContext)
         val chunkCount = lattice.chunks.size
+        val effectiveBeamWidth = if (chunkCount >= 6) minOf(beamWidth, 2) else beamWidth
+        val effectiveMaxBranches = when {
+            chunkCount >= 6 -> minOf(maxBranchesPerStep, 6)
+            chunkCount == 5 -> minOf(maxBranchesPerStep, 8)
+            else -> maxBranchesPerStep
+        }
 
         var beams = listOf(
             BeamState(
@@ -75,6 +82,7 @@ object BunsetsuNazunaBeamDecoder {
             )
         )
         var finalStepLmScores: Map<String, Float> = emptyMap()
+        var finalStepTokenLogProbs: Map<String, CandidateTokenLogProbs> = emptyMap()
 
         for (t in 0 until chunkCount) {
             val remainingMs = deadlineNs?.let { (it - System.nanoTime()) / 1_000_000L }
@@ -123,34 +131,34 @@ object BunsetsuNazunaBeamDecoder {
 
             var branches: List<BeamState> = ArrayList(expandedBySurface.values)
 
-            // 2. If all expanded branches on a non-final chunk already fit inside `beamWidth`,
+            // 2. If all expanded branches on a non-final chunk already fit inside `effectiveBeamWidth`,
             //    skip redundant LM pruning — every branch survives into the next chunk at zero loss.
-            if (!isFinal && branches.size <= beamWidth) {
+            if (!isFinal && branches.size <= effectiveBeamWidth) {
                 beams = branches
                 continue
             }
 
-            // 3. Pre-prune expanded branches to fit inside `maxBranchesPerStep` (<= 16 for single-pass
+            // 3. Pre-prune expanded branches to fit inside `effectiveMaxBranches` (<= 16 for single-pass
             //    prefix-tree decode), balancing tail-pred and non-pred on the final chunk.
-            if (branches.size > maxBranchesPerStep) {
+            if (branches.size > effectiveMaxBranches) {
                 val minVit = branches.minOf { it.vitCost }
                 val preSorted = branches.sortedByDescending { b ->
                     b.lmScore - betaVit * ((b.vitCost - minVit).coerceAtLeast(0) / 1000.0f)
                 }
                 branches = if (isFinal && lattice.tailPredActive) {
-                    val half = maxBranchesPerStep / 2
+                    val half = effectiveMaxBranches / 2
                     val tailPart = preSorted.filter { it.isTailPred }.take(half)
-                    val nonTailPart = preSorted.filterNot { it.isTailPred }.take(maxBranchesPerStep - tailPart.size)
-                    val chosen = LinkedHashSet<BeamState>(maxBranchesPerStep)
+                    val nonTailPart = preSorted.filterNot { it.isTailPred }.take(effectiveMaxBranches - tailPart.size)
+                    val chosen = LinkedHashSet<BeamState>(effectiveMaxBranches)
                     chosen.addAll(tailPart)
                     chosen.addAll(nonTailPart)
                     for (b in preSorted) {
-                        if (chosen.size >= maxBranchesPerStep) break
+                        if (chosen.size >= effectiveMaxBranches) break
                         chosen.add(b)
                     }
                     ArrayList(chosen)
                 } else {
-                    preSorted.take(maxBranchesPerStep)
+                    preSorted.take(effectiveMaxBranches)
                 }
             }
 
@@ -179,11 +187,19 @@ object BunsetsuNazunaBeamDecoder {
             // scores. Only export `finalStepLmScores` when every branch is guaranteed exact.
             val canExportFinalScores = isFinal && !(clippedRight.isNotEmpty() && branches.size >= 12)
             val reusedFinalScores = if (canExportFinalScores) HashMap<String, Float>(branches.size * 2) else null
+            val reusedFinalSpans = if (canExportFinalScores && scoreRes.tokenLogProbs.size == branches.size) {
+                HashMap<String, CandidateTokenLogProbs>(branches.size * 2)
+            } else {
+                null
+            }
             for (i in branches.indices) {
                 val b = branches[i]
                 val lm = scoreRes.scores[i]
                 if (lm.isNaN() || lm.isInfinite()) continue
                 reusedFinalScores?.put(b.surface, lm)
+                if (reusedFinalSpans != null) {
+                    scoreRes.tokenLogProbs[i]?.let { reusedFinalSpans[b.surface] = it }
+                }
                 val vitUnits = ((b.vitCost - minVit).coerceAtLeast(0)) / 1000.0f
                 val combined = lm - betaVit * vitUnits
                 scored.add(b.copy(lmScore = lm, combinedScore = combined))
@@ -191,19 +207,22 @@ object BunsetsuNazunaBeamDecoder {
             if (reusedFinalScores != null) {
                 finalStepLmScores = reusedFinalScores
             }
+            if (reusedFinalSpans != null) {
+                finalStepTokenLogProbs = reusedFinalSpans
+            }
             if (scored.isEmpty()) {
                 val elapsed = (System.nanoTime() - tStartNs) / 1e6
                 return BeamDecodeResult(emptyList(), elapsed, timedOut = false)
             }
             scored.sortByDescending { it.combinedScore }
 
-            // 5. Prune to top `beamWidth` using orthography-skeleton diversity so tense/kana clones
+            // 5. Prune to top `effectiveBeamWidth` using orthography-skeleton diversity so tense/kana clones
             //    do not monopolize the beam slots.
-            val nextBeams = ArrayList<BeamState>(beamWidth)
-            val seenSkeletons = HashSet<String>(beamWidth * 2)
+            val nextBeams = ArrayList<BeamState>(effectiveBeamWidth)
+            val seenSkeletons = HashSet<String>(effectiveBeamWidth * 2)
             val deferred = ArrayList<BeamState>(scored.size)
             for (b in scored) {
-                if (nextBeams.size >= beamWidth) break
+                if (nextBeams.size >= effectiveBeamWidth) break
                 val skel = JointCandidatePoolBuilder.orthographySkeleton(b.surface)
                 if (seenSkeletons.add(skel)) {
                     nextBeams.add(b)
@@ -212,7 +231,7 @@ object BunsetsuNazunaBeamDecoder {
                 }
             }
             for (b in deferred) {
-                if (nextBeams.size >= beamWidth) break
+                if (nextBeams.size >= effectiveBeamWidth) break
                 nextBeams.add(b)
             }
             beams = nextBeams
@@ -230,6 +249,7 @@ object BunsetsuNazunaBeamDecoder {
             elapsedMs = elapsed,
             timedOut = false,
             finalStepLmScores = finalStepLmScores,
+            finalStepTokenLogProbs = finalStepTokenLogProbs,
         )
     }
 }

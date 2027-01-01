@@ -987,6 +987,74 @@ std::vector<llama_token> raw_llama_tokenize(const llama_vocab * vocab, const std
     return buf;
 }
 
+std::vector<int32_t> compute_body_token_utf16_ends(
+    const llama_vocab * vocab,
+    const std::string & surface,
+    const std::vector<llama_token> & toks,
+    int32_t unk_token_id,
+    bool had_prepended_space) {
+    if (vocab == nullptr || surface.empty() || toks.empty()) {
+        return {};
+    }
+    std::vector<int32_t> ends;
+    ends.reserve(toks.size());
+    std::string piece_buf(64, '\0');
+    size_t byte_pos = 0;
+    size_t complete_byte_pos = 0;
+    int32_t utf16_pos = 0;
+    for (size_t j = 0; j < toks.size(); ++j) {
+        const llama_token tok = toks[j];
+        if (tok == unk_token_id) {
+            return {};
+        }
+        int32_t n = llama_token_to_piece(
+            vocab, tok, piece_buf.data(), static_cast<int32_t>(piece_buf.size()), /*lstrip=*/0, /*special=*/false);
+        if (n < 0) {
+            piece_buf.resize(static_cast<size_t>(-n));
+            n = llama_token_to_piece(
+                vocab, tok, piece_buf.data(), static_cast<int32_t>(piece_buf.size()), /*lstrip=*/0, /*special=*/false);
+        }
+        if (n <= 0) {
+            return {};
+        }
+        const char * ptr = piece_buf.data();
+        size_t len = static_cast<size_t>(n);
+        if (j == 0 && byte_pos == 0 && len > 0 && ptr[0] == ' ') {
+            if (had_prepended_space || surface[0] != ' ') {
+                ++ptr;
+                --len;
+            }
+        }
+        if (len > surface.size() - byte_pos || surface.compare(byte_pos, len, ptr, len) != 0) {
+            return {};
+        }
+        byte_pos += len;
+        const bool on_boundary =
+            (byte_pos == surface.size()) ||
+            ((static_cast<uint8_t>(surface[byte_pos]) & 0xC0u) != 0x80u);
+        if (on_boundary) {
+            for (size_t p = complete_byte_pos; p < byte_pos; ++p) {
+                const uint8_t b = static_cast<uint8_t>(surface[p]);
+                if (b < 0x80u) {
+                    utf16_pos += 1;
+                } else if (b >= 0xF0u) {
+                    utf16_pos += 2;
+                } else if ((b & 0xC0u) != 0x80u) {
+                    utf16_pos += 1;
+                }
+            }
+            complete_byte_pos = byte_pos;
+            ends.push_back(utf16_pos);
+        } else {
+            ends.push_back(-1);
+        }
+    }
+    if (byte_pos != surface.size() || complete_byte_pos != surface.size()) {
+        return {};
+    }
+    return ends;
+}
+
 }  // namespace
 
 std::vector<int32_t> FimReranker::tokenize(const std::string & text) const {
@@ -1298,7 +1366,8 @@ ScoreResult FimReranker::score_with_metrics(
     double timeout_ms,
     const std::string & style,
     const std::atomic<int64_t> * cancel_revision,
-    int64_t expected_revision) {
+    int64_t expected_revision,
+    bool collect_token_logprobs) {
     if (!is_loaded()) {
         throw std::runtime_error("FimReranker::score called before load().");
     }
@@ -1353,6 +1422,49 @@ ScoreResult FimReranker::score_with_metrics(
     std::vector<std::vector<llama_token>> cand_tokens(k_total);
     size_t max_cand_len = 0;
 
+    std::vector<std::vector<int32_t>> body_utf16_ends;
+    std::vector<size_t> orig_body_lens;
+    const bool want_tok_logps =
+        collect_token_logprobs && effective_mode_ == RerankMode::PROSE && length_penalty == 0.0f;
+
+    auto populate_token_logprobs = [&](
+        size_t total_hoisted,
+        const std::vector<std::vector<float>> & raw_tok_logps) {
+        result.token_utf16_ends.resize(k_total);
+        result.token_log_probs.resize(k_total);
+        result.hoisted_utf16_ends.assign(k_total, -1);
+        if (raw_tok_logps.size() != k_total ||
+            body_utf16_ends.size() != k_total ||
+            orig_body_lens.size() != k_total) {
+            return;
+        }
+        for (size_t k = 0; k < k_total; ++k) {
+            const size_t body_len = orig_body_lens[k];
+            const auto & ends = body_utf16_ends[k];
+            if (body_len == 0 || ends.size() != body_len || total_hoisted > body_len) {
+                continue;
+            }
+            int32_t hoisted_u16 = 0;
+            if (total_hoisted > 0) {
+                hoisted_u16 = ends[total_hoisted - 1];
+                if (hoisted_u16 < 0) {
+                    continue;
+                }
+            }
+            const auto & raw = raw_tok_logps[k];
+            if (raw.size() < body_len - total_hoisted) {
+                continue;
+            }
+            std::vector<float> full_lps(body_len, 0.0f);
+            for (size_t j = total_hoisted; j < body_len; ++j) {
+                full_lps[j] = raw[j - total_hoisted];
+            }
+            result.token_utf16_ends[k] = std::move(body_utf16_ends[k]);
+            result.token_log_probs[k] = std::move(full_lps);
+            result.hoisted_utf16_ends[k] = hoisted_u16;
+        }
+    };
+
     if (effective_mode_ == RerankMode::PROSE) {
         const std::string clipped_right = clip_right_utf8(right, options_.max_prose_right_chars);
         const bool has_left = !clipped_left.empty();
@@ -1387,6 +1499,11 @@ ScoreResult FimReranker::score_with_metrics(
             clipped_right.empty() ? std::vector<llama_token>{} : tokenize(clipped_right);
 
         std::vector<std::vector<llama_token>> body_tokens(k_total);
+        if (want_tok_logps) {
+            body_utf16_ends.resize(k_total);
+            orig_body_lens.assign(k_total, 0);
+        }
+        const llama_vocab * vocab_for_spans = want_tok_logps ? llama_model_get_vocab(model_) : nullptr;
         size_t max_body_len = 0;
         for (size_t k = 0; k < k_total; ++k) {
             auto toks = has_left ? tokenize(candidates[k]) : tokenize(" " + candidates[k]);
@@ -1395,6 +1512,15 @@ ScoreResult FimReranker::score_with_metrics(
             }
             if (toks.size() > max_cand_budget) {
                 toks.resize(max_cand_budget);
+            }
+            if (want_tok_logps) {
+                orig_body_lens[k] = toks.size();
+                body_utf16_ends[k] = compute_body_token_utf16_ends(
+                    vocab_for_spans,
+                    candidates[k],
+                    toks,
+                    unk_token_id_,
+                    /*had_prepended_space=*/!has_left);
             }
             max_body_len = std::max(max_body_len, toks.size());
             const size_t full_len = std::min(toks.size() + right_toks.size(), max_cand_budget);
@@ -1483,6 +1609,7 @@ ScoreResult FimReranker::score_with_metrics(
             }
 
             std::vector<float> stage1_scores;
+            std::vector<std::vector<float>> stage1_tok_logps;
             if (!score_token_sequences(
                     prefix_tokens,
                     body_tokens,
@@ -1490,12 +1617,17 @@ ScoreResult FimReranker::score_with_metrics(
                     /*allow_hoist_common_prefix=*/false,
                     abort_state,
                     has_cancel_check,
-                    stage1_scores)) {
+                    stage1_scores,
+                    want_tok_logps ? &stage1_tok_logps : nullptr,
+                    nullptr)) {
                 result.timed_out = true;
                 result.scores = make_baseline_fallback_scores(k_total);
                 result.elapsed_ms =
                     std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
                 return result;
+            }
+            if (want_tok_logps) {
+                populate_token_logprobs(common_c, stage1_tok_logps);
             }
 
             if ((has_cancel_check && is_revision_cancelled(abort_state)) ||
@@ -1667,6 +1799,8 @@ ScoreResult FimReranker::score_with_metrics(
         }
     }
 
+    std::vector<std::vector<float>> single_tok_logps;
+    size_t single_hoisted_c = 0;
     if (!score_token_sequences(
             prefix_tokens,
             cand_tokens,
@@ -1674,11 +1808,16 @@ ScoreResult FimReranker::score_with_metrics(
             /*allow_hoist_common_prefix=*/true,
             abort_state,
             has_cancel_check,
-            result.scores)) {
+            result.scores,
+            want_tok_logps ? &single_tok_logps : nullptr,
+            want_tok_logps ? &single_hoisted_c : nullptr)) {
         result.timed_out = true;
         result.scores = make_baseline_fallback_scores(k_total);
         result.elapsed_ms = std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
         return result;
+    }
+    if (want_tok_logps) {
+        populate_token_logprobs(single_hoisted_c, single_tok_logps);
     }
 
     result.elapsed_ms = std::chrono::duration<double, std::milli>(Clock::now() - t_start).count();
@@ -1693,10 +1832,18 @@ bool FimReranker::score_token_sequences(
     bool allow_hoist_common_prefix,
     RerankerAbortState & abort_state,
     bool has_cancel_check,
-    std::vector<float> & out_scores) {
+    std::vector<float> & out_scores,
+    std::vector<std::vector<float>> * out_token_logprobs,
+    size_t * out_hoisted_count) {
     const size_t k_total = cand_tokens.size();
+    if (out_hoisted_count != nullptr) {
+        *out_hoisted_count = 0;
+    }
     if (k_total == 0) {
         out_scores.clear();
+        if (out_token_logprobs != nullptr) {
+            out_token_logprobs->clear();
+        }
         return true;
     }
     if (prefix_tokens.empty()) {
@@ -1754,6 +1901,16 @@ bool FimReranker::score_token_sequences(
                     cand_tokens[k].begin(),
                     cand_tokens[k].begin() + static_cast<std::ptrdiff_t>(common_c));
             }
+            if (out_hoisted_count != nullptr) {
+                *out_hoisted_count = common_c;
+            }
+        }
+    }
+
+    if (out_token_logprobs != nullptr) {
+        out_token_logprobs->resize(k_total);
+        for (size_t k = 0; k < k_total; ++k) {
+            (*out_token_logprobs)[k].assign(cand_tokens[k].size(), 0.0f);
         }
     }
 
@@ -2294,8 +2451,12 @@ bool FimReranker::score_token_sequences(
                     throw std::runtime_error("Cached logit row missing on 0-decode fast path.");
                 }
                 for (const auto & edge : node.score_edges) {
-                    sum_logp[edge.first] +=
-                        static_cast<double>(row->logits[edge.second]) - row->lse;
+                    const double lp = static_cast<double>(row->logits[edge.second]) - row->lse;
+                    sum_logp[edge.first] += lp;
+                    if (out_token_logprobs != nullptr) {
+                        (*out_token_logprobs)[edge.first][static_cast<size_t>(node.depth + 1)] =
+                            static_cast<float>(lp);
+                    }
                 }
             }
             guard.preserve_kv_cache = true;
@@ -2375,8 +2536,12 @@ bool FimReranker::score_token_sequences(
                             throw std::runtime_error("Cached logit row missing after single-spine collapse.");
                         }
                         for (const auto & edge : node.score_edges) {
-                            sum_logp[edge.first] +=
-                                static_cast<double>(row->logits[edge.second]) - row->lse;
+                            const double lp = static_cast<double>(row->logits[edge.second]) - row->lse;
+                            sum_logp[edge.first] += lp;
+                            if (out_token_logprobs != nullptr) {
+                                (*out_token_logprobs)[edge.first][static_cast<size_t>(node.depth + 1)] =
+                                    static_cast<float>(lp);
+                            }
                         }
                     }
                     guard.preserve_kv_cache = true;
@@ -2419,8 +2584,12 @@ bool FimReranker::score_token_sequences(
                         throw std::runtime_error("Cached root logit row missing after chunked prefill.");
                     }
                     for (const auto & edge : node.score_edges) {
-                        sum_logp[edge.first] +=
-                            static_cast<double>(row->logits[edge.second]) - row->lse;
+                        const double lp = static_cast<double>(row->logits[edge.second]) - row->lse;
+                        sum_logp[edge.first] += lp;
+                        if (out_token_logprobs != nullptr) {
+                            (*out_token_logprobs)[edge.first][static_cast<size_t>(node.depth + 1)] =
+                                static_cast<float>(lp);
+                        }
                     }
                 }
                 guard.preserve_kv_cache = true;
@@ -2581,8 +2750,12 @@ bool FimReranker::score_token_sequences(
                             throw std::runtime_error("Cached logit row missing during trie scoring.");
                         }
                         for (const auto & edge : node.score_edges) {
-                            sum_logp[edge.first] +=
-                                static_cast<double>(row->logits[edge.second]) - row->lse;
+                            const double lp = static_cast<double>(row->logits[edge.second]) - row->lse;
+                            sum_logp[edge.first] += lp;
+                            if (out_token_logprobs != nullptr) {
+                                (*out_token_logprobs)[edge.first][static_cast<size_t>(node.depth + 1)] =
+                                    static_cast<float>(lp);
+                            }
                         }
                     } else {
                         const float * logits = llama_get_logits_ith(ctx_, node.batch_idx);
@@ -2592,7 +2765,12 @@ bool FimReranker::score_token_sequences(
                         const double lse = compute_log_sum_exp(logits, n_vocab);
                         decoded_node_lse[u] = lse;
                         for (const auto & edge : node.score_edges) {
-                            sum_logp[edge.first] += static_cast<double>(logits[edge.second]) - lse;
+                            const double lp = static_cast<double>(logits[edge.second]) - lse;
+                            sum_logp[edge.first] += lp;
+                            if (out_token_logprobs != nullptr) {
+                                (*out_token_logprobs)[edge.first][static_cast<size_t>(node.depth + 1)] =
+                                    static_cast<float>(lp);
+                            }
                         }
                     }
                 }
@@ -2871,7 +3049,11 @@ bool FimReranker::score_token_sequences(
     {
         const auto & root_row = cached_spines_[0].rows[static_cast<size_t>(p_len - 1)];
         for (size_t k = 0; k < k_total; ++k) {
-            sum_logp[k] = static_cast<double>(root_row.logits[cand_tokens[k][0]]) - root_row.lse;
+            const double lp = static_cast<double>(root_row.logits[cand_tokens[k][0]]) - root_row.lse;
+            sum_logp[k] = lp;
+            if (out_token_logprobs != nullptr) {
+                (*out_token_logprobs)[k][0] = static_cast<float>(lp);
+            }
         }
     }
 
@@ -2945,8 +3127,13 @@ bool FimReranker::score_token_sequences(
                     if (logits == nullptr) {
                         throw std::runtime_error("llama_get_logits_ith returned null for oversized candidate tail.");
                     }
-                    sum_logp[first_k] +=
+                    const double lp =
                         log_prob_of_token(logits, n_vocab, cand_tokens[first_k][static_cast<size_t>(off + j + 1)]);
+                    sum_logp[first_k] += lp;
+                    if (out_token_logprobs != nullptr) {
+                        (*out_token_logprobs)[first_k][static_cast<size_t>(off + j + 1)] =
+                            static_cast<float>(lp);
+                    }
                 }
                 off += step;
             }
@@ -3095,7 +3282,12 @@ bool FimReranker::score_token_sequences(
             }
             const double lse = compute_log_sum_exp(logits, n_vocab);
             for (const auto & edge : cnodes[u].score_edges) {
-                sum_logp[edge.first] += static_cast<double>(logits[edge.second]) - lse;
+                const double lp = static_cast<double>(logits[edge.second]) - lse;
+                sum_logp[edge.first] += lp;
+                if (out_token_logprobs != nullptr) {
+                    (*out_token_logprobs)[edge.first][static_cast<size_t>(cnodes[u].depth + 1)] =
+                        static_cast<float>(lp);
+                }
             }
         }
 

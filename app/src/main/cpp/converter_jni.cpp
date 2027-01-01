@@ -436,17 +436,22 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jcharArray j_tango_utf16,
     jintArray j_tango_offsets,
     jintArray j_tango_lens,
-    jintArray j_ngram_rules_flat
+    jintArray j_ngram_rules_flat,
+    jlong pos_class_table_handle,
+    jcharArray j_input_utf16,
+    jintArray j_node_raw_score,
+    jintArray j_node_corr_mask
 ) {
     auto* conn = reinterpret_cast<const NativeConnectionMatrix*>(conn_handle);
     if (!conn || !j_params || !j_pos_offsets || !j_node_l) return nullptr;
 
     auto* lex = reinterpret_cast<const NativeLexicalScorer*>(lex_handle);
     auto* mozc_seg = reinterpret_cast<const NativeMozcSegmenter*>(mozc_segmenter_handle);
+    auto* pos_table = reinterpret_cast<const NativePosClassTable*>(pos_class_table_handle);
 
     const jsize params_len = env->GetArrayLength(j_params);
-    jint params[14] = {0};
-    const jsize copy_params = (params_len < 14) ? params_len : 14;
+    jint params[15] = {0};
+    const jsize copy_params = (params_len < 15) ? params_len : 15;
     env->GetIntArrayRegion(j_params, 0, copy_params, params);
 
     const jsize num_nodes = env->GetArrayLength(j_node_l);
@@ -466,6 +471,16 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jchar* tango_utf16 = env->GetCharArrayElements(j_tango_utf16, nullptr);
     jint* tango_offsets = env->GetIntArrayElements(j_tango_offsets, nullptr);
     jint* tango_lens = env->GetIntArrayElements(j_tango_lens, nullptr);
+    jsize input_len = 0;
+    jchar* input_utf16 = nullptr;
+    if (j_input_utf16) {
+        input_len = env->GetArrayLength(j_input_utf16);
+        if (input_len > 0) {
+            input_utf16 = env->GetCharArrayElements(j_input_utf16, nullptr);
+        }
+    }
+    jint* node_raw_score = j_node_raw_score ? env->GetIntArrayElements(j_node_raw_score, nullptr) : nullptr;
+    jint* node_corr_mask = j_node_corr_mask ? env->GetIntArrayElements(j_node_corr_mask, nullptr) : nullptr;
 
     std::vector<FlatNgramRule> rules;
     if (j_ngram_rules_flat) {
@@ -526,10 +541,19 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     in.mozc_segmenter = mozc_seg;
     in.mozc_boundary_mode = (params_len >= 13) ? params[12] : 0;
     in.disable_early_standalone_break = (params_len >= 14) ? (params[13] != 0) : false;
+    in.has_left_context = (params_len >= 15) ? (params[14] != 0) : false;
+    in.pos_class_table = pos_table;
+    in.input_utf16 = reinterpret_cast<const uint16_t*>(input_utf16);
+    in.input_len = static_cast<int32_t>(input_len);
+    in.node_raw_score = reinterpret_cast<const int32_t*>(node_raw_score);
+    in.node_corr_mask = reinterpret_cast<const int32_t*>(node_corr_mask);
 
     LatticeOutput out;
     const bool ok = solveViterbiAStar(in, out);
 
+    if (node_corr_mask) env->ReleaseIntArrayElements(j_node_corr_mask, node_corr_mask, JNI_ABORT);
+    if (node_raw_score) env->ReleaseIntArrayElements(j_node_raw_score, node_raw_score, JNI_ABORT);
+    if (input_utf16) env->ReleaseCharArrayElements(j_input_utf16, input_utf16, JNI_ABORT);
     env->ReleaseIntArrayElements(j_pos_offsets, pos_offsets, JNI_ABORT);
     env->ReleaseShortArrayElements(j_node_l, node_l, JNI_ABORT);
     env->ReleaseShortArrayElements(j_node_r, node_r, JNI_ABORT);
@@ -999,7 +1023,8 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jboolean use_custom_ngram_rules,
     jintArray j_ngram_rules_flat,
     jlongArray j_ngram_word_hashes,
-    jintArray j_ngram_word_classes
+    jintArray j_ngram_word_classes,
+    jlong pos_class_table_handle
 ) {
     auto* dict = reinterpret_cast<const NativeSystemDictionary*>(dict_handle);
     auto* conn = reinterpret_cast<const NativeConnectionMatrix*>(conn_handle);
@@ -1007,6 +1032,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     auto* lex = reinterpret_cast<const NativeLexicalScorer*>(lex_handle);
     auto* vocab = reinterpret_cast<const NativeLexicalVocab*>(vocab_handle);
     auto* mozc = reinterpret_cast<const NativeMozcSegmenter*>(mozc_segmenter_handle);
+    auto* pos_table = reinterpret_cast<const NativePosClassTable*>(pos_class_table_handle);
 
     auto* wrapper = new JniResidentSession();
     if (use_custom_ngram_rules == JNI_TRUE) {
@@ -1061,6 +1087,9 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     );
     if (mozc != nullptr) {
         wrapper->session->setMozcSegmenter(mozc, static_cast<int32_t>(mozc_boundary_mode));
+    }
+    if (pos_table != nullptr) {
+        wrapper->session->setPosClassTable(pos_table);
     }
     wrapper->session->setBeamWidth(static_cast<int32_t>(beam_width));
     wrapper->session->setEnableOmission(enable_omission == JNI_TRUE);
@@ -1499,7 +1528,8 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jint homophone_requested_n,
     jboolean collect_chunk_lattice,
     jboolean run_native_tail_pred,
-    jint tail_pred_lookahead
+    jint tail_pred_lookahead,
+    jboolean has_left_context
 ) {
     auto* wrapper = reinterpret_cast<JniResidentSession*>(handle);
     if (!wrapper || !wrapper->session) return nullptr;
@@ -1521,7 +1551,8 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         static_cast<int32_t>(homophone_requested_n),
         collect_chunk_lattice == JNI_TRUE,
         run_native_tail_pred == JNI_TRUE,
-        static_cast<int32_t>(tail_pred_lookahead)
+        static_cast<int32_t>(tail_pred_lookahead),
+        has_left_context == JNI_TRUE
     );
     if (res.cancelled) {
         res.shrinkIfOversized();
@@ -1599,10 +1630,13 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
                 ? res.sys_ngram_matched[static_cast<size_t>(i)]
                 : 0;
             // Bit 0: tailIncomplete, Bit 1: systemNgramMatched (bit 0 of sys_flags),
-            // Bit 2: standaloneUnigramMatched (bit 1 of sys_flags), Bit 3: best1StrictUnique (candidate 0)
+            // Bit 2: standaloneUnigramMatched (bit 1 of sys_flags), Bit 3: best1StrictUnique (candidate 0),
+            // Bit 4: hasProperNounPerson
             const jint sys_hit_bits = (static_cast<jint>(sys_flags & 3u) << 1);
             const jint strict_unique_bit = (i == 0 && res.best1_strict_unique) ? 8 : 0;
-            meta[static_cast<size_t>(i) * 5u + 4u] = tail_inc_bit | sys_hit_bits | strict_unique_bit;
+            const jint person_bit = (i < static_cast<jsize>(res.has_proper_noun_person.size()) &&
+                res.has_proper_noun_person[static_cast<size_t>(i)] != 0) ? 16 : 0;
+            meta[static_cast<size_t>(i) * 5u + 4u] = tail_inc_bit | sys_hit_bits | strict_unique_bit | person_bit;
         }
         if (count > 0) {
             env->SetIntArrayRegion(j_meta, 0, count * 5, meta.data());
