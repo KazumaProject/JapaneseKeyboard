@@ -387,7 +387,7 @@ object NumeralCounterOrthography {
     )
 
     private val IDIOMATIC_COMPOUND_WORDS: Array<String> = arrayOf(
-        "万一", "十二分", "十中八九", "十人十色",
+        "万一", "十中八九", "十人十色",
         "百貨", "百科", "百聞", "百姓",
         "千鳥", "千葉", "千代", "千里", "千差万別", "千客万来",
     )
@@ -461,6 +461,11 @@ object NumeralCounterOrthography {
             }
             "字" -> {
                 if (isCjkIdeograph(nextChar)) return true // 十字路 / 四字熟語 / 二字熟語 / 十字軍
+                if (text[numStart] == '十' && numeralVal == 10 && isCjkIdeograph(prevChar)) return true // 赤十字
+            }
+            "面" -> if (isCjkIdeograph(nextChar)) return true // 四面楚歌 / 三面鏡
+            "合" -> if (text[numStart] == '百' && numeralVal == 100 && !reading.contains("ひゃくごう")) {
+                return true // 百合 (ゆり)
             }
             "つ" -> {
                 if (numeralVal !in 1..9) return true
@@ -507,6 +512,9 @@ object NumeralCounterOrthography {
                 if (numeralVal == 20 && reading.contains("はたち")) return true // 二十歳(はたち)
             }
             "分" -> {
+                if (text[numStart] == '十' && numeralVal == 12 && !reading.contains("じゅうにふん")) {
+                    return true // 十二分 (じゅうにぶん = more than enough)
+                }
                 if (numeralVal == 10 &&
                     (reading.isEmpty() || (!reading.contains("ぷん") && !reading.contains("ふん")))
                 ) {

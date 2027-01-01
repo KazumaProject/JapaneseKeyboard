@@ -84,6 +84,24 @@ class NumeralCounterOrthographyTest {
     }
 
     @Test
+    fun distinguishesCounterReadingsFromWordsWhenSynthesizingCommitText() {
+        fun commits(surface: String, reading: String) = NumeralCounterOrthography.normalize(
+            reading,
+            listOf(cand(surface, score = 5000, yomi = reading, length = reading.length)),
+        ).map { it.commitText }
+
+        assertEquals(listOf("百合"), commits("百合", "ゆり"))
+        assertEquals(listOf("100合", "百合"), commits("百合", "ひゃくごう"))
+        assertEquals(listOf("赤十字"), commits("赤十字", "せきじゅうじ"))
+        assertEquals(listOf("10字", "十字"), commits("十字", "じゅうじ"))
+        assertEquals(listOf("四面楚歌"), commits("四面楚歌", "しめんそか"))
+        assertEquals(listOf("4面", "四面"), commits("四面", "よんめん"))
+        assertEquals(listOf("十二分"), commits("十二分", "じゅうにぶん"))
+        assertEquals(listOf("12分", "十二分"), commits("十二分", "じゅうにふん"))
+        assertEquals(listOf("12分後", "十二分後"), commits("十二分後", "じゅうにふんご"))
+    }
+
+    @Test
     fun protectsIdiomaticKanjiCompoundsAndNonNumericWords() {
         assertNull(NumeralCounterOrthography.extractNumeralForms("一人", "ひとり"))
         assertNull(NumeralCounterOrthography.extractNumeralForms("二人", "ふたり"))
@@ -417,6 +435,7 @@ class NumeralCounterOrthographyTest {
             "いっこ" to ("1個" to "一個"),
             "じゅっぷん" to ("10分" to "十分"),
             "ごふん" to ("5分" to "五分"),
+            "じゅうにふんご" to ("12分後" to "十二分後"),
             "じゅうごふん" to ("15分" to "十五分"),
             "さんじ" to ("3時" to "三時"),
             "よじ" to ("4時" to "四時"),
@@ -531,6 +550,8 @@ class NumeralCounterOrthographyTest {
             "にじげん" to "二次元",
             "さんじげん" to "三次元",
             "よじじゅくご" to "四字熟語",
+            "せきじゅうじ" to "赤十字",
+            "しめんそか" to "四面楚歌",
             "ごじだつじ" to "誤字脱字",
             "いちじしけん" to "一次試験",
         )
