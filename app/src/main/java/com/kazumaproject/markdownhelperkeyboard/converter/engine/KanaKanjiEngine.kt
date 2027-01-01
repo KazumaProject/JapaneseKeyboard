@@ -954,8 +954,10 @@ class KanaKanjiEngine {
         }
 
         val hasTimeHint = com.kazumaproject.markdownhelperkeyboard.converter.graph.JapaneseTimeNodeInjector.mayHaveTimeHint(input)
+        val hasNumeralHint = com.kazumaproject.markdownhelperkeyboard.converter.graph.JapaneseNumeralNodeInjector.mayHaveNumeralHint(input)
+        val prevHasNumeralHint = com.kazumaproject.markdownhelperkeyboard.converter.graph.JapaneseNumeralNodeInjector.mayHaveNumeralHint(session.committedInput)
         val hasPersonalDict = !userEmpty || hasLearn
-        if (!hasPersonalDict && !hasTimeHint) {
+        if (!hasPersonalDict && !hasTimeHint && !hasNumeralHint && !prevHasNumeralHint) {
             return if (!enableTypoCorrectionJapaneseFlick && !session.lastTypoEnabled) {
                 session.syncInputOnly(input)
             } else {
@@ -1002,6 +1004,15 @@ class KanaKanjiEngine {
                 while (expectedReused > 0 && isAsciiAlphaChar(input[expectedReused - 1])) {
                     expectedReused--
                 }
+            }
+            if ((hasNumeralHint || prevHasNumeralHint) &&
+                com.kazumaproject.markdownhelperkeyboard.converter.graph.JapaneseNumeralNodeInjector
+                    .affectsReusablePrefix(prev, input, expectedReused)
+            ) {
+                // C++ session computes common prefix against `prev` internally and would retain
+                // stale numeral nodes (prefix-extensions or lookahead tails) unless reset.
+                session.reset()
+                expectedReused = 0
             }
         }
 
@@ -1096,17 +1107,38 @@ class KanaKanjiEngine {
             return collected
         }
 
-        fun collectTimeNodes(reusablePrefix: Int): List<Pair<Int, com.kazumaproject.graph.Node>>? {
-            if (!hasTimeHint) return null
-            return com.kazumaproject.markdownhelperkeyboard.converter.graph.JapaneseTimeNodeInjector.collectNodesForResident(
-                str = input,
-                reusablePrefixLength = reusablePrefix,
-                mozcAttributesFor = ::mozcAttrs,
-            )
+        fun collectDynamicInjectedNodes(reusablePrefix: Int): List<Pair<Int, com.kazumaproject.graph.Node>>? {
+            if (!hasTimeHint && !hasNumeralHint) return null
+            val timePart = if (hasTimeHint) {
+                com.kazumaproject.markdownhelperkeyboard.converter.graph.JapaneseTimeNodeInjector.collectNodesForResident(
+                    str = input,
+                    reusablePrefixLength = reusablePrefix,
+                    mozcAttributesFor = ::mozcAttrs,
+                )
+            } else {
+                null
+            }
+            val numeralPart = if (hasNumeralHint) {
+                com.kazumaproject.markdownhelperkeyboard.converter.graph.JapaneseNumeralNodeInjector.collectNodesForResident(
+                    str = input,
+                    reusablePrefixLength = reusablePrefix,
+                    mozcAttributesFor = ::mozcAttrs,
+                )
+            } else {
+                null
+            }
+            return when {
+                timePart == null -> numeralPart
+                numeralPart == null -> timePart
+                else -> ArrayList<Pair<Int, com.kazumaproject.graph.Node>>(timePart.size + numeralPart.size).apply {
+                    addAll(timePart)
+                    addAll(numeralPart)
+                }
+            }
         }
 
         val personalNodes = collectPersonalNodesFrom(expectedReused + 1)
-        val timeNodes = collectTimeNodes(expectedReused)
+        val timeNodes = collectDynamicInjectedNodes(expectedReused)
         val actualReused = session.syncInputWithNativeFlickTypo(
             input = input,
             enableTypo = enableTypoCorrectionJapaneseFlick,
@@ -1119,7 +1151,7 @@ class KanaKanjiEngine {
         if (actualReused < expectedReused) {
             session.reset()
             val fullPersonalNodes = collectPersonalNodesFrom(1)
-            val fullTimeNodes = collectTimeNodes(0)
+            val fullTimeNodes = collectDynamicInjectedNodes(0)
             return session.syncInputWithNativeFlickTypo(
                 input = input,
                 enableTypo = enableTypoCorrectionJapaneseFlick,
