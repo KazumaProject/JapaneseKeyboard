@@ -2017,14 +2017,14 @@ bool NativeConversionSession::addExternalNodeAtPos(
         ext_slot = static_cast<uint32_t>(ext_dedup_key ^ (ext_dedup_key >> 32)) & mask;
         auto dedupSourceRank = [](int32_t fl, int32_t cm) -> int32_t {
             const int32_t src = (fl >> 8) & 0x1F;
-            if ((src & 4) != 0) return 80;              // USER_DICTIONARY
-            if ((src & (8 | 16)) != 0) return 70;       // LEARNED / WEAK_LEARNED
             const int32_t sub = (fl >> 24) & 7;
             if (sub == 1) {                             // SYS_USER (exact > typo > omission)
                 if ((cm & 1) != 0) return 56;
                 if ((cm & 2) != 0) return 58;
                 return 60;
             }
+            if ((src & 4) != 0) return 80;              // USER_DICTIONARY
+            if ((src & (8 | 16)) != 0) return 70;       // LEARNED / WEAK_LEARNED
             if ((src & 1) != 0 && sub == 0) {           // SYSTEM
                 if ((cm & 3) == 0) return 50;           // SYSTEM_EXACT
                 if ((cm & 2) != 0) return 30;           // SYSTEM_TYPO
@@ -2439,8 +2439,9 @@ void NativeConversionSession::appendCharInternal(
         }
     }
 
-    auto makeSystemExtFlags = [](const uint16_t* yptr, int32_t ylen) -> int32_t {
-        int32_t fl = (1 << 8) | (NativeMozcSegmenter::kNodeTypeNor << 16);
+    auto makeSystemExtFlags = [](const uint16_t* yptr, int32_t ylen, bool user_exact = false) -> int32_t {
+        const int32_t source = user_exact ? 4 : 1; // USER_DICTIONARY or SYSTEM
+        int32_t fl = (source << 8) | (NativeMozcSegmenter::kNodeTypeNor << 16);
         if (ylen > 0) {
             if (isAsciiAlphaU16(yptr[0])) fl |= (1 << 20);
             if (isAsciiAlphaU16(yptr[ylen - 1])) fl |= (1 << 21);
@@ -2523,7 +2524,8 @@ void NativeConversionSession::appendCharInternal(
             if (!su_dict->getTokenRange(term_id, sr, er)) return;
             const int16_t ylen = static_cast<int16_t>(pos - s_pos);
             const uint16_t* yptr = input_u16_.data() + s_pos;
-            const int32_t fl = makeSystemExtFlags(yptr, ylen) | (1 << 24);
+            // Match GraphBuilder's exact SYSTEM_USER nodes. Keep the sub-source for tie breaking.
+            const int32_t fl = makeSystemExtFlags(yptr, ylen, true) | (1 << 24);
             const size_t max_pos = std::min(su_dict->token_left_ids.size(), su_dict->token_right_ids.size());
             for (int32_t ti = sr; ti < er; ++ti) {
                 const int16_t pos_idx = su_dict->token_pos_indices[static_cast<size_t>(ti)];
@@ -2566,6 +2568,8 @@ void NativeConversionSession::appendCharInternal(
             sys_user_exact_frontier_pool_.push_back(ExactFrontier{cidx, su_root});
             emitSysUserExact(cidx, su_root);
         }
+        // Include exact registrations when attaching labels from matching classified entries.
+        pos_personal_end_ = static_cast<int32_t>(node_l_.size());
         sys_user_exact_frontier_offsets_.push_back(static_cast<int32_t>(sys_user_exact_frontier_pool_.size()));
 
         if (su_typo_rec_indices && su_typo_rec_count > 0) {
@@ -6375,8 +6379,12 @@ void NativeConversionSession::solveRich(
                 if (sc.filter_state.has_top1 &&
                     sc.path_tmp.size() >= 2 &&
                     !cur_standalone_hit &&
-                    !isAllUserOrLearned(sc.filter_state.node_buf) &&
-                    sc.rejected_path_ids.contains(elem.output_path_id)) {
+                    sc.rejected_path_ids.contains(elem.output_path_id) &&
+                    // A personal segment can change the verdict for the same surface.
+                    std::none_of(sc.filter_state.node_buf.begin(), sc.filter_state.node_buf.end(),
+                        [](const nbest_filter::FilterNode& node) {
+                            return (node.src_mask & (nbest_filter::kSrcUser | nbest_filter::kSrcLearned)) != 0u;
+                        })) {
                     continue;
                 }
                 if (!sc.filter_state.has_top1) {

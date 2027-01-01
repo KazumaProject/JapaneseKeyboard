@@ -42,6 +42,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.graph.GraphNodeDedupMo
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcBoundaryMode
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcNodeAttributeTable
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassFlags
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ConstrainedDraftSearch
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
@@ -5373,6 +5374,7 @@ class KanaKanjiEngine {
         bunsetsu: Boolean,
         input: String,
         nBestCandidates: List<Candidate>,
+        candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
         systemNgramMatchedCandidates: Set<String>,
         enabledDictionaryCategories: Set<DictionaryCategory>,
         enableTypoCorrectionQwertyEnglish: Boolean,
@@ -5750,10 +5752,13 @@ class KanaKanjiEngine {
             val rawTokens = nativeGroups.rawEnglishReading
             if (rawTokens.isNullOrEmpty()) emptyList() else expandEnglishReadingRawTokens(rawTokens, assembled)
         } else {
-            deferredEnglishReadingCandidates(input, assembled)
+            expandEnglishReadingRawTokens(exactEnglishReadingTokens(input), assembled)
         }
 
         if (englishReadingDeferred.isNotEmpty()) assembled.addAll(englishReadingDeferred)
+        appendEnglishReadingBeforeParticle(
+            input, zenkakuKataCand.string, nBestCandidates.firstOrNull(), assembled, candidateSegmentCollector,
+        )
         when (variant) {
             EntrypointVariant.ORIGINAL -> {
                 if (kotowazaList.isNotEmpty()) assembled.addAll(kotowazaList)
@@ -5807,6 +5812,7 @@ class KanaKanjiEngine {
     ): List<Candidate> {
         val (assembled, primaryCount, nativeGroups) = assemblePostLatticeCore(
             variant = variant,
+            candidateSegmentCollector = candidateSegmentCollector,
             bunsetsu = false,
             input = input,
             nBestCandidates = nBestCandidates,
@@ -5849,6 +5855,7 @@ class KanaKanjiEngine {
     ): BunsetsuCandidateResult {
         val (assembled, primaryCount, nativeGroups) = assemblePostLatticeCore(
             variant = variant,
+            candidateSegmentCollector = candidateSegmentCollector,
             bunsetsu = true,
             input = input,
             nBestCandidates = nBestResult.candidates,
@@ -6981,10 +6988,50 @@ class KanaKanjiEngine {
         }
     }
 
-    private fun deferredEnglishReadingCandidates(
+    // A costly English spelling can be beyond the N-best cutoff even when the winning
+    // path is its exact katakana reading plus a particle. Keep that spelling as a
+    // secondary candidate without widening the search or promoting unrelated paths.
+    private fun appendEnglishReadingBeforeParticle(
         input: String,
-        existingCandidates: Iterable<Candidate>,
-    ): List<Candidate> {
+        katakana: String,
+        best: Candidate?,
+        candidates: MutableList<Candidate>,
+        segments: MutableMap<String, List<CandidateConversionSegment>>?,
+    ) {
+        if (englishReadingDictionary == null || input.length < 3 || best == null) return
+        val end = input.lastIndex
+        if (best.correctionMask != 0 || best.effectiveLength != input.length ||
+            best.string.length != input.length || best.string.last() != input.last() ||
+            best.string.first() !in 'ァ'..'ヺ' || !best.string.regionMatches(0, katakana, 0, end)
+        ) return
+        val rightId = best.rightId ?: return
+        val flags = posClassTableForCurrentDictionary()?.flagsFor(rightId.toInt()) ?: return
+        if ((flags and PosClassFlags.PARTICLE) == 0L) return
+
+        val particle = input.last().toString()
+        for (word in exactEnglishReadingTokens(input.substring(0, end))) {
+            val text = word.string + particle
+            if (candidates.any { it.string == text }) continue
+            val parts = listOf(
+                CandidateConversionSegment(0, end, word.string),
+                CandidateConversionSegment(end, input.length, particle),
+            )
+            candidates.add(
+                word.copy(
+                    string = text,
+                    commitText = text,
+                    length = input.length.toUByte(),
+                    fullLength = input.length,
+                    rightId = rightId,
+                    score = maxOf(word.score, best.score + 1),
+                    conversionSegments = parts,
+                )
+            )
+            segments?.put(text, parts)
+        }
+    }
+
+    private fun exactEnglishReadingTokens(input: String): List<Candidate> {
         val dictionary = englishReadingDictionary ?: return emptyList()
         val nodeIndex = dictionary.yomiTrie.getNodeIndex(
             input,
@@ -7018,7 +7065,7 @@ class KanaKanjiEngine {
                 )
             )
         }
-        return expandEnglishReadingRawTokens(rawTokens, existingCandidates)
+        return rawTokens
     }
 
     private fun deferredFromDictionarySingleKanji(
