@@ -1843,6 +1843,31 @@ class JointCandidateRerankerTest {
     }
 
     @Test
+    fun standardStyleStabilizesStrongDictionarySpellingAgainstPartialKana() {
+        // Dictionary costs and model scores observed in the clean sentence regression.
+        val reading = "もうしわけありません"
+        val pool = JointCandidatePoolBuilder.buildPool(
+            rawInput = reading,
+            layerACandidates = listOf(
+                cand("申し訳ありません", 7625, reading, reading.length),
+                cand("申しわけありません", 10072, reading, reading.length),
+            ),
+        )
+        fun top(style: String, hasContext: Boolean = false) = JointCandidateFusion.fuseAndRank(
+            candidates = pool,
+            lmScores = floatArrayOf(-17.003757f, -12.515904f),
+            hasExternalContext = hasContext,
+            rawInputLength = reading.length,
+            style = style,
+        )!!.first().input.surface
+
+        assertEquals("申し訳ありません", top("standard"))
+        assertEquals("申しわけありません", top("standard", hasContext = true))
+        assertEquals("申しわけありません", top("kana"))
+        assertEquals("申しわけありません", top("none"))
+    }
+
+    @Test
     fun standardStyleKeepsLongHiraganaIncumbentConsistentAcrossZeroAndLeftContext() {
         val hira = RerankCandidateInput(cand("おすすめの", 5448, "おすすめの", 5), "おすすめの", "おすすめの", 5448, 0f, 0, false, false)
         val kata = RerankCandidateInput(cand("オススメの", 6270, "おすすめの", 5), "オススメの", "おすすめの", 6270, 0f, 0, false, false)
