@@ -1,10 +1,12 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service
 
 import android.content.Context
+import android.os.Looper
 import android.text.Selection
 import android.text.SpannableStringBuilder
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.SurroundingText
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.core.domain.flick.FlickTextPreviewEvent
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -38,7 +41,9 @@ import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.spy
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.util.concurrent.atomic.AtomicReference
@@ -52,6 +57,10 @@ class IMEServiceComposingSwipeLiveConversionTest {
         var setComposingCalls = 0
         var rejectNextWrite = false
         private var batchDepth = 0
+        var exposeSurroundingText = true
+
+        override fun getSurroundingText(beforeLength: Int, afterLength: Int, flags: Int): SurroundingText? =
+            if (exposeSurroundingText) super.getSurroundingText(beforeLength, afterLength, flags) else null
 
         init {
             Selection.setSelection(content, 0)
@@ -98,6 +107,7 @@ class IMEServiceComposingSwipeLiveConversionTest {
         }
     ).also {
         doReturn(editor).`when`(it).getCurrentInputConnection()
+        ReflectionHelpers.setField(it, "editorSelectionDispatcher", Dispatchers.Unconfined)
         ReflectionHelpers.setField(
             it,
             "composingTextArbiter",
@@ -182,6 +192,7 @@ class IMEServiceComposingSwipeLiveConversionTest {
         val target = start + offset
         Selection.setSelection(editor.content, target)
         service.onUpdateSelection(prevSel, prevSel, target, target, start, end)
+        shadowOf(Looper.getMainLooper()).idle()
         // Echo back the composing text update if IMEService rewrote it.
         val nextStart = editor.composingStart()
         val nextEnd = editor.composingEnd()
@@ -258,6 +269,118 @@ class IMEServiceComposingSwipeLiveConversionTest {
             assertEquals(1 + offset, editor.selectionEnd())
             assertEquals("前あいうえお後", editor.content.toString())
         }
+    }
+
+    @Test
+    fun delayedDragNotificationsDoNotRewriteAnEarlierSplitOrBlockARealReversal() {
+        val reading = "あしたはとうきょうにいきます"
+        editor.commitText("前後", 1)
+        editor.setSelection(1, 1)
+        inputFlow.value = reading
+        service.setComposingText(reading, 1)
+        service.onUpdateSelection(1, 1, 15, 15, 1, 15)
+        swipeCaretTo(8)
+
+        // The editor has received both moves before the IME handles the first notification.
+        editor.setSelection(8, 8)
+        editor.setSelection(7, 7)
+        val writes = editor.setComposingCalls
+        service.onUpdateSelection(9, 9, 8, 8, 1, 15)
+        // The next notification has not reached the IME even after the main queue drains.
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(writes, editor.setComposingCalls)
+        assertEquals(7, editor.selectionStart())
+        service.onUpdateSelection(8, 8, 7, 7, 1, 15)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(reading.take(6), inputFlow.value)
+        assertEquals(reading.drop(6), tailRef.get())
+
+        // Returning to a previously visited position is a real edit when the caret is there.
+        swipeCaretTo(7)
+        assertEquals(reading.take(7), inputFlow.value)
+        assertEquals(reading.drop(7), tailRef.get())
+        assertEquals("前${reading}後", editor.content.toString())
+        assertEquals(8, editor.selectionStart())
+    }
+
+    @Test
+    fun finalMoveInTheSameFrameIsNotOverwrittenByThePreviousCaret() {
+        // Keep the vsync clock separate from draining the main message queue.
+        ShadowChoreographer.setPaused(true)
+        inputFlow.value = "あいうえお"
+        service.setComposingText(inputFlow.value, 1)
+        service.onUpdateSelection(0, 0, 5, 5, 0, 5)
+        val writes = editor.setComposingCalls
+        editor.setSelection(4, 4)
+        service.onUpdateSelection(5, 5, 4, 4, 0, 5)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(writes, editor.setComposingCalls)
+
+        // The last MOVE reaches the editor one main-loop turn later, before touch-up.
+        editor.setSelection(3, 3)
+        service.onUpdateSelection(4, 4, 3, 3, 0, 5)
+        val main = shadowOf(Looper.getMainLooper())
+        main.idle()
+        repeat(2) { main.idleFor(ShadowChoreographer.getFrameDelay().plusMillis(1)) }
+        assertEquals(writes + 1, editor.setComposingCalls)
+        assertEquals(3, editor.selectionStart())
+        assertEquals("あいう", inputFlow.value)
+        assertEquals("えお", tailRef.get())
+    }
+
+    @Test
+    fun queuedMovesSettleAfterReleaseEvenWithoutEditorSnapshots() {
+        val reading = "あしたはとうきょうにいきます"
+        inputFlow.value = reading
+        service.setComposingText(reading, 1)
+        service.onUpdateSelection(0, 0, 14, 14, 0, 14)
+
+        val reads = StandardTestDispatcher()
+        ReflectionHelpers.setField(service, "editorSelectionDispatcher", reads)
+        editor.exposeSurroundingText = false
+        val writes = editor.setComposingCalls
+        editor.setSelection(9, 9)
+        service.onUpdateSelection(14, 14, 9, 9, 0, 14)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // Two more moves arrive while the first read is in flight. A write to 9 or 6
+        // would move the caret back and generate another notification after release.
+        editor.setSelection(3, 3)
+        service.onUpdateSelection(9, 9, 6, 6, 0, 14)
+        service.onUpdateSelection(6, 6, 3, 3, 0, 14)
+        shadowOf(Looper.getMainLooper()).idle()
+        reads.scheduler.runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(writes, editor.setComposingCalls)
+        reads.scheduler.runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(3, editor.selectionStart())
+        assertEquals(reading.take(3), inputFlow.value)
+        assertEquals(reading.drop(3), tailRef.get())
+        assertEquals(writes + 1, editor.setComposingCalls)
+    }
+
+    @Test
+    fun pendingDragCannotSplitANewReadingWhileTheEditorReturnsItsSelection() {
+        val reads = StandardTestDispatcher()
+        ReflectionHelpers.setField(service, "editorSelectionDispatcher", reads)
+        val reading = "あしたはとうきょうにいきます"
+        inputFlow.value = reading
+        service.setComposingText(reading, 1)
+        service.onUpdateSelection(0, 0, 14, 14, 0, 14)
+        editor.setSelection(3, 3)
+        service.onUpdateSelection(14, 14, 3, 3, 0, 14)
+
+        // While the editor read is in flight, the next key can change the reading
+        // before live conversion writes the corresponding display.
+        shadowOf(Looper.getMainLooper()).idle()
+        val writes = editor.setComposingCalls
+        inputFlow.value = reading + "お"
+        reads.scheduler.runCurrent()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(reading + "お", inputFlow.value)
+        assertEquals("", tailRef.get())
+        assertEquals(writes, editor.setComposingCalls)
     }
 
     @Test
@@ -458,6 +581,7 @@ class IMEServiceComposingSwipeLiveConversionTest {
         // Move caret to boundary (offset 2, after "明日") and sync expectation.
         Selection.setSelection(editor.content, 2)
         service.onUpdateSelection(8, 8, 2, 2, 0, 8)
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals("あした", inputFlow.value)
 
         // Now swipe left into "明日" (offset 1). It should shrink to "あ" + "したはとうきょう".
@@ -536,11 +660,13 @@ class IMEServiceComposingSwipeLiveConversionTest {
         // First swipe to 8 writes raw 14-char text with caret at 12, while cursorNativeComposingRange is still 0..10.
         Selection.setSelection(editor.content, 8)
         service.onUpdateSelection(10, 10, 8, 8, 0, 10)
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals("あしたはとうきょうにいき", inputFlow.value)
         assertEquals(12, editor.selectionStart())
 
         // Unbatched intermediate setComposingText(..., 1) echo at offset 14 (text.length) must be ignored.
         service.onUpdateSelection(8, 8, 14, 14, 0, 14)
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals("あしたはとうきょうにいき", inputFlow.value)
         assertEquals("ます", tailRef.get())
 
@@ -548,6 +674,7 @@ class IMEServiceComposingSwipeLiveConversionTest {
         ReflectionHelpers.setField(service, "cursorNativeComposingRange", 0..10)
         Selection.setSelection(editor.content, 11)
         service.onUpdateSelection(8, 8, 11, 11, 0, 14)
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals("あしたはとうきょうにい", inputFlow.value)
         assertEquals("きます", tailRef.get())
     }

@@ -21,6 +21,7 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.Ha
 import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.InputConnectionCommittedPreeditBridge
 import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.PreeditWriteResult
 import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.SelectionEventResult
+import com.kazumaproject.markdownhelperkeyboard.ime_service.committed_preedit.resolveAbsoluteCursorFromExtracted
 import com.kazumaproject.custom_keyboard.data.KeyboardLayoutOrigin
 import com.kazumaproject.markdownhelperkeyboard.ime_service.candidate.CandidateCorrectionOptions
 import com.kazumaproject.markdownhelperkeyboard.gemma.floating.GemmaFloatingSettings
@@ -576,6 +577,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -1299,6 +1301,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private var selectedEditorText: String = ""
     private val selectedEditorTextRequestId = AtomicLong(0L)
     private val editorConnectionReadMutex = Mutex()
+    private val editorSelectionDispatcher = Dispatchers.IO
     private val horizontalCursorSelectionRevision = AtomicLong(0L)
     private var systemUserDictionaryLoadJob: Job? = null
     private var kanaKanjiEngineLoadJob: Job? = null
@@ -14853,14 +14856,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 pendingOrphanFinishEcho = null
                 if (selectionChanged && composingRange != null) {
                     val offset = newSelStart - composingRange.first
-                    val written = cursorWrittenComposing
-                    val coalescedBoundaryMove = previousComposingRange != null &&
-                        written != null &&
-                        written.start == composingRange.first &&
-                        written.text.length == composingRange.last - composingRange.first &&
-                        offset != written.caretOffset &&
-                        (written.caretOffset == written.text.length || offset != written.text.length)
-                    if (composingRange == previousComposingRange || coalescedBoundaryMove) {
+                    val written = cursorWrittenComposing ?: return
+                    if (written.start != composingRange.first ||
+                        written.text.length != composingRange.last - composingRange.first ||
+                        offset == written.caretOffset
+                    ) return
+                    // A range change may include a drag, or the intermediate end position
+                    // from setComposingText before the IME restores its split.
+                    if (composingRange != previousComposingRange &&
+                        (previousComposingRange == null || offset == written.text.length)
+                    ) return
+                    if (cursorOperation() == CursorOperation.PREEDIT && !currentInputType.isPassword()) {
+                        schedulePreeditBoundaryUpdate(composingRange, written, offset)
+                    } else {
                         updatePreeditBoundaryFromEditor(composingRange, offset)
                     }
                 }
@@ -14929,6 +14937,51 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         applyEditorSelectionUpdate(oldSelStart, oldSelEnd, newSelStart, newSelEnd)
     }
+
+    private fun schedulePreeditBoundaryUpdate(
+        range: IntRange, written: CursorComposingExpectation, offset: Int,
+    ) {
+        // Restyling the split also sets the caret. Replaying old drag positions feeds
+        // those moves back through onUpdateSelection even after the finger is lifted.
+        val editor = currentInputConnection ?: return
+        val selection = horizontalCursorSelectionRevision.get()
+        val revision = editorMutationRevision.current()
+        val preedit = preeditState.snapshot()
+        fun isCurrent() = horizontalCursorSelectionRevision.get() == selection &&
+            editorMutationRevision.isCurrent(revision) && currentInputConnection === editor &&
+            cursorNativeComposingRange == range && cursorWrittenComposing === written &&
+            cursorOperation() == CursorOperation.PREEDIT && preeditState.snapshot() == preedit
+
+        scope.launch {
+            // Motion events are batched by frame in the editor process. A read during
+            // a drag can still be followed by a final MOVE before setSelection arrives.
+            // Require the same split across a complete frame before reading it back.
+            awaitFrame()
+            if (!isCurrent()) return@launch
+            awaitFrame()
+            val actual = editorConnectionReadMutex.withLock {
+                if (!isCurrent()) return@launch
+                withContext(editorSelectionDispatcher) { readEditorSelection(editor) }
+            }
+            // The editor may have moved again before its next notification reaches us.
+            if (!isCurrent()) return@launch
+            val caret = range.first + offset
+            if (actual != null && (actual.start != caret || actual.end != caret)) return@launch
+            updatePreeditBoundaryFromEditor(range, offset)
+        }
+    }
+
+    private fun readEditorSelection(editor: InputConnection) = runCatching {
+        // Request no surrounding characters. Older editors can return a window of text.
+        val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            editor.getSurroundingText(0, 0, 0)?.let {
+                resolveAbsoluteCursorFromExtracted(
+                    it.text.length, it.offset, -1, it.selectionStart, it.selectionEnd
+                )
+            }
+        } else null
+        selection ?: InputConnectionCommittedPreeditBridge { editor }.getExtractedCursorRange()
+    }.getOrNull()
 
     private fun restorePreeditAfterWordSelection(range: IntRange, wordStart: Int): Boolean {
         val written = cursorWrittenComposing ?: return false
