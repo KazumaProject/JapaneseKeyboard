@@ -115,6 +115,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_romaji_1english_1boundary_RomajiEn
                 entries.reserve(static_cast<size_t>(count));
                 for (jsize i = 0; i < count; ++i) {
                     jstring jkey = static_cast<jstring>(env->GetObjectArrayElement(keys, i));
+                    if (env->ExceptionCheck()) break;
                     if (!jkey) continue;
                     std::string key = jstringToUtf8(env, jkey);
                     env->DeleteLocalRef(jkey);
@@ -140,6 +141,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_romaji_1english_1boundary_RomajiEn
 
                     if (canonicalDisplays && i < canon_len) {
                         jstring jcanon = static_cast<jstring>(env->GetObjectArrayElement(canonicalDisplays, i));
+                        if (env->ExceptionCheck()) break;
                         if (jcanon) {
                             entry.canonical_display = jstringToUtf8(env, jcanon);
                             env->DeleteLocalRef(jcanon);
@@ -200,7 +202,8 @@ Java_com_kazumaproject_markdownhelperkeyboard_romaji_1english_1boundary_RomajiEn
     if (!ok || !holder->result.ok) {
         jint fail_header[6] = {0, 0, 0, 0, 0, 0};
         jintArray arr = env->NewIntArray(6);
-        if (arr) env->SetIntArrayRegion(arr, 0, 6, fail_header);
+        if (env->ExceptionCheck() || !arr) return nullptr;
+        env->SetIntArrayRegion(arr, 0, 6, fail_header);
         return arr;
     }
 
@@ -234,7 +237,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_romaji_1english_1boundary_RomajiEn
     }
 
     jintArray out = env->NewIntArray(total_ints);
-    if (!out) return nullptr;
+    if (env->ExceptionCheck() || !out) return nullptr;
     env->SetIntArrayRegion(out, 0, total_ints, packed.data());
     return out;
 }
@@ -273,7 +276,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_romaji_1english_1boundary_RomajiEn
         holder->engine->smartSpaceMargin(),
     };
     jfloatArray out = env->NewFloatArray(3);
-    if (!out) return nullptr;
+    if (env->ExceptionCheck() || !out) return nullptr;
     env->SetFloatArrayRegion(out, 0, 3, values);
     return out;
 }

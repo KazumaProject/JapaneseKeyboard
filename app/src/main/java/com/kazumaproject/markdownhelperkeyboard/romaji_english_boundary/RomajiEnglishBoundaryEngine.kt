@@ -85,6 +85,8 @@ data class BoundaryThresholds(
  */
 class RomajiEnglishBoundaryEngine : Closeable {
     private val handleLock = ReentrantReadWriteLock()
+    // Lock ordering: rulesUpdateLock -> handleLock (write or read). segment() only takes handleLock.read.
+    private val rulesUpdateLock = Any()
     private var nativeHandle: Long = 0L
 
     @Volatile
@@ -133,58 +135,63 @@ class RomajiEnglishBoundaryEngine : Closeable {
         }
 
         val oldHandle: Long
-        val rulesToApply: List<BoundaryDynamicRule>
-        handleLock.write {
-            oldHandle = nativeHandle
-            nativeHandle = newHandle
-            cachedThresholds = parsedThresholds
-            rulesToApply = pendingRules
+        synchronized(rulesUpdateLock) {
+            val rulesToApply = pendingRules
+            if (rulesToApply.isNotEmpty()) {
+                applyDynamicRulesToHandle(newHandle, rulesToApply)
+            }
+            handleLock.write {
+                oldHandle = nativeHandle
+                nativeHandle = newHandle
+                cachedThresholds = parsedThresholds
+            }
         }
         if (oldHandle != 0L) {
             runCatching { RomajiEnglishBoundaryNative.nativeDestroy(oldHandle) }
-        }
-        if (rulesToApply.isNotEmpty()) {
-            applyDynamicRulesLockedRead(rulesToApply)
         }
         return true
     }
 
     fun setDynamicRules(rules: List<BoundaryDynamicRule>) {
         val snapshot = rules.toList()
-        pendingRules = snapshot
-        dynamicCanonicalMap = buildMap {
+        val canonicalSnapshot = buildMap {
             for (rule in snapshot) {
                 if (rule.canonicalDisplay.isNotBlank()) {
                     put(rule.key.lowercase(java.util.Locale.ROOT), rule.canonicalDisplay)
                 }
             }
         }
-        applyDynamicRulesLockedRead(snapshot)
+        synchronized(rulesUpdateLock) {
+            pendingRules = snapshot
+            dynamicCanonicalMap = canonicalSnapshot
+            handleLock.read {
+                val h = nativeHandle
+                if (h != 0L) {
+                    applyDynamicRulesToHandle(h, snapshot)
+                }
+            }
+        }
     }
 
-    private fun applyDynamicRulesLockedRead(rules: List<BoundaryDynamicRule>) {
-        handleLock.read {
-            val h = nativeHandle
-            if (h == 0L) return
-            val count = rules.size
-            val keys = Array(count) { rules[it].key }
-            val langs = IntArray(count) { rules[it].targetLang.nativeValue }
-            val strengths = IntArray(count) { rules[it].strength.nativeValue }
-            val scopes = IntArray(count) { rules[it].scope.nativeValue }
-            val deltas = FloatArray(count) { rules[it].softDelta }
-            val updated = LongArray(count) { rules[it].updatedAtMs }
-            val canons = Array(count) { rules[it].canonicalDisplay }
-            RomajiEnglishBoundaryNative.nativeSetDynamicRules(
-                h,
-                keys,
-                langs,
-                strengths,
-                scopes,
-                deltas,
-                updated,
-                canons,
-            )
-        }
+    private fun applyDynamicRulesToHandle(handle: Long, rules: List<BoundaryDynamicRule>) {
+        val count = rules.size
+        val keys = Array(count) { rules[it].key }
+        val langs = IntArray(count) { rules[it].targetLang.nativeValue }
+        val strengths = IntArray(count) { rules[it].strength.nativeValue }
+        val scopes = IntArray(count) { rules[it].scope.nativeValue }
+        val deltas = FloatArray(count) { rules[it].softDelta }
+        val updated = LongArray(count) { rules[it].updatedAtMs }
+        val canons = Array(count) { rules[it].canonicalDisplay }
+        RomajiEnglishBoundaryNative.nativeSetDynamicRules(
+            handle,
+            keys,
+            langs,
+            strengths,
+            scopes,
+            deltas,
+            updated,
+            canons,
+        )
     }
 
     fun segment(
@@ -258,19 +265,23 @@ class RomajiEnglishBoundaryEngine : Closeable {
     fun canonicalForEnWord(lowerWord: String): String? {
         if (lowerWord.isEmpty()) return null
         val normalized = lowerWord.lowercase(java.util.Locale.ROOT)
-        dynamicCanonicalMap[normalized]?.let { return it }
         return handleLock.read {
             val h = nativeHandle
             if (h == 0L) return null
+            dynamicCanonicalMap[normalized]?.let { return it }
             RomajiEnglishBoundaryNative.nativeCanonicalForEnWord(h, normalized)
         }
     }
 
     override fun close() {
         val handleToDestroy: Long
-        handleLock.write {
-            handleToDestroy = nativeHandle
-            nativeHandle = 0L
+        synchronized(rulesUpdateLock) {
+            handleLock.write {
+                handleToDestroy = nativeHandle
+                nativeHandle = 0L
+                pendingRules = emptyList()
+                dynamicCanonicalMap = emptyMap()
+            }
         }
         if (handleToDestroy != 0L) {
             runCatching { RomajiEnglishBoundaryNative.nativeDestroy(handleToDestroy) }

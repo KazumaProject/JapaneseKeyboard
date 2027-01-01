@@ -53,11 +53,7 @@ class RomajiEnglishBoundaryRuleRepository @Inject constructor(
             canonicalDisplay = trimmedCanon,
             updatedAtMs = nowMs,
         )
-        // If word changed or already exists with a different row id, remove duplicate before insert.
-        if (existingId == 0L) {
-            dao.deleteByWord(normalized)
-        }
-        dao.upsert(rule)
+        dao.upsertAtomic(rule)
         return true
     }
 

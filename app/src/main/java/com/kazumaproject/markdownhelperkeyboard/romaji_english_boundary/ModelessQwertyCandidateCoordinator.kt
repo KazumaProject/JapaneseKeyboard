@@ -11,6 +11,7 @@ import java.util.Locale
 object ModelessQwertyCandidateCoordinator {
     suspend fun buildCandidates(
         rawPrefix: String,
+        composingInputLength: Int,
         segmentResult: BoundarySegmentResult,
         engine: RomajiEnglishBoundaryEngine?,
         romajiToKana: (romaji: String, flushTrailingN: Boolean) -> String,
@@ -28,6 +29,23 @@ object ModelessQwertyCandidateCoordinator {
         val hasRo = spans.any { it.lang == BoundarySpanLang.RO }
         val hasEn = spans.any { it.lang == BoundarySpanLang.EN }
 
+        val ubyteLen = composingInputLength.coerceIn(0, UByte.MAX_VALUE.toInt()).toUByte()
+        fun fullInputCandidate(string: String, type: Byte, score: Int = 0): Candidate =
+            Candidate(
+                string = string,
+                type = type,
+                length = ubyteLen,
+                score = score,
+                fullLength = composingInputLength,
+            )
+
+        fun Candidate.withFullComposingLength(): Candidate =
+            copy(length = ubyteLen, fullLength = composingInputLength)
+
+        val jaCache = HashMap<String, List<Candidate>>()
+        suspend fun convertJapaneseCached(kana: String): List<Candidate> =
+            jaCache[kana] ?: convertJapanese(kana).also { jaCache[kana] = it }
+
         val result = ArrayList<Candidate>()
         val seen = HashSet<String>()
         fun addUnique(candidate: Candidate) {
@@ -41,9 +59,8 @@ object ModelessQwertyCandidateCoordinator {
         suspend fun buildJoinedSurface(
             targetSpans: List<BoundarySpan>,
             applyCanonical: Boolean,
-        ): Pair<String, String> {
+        ): String {
             val surfaceSb = StringBuilder()
-            val yomiSb = StringBuilder()
             for (i in targetSpans.indices) {
                 val span = targetSpans[i]
                 if (span.start < 0 || span.end > rawPrefix.length || span.end <= span.start) continue
@@ -51,12 +68,9 @@ object ModelessQwertyCandidateCoordinator {
                 val isLast = (i == targetSpans.lastIndex)
                 when (span.lang) {
                     BoundarySpanLang.RO -> {
-                        val nextFirst = if (!isLast) rawPrefix.getOrNull(targetSpans[i + 1].start)?.lowercaseChar() else null
-                        val flushN = isLast || nextFirst == null || nextFirst !in "aiueoyn"
-                        val kana = romajiToKana(piece, flushN)
-                        yomiSb.append(kana)
+                        val kana = romajiToKana(piece, true)
                         val jaBest = if (kana.isNotEmpty()) {
-                            convertJapanese(kana).firstOrNull()?.string ?: kana
+                            convertJapaneseCached(kana).firstOrNull()?.string ?: kana
                         } else {
                             ""
                         }
@@ -65,113 +79,103 @@ object ModelessQwertyCandidateCoordinator {
 
                     BoundarySpanLang.EN -> {
                         val lower = piece.lowercase(Locale.ROOT)
-                        val canon = if (applyCanonical && piece.all { it in 'a'..'z' || it in '0'..'9' }) {
+                        val canon = if (applyCanonical && piece.none { it in 'A'..'Z' }) {
                             engine?.canonicalForEnWord(lower)
                         } else {
                             null
                         }
-                        val display = canon ?: piece
-                        surfaceSb.append(display)
-                        yomiSb.append(piece)
+                        surfaceSb.append(canon ?: piece)
                     }
 
                     BoundarySpanLang.SYM -> {
-                        val formatted = ModelessQwertyCompositionSession.renderSpans(
-                            raw = piece,
-                            spans = listOf(BoundarySpan(0, piece.length, BoundarySpanLang.SYM)),
-                            engine = engine,
-                            romajiToKana = romajiToKana,
-                            canonicalCasingEnabled = false,
-                            halfWidthNumber = halfWidthNumber,
-                            halfWidthSymbol = halfWidthSymbol,
-                            finalizeTrailingSpan = true,
-                        )
-                        surfaceSb.append(formatted)
-                        yomiSb.append(formatted)
+                        val adjEn = (i > 0 && targetSpans[i - 1].lang == BoundarySpanLang.EN) ||
+                            (!isLast && targetSpans[i + 1].lang == BoundarySpanLang.EN)
+                        if (adjEn) {
+                            surfaceSb.append(piece)
+                        } else {
+                            val formatted = ModelessQwertyCompositionSession.renderSpans(
+                                raw = piece,
+                                spans = listOf(BoundarySpan(0, piece.length, BoundarySpanLang.SYM)),
+                                engine = engine,
+                                romajiToKana = romajiToKana,
+                                canonicalCasingEnabled = false,
+                                halfWidthNumber = halfWidthNumber,
+                                halfWidthSymbol = halfWidthSymbol,
+                                finalizeTrailingSpan = true,
+                            )
+                            surfaceSb.append(formatted)
+                        }
                     }
                 }
             }
-            return surfaceSb.toString() to yomiSb.toString()
+            return surfaceSb.toString()
         }
 
         when {
             !hasEn && hasRo -> {
                 val fullKana = romajiToKana(rawPrefix, true)
-                for (cand in convertJapanese(fullKana)) {
+                for (cand in convertJapaneseCached(fullKana)) {
                     addUnique(cand)
                 }
                 if (includeTop2 && segmentResult.hasTop2) {
-                    val (altSurface, altYomi) = buildJoinedSurface(segmentResult.top2Spans, canonicalCasingEnabled)
+                    val altSurface = buildJoinedSurface(segmentResult.top2Spans, canonicalCasingEnabled)
                     if (altSurface.isNotEmpty() && altSurface != fullKana && !isBlocked(altSurface) && seen.add(altSurface)) {
-                        result.add(1.coerceAtMost(result.size), Candidate(string = altSurface, type = CANDIDATE_TYPE_ENGLISH.toByte(), length = altYomi.length.coerceAtMost(255).toUByte(), score = 0))
+                        val top2Type = if (segmentResult.top2Spans.all { it.lang != BoundarySpanLang.RO }) {
+                            CANDIDATE_TYPE_ENGLISH.toByte()
+                        } else {
+                            0
+                        }
+                        result.add(
+                            1.coerceAtMost(result.size),
+                            fullInputCandidate(altSurface, type = top2Type),
+                        )
                     }
                 }
             }
 
             hasEn && !hasRo -> {
                 val lower = rawPrefix.lowercase(Locale.ROOT)
-                if (canonicalCasingEnabled && rawPrefix.all { it in 'a'..'z' || it in '0'..'9' }) {
+                if (canonicalCasingEnabled && rawPrefix.none { it in 'A'..'Z' }) {
                     engine?.canonicalForEnWord(lower)?.let { canon ->
-                        addUnique(Candidate(string = canon, type = CANDIDATE_TYPE_ENGLISH.toByte(), length = rawPrefix.length.toUByte(), score = 0))
+                        addUnique(fullInputCandidate(canon, type = CANDIDATE_TYPE_ENGLISH.toByte()))
                     }
                 }
-                addUnique(Candidate(string = rawPrefix, type = CANDIDATE_TYPE_ENGLISH.toByte(), length = rawPrefix.length.toUByte(), score = 0))
+                addUnique(fullInputCandidate(rawPrefix, type = CANDIDATE_TYPE_ENGLISH.toByte()))
                 for (cand in lookupEnglish(rawPrefix)) {
-                    addUnique(cand)
+                    addUnique(cand.withFullComposingLength())
                 }
                 if (includeTop2 && segmentResult.hasTop2) {
-                    val (altSurface, altYomi) = buildJoinedSurface(segmentResult.top2Spans, canonicalCasingEnabled)
-                    addUnique(Candidate(string = altSurface, type = 0, length = altYomi.length.coerceAtMost(255).toUByte(), score = 0))
+                    val altSurface = buildJoinedSurface(segmentResult.top2Spans, canonicalCasingEnabled)
+                    addUnique(fullInputCandidate(altSurface, type = 0))
                 }
                 // Also offer Japanese conversion when ambiguous words can parse as kana.
                 if (rawPrefix.all { it in 'a'..'z' || it in 'A'..'Z' }) {
                     val kana = romajiToKana(rawPrefix, true)
                     if (kana.any { it in '\u3041'..'\u3096' } && kana.none { it in 'a'..'z' || it in 'A'..'Z' }) {
-                        for (cand in convertJapanese(kana).take(2)) {
-                            addUnique(cand)
+                        for (cand in convertJapaneseCached(kana).take(2)) {
+                            addUnique(cand.withFullComposingLength())
                         }
                     }
                 }
             }
 
             else -> {
-                val (primarySurface, primaryYomi) = buildJoinedSurface(spans, canonicalCasingEnabled)
-                addUnique(
-                    Candidate(
-                        string = primarySurface,
-                        type = 0,
-                        length = primaryYomi.length.coerceAtMost(255).toUByte(),
-                        score = 0,
-                    ),
-                )
+                val primarySurface = buildJoinedSurface(spans, canonicalCasingEnabled)
+                addUnique(fullInputCandidate(primarySurface, type = 0))
                 if (canonicalCasingEnabled) {
-                    val (lowerSurface, lowerYomi) = buildJoinedSurface(spans, applyCanonical = false)
-                    addUnique(
-                        Candidate(
-                            string = lowerSurface,
-                            type = 0,
-                            length = lowerYomi.length.coerceAtMost(255).toUByte(),
-                            score = 0,
-                        ),
-                    )
+                    val lowerSurface = buildJoinedSurface(spans, applyCanonical = false)
+                    addUnique(fullInputCandidate(lowerSurface, type = 0))
                 }
                 if (includeTop2 && segmentResult.hasTop2) {
-                    val (altSurface, altYomi) = buildJoinedSurface(segmentResult.top2Spans, canonicalCasingEnabled)
-                    addUnique(
-                        Candidate(
-                            string = altSurface,
-                            type = 0,
-                            length = altYomi.length.coerceAtMost(255).toUByte(),
-                            score = 0,
-                        ),
-                    )
+                    val altSurface = buildJoinedSurface(segmentResult.top2Spans, canonicalCasingEnabled)
+                    addUnique(fullInputCandidate(altSurface, type = 0))
                 }
                 // Also offer plain Japanese reading conversion and raw ASCII as fallbacks.
                 val fullKana = romajiToKana(rawPrefix, true)
                 if (fullKana.isNotEmpty()) {
-                    addUnique(Candidate(string = fullKana, type = 0, length = fullKana.length.coerceAtMost(255).toUByte(), score = 0))
+                    addUnique(fullInputCandidate(fullKana, type = 0))
                 }
-                addUnique(Candidate(string = rawPrefix, type = CANDIDATE_TYPE_ENGLISH.toByte(), length = rawPrefix.length.coerceAtMost(255).toUByte(), score = 0))
+                addUnique(fullInputCandidate(rawPrefix, type = CANDIDATE_TYPE_ENGLISH.toByte()))
             }
         }
 

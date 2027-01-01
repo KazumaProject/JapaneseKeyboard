@@ -130,4 +130,36 @@ class RomajiEnglishBoundaryEngineTest {
         // Just verify references are not pinned globally by any static cache.
         assertTrue(refs.all { it.get() == null } || refs.count { it.get() != null } < 50)
     }
+
+    @Test
+    fun pendingRulesApplyBeforeLoadAndCanonicalClearsOnClose() {
+        val bytes = loadRealModelBytes()
+        RomajiEnglishBoundaryEngine().use { engine ->
+            engine.setDynamicRules(
+                listOf(
+                    BoundaryDynamicRule(
+                        key = "demo",
+                        targetLang = BoundarySpanLang.EN,
+                        strength = BoundaryRuleStrength.HARD,
+                        scope = BoundaryRuleScope.SEGMENT_BOUNDARY,
+                    ),
+                    BoundaryDynamicRule(
+                        key = "myapp",
+                        targetLang = BoundarySpanLang.EN,
+                        strength = BoundaryRuleStrength.HARD,
+                        scope = BoundaryRuleScope.SEGMENT_BOUNDARY,
+                        canonicalDisplay = "MyApp",
+                    ),
+                ),
+            )
+            assertTrue(engine.loadFromBytes(bytes))
+            val seg = engine.segment("", "demowoyaru")!!
+            assertEquals("demo:EN|woyaru:RO", formatSpans("demowoyaru", seg.top1Spans))
+            assertEquals("MyApp", engine.canonicalForEnWord("myapp"))
+
+            engine.close()
+            assertNull(engine.canonicalForEnWord("myapp"))
+            assertNull(engine.segment("", "demowoyaru"))
+        }
+    }
 }

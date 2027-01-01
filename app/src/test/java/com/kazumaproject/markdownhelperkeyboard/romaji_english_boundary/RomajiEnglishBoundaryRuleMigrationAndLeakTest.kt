@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.romaji_english_boundary
 
+import android.app.AlertDialog
 import android.content.Context
 import android.view.LayoutInflater
 import android.view.View
@@ -106,6 +107,25 @@ class RomajiEnglishBoundaryRuleMigrationAndLeakTest {
             repo.deleteByWord("DEMO")
             assertTrue(repo.getAll().isEmpty())
             assertNull(RomajiEnglishBoundaryRuleRepository.normalizeWordKey("bad word!"))
+
+            // Renaming an existing rule onto another existing rule's word merges atomically.
+            assertTrue(repo.upsertRule(word = "alpha", targetLang = "EN", nowMs = 300L))
+            assertTrue(repo.upsertRule(word = "beta", targetLang = "RO", nowMs = 310L))
+            val alphaId = repo.getAll().first { it.word == "alpha" }.id
+            assertTrue(
+                repo.upsertRule(
+                    word = "beta",
+                    targetLang = "EN",
+                    canonicalDisplay = "Beta",
+                    existingId = alphaId,
+                    nowMs = 320L,
+                ),
+            )
+            val merged = repo.getAll()
+            assertEquals(1, merged.size)
+            assertEquals("beta", merged[0].word)
+            assertEquals("EN", merged[0].targetLang)
+            assertEquals("Beta", merged[0].canonicalDisplay)
         } finally {
             db.close()
         }
@@ -140,16 +160,21 @@ class RomajiEnglishBoundaryRuleMigrationAndLeakTest {
             .apply { isAccessible = true }
         val adapterField = RomajiEnglishBoundaryRuleFragment::class.java.getDeclaredField("adapter")
             .apply { isAccessible = true }
+        val activeDialogField = RomajiEnglishBoundaryRuleFragment::class.java.getDeclaredField("activeDialog")
+            .apply { isAccessible = true }
+        val dialog = AlertDialog.Builder(context).setMessage("confirm").create()
+        dialog.show()
         bindingField.set(fragment, binding)
         adapterField.set(fragment, adapter)
+        activeDialogField.set(fragment, dialog)
 
-        val viewRef = WeakReference<View>(binding.root)
         val recyclerRef = WeakReference<RecyclerView>(binding.recyclerBoundaryRules)
         fragment.onDestroyView()
 
         assertNull("Expected _binding cleared on onDestroyView", bindingField.get(fragment))
         assertNull("Expected adapter field cleared on onDestroyView", adapterField.get(fragment))
+        assertNull("Expected activeDialog cleared on onDestroyView", activeDialogField.get(fragment))
+        assertFalse("Expected activeDialog dismissed on onDestroyView", dialog.isShowing)
         assertNull("Expected RecyclerView adapter detached on onDestroyView", recyclerRef.get()?.adapter)
-        assertTrue(viewRef.get() != null || viewRef.get() == null)
     }
 }

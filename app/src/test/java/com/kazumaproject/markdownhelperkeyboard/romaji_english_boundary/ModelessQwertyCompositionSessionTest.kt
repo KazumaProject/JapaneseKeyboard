@@ -1,11 +1,17 @@
 package com.kazumaproject.markdownhelperkeyboard.romaji_english_boundary
 
+import com.kazumaproject.core.domain.extensions.toZenkaku
+import com.kazumaproject.markdownhelperkeyboard.ime_service.romaji_kana.RomajiKanaConverter
+import com.kazumaproject.markdownhelperkeyboard.repository.RomajiMapRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.kotlin.mock
 import java.io.File
+import java.util.Locale
 
 class ModelessQwertyCompositionSessionTest {
     private fun loadEngine(): RomajiEnglishBoundaryEngine {
@@ -177,5 +183,114 @@ class ModelessQwertyCompositionSessionTest {
         assertTrue(session.isActive())
         assertFalse(session.syncCheck("external_edit", ""))
         assertFalse(session.isActive())
+    }
+
+    @Test
+    fun realZenkakuRomajiConverterConvertsMixedAndFlushesTrailingNBeforeEn() {
+        val defaultZenkakuRules = RomajiMapRepository(mock()).getDefaultMapData().mapKeys { it.key.toZenkaku() }
+        val converter = RomajiKanaConverter(defaultZenkakuRules)
+        fun convertReal(romaji: String, flushTrailingN: Boolean): String {
+            val converted = converter.convertQWERTYZenkaku(romaji.lowercase(Locale.ROOT).toZenkaku())
+            return if (flushTrailingN) converter.flushZenkaku(converted).first else converted
+        }
+
+        loadEngine().use { engine ->
+            assertEquals("わたしはすみれをつかっています", convertReal("watashihasumirewotsukatteimasu", true))
+            assertEquals("きった", convertReal("kitta", true))
+            assertEquals("かんじ", convertReal("kanji", true))
+
+            val mixedSeg = engine.segment("", "kyouhagithubnipushsuru")!!
+            val mixedRendered = ModelessQwertyCompositionSession.renderSpans(
+                raw = "kyouhagithubnipushsuru",
+                spans = mixedSeg.top1Spans,
+                engine = engine,
+                romajiToKana = ::convertReal,
+                canonicalCasingEnabled = true,
+                halfWidthNumber = false,
+                halfWidthSymbol = false,
+                finalizeTrailingSpan = true,
+            )
+            assertEquals("きょうはGitHubにpushする", mixedRendered)
+
+            // Trailing 'n' of a completed RO span must flush to 'ん' even before vowel-starting EN span.
+            val nihonIphone = ModelessQwertyCompositionSession.renderSpans(
+                raw = "nihoniphone",
+                spans = listOf(
+                    BoundarySpan(0, 5, BoundarySpanLang.RO),
+                    BoundarySpan(5, 11, BoundarySpanLang.EN),
+                ),
+                engine = engine,
+                romajiToKana = ::convertReal,
+                canonicalCasingEnabled = true,
+                halfWidthNumber = false,
+                halfWidthSymbol = false,
+                finalizeTrailingSpan = true,
+            )
+            assertEquals("にほんiPhone", nihonIphone)
+        }
+    }
+
+    @Test
+    fun snapshotIfMatchesIsNonMutatingAndAcceptFlushedPrefixWorks() {
+        val session = ModelessQwertyCompositionSession()
+        assertFalse(ModelessQwertyCompositionSession.isModelessInputChar(' '))
+        assertTrue(ModelessQwertyCompositionSession.isModelessInputChar('a'))
+        assertTrue(ModelessQwertyCompositionSession.isModelessInputChar('~'))
+
+        session.appendChar(
+            ch = 'n', leftContext = "", engine = null,
+            romajiToKana = { raw, flush -> if (flush && raw == "n") "ん" else "GitHubにへんかｎ" },
+            canonicalCasingEnabled = true, halfWidthNumber = false, halfWidthSymbol = false,
+            currentInput = "", currentTail = "",
+        )
+        assertTrue(session.isActive())
+        assertNull(session.snapshotIfMatches("stale", ""))
+        // Non-mutating check must keep the active session intact.
+        assertTrue(session.isActive())
+        val matched = session.snapshotIfMatches("GitHubにへんかｎ", "")
+        assertNotNull(matched)
+        assertTrue(session.acceptFlushedRenderedPrefix("GitHubにへんかｎ", "GitHubにへんかん"))
+        assertEquals("GitHubにへんかん", session.renderedPrefix)
+        assertFalse(session.acceptFlushedRenderedPrefix("wrong", "other"))
+    }
+
+    @Test
+    fun canonicalRuleAppliesToHyphenatedWordAndPreservesExplicitUppercase() {
+        loadEngine().use { engine ->
+            engine.setDynamicRules(
+                listOf(
+                    BoundaryDynamicRule(
+                        key = "next-js",
+                        targetLang = BoundarySpanLang.EN,
+                        strength = BoundaryRuleStrength.HARD,
+                        scope = BoundaryRuleScope.SEGMENT_BOUNDARY,
+                        canonicalDisplay = "Next.js",
+                    ),
+                ),
+            )
+            val canonHyphen = ModelessQwertyCompositionSession.renderSpans(
+                raw = "next-js",
+                spans = listOf(BoundarySpan(0, 7, BoundarySpanLang.EN)),
+                engine = engine,
+                romajiToKana = ::simpleRomajiToKana,
+                canonicalCasingEnabled = true,
+                halfWidthNumber = false,
+                halfWidthSymbol = false,
+                finalizeTrailingSpan = true,
+            )
+            assertEquals("Next.js", canonHyphen)
+
+            val explicitUpper = ModelessQwertyCompositionSession.renderSpans(
+                raw = "GITHUB",
+                spans = listOf(BoundarySpan(0, 6, BoundarySpanLang.EN)),
+                engine = engine,
+                romajiToKana = ::simpleRomajiToKana,
+                canonicalCasingEnabled = true,
+                halfWidthNumber = false,
+                halfWidthSymbol = false,
+                finalizeTrailingSpan = true,
+            )
+            assertEquals("GITHUB", explicitUpper)
+        }
     }
 }

@@ -463,7 +463,11 @@ internal data class UsabilityOnboardingDraft(
         hasTenkey() || KeyboardType.SUMIRE in keyboards || KeyboardType.GOJUON in keyboards
 
     fun hasQwertyFamily(): Boolean =
-        keyboards.any { it == KeyboardType.QWERTY || it == KeyboardType.ROMAJI } || tenkeyEnglishQwerty
+        keyboards.any {
+            it == KeyboardType.QWERTY ||
+                it == KeyboardType.ROMAJI ||
+                it == KeyboardType.QWERTY_MODELESS
+        } || tenkeyEnglishQwerty
 
     fun effectiveFlickSensitivity(): Int {
         // A legacy preset edit can replace just the category while retaining the old slider value.
@@ -720,6 +724,7 @@ internal data class UsabilityOnboardingDraft(
             KeyboardType.TENKEY,
             KeyboardType.QWERTY,
             KeyboardType.ROMAJI,
+            KeyboardType.QWERTY_MODELESS,
             KeyboardType.SUMIRE,
             KeyboardType.GOJUON,
             KeyboardType.SPLIT,

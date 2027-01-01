@@ -10341,7 +10341,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         warmUpEnglishEngineForCurrentMode(editorInfo)
         anchorActiveSuggestionStripStartIfLeadingContentExpected()
         if (hasPhysicalKeyboard) {
-            floatingDockView?.setText("あ")
+            floatingDockView?.setText(currentPhysicalModeIndicatorText())
             ensurePhysicalKeyboardPopupWindows()
         }
         refreshFever()
@@ -15287,13 +15287,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     private fun isSoftwareModelessQwertyActive(): Boolean =
-        qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless
+        qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless &&
+            currentInputModeForSession == InputMode.ModeJapanese &&
+            !currentInputType.isPassword()
 
     private fun isPhysicalModelessActive(): Boolean =
         hasHardwareKeyboardConnected == true &&
             physicalKeyboardInputMode == PhysicalKeyboardInputMode.ROMAJI &&
             physicalKeyboardModelessPreference &&
-            currentInputModeForSession == InputMode.ModeJapanese
+            currentInputModeForSession == InputMode.ModeJapanese &&
+            !currentInputType.isPassword()
 
     private fun isAnyModelessBoundaryActive(): Boolean =
         isSoftwareModelessQwertyActive() || isPhysicalModelessActive()
@@ -15307,20 +15310,27 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun convertModelessRomajiSpan(romaji: String, flushTrailingN: Boolean): String {
         if (romaji.isEmpty()) return ""
         val converter = romajiConverter
-        val converted = if (converter != null) {
-            if (isDefaultRomajiHenkanMap) {
-                converter.convertQWERTYZenkaku(romaji)
-            } else {
-                customRomajiScreenConverter?.convert(romaji) ?: converter.convertQWERTYZenkaku(romaji)
-            }
+        if (isDefaultRomajiHenkanMap && converter != null) {
+            val zenkakuInput = romaji.lowercase(java.util.Locale.ROOT).toZenkaku()
+            val converted = converter.convertQWERTYZenkaku(zenkakuInput)
+            return if (flushTrailingN) converter.flushZenkaku(converted).first else converted
+        }
+        val converted = if (!isDefaultRomajiHenkanMap) {
+            customRomajiScreenConverter?.convert(romaji)
+                ?: converter?.convertQWERTY(romaji)
+                ?: romaji
         } else {
             customRomajiScreenConverter?.convert(romaji) ?: romaji
         }
         return if (flushTrailingN) {
-            if (isDefaultRomajiHenkanMap && converter != null) {
-                converter.flushZenkaku(converted).first
-            } else if (!isDefaultRomajiHenkanMap && customRomajiScreenConverter != null) {
-                customRomajiScreenConverter?.flush(converted) ?: converted
+            if (!isDefaultRomajiHenkanMap) {
+                customRomajiScreenConverter?.flush(converted)
+                    ?: converter?.flush(converted)?.first
+                    ?: if (converted.endsWith('n') || converted.endsWith('ｎ')) {
+                        converted.dropLast(1) + 'ん'
+                    } else {
+                        converted
+                    }
             } else if (converted.endsWith('n') || converted.endsWith('ｎ')) {
                 converted.dropLast(1) + 'ん'
             } else {
@@ -15394,11 +15404,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!isAnyModelessBoundaryActive() || isHenkan.get() || insertString.isEmpty()) return false
         if (stringInTail.get().isNotEmpty()) return false
         if (qwertyModelessSpaceBehaviorPreference != "smart_space") return false
-        if (!modelessSession.syncCheck(insertString, stringInTail.get())) return false
-        val res = modelessSession.lastResult ?: return false
-        if (!modelessSession.isHighConfidencePureEnglish(engine = romajiEnglishBoundaryEngine)) return false
+        if (currentInputConnection == null) return false
+        val snap = modelessSession.snapshotIfMatches(insertString, stringInTail.get()) ?: return false
+        val res = snap.lastResult ?: return false
+        val pureHighConfidenceEn = res.top1Spans.isNotEmpty() &&
+            res.top1Spans.none { it.lang == BoundarySpanLang.RO } &&
+            res.top1Spans.any { it.lang == BoundarySpanLang.EN } &&
+            res.calibratedMargin >= romajiEnglishBoundaryEngine.thresholds.smartSpaceMargin
+        if (!pureHighConfidenceEn) return false
         val finalized = ModelessQwertyCompositionSession.renderSpans(
-            raw = modelessSession.rawPrefix,
+            raw = snap.rawPrefix,
             spans = res.top1Spans,
             engine = romajiEnglishBoundaryEngine,
             romajiToKana = ::convertModelessRomajiSpan,
@@ -15408,7 +15423,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             finalizeTrailingSpan = true,
         )
         clearPreeditAndConversionState()
-        currentInputConnection?.commitText("$finalized ", 1)
+        commitText("$finalized ", 1)
+        clearSuggestionStateAfterCommit()
+        clearEnglishCorrection()
+        resetFlagsKeySpace()
         return true
     }
 
@@ -15434,7 +15452,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun tryStartPhysicalModelessComposingAfterCommit(keyCode: Int, e: KeyEvent): Boolean {
         if (!isPhysicalModelessActive()) return false
         val rawCharStr = rawPhysicalRomajiChar(keyCode, e)
-        if (rawCharStr.length != 1 || !ModelessQwertyCompositionSession.isAsciiPrintable(rawCharStr)) {
+        if (rawCharStr.length != 1 || !ModelessQwertyCompositionSession.isModelessInputChar(rawCharStr[0])) {
             return false
         }
         val ch = rawCharStr[0]
@@ -15467,6 +15485,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             if (!alive) return@launch
             romajiEnglishBoundaryEngine.setDynamicRules(rules)
             withContext(Dispatchers.Main.immediate) {
+                val stillAlive = synchronized(boundaryLifecycleLock) { !boundaryDestroyed }
+                if (!stillAlive || serviceDestroyed) return@withContext
                 val badge = getString(
                     if (targetLang == RomajiEnglishBoundaryRule.TARGET_RO) {
                         R.string.romaji_english_boundary_rule_badge_ro
@@ -15479,6 +15499,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     getString(R.string.romaji_english_boundary_rule_saved, normalized, badge),
                     Toast.LENGTH_SHORT,
                 ).show()
+                if (!isAnyModelessBoundaryActive()) return@withContext
                 val currentInput = inputString.value
                 if (modelessSession.isActive() && modelessSession.syncCheck(currentInput, stringInTail.get())) {
                     val outcome = modelessSession.resegmentCurrent(
@@ -15490,14 +15511,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         halfWidthSymbol = qwertyRomajiHankakuSymbolPreference == true,
                     )
                     if (outcome != null) {
-                        preeditState.transition(nextInput = outcome.renderedPrefix) {
-                            composingRomajiTracker.onEdit(
-                                currentInput,
-                                outcome.renderedPrefix,
-                                stringInTail.get(),
-                            )
+                        if (outcome.renderedPrefix != currentInput) {
+                            preeditState.transition(nextInput = outcome.renderedPrefix) {
+                                composingRomajiTracker.onEdit(
+                                    currentInput,
+                                    outcome.renderedPrefix,
+                                    stringInTail.get(),
+                                )
+                            }
+                        } else {
+                            requestCandidateRefresh(CandidateShowFlag.Updating, outcome.renderedPrefix)
                         }
-                        requestCandidateRefresh(CandidateShowFlag.Updating, outcome.renderedPrefix)
                     }
                 }
             }
@@ -15509,9 +15533,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         fallbackCandidates: List<Candidate>,
     ): List<Candidate> {
         if (!isAnyModelessBoundaryActive() || input.isEmpty()) return fallbackCandidates
-        val res = modelessSession.lastResult ?: return fallbackCandidates
-        if (!modelessSession.syncCheck(input, stringInTail.get())) return fallbackCandidates
-        val rawSnapshot = modelessSession.rawPrefix
+        val snap = modelessSession.snapshotIfMatches(input, stringInTail.get()) ?: return fallbackCandidates
+        val res = snap.lastResult ?: return fallbackCandidates
+        val rawSnapshot = snap.rawPrefix
         val startRevision = editorMutationRevision.current()
         val hasEn = res.top1Spans.any { it.lang == BoundarySpanLang.EN }
         val hasRo = res.top1Spans.any { it.lang == BoundarySpanLang.RO }
@@ -15522,6 +15546,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val ngWords = if (isNgWordEnable == true) ngWordsList.value else emptyList()
         val combined = ModelessQwertyCandidateCoordinator.buildCandidates(
             rawPrefix = rawSnapshot,
+            composingInputLength = input.length,
             segmentResult = res,
             engine = romajiEnglishBoundaryEngine,
             romajiToKana = ::convertModelessRomajiSpan,
@@ -15573,9 +15598,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             },
             isBlocked = { surface -> NgWordMatcher.matchesAny(input, surface, ngWords) },
         )
+        val currentSnap = modelessSession.snapshotIfMatches(input, stringInTail.get())
         if (!isAnyModelessBoundaryActive() ||
             editorMutationRevision.current() != startRevision ||
-            modelessSession.rawPrefix != rawSnapshot
+            currentSnap == null ||
+            currentSnap.rawPrefix != rawSnapshot
         ) {
             return fallbackCandidates
         }
@@ -16501,6 +16528,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             normalizedInsertString,
                             stringInTail.get(),
                         )
+                        modelessSession.acceptFlushedRenderedPrefix(insertString, normalizedInsertString)
                         updateSuggestionsForFloatingCandidate(emptyList())
                         currentHighlightIndex = RecyclerView.NO_POSITION
                     }
@@ -16961,12 +16989,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             if (isPhysicalModelessActive()) {
                 val rawCharStr = rawPhysicalRomajiChar(keyCode, e)
-                if (rawCharStr.length == 1 && ModelessQwertyCompositionSession.isAsciiPrintable(rawCharStr)) {
+                if (rawCharStr.length == 1 && ModelessQwertyCompositionSession.isModelessInputChar(rawCharStr[0])) {
                     val ch = rawCharStr[0]
                     clearEditHistoryIfPresent()
+                    if (tryAutoCloseOpeningBracket(rawCharStr)) {
+                        return true
+                    }
                     if (!dispatchDirectTextIfNeeded(rawCharStr)) {
                         applyModelessCharInput(ch, effectiveInsertString)
-                        return true
                     }
                     return true
                 }
@@ -17099,7 +17129,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         updateKeyboardLayout()
 
         val showInputModeText = when (inputMode) {
-            InputMode.ModeJapanese -> "あ"
+            InputMode.ModeJapanese -> if (physicalKeyboardInputMode == PhysicalKeyboardInputMode.ROMAJI && physicalKeyboardModelessPreference) "あA" else "あ"
             InputMode.ModeEnglish -> "A"
             InputMode.ModeNumber -> "A"
         }
@@ -30809,11 +30839,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     ensurePhysicalKeyboardPopupWindows()
                     updateImeWindowBlurForCurrentMode()
 
-                    val showInputModeText = when (currentInputModeForSession) {
-                        InputMode.ModeJapanese -> "あ"
-                        InputMode.ModeEnglish -> "A"
-                        InputMode.ModeNumber -> "A"
-                    }
+                    val showInputModeText = currentPhysicalModeIndicatorText()
 
                     floatingDockView?.setText(showInputModeText)
                     floatingKeyboardView?.dismiss()
@@ -39903,7 +39929,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             }
                             if (currentInputModeForSession == InputMode.ModeJapanese) {
                                 if (isSoftwareModelessQwertyActive() && tap != null &&
-                                    ModelessQwertyCompositionSession.isAsciiPrintable(tap.toString())
+                                    ModelessQwertyCompositionSession.isModelessInputChar(tap)
                                 ) {
                                     if (!tryAutoCloseOpeningBracket(tap.toString())) {
                                         applyModelessCharInput(tap, inputForAppend)
@@ -46034,6 +46060,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                     insertStringEndWithN,
                                     stringInTail.get(),
                                 )
+                                modelessSession.acceptFlushedRenderedPrefix(insertString, insertStringEndWithN)
                             }
                             _inputString.value = insertStringEndWithN
                             setComposingText(insertStringEndWithN + stringInTail.get(), 1)
@@ -46077,6 +46104,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 insertStringEndWithN,
                                 stringInTail.get(),
                             )
+                            modelessSession.acceptFlushedRenderedPrefix(insertString, insertStringEndWithN)
                             _inputString.update { insertStringEndWithN }
                             launchDeferredSpaceConversion(
                                 mainView = mainView,

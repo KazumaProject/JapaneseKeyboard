@@ -24,66 +24,110 @@ data class ModelessSessionSnapshot(
  * across both the software `QWERTY (Modeless)` keyboard and physical keyboard modeless mode.
  */
 class ModelessQwertyCompositionSession {
-    var rawPrefix: String = ""
-        private set
-    var rawTail: String = ""
-        private set
-    var renderedPrefix: String = ""
-        private set
-    var renderedTail: String = ""
-        private set
-    var lastResult: BoundarySegmentResult? = null
-        private set
+    private val lock = Any()
+    private var _rawPrefix: String = ""
+    private var _rawTail: String = ""
+    private var _renderedPrefix: String = ""
+    private var _renderedTail: String = ""
+    private var _lastResult: BoundarySegmentResult? = null
     private var prevTailStart: Int = -1
     private var prevTailLang: BoundarySpanLang = BoundarySpanLang.RO
 
-    fun isActive(): Boolean = rawPrefix.isNotEmpty() || rawTail.isNotEmpty()
+    val rawPrefix: String
+        get() = synchronized(lock) { _rawPrefix }
+    val rawTail: String
+        get() = synchronized(lock) { _rawTail }
+    val renderedPrefix: String
+        get() = synchronized(lock) { _renderedPrefix }
+    val renderedTail: String
+        get() = synchronized(lock) { _renderedTail }
+    val lastResult: BoundarySegmentResult?
+        get() = synchronized(lock) { _lastResult }
 
-    fun clear() {
-        rawPrefix = ""
-        rawTail = ""
-        renderedPrefix = ""
-        renderedTail = ""
-        lastResult = null
+    fun isActive(): Boolean = synchronized(lock) { _rawPrefix.isNotEmpty() || _rawTail.isNotEmpty() }
+
+    fun clear() = synchronized(lock) {
+        clearLocked()
+    }
+
+    private fun clearLocked() {
+        _rawPrefix = ""
+        _rawTail = ""
+        _renderedPrefix = ""
+        _renderedTail = ""
+        _lastResult = null
         prevTailStart = -1
         prevTailLang = BoundarySpanLang.RO
     }
 
-    fun snapshot(): ModelessSessionSnapshot? {
-        if (!isActive()) return null
-        return ModelessSessionSnapshot(
-            rawPrefix = rawPrefix,
-            rawTail = rawTail,
-            renderedPrefix = renderedPrefix,
-            renderedTail = renderedTail,
+    fun snapshot(): ModelessSessionSnapshot? = synchronized(lock) {
+        if (_rawPrefix.isEmpty() && _rawTail.isEmpty()) return null
+        ModelessSessionSnapshot(
+            rawPrefix = _rawPrefix,
+            rawTail = _rawTail,
+            renderedPrefix = _renderedPrefix,
+            renderedTail = _renderedTail,
             prevTailStart = prevTailStart,
             prevTailLang = prevTailLang,
-            lastResult = lastResult,
+            lastResult = _lastResult,
         )
     }
 
-    fun restore(snapshot: ModelessSessionSnapshot?) {
+    /**
+     * Returns an immutable snapshot if this session is active and still matches
+     * [currentInput]/[currentTail]. Never mutates or clears session state.
+     */
+    fun snapshotIfMatches(currentInput: String, currentTail: String): ModelessSessionSnapshot? = synchronized(lock) {
+        if (_rawPrefix.isEmpty() && _rawTail.isEmpty()) return null
+        if (_renderedPrefix != currentInput || _renderedTail != currentTail) return null
+        ModelessSessionSnapshot(
+            rawPrefix = _rawPrefix,
+            rawTail = _rawTail,
+            renderedPrefix = _renderedPrefix,
+            renderedTail = _renderedTail,
+            prevTailStart = prevTailStart,
+            prevTailLang = prevTailLang,
+            lastResult = _lastResult,
+        )
+    }
+
+    /**
+     * Updates the cached rendered prefix after an external trailing-'n' flush while preserving
+     * the lossless raw ASCII buffer and hysteresis state.
+     */
+    fun acceptFlushedRenderedPrefix(beforeInput: String, afterInput: String): Boolean = synchronized(lock) {
+        if ((_rawPrefix.isEmpty() && _rawTail.isEmpty()) ||
+            _renderedPrefix != beforeInput ||
+            beforeInput == afterInput
+        ) {
+            return false
+        }
+        _renderedPrefix = afterInput
+        return true
+    }
+
+    fun restore(snapshot: ModelessSessionSnapshot?) = synchronized(lock) {
         if (snapshot == null) {
-            clear()
+            clearLocked()
             return
         }
-        rawPrefix = snapshot.rawPrefix
-        rawTail = snapshot.rawTail
-        renderedPrefix = snapshot.renderedPrefix
-        renderedTail = snapshot.renderedTail
+        _rawPrefix = snapshot.rawPrefix
+        _rawTail = snapshot.rawTail
+        _renderedPrefix = snapshot.renderedPrefix
+        _renderedTail = snapshot.renderedTail
         prevTailStart = snapshot.prevTailStart
         prevTailLang = snapshot.prevTailLang
-        lastResult = snapshot.lastResult
+        _lastResult = snapshot.lastResult
     }
 
     /**
      * Verifies that external preedit state still matches what this session last rendered.
      * Clears the session immediately on mismatch so out-of-band edits never corrupt input.
      */
-    fun syncCheck(currentInput: String, currentTail: String): Boolean {
-        if (!isActive()) return false
-        if (renderedPrefix != currentInput || renderedTail != currentTail) {
-            clear()
+    fun syncCheck(currentInput: String, currentTail: String): Boolean = synchronized(lock) {
+        if (_rawPrefix.isEmpty() && _rawTail.isEmpty()) return false
+        if (_renderedPrefix != currentInput || _renderedTail != currentTail) {
+            clearLocked()
             return false
         }
         return true
@@ -99,14 +143,15 @@ class ModelessQwertyCompositionSession {
         halfWidthSymbol: Boolean,
         currentInput: String,
         currentTail: String,
-    ): ModelessRenderOutcome {
+    ): ModelessRenderOutcome = synchronized(lock) {
+        val active = _rawPrefix.isNotEmpty() || _rawTail.isNotEmpty()
         if (currentInput.isEmpty() && currentTail.isEmpty()) {
-            clear()
-        } else if (isActive() && (renderedPrefix != currentInput || renderedTail != currentTail)) {
-            clear()
+            clearLocked()
+        } else if (active && (_renderedPrefix != currentInput || _renderedTail != currentTail)) {
+            clearLocked()
         }
-        val nextRaw = rawPrefix + ch
-        return recompute(
+        val nextRaw = _rawPrefix + ch
+        recomputeLocked(
             nextRaw = nextRaw,
             leftContext = leftContext,
             engine = engine,
@@ -124,17 +169,17 @@ class ModelessQwertyCompositionSession {
         canonicalCasingEnabled: Boolean,
         halfWidthNumber: Boolean,
         halfWidthSymbol: Boolean,
-    ): ModelessRenderOutcome? {
-        if (rawPrefix.isEmpty()) {
-            clear()
+    ): ModelessRenderOutcome? = synchronized(lock) {
+        if (_rawPrefix.isEmpty()) {
+            clearLocked()
             return null
         }
-        val nextRaw = rawPrefix.dropLast(1)
+        val nextRaw = _rawPrefix.dropLast(1)
         if (nextRaw.isEmpty()) {
-            clear()
+            clearLocked()
             return ModelessRenderOutcome("", "", null, usedEngine = true)
         }
-        return recompute(
+        recomputeLocked(
             nextRaw = nextRaw,
             leftContext = leftContext,
             engine = engine,
@@ -152,10 +197,10 @@ class ModelessQwertyCompositionSession {
         canonicalCasingEnabled: Boolean,
         halfWidthNumber: Boolean,
         halfWidthSymbol: Boolean,
-    ): ModelessRenderOutcome? {
-        if (rawPrefix.isEmpty()) return null
-        return recompute(
-            nextRaw = rawPrefix,
+    ): ModelessRenderOutcome? = synchronized(lock) {
+        if (_rawPrefix.isEmpty()) return null
+        recomputeLocked(
+            nextRaw = _rawPrefix,
             leftContext = leftContext,
             engine = engine,
             romajiToKana = romajiToKana,
@@ -165,7 +210,7 @@ class ModelessQwertyCompositionSession {
         )
     }
 
-    private fun recompute(
+    private fun recomputeLocked(
         nextRaw: String,
         leftContext: String,
         engine: RomajiEnglishBoundaryEngine?,
@@ -187,8 +232,8 @@ class ModelessQwertyCompositionSession {
         } else {
             null
         }
-        rawPrefix = nextRaw
-        lastResult = result
+        _rawPrefix = nextRaw
+        _lastResult = result
 
         val rendered = if (result != null && result.top1Spans.isNotEmpty()) {
             val tailSpan = result.top1Spans.last()
@@ -209,7 +254,7 @@ class ModelessQwertyCompositionSession {
             prevTailLang = BoundarySpanLang.RO
             romajiToKana(nextRaw, false)
         }
-        renderedPrefix = rendered
+        _renderedPrefix = rendered
         return ModelessRenderOutcome(
             rawPrefix = nextRaw,
             renderedPrefix = rendered,
@@ -218,36 +263,39 @@ class ModelessQwertyCompositionSession {
         )
     }
 
-    fun isHighConfidencePureEnglish(smartSpaceMarginOverride: Float? = null, engine: RomajiEnglishBoundaryEngine? = null): Boolean {
-        val res = lastResult ?: return false
+    fun isHighConfidencePureEnglish(
+        smartSpaceMarginOverride: Float? = null,
+        engine: RomajiEnglishBoundaryEngine? = null,
+    ): Boolean = synchronized(lock) {
+        val res = _lastResult ?: return false
         if (res.top1Spans.isEmpty()) return false
         if (res.top1Spans.any { it.lang == BoundarySpanLang.RO }) return false
         if (res.top1Spans.none { it.lang == BoundarySpanLang.EN }) return false
         val threshold = smartSpaceMarginOverride ?: engine?.thresholds?.smartSpaceMargin ?: 1.5f
-        return res.calibratedMargin >= threshold
+        res.calibratedMargin >= threshold
     }
 
     /**
      * Returns the English/Romaji token at the end or within [rawPrefix] suitable for quick
      * dynamic rule registration from a candidate long-press menu.
      */
-    fun primaryAsciiRuleCandidate(): Pair<String, BoundarySpanLang>? {
-        val res = lastResult ?: return null
+    fun primaryAsciiRuleCandidate(): Pair<String, BoundarySpanLang>? = synchronized(lock) {
+        val res = _lastResult ?: return null
         val enSpan = res.top1Spans.lastOrNull { it.lang == BoundarySpanLang.EN }
         if (enSpan != null && enSpan.end > enSpan.start) {
-            val word = rawPrefix.substring(enSpan.start, enSpan.end)
+            val word = _rawPrefix.substring(enSpan.start, enSpan.end)
             if (RomajiEnglishBoundaryRuleRepository.normalizeWordKey(word) != null) {
                 return word to BoundarySpanLang.EN
             }
         }
         val roSpan = res.top1Spans.lastOrNull { it.lang == BoundarySpanLang.RO }
         if (roSpan != null && roSpan.end > roSpan.start) {
-            val word = rawPrefix.substring(roSpan.start, roSpan.end)
+            val word = _rawPrefix.substring(roSpan.start, roSpan.end)
             if (RomajiEnglishBoundaryRuleRepository.normalizeWordKey(word) != null) {
                 return word to BoundarySpanLang.RO
             }
         }
-        return null
+        null
     }
 
     companion object {
@@ -255,6 +303,9 @@ class ModelessQwertyCompositionSession {
 
         fun isAsciiPrintable(text: String): Boolean =
             text.all { it.code in 0x20..0x7E }
+
+        fun isModelessInputChar(ch: Char): Boolean =
+            ch.code in 0x21..0x7E
 
         fun renderSpans(
             raw: String,
@@ -275,18 +326,13 @@ class ModelessQwertyCompositionSession {
                 val isLast = (i == spans.lastIndex)
                 when (span.lang) {
                     BoundarySpanLang.RO -> {
-                        val nextPieceFirst = if (!isLast) raw.getOrNull(spans[i + 1].start)?.lowercaseChar() else null
-                        val flushN = if (isLast) {
-                            finalizeTrailingSpan
-                        } else {
-                            nextPieceFirst == null || nextPieceFirst !in "aiueoyn"
-                        }
+                        val flushN = !isLast || finalizeTrailingSpan
                         sb.append(romajiToKana(piece, flushN))
                     }
 
                     BoundarySpanLang.EN -> {
                         val allowCanon = canonicalCasingEnabled && (!isLast || finalizeTrailingSpan)
-                        if (allowCanon && piece.all { it in 'a'..'z' || it in '0'..'9' }) {
+                        if (allowCanon && piece.none { it in 'A'..'Z' }) {
                             val lower = piece.lowercase(Locale.ROOT)
                             val canon = engine?.canonicalForEnWord(lower)
                             sb.append(canon ?: piece)
