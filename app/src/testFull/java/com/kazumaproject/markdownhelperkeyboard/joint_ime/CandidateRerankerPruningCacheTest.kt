@@ -1,8 +1,13 @@
 package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_LEARNED_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassFlags
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -59,6 +64,36 @@ class CandidateRerankerPruningCacheTest {
         // Incomplete partition (kept + pruned != candidates.size) must miss safely
         val incomplete = entry.copy(prunedSurfaces = emptySet())
         assertNull(CandidateRerankerProvider.resolveRerankCacheOutcome(incomplete, candidates))
+    }
+
+    @Test
+    fun cachedExclusionsInvalidateWhenPruningProtectionChanges() {
+        val first = item("領域です", 5000)
+        val second = item("料域です", 7500)
+        val table = PosClassTable(
+            LongArray(10) { if (it == 7) PosClassFlags.PROPER_NOUN_PERSON else 0L },
+            ShortArray(10),
+        )
+        fun key(c: RerankCandidateInput) = CandidateRerankerProvider.buildRerankCacheKey(
+            "", "", first.reading, "standard", listOf(first, c), table,
+        )
+        fun pruned(c: RerankCandidateInput) = JointCandidateFusion.fuseAndRankWithPruning(
+            candidates = listOf(first, c),
+            lmScores = floatArrayOf(-8f, -17.5f),
+            posClassTable = table,
+        )!!.prunedSurfaces
+
+        assertEquals(setOf(second.surface), pruned(second))
+        for (protected in listOf(
+            second.candidate.copy(hasProperNounPerson = true),
+            second.candidate.copy(leftId = 7),
+            second.candidate.copy(type = CANDIDATE_TYPE_LEARNED_DICTIONARY),
+            second.candidate.copy(dictionaryOrigins = setOf(CandidateDictionaryOrigin.LEARNED_DICTIONARY)),
+        )) {
+            val updated = second.copy(candidate = protected)
+            assertTrue(pruned(updated).isEmpty())
+            assertNotEquals(key(second), key(updated))
+        }
     }
 
     @Test
