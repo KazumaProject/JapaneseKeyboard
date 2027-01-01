@@ -331,6 +331,7 @@ struct LatticeInput {
     const NativeMozcSegmenter* mozc_segmenter = nullptr;
     int32_t mozc_boundary_mode = 0;
     bool disable_early_standalone_break = false;
+    bool has_left_context = false;
     const NativePosClassTable* pos_class_table = nullptr;
     const uint16_t* input_utf16 = nullptr;
     int32_t input_len = 0;

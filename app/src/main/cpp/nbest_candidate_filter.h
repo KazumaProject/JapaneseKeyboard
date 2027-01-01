@@ -189,7 +189,7 @@ inline bool isAdjacentPairMorphotacticallyValid(uint64_t pfr, uint64_t fl) noexc
     if ((pfr & kVerbIndependent) != 0ULL && (pfr & kConjRenyo) != 0ULL && (fl & kCopulaDesuDa) != 0ULL) return false;
     if ((pfr & kContentNoun) != 0ULL && (fl & kVerbSuffix) != 0ULL) return false;
     if ((pfr & kNounPrefix) != 0ULL &&
-        (fl & (kContentNoun | kNounSuffix | kNonIndependent | kNumber | kVerb | kAdjective)) == 0ULL) {
+        (fl & (kFunc | kConjunction | kFiller | kVerbSuffix | kAdjectiveSuffix)) != 0ULL) {
         return false;
     }
     if ((pfr & kVerbPrefix) != 0ULL && (fl & kVerb) == 0ULL) return false;
@@ -223,7 +223,12 @@ struct Top1Edge {
 
 struct FilterState {
     bool has_top1 = false;
+    bool has_left_context = false;
     int32_t top_cost = 0;
+    int32_t top_int_syn = 0;
+    int32_t top_pref_pen = 0;
+    int32_t top_suff_pen = 0;
+    int32_t top_eos_cost = 0;
     int32_t top_syn_int = 0;
     int32_t top_syn_full = 0;
     int32_t top_raw_full = 0;
@@ -251,9 +256,14 @@ struct FilterState {
     std::vector<uint8_t> top_span_has_gen_suffix;
     std::vector<FilterNode> node_buf;
 
-    void begin(int32_t n_requested, const uint16_t* input_u16, int32_t input_len) {
+    void begin(int32_t n_requested, const uint16_t* input_u16, int32_t input_len, bool has_left_ctx = false) {
         has_top1 = false;
+        has_left_context = has_left_ctx;
         top_cost = 0;
+        top_int_syn = 0;
+        top_pref_pen = 0;
+        top_suff_pen = 0;
+        top_eos_cost = 0;
         top_syn_int = 0;
         top_syn_full = 0;
         top_raw_full = 0;
@@ -287,6 +297,11 @@ struct FilterState {
 
     void reset() {
         has_top1 = false;
+        has_left_context = false;
+        top_int_syn = 0;
+        top_pref_pen = 0;
+        top_suff_pen = 0;
+        top_eos_cost = 0;
         top_is_pure_kata = false;
         top_spans.clear();
         top_edges.clear();
@@ -320,6 +335,12 @@ inline int32_t hardStopDelta(bool top_has_idiom, int32_t top_bunsetsu_count) noe
     return base + detail::kHardStopPerBunsetsu * steps;
 }
 
+inline bool isArabicFollowable(uint64_t flags) noexcept {
+    using namespace pos_flags;
+    return (flags & kNumber) != 0ULL ||
+        ((flags & kNounSuffix) != 0ULL && (flags & kPersonSuffix) == 0ULL);
+}
+
 inline bool passesTop1HardMorphotactics(
     const FilterNode* nodes,
     size_t m,
@@ -348,7 +369,7 @@ inline bool passesTop1HardMorphotactics(
         if (m >= 2 && (fl & kFiller) != 0ULL) return false;
         if (!input_has_digit && (fr & kNumberArabic) != 0ULL && i + 1 < m) {
             const uint64_t next_flags = pos_table->flagsFor(nodes[i + 1].l);
-            if ((next_flags & (kNumber | kCounterSuffix)) == 0ULL) return false;
+            if (!isArabicFollowable(next_flags)) return false;
         }
         if (i > 0) {
             const FilterNode& prev = nodes[i - 1];
@@ -398,7 +419,7 @@ inline bool isChunkHardValid(
         if ((fl & kAlienFunc) != 0ULL) return false;
         if (!input_has_digit && (fr & kNumberArabic) != 0ULL && i + 1 < m) {
             const uint64_t next_flags = pos_table->flagsFor(nodes[i + 1].l);
-            if ((next_flags & (kNumber | kCounterSuffix)) == 0ULL) return false;
+            if (!isArabicFollowable(next_flags)) return false;
         }
         if (i > 0) {
             const FilterNode& prev = nodes[i - 1];
@@ -421,7 +442,9 @@ inline bool isCounterTerminatedArabicRun(
     while (j < m && (pos_table->flagsFor(nodes[j].l) & kNumber) != 0ULL) {
         ++j;
     }
-    return j < m && (pos_table->flagsFor(nodes[j].l) & kCounterSuffix) != 0ULL;
+    if (j >= m) return false;
+    const uint64_t end_flags = pos_table->flagsFor(nodes[j].l);
+    return (end_flags & kNounSuffix) != 0ULL && (end_flags & kPersonSuffix) == 0ULL;
 }
 
 inline void recordTop1(
@@ -452,6 +475,10 @@ inline void recordTop1(
     st.top_tango_buf.clear();
 
     if (m == 0) {
+        st.top_int_syn = 0;
+        st.top_pref_pen = 0;
+        st.top_suff_pen = 0;
+        st.top_eos_cost = 0;
         st.top_syn_int = 0;
         st.top_syn_full = 0;
         st.top_raw_full = 0;
@@ -533,8 +560,12 @@ inline void recordTop1(
     const int32_t bos_base = pos_table ? pos_table->baselineInCostFor(nodes[0].l) : 0;
     const int32_t bos_syn = std::max(0, bos_cost - bos_base);
     st.top_bunsetsu_count = b_count;
-    st.top_syn_int = int_syn + eos_cost + pref_pen + suff_pen;
-    st.top_syn_full = bos_syn + st.top_syn_int;
+    st.top_int_syn = int_syn;
+    st.top_pref_pen = pref_pen;
+    st.top_suff_pen = suff_pen;
+    st.top_eos_cost = eos_cost;
+    st.top_syn_int = int_syn + eos_cost + suff_pen;
+    st.top_syn_full = bos_syn + pref_pen + st.top_syn_int;
     st.top_raw_full = bos_cost + int_raw + eos_cost + pref_pen + suff_pen;
 }
 
@@ -602,8 +633,10 @@ inline Verdict evaluateCandidate(
 
     if (is_standalone_unigram || all_ul) return Verdict::kGood;
 
+    const int32_t boundary_hard_stop_slack = (st.has_left_context ? 3000 : 0) +
+        ((pos_table && input_u16 && input_len >= 6 && (st.top_last_flags & kFunc) == 0ULL && st.top_node_count >= 2) ? 3000 : 0);
     if (count_trial_and_allow_stop && allow_stop_enumeration && !has_any_ul && st.top_node_count >= 2) {
-        if (dc > hardStopDelta(st.top_has_idiom, st.top_bunsetsu_count)) {
+        if (dc > hardStopDelta(st.top_has_idiom, st.top_bunsetsu_count) + boundary_hard_stop_slack) {
             return Verdict::kStopEnumeration;
         }
     }
@@ -689,7 +722,7 @@ inline Verdict evaluateCandidate(
                     }
                     if (i == 0 && !has_any_ul) {
                         const uint64_t t0f = st.top_first_flags;
-                        if (m >= 2 && (fl & kParticle) != 0ULL && (t0f & kParticle) == 0ULL) {
+                        if (!st.has_left_context && m >= 2 && (fl & kParticle) != 0ULL && (t0f & kParticle) == 0ULL) {
                             return Verdict::kBadCandidate;
                         }
                         const uint64_t hard_suffix = kVerbSuffix | kAdjectiveSuffix | kCounterSuffix | kPersonSuffix | kRegionSuffix;
@@ -706,7 +739,7 @@ inline Verdict evaluateCandidate(
                     if (!st.input_has_digit && (fr & kNumberArabic) != 0ULL) {
                         if (i + 1 < m) {
                             const uint64_t next_flags = pos_table->flagsFor(nodes[i + 1].l);
-                            if ((next_flags & (kNumber | kCounterSuffix)) == 0ULL) {
+                            if (!isArabicFollowable(next_flags)) {
                                 return Verdict::kBadCandidate;
                             }
                         }
@@ -814,12 +847,34 @@ inline Verdict evaluateCandidate(
     const int32_t eos_cost = conn->cost(nodes[m - 1].r, 0);
     const int32_t bos_base = pos_table ? pos_table->baselineInCostFor(nodes[0].l) : 0;
     const int32_t bos_syn = std::max(0, bos_cost - bos_base);
-    const int32_t syn_int = int_syn + eos_cost + pref_pen + suff_pen;
-    const int32_t syn_full = bos_syn + syn_int;
+    const uint64_t bos_flags = pos_table ? pos_table->flagsFor(nodes[0].l) : 0ULL;
+    const bool bos_is_func_continuation = st.has_left_context && pos_table != nullptr &&
+        (bos_flags & (kParticle | kAuxiliaryVerb)) != 0ULL;
+    const int32_t bos_pref_discount = bos_is_func_continuation ? std::max(0, pref_pen - st.top_pref_pen) : 0;
+    const FilterNode& last_node = nodes[m - 1];
+    const uint64_t last_flags_l = pos_table ? pos_table->flagsFor(last_node.l) : 0ULL;
+    const uint64_t last_flags_r = pos_table ? pos_table->flagsFor(last_node.r) : 0ULL;
+    const bool is_mid_typing_predicate_stem = pos_table != nullptr &&
+        m >= 2 &&
+        input_u16 != nullptr &&
+        input_len >= 6 &&
+        (st.top_last_flags & kFunc) == 0ULL &&
+        last_node.tango_len >= 2 &&
+        (last_flags_l & (kVerbIndependent | kAdjective)) != 0ULL &&
+        (last_flags_r & (kConjTaConn | kConjUConn)) != 0ULL;
+    const bool allow_mid_typing_eos_discount = is_mid_typing_predicate_stem &&
+        missing_func_count == 0 &&
+        (int_syn - st.top_int_syn) <= 1200;
+    const int32_t eos_suff_discount = allow_mid_typing_eos_discount ? std::max(0, suff_pen - st.top_suff_pen) : 0;
+    const int32_t eos_conn_discount = allow_mid_typing_eos_discount ? std::max(0, eos_cost - st.top_eos_cost) : 0;
+    const int32_t syn_int = int_syn + eos_cost + suff_pen;
+    const int32_t syn_full = bos_syn + pref_pen + syn_int;
     const int32_t raw_full = bos_cost + int_raw + eos_cost + pref_pen + suff_pen;
-    const int32_t dsyn_int = syn_int - st.top_syn_int;
-    const int32_t dsyn_full = syn_full - st.top_syn_full;
+    const int32_t raw_dsyn_int = syn_int - st.top_syn_int;
+    const int32_t dsyn_int = raw_dsyn_int - eos_suff_discount - eos_conn_discount;
+    const int32_t dsyn_full = (syn_full - st.top_syn_full) - bos_pref_discount - eos_suff_discount - eos_conn_discount;
     const int32_t draw_full = raw_full - st.top_raw_full;
+    const int32_t eff_dc = std::max(0, dc - bos_pref_discount - eos_suff_discount);
 
     // Clean-incumbent Omission / Flick-Typo guard (applies to both m == 1 and m >= 2).
     const bool is_noisy_edit = (cand_mask & (kCorrOmission | kCorrFlick)) != 0;
@@ -827,7 +882,7 @@ inline Verdict evaluateCandidate(
         if (missing_func_count > 0 && dc >= detail::kTypoCleanFuncLossMinDc) {
             return Verdict::kBadCandidate;
         }
-        if (dc > detail::kTypoCleanMaxDc || (pos_table && dsyn_int > detail::kTypoCleanMaxDsynInt && dc > detail::kTypoCleanHighSynMaxDc)) {
+        if (dc > detail::kTypoCleanMaxDc || (pos_table && raw_dsyn_int > detail::kTypoCleanMaxDsynInt && dc > detail::kTypoCleanHighSynMaxDc)) {
             return Verdict::kBadCandidate;
         }
     }
@@ -870,7 +925,6 @@ inline Verdict evaluateCandidate(
     }
 
     // --- 1C. Normalized 2D (ΔC, ΔS_syn) Envelope ---
-    const uint64_t bos_flags = pos_table ? pos_table->flagsFor(nodes[0].l) : 0ULL;
     const bool bos_is_standalone_affix = pos_table &&
         nodes[0].l == nodes[0].r &&
         (bos_flags & (kPrefix | kNounSuffix)) != 0ULL;
@@ -883,7 +937,7 @@ inline Verdict evaluateCandidate(
         const int32_t cap = detail::kSameStructCapBase +
             detail::kSameStructCapPerBunsetsu * b_steps +
             (cand_has_person ? detail::kSameStructPersonBonus : 0);
-        if (dc > cap) return Verdict::kBadCandidate;
+        if (eff_dc > cap) return Verdict::kBadCandidate;
     } else {
         if (has_normalized_syn) {
             const int32_t max_dsyn = st.top_has_idiom
@@ -898,7 +952,7 @@ inline Verdict evaluateCandidate(
             detail::kDiffJointCapPerBunsetsu * b_steps +
             idiom_bonus;
         const int32_t syn_pen = (has_normalized_syn && eff_dsyn > 0) ? (eff_dsyn / 2) : 0;
-        if (dc + syn_pen > joint_cap) return Verdict::kBadCandidate;
+        if (eff_dc + syn_pen > joint_cap) return Verdict::kBadCandidate;
     }
 
     return Verdict::kGood;

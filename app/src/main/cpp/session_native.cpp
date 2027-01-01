@@ -5551,7 +5551,8 @@ void NativeConversionSession::solveRich(
     int32_t homophone_requested_n,
     bool collect_chunk_lattice,
     bool run_native_tail_pred,
-    int32_t tail_pred_lookahead
+    int32_t tail_pred_lookahead,
+    bool has_left_context
 ) {
     const auto t0 = Clock::now();
     out.cancelled = false;
@@ -5569,6 +5570,7 @@ void NativeConversionSession::solveRich(
     out.source_masks.clear();
     out.correction_masks.clear();
     out.tail_incomplete.clear();
+    out.has_proper_noun_person.clear();
     out.sys_ngram_matched.clear();
     out.cand_cat_offsets.clear();
     out.cand_cat_ids.clear();
@@ -5643,8 +5645,14 @@ void NativeConversionSession::solveRich(
         int32_t src_mask = 0;
         int32_t corr_mask = 0;
         int32_t cur_pos = 0;
+        uint8_t has_person = 0;
         for (size_t idx = 0; idx < path_nodes.size(); ++idx) {
             const int32_t nid = path_nodes[idx];
+            if (!has_person && pos_class_table_ != nullptr &&
+                (pos_class_table_->flagsFor(static_cast<int32_t>(node_l_[nid])) &
+                 converter_native::pos_flags::kProperNounPerson) != 0ULL) {
+                has_person = 1;
+            }
             const uint16_t* tptr = nullptr;
             int32_t tlen = 0;
             getTangoSpan(nid, tptr, tlen);
@@ -5701,6 +5709,7 @@ void NativeConversionSession::solveRich(
             }
         }
         out.tail_incomplete.push_back(tail_inc);
+        out.has_proper_noun_person.push_back(has_person);
         out.sys_ngram_matched.push_back(sys_hit);
         if (track_cats) {
             const size_t cat_start = out.cand_cat_ids.size();
@@ -5886,7 +5895,7 @@ void NativeConversionSession::solveRich(
     sc.pool.clear();
     sc.found_path_ids.clear();
     sc.rejected_path_ids.clear();
-    sc.filter_state.begin(n_best, input_u16_.data(), L);
+    sc.filter_state.begin(n_best, input_u16_.data(), L, has_left_context);
 
     const bool use_lex = (lex_ != nullptr && lex_->isReady());
     uint64_t* ccache = local_conn_cache_.data();

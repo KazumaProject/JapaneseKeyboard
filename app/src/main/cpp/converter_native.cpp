@@ -975,7 +975,7 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
     scratch.pool.clear();
     scratch.found_path_ids.clear();
     scratch.rejected_path_ids.clear();
-    scratch.filter_state.begin(in.search_count, in.input_utf16, in.input_len);
+    scratch.filter_state.begin(in.search_count, in.input_utf16, in.input_len, in.has_left_context);
 
     out.path_node_ids.clear();
     out.path_offsets.clear();

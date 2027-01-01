@@ -626,6 +626,7 @@ class KanaKanjiEngine {
         val srcMask = rich.meta[2]
         val corrMask = rich.meta[3]
         val tailInc = (rich.meta[4] and 1) != 0
+        val hasPerson = (rich.meta[4] and 16) != 0
         val cats = decodeResidentCategories(rich.candCatsFlat, 1, 0)
 
         val segs = ArrayList<CandidateConversionSegment>()
@@ -663,6 +664,7 @@ class KanaKanjiEngine {
             dictionaryCategories = cats,
             conversionSegments = segs,
             fullLength = input.length,
+            hasProperNounPerson = hasPerson,
         )
         return NumeralCounterOrthography.normalize(input, listOf(base)).firstOrNull() ?: base
     }
@@ -1210,6 +1212,7 @@ class KanaKanjiEngine {
         normalizeNumeralCounter: Boolean = true,
         allowTailPrediction: Boolean = true,
         learningStrength: LearningStrength = LearningStrength.HIGH,
+        hasLeftContext: Boolean = false,
     ): BunsetsuCandidateResult? {
         val bridge = com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
         if (bridge.disableResidentSessionForTest || !bridge.isAvailable) return null
@@ -1344,6 +1347,7 @@ class KanaKanjiEngine {
                 runNativeTailPred = runNativeTailPred,
                 tailPredLookahead = predictionConfig.normalizedLookaheadCharacterCount,
                 inputHint = input,
+                hasLeftContext = hasLeftContext,
             ) ?: run {
                 currentCoroutineContext().ensureActive()
                 if (expectedRevision != 0L && session.lastSolveWasCancelled) {
@@ -1421,6 +1425,7 @@ class KanaKanjiEngine {
                 val corrMask = rich.meta[i * 5 + 3]
                 val metaFlags = rich.meta[i * 5 + 4]
                 val tailInc = (metaFlags and 1) != 0
+                val hasPerson = (metaFlags and 16) != 0
 
                 var sysHit = usedNativeSysNgram && (metaFlags and 2) != 0
                 val nativeStandaloneHit = usedNativeSysNgram && (metaFlags and 4) != 0
@@ -1586,6 +1591,7 @@ class KanaKanjiEngine {
                         dictionaryCategories = decodeResidentCategories(rich.candCatsFlat, count, i),
                         standaloneUnigramMatched = if (usedNativeSysNgram) nativeStandaloneHit else (!bunsetsuSeparation && sysHit),
                         fullLength = input.length,
+                        hasProperNounPerson = hasPerson,
                     )
                 )
             }
@@ -3193,6 +3199,7 @@ class KanaKanjiEngine {
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
         expectedRevision: Long = 0L,
         learningStrength: LearningStrength = LearningStrength.HIGH,
+        hasLeftContext: Boolean = false,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
         lastResidentExactHit = false
@@ -3216,6 +3223,7 @@ class KanaKanjiEngine {
             spatialPriors = spatialPriors,
             chunkLatticeCollector = chunkLatticeCollector,
             expectedRevision = expectedRevision,
+            hasLeftContext = hasLeftContext,
             normalizeNumeralCounter = true,
         )?.candidates
         val resultNBestFinalDeferred: List<Candidate> = residentFastCandidates ?: run {
@@ -3275,6 +3283,7 @@ class KanaKanjiEngine {
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
                 chunkLatticeCollector = chunkLatticeCollector,
+                hasLeftContext = hasLeftContext,
             )
             val promotedNBest = if (predictionConfig.japanesePredictionEnabled) {
                 TailPredictionPromotionPolicy.apply(input, rawNBest, predictionConfig.aggressiveness, n)
@@ -3449,6 +3458,7 @@ class KanaKanjiEngine {
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
         expectedRevision: Long = 0L,
         learningStrength: LearningStrength = LearningStrength.HIGH,
+        hasLeftContext: Boolean = false,
     ): BunsetsuCandidateResult {
         val conversionContext = currentCoroutineContext()
         lastResidentExactHit = false
@@ -3472,6 +3482,7 @@ class KanaKanjiEngine {
             spatialPriors = spatialPriors,
             chunkLatticeCollector = chunkLatticeCollector,
             expectedRevision = expectedRevision,
+            hasLeftContext = hasLeftContext,
         )
         val resultNBestFinalDeferred: BunsetsuCandidateResult = residentFastResult ?: run {
         val tailConnMatrix = if (predictionConfig.japanesePredictionEnabled && ::connectionMatrix.isInitialized) {
@@ -3532,6 +3543,7 @@ class KanaKanjiEngine {
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
                 chunkLatticeCollector = chunkLatticeCollector,
+                hasLeftContext = hasLeftContext,
             )
             val promotedCandidates = if (predictionConfig.japanesePredictionEnabled) {
                 TailPredictionPromotionPolicy.apply(
@@ -3726,6 +3738,7 @@ class KanaKanjiEngine {
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
         expectedRevision: Long = 0L,
         learningStrength: LearningStrength = LearningStrength.HIGH,
+        hasLeftContext: Boolean = false,
     ): BunsetsuCandidateResult {
         val conversionContext = currentCoroutineContext()
         lastResidentExactHit = false
@@ -3749,6 +3762,7 @@ class KanaKanjiEngine {
             spatialPriors = spatialPriors,
             chunkLatticeCollector = chunkLatticeCollector,
             expectedRevision = expectedRevision,
+            hasLeftContext = hasLeftContext,
         )
         val resultNBestFinalDeferred: BunsetsuCandidateResult = residentFastResult ?: run {
         val tailConnMatrix = if (predictionConfig.japanesePredictionEnabled && ::connectionMatrix.isInitialized) {
@@ -3809,6 +3823,7 @@ class KanaKanjiEngine {
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
                 chunkLatticeCollector = chunkLatticeCollector,
+                hasLeftContext = hasLeftContext,
             )
             val promotedCandidates = if (predictionConfig.japanesePredictionEnabled) {
                 TailPredictionPromotionPolicy.apply(
@@ -4003,6 +4018,7 @@ class KanaKanjiEngine {
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
         expectedRevision: Long = 0L,
         learningStrength: LearningStrength = LearningStrength.HIGH,
+        hasLeftContext: Boolean = false,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
         lastResidentExactHit = false
@@ -4026,6 +4042,7 @@ class KanaKanjiEngine {
             spatialPriors = spatialPriors,
             chunkLatticeCollector = chunkLatticeCollector,
             expectedRevision = expectedRevision,
+            hasLeftContext = hasLeftContext,
             normalizeNumeralCounter = true,
         )?.candidates
         val resultNBestFinalDeferred: List<Candidate> = residentFastCandidates ?: run {
@@ -4085,6 +4102,7 @@ class KanaKanjiEngine {
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
                 chunkLatticeCollector = chunkLatticeCollector,
+                hasLeftContext = hasLeftContext,
             )
             val promotedNBest = if (predictionConfig.japanesePredictionEnabled) {
                 TailPredictionPromotionPolicy.apply(input, rawNBest, predictionConfig.aggressiveness, n)
@@ -4452,6 +4470,7 @@ class KanaKanjiEngine {
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
         expectedRevision: Long = 0L,
         learningStrength: LearningStrength = LearningStrength.HIGH,
+        hasLeftContext: Boolean = false,
     ): List<Candidate> {
         val conversionContext = currentCoroutineContext()
         lastResidentExactHit = false
@@ -4475,6 +4494,7 @@ class KanaKanjiEngine {
             spatialPriors = spatialPriors,
             chunkLatticeCollector = chunkLatticeCollector,
             expectedRevision = expectedRevision,
+            hasLeftContext = hasLeftContext,
             normalizeNumeralCounter = true,
             allowTailPrediction = false,
         )?.candidates
@@ -4517,6 +4537,7 @@ class KanaKanjiEngine {
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
                 chunkLatticeCollector = chunkLatticeCollector,
+                hasLeftContext = hasLeftContext,
             )
             normalizeNumeralBunsetsuCandidates(
                 input = input,
@@ -4684,6 +4705,7 @@ class KanaKanjiEngine {
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
         expectedRevision: Long = 0L,
         learningStrength: LearningStrength = LearningStrength.HIGH,
+        hasLeftContext: Boolean = false,
     ): BunsetsuCandidateResult {
         val conversionContext = currentCoroutineContext()
         lastResidentExactHit = false
@@ -4708,6 +4730,7 @@ class KanaKanjiEngine {
             chunkLatticeCollector = chunkLatticeCollector,
             expectedRevision = expectedRevision,
             allowTailPrediction = false,
+            hasLeftContext = hasLeftContext,
         )
         val resultNBestFinalDeferred: BunsetsuCandidateResult = residentFastResult ?: run {
         val classified = activeClassifiedSnapshot(enabledDictionaryCategories)
@@ -4761,6 +4784,7 @@ class KanaKanjiEngine {
                 sessionState = incrementalSessionState?.pathState,
                 candidateSegmentCollector = candidateSegmentCollector,
                 chunkLatticeCollector = chunkLatticeCollector,
+                hasLeftContext = hasLeftContext,
             )
             val (normalizedCandidates, normalizedSplits) = normalizeNumeralBunsetsuCandidates(
                 input = input,

@@ -329,6 +329,7 @@ object ConverterNativeBridge {
         collectChunkLattice: Boolean,
         runNativeTailPred: Boolean,
         tailPredLookahead: Int,
+        hasLeftContext: Boolean = false,
     ): Array<Any>?
 
     external fun nativeCreateKds2Bundle(
@@ -1507,7 +1508,7 @@ object ConverterNativeBridge {
     data class NativeRichSolveResult(
         val surfaces: Array<String>,
         val yomis: Array<String>,
-        val meta: IntArray, // 5 ints per candidate: cost, (l<<16)|(r&0xFFFF), srcMask, corrMask, flags(bit0=tailInc, bit1=sysNgramHit, bit2=standaloneHit, bit3=best1StrictUnique)
+        val meta: IntArray, // 5 ints per candidate: cost, (l<<16)|(r&0xFFFF), srcMask, corrMask, flags(bit0=tailInc, bit1=sysNgramHit, bit2=standaloneHit, bit3=best1StrictUnique, bit4=hasProperNounPerson)
         val splitsFlat: IntArray?,
         val segBounds: IntArray?,
         val segTangos: Array<String>?,
@@ -2265,6 +2266,7 @@ object ConverterNativeBridge {
             runNativeTailPred: Boolean = false,
             tailPredLookahead: Int = 3,
             inputHint: String? = null,
+            hasLeftContext: Boolean = false,
         ): NativeRichSolveResult? {
             if (handle == 0L || !isAvailable) return null
             val useNativeSysNgram = systemNgramDict != null && (sysNgramReturnLimit > 0 || runNativeTailPred)
@@ -2306,6 +2308,7 @@ object ConverterNativeBridge {
                             collectChunkLattice = collectChunkLattice,
                             runNativeTailPred = runNativeTailPred,
                             tailPredLookahead = tailPredLookahead,
+                            hasLeftContext = hasLeftContext,
                         )
                     }
                 } ?: run {

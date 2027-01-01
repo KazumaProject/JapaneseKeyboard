@@ -103,7 +103,12 @@ internal object NBestCandidateFilter {
      */
     class FilterState {
         var hasTop1: Boolean = false
+        var hasLeftContext: Boolean = false
         var topCost: Int = 0
+        var topIntSyn: Int = 0
+        var topPrefPen: Int = 0
+        var topSuffPen: Int = 0
+        var topEosCost: Int = 0
         var topSynInt: Int = 0
         var topSynFull: Int = 0
         var topRawFull: Int = 0
@@ -136,9 +141,15 @@ internal object NBestCandidateFilter {
         fun begin(
             nRequested: Int,
             originalInput: String?,
+            hasLeftContext: Boolean = false,
         ) {
             hasTop1 = false
+            this.hasLeftContext = hasLeftContext
             topCost = 0
+            topIntSyn = 0
+            topPrefPen = 0
+            topSuffPen = 0
+            topEosCost = 0
             topSynInt = 0
             topSynFull = 0
             topRawFull = 0
@@ -171,6 +182,11 @@ internal object NBestCandidateFilter {
 
         fun reset() {
             hasTop1 = false
+            hasLeftContext = false
+            topIntSyn = 0
+            topPrefPen = 0
+            topSuffPen = 0
+            topEosCost = 0
             topIsPureKata = false
             topSpanCount = 0
             topEdgeCount = 0
@@ -279,6 +295,26 @@ internal object NBestCandidateFilter {
     private fun isNaiKanjiSwap(topTango: String, candTango: String): Boolean =
         topTango == "ない" && candTango == "無い"
 
+    fun isMidSentenceLeftContext(leftContext: String?): Boolean {
+        if (leftContext.isNullOrEmpty()) return false
+        var end = leftContext.length
+        while (end > 0 && leftContext[end - 1].isWhitespace()) {
+            end--
+        }
+        if (end == 0) return false
+        return when (leftContext[end - 1]) {
+            '。', '、', '！', '？', '!', '?', '.', ',',
+            '「', '『', '（', '(', '[', '【', '・',
+            '：', ':', '；', ';', '…', '—', '─', '\n', '\r',
+            -> false
+            else -> true
+        }
+    }
+
+    private fun isArabicFollowable(flags: Long): Boolean =
+        (flags and PosClassFlags.NUMBER) != 0L ||
+            ((flags and PosClassFlags.NOUN_SUFFIX) != 0L && (flags and PosClassFlags.PERSON_SUFFIX) == 0L)
+
     private fun isCounterTerminatedArabicRun(
         nodes: List<Node>,
         idx: Int,
@@ -288,7 +324,10 @@ internal object NBestCandidateFilter {
         while (j < nodes.size && (posClassTable.flagsFor(nodes[j].l.toInt()) and PosClassFlags.NUMBER) != 0L) {
             j++
         }
-        return j < nodes.size && (posClassTable.flagsFor(nodes[j].l.toInt()) and PosClassFlags.COUNTER_SUFFIX) != 0L
+        if (j >= nodes.size) return false
+        val endFlags = posClassTable.flagsFor(nodes[j].l.toInt())
+        return (endFlags and PosClassFlags.NOUN_SUFFIX) != 0L &&
+            (endFlags and PosClassFlags.PERSON_SUFFIX) == 0L
     }
 
     private fun normalizedSourceMask(node: Node): Int = when (node.candidateSource) {
@@ -364,7 +403,7 @@ internal object NBestCandidateFilter {
             if (m >= 2 && (fl and PosClassFlags.FILLER) != 0L) return false
             if (!inputHasDigit && (fr and PosClassFlags.NUMBER_ARABIC) != 0L && i + 1 < m) {
                 val nextFlags = posClassTable.flagsFor(nodes[i + 1].l.toInt())
-                if ((nextFlags and (PosClassFlags.NUMBER or PosClassFlags.COUNTER_SUFFIX)) == 0L) {
+                if (!isArabicFollowable(nextFlags)) {
                     return false
                 }
             }
@@ -422,7 +461,7 @@ internal object NBestCandidateFilter {
             if ((fl and PosClassFlags.ALIEN_FUNC) != 0L) return false
             if (!inputHasDigit && (fr and PosClassFlags.NUMBER_ARABIC) != 0L && i + 1 < m) {
                 val nextFlags = posClassTable.flagsFor(nodes[i + 1].l.toInt())
-                if ((nextFlags and (PosClassFlags.NUMBER or PosClassFlags.COUNTER_SUFFIX)) == 0L) {
+                if (!isArabicFollowable(nextFlags)) {
                     return false
                 }
             }
@@ -471,7 +510,7 @@ internal object NBestCandidateFilter {
         }
         if ((pfr and PosClassFlags.CONTENT_NOUN) != 0L && (fl and PosClassFlags.VERB_SUFFIX) != 0L) return false
         if ((pfr and PosClassFlags.NOUN_PREFIX) != 0L &&
-            (fl and (PosClassFlags.CONTENT_NOUN or PosClassFlags.NOUN_SUFFIX or PosClassFlags.NON_INDEPENDENT or PosClassFlags.NUMBER or PosClassFlags.VERB or PosClassFlags.ADJECTIVE)) == 0L
+            (fl and (PosClassFlags.FUNC or PosClassFlags.CONJUNCTION or PosClassFlags.FILLER or PosClassFlags.VERB_SUFFIX or PosClassFlags.ADJECTIVE_SUFFIX)) != 0L
         ) {
             return false
         }
@@ -508,6 +547,10 @@ internal object NBestCandidateFilter {
         state.topLastFlags = 0L
 
         if (m == 0) {
+            state.topIntSyn = 0
+            state.topPrefPen = 0
+            state.topSuffPen = 0
+            state.topEosCost = 0
             state.topSynInt = 0
             state.topSynFull = 0
             state.topRawFull = 0
@@ -590,8 +633,12 @@ internal object NBestCandidateFilter {
         val bosBase = posClassTable?.baselineInCostFor(nodes[0].l.toInt()) ?: 0
         val bosSyn = (bosCost - bosBase).coerceAtLeast(0)
         state.topBunsetsuCount = bCount
-        state.topSynInt = intSyn + eosCost + prefPen + suffPen
-        state.topSynFull = bosSyn + state.topSynInt
+        state.topIntSyn = intSyn
+        state.topPrefPen = prefPen
+        state.topSuffPen = suffPen
+        state.topEosCost = eosCost
+        state.topSynInt = intSyn + eosCost + suffPen
+        state.topSynFull = bosSyn + prefPen + state.topSynInt
         state.topRawFull = bosCost + intRaw + eosCost + prefPen + suffPen
     }
 
@@ -662,8 +709,16 @@ internal object NBestCandidateFilter {
         val isFullProtected = isStandaloneUnigram || allUserOrLearned
         if (isFullProtected) return Verdict.GOOD
 
+        val boundaryHardStopSlack = (if (state.hasLeftContext) 3000 else 0) +
+            (if (posClassTable != null && originalInput != null && originalInput.length >= 6 &&
+                (state.topLastFlags and PosClassFlags.FUNC) == 0L && state.topNodeCount >= 2
+            ) {
+                3000
+            } else {
+                0
+            })
         if (countTrialAndAllowStop && allowStopEnumeration && !hasAnyUserOrLearned && state.topNodeCount >= 2) {
-            val hardStop = hardStopDelta(state.topHasIdiom, state.topBunsetsuCount)
+            val hardStop = hardStopDelta(state.topHasIdiom, state.topBunsetsuCount) + boundaryHardStopSlack
             if (dc > hardStop) return Verdict.STOP_ENUMERATION
         }
 
@@ -753,7 +808,7 @@ internal object NBestCandidateFilter {
                         }
                         if (i == 0 && !hasAnyUserOrLearned) {
                             val t0f = state.topFirstFlags
-                            if (m >= 2 && (fl and PosClassFlags.PARTICLE) != 0L && (t0f and PosClassFlags.PARTICLE) == 0L) {
+                            if (!state.hasLeftContext && m >= 2 && (fl and PosClassFlags.PARTICLE) != 0L && (t0f and PosClassFlags.PARTICLE) == 0L) {
                                 return Verdict.BAD_CANDIDATE
                             }
                             val hardSuffixMask = PosClassFlags.VERB_SUFFIX or
@@ -777,7 +832,7 @@ internal object NBestCandidateFilter {
                         if (!state.inputHasDigit && (fr and PosClassFlags.NUMBER_ARABIC) != 0L) {
                             if (i + 1 < m) {
                                 val nextFlags = posClassTable.flagsFor(nodes[i + 1].l.toInt())
-                                if ((nextFlags and (PosClassFlags.NUMBER or PosClassFlags.COUNTER_SUFFIX)) == 0L) {
+                                if (!isArabicFollowable(nextFlags)) {
                                     return Verdict.BAD_CANDIDATE
                                 }
                             }
@@ -901,12 +956,35 @@ internal object NBestCandidateFilter {
         val eosCost = connectionMatrix.cost(nodes[m - 1].r.toInt(), 0)
         val bosBase = posClassTable?.baselineInCostFor(nodes[0].l.toInt()) ?: 0
         val bosSyn = (bosCost - bosBase).coerceAtLeast(0)
-        val synInt = intSyn + eosCost + prefPen + suffPen
-        val synFull = bosSyn + synInt
+        val bosFlags = posClassTable?.flagsFor(nodes[0].l.toInt()) ?: 0L
+        val bosIsFuncContinuation = state.hasLeftContext &&
+            posClassTable != null &&
+            (bosFlags and (PosClassFlags.PARTICLE or PosClassFlags.AUXILIARY_VERB)) != 0L
+        val bosPrefDiscount = if (bosIsFuncContinuation) (prefPen - state.topPrefPen).coerceAtLeast(0) else 0
+        val lastNode = nodes[m - 1]
+        val lastFlagsL = posClassTable?.flagsFor(lastNode.l.toInt()) ?: 0L
+        val lastFlagsR = posClassTable?.flagsFor(lastNode.r.toInt()) ?: 0L
+        val isMidTypingPredicateStem = posClassTable != null &&
+            m >= 2 &&
+            originalInput != null &&
+            originalInput.length >= 6 &&
+            (state.topLastFlags and PosClassFlags.FUNC) == 0L &&
+            lastNode.tango.length >= 2 &&
+            (lastFlagsL and (PosClassFlags.VERB_INDEPENDENT or PosClassFlags.ADJECTIVE)) != 0L &&
+            (lastFlagsR and (PosClassFlags.CONJ_TA_CONN or PosClassFlags.CONJ_U_CONN)) != 0L
+        val allowMidTypingEosDiscount = isMidTypingPredicateStem &&
+            missingFuncCount == 0 &&
+            (intSyn - state.topIntSyn) <= 1200
+        val eosSuffDiscount = if (allowMidTypingEosDiscount) (suffPen - state.topSuffPen).coerceAtLeast(0) else 0
+        val eosConnDiscount = if (allowMidTypingEosDiscount) (eosCost - state.topEosCost).coerceAtLeast(0) else 0
+        val synInt = intSyn + eosCost + suffPen
+        val synFull = bosSyn + prefPen + synInt
         val rawFull = bosCost + intRaw + eosCost + prefPen + suffPen
-        val dsynInt = synInt - state.topSynInt
-        val dsynFull = synFull - state.topSynFull
+        val rawDsynInt = synInt - state.topSynInt
+        val dsynInt = rawDsynInt - eosSuffDiscount - eosConnDiscount
+        val dsynFull = (synFull - state.topSynFull) - bosPrefDiscount - eosSuffDiscount - eosConnDiscount
         val drawFull = rawFull - state.topRawFull
+        val effDc = (dc - bosPrefDiscount - eosSuffDiscount).coerceAtLeast(0)
 
         // Clean-incumbent Omission / Flick-Typo guard (applies to both m == 1 and m >= 2).
         val isNoisyEdit = (candMask and (ConversionCorrection.OMISSION or ConversionCorrection.JAPANESE_FLICK)) != 0
@@ -914,7 +992,7 @@ internal object NBestCandidateFilter {
             if (missingFuncCount > 0 && dc >= TYPO_CLEAN_FUNC_LOSS_MIN_DC) {
                 return Verdict.BAD_CANDIDATE
             }
-            if (dc > TYPO_CLEAN_MAX_DC || (posClassTable != null && dsynInt > TYPO_CLEAN_MAX_DSYN_INT && dc > TYPO_CLEAN_HIGH_SYN_MAX_DC)) {
+            if (dc > TYPO_CLEAN_MAX_DC || (posClassTable != null && rawDsynInt > TYPO_CLEAN_MAX_DSYN_INT && dc > TYPO_CLEAN_HIGH_SYN_MAX_DC)) {
                 return Verdict.BAD_CANDIDATE
             }
         }
@@ -962,7 +1040,6 @@ internal object NBestCandidateFilter {
         }
 
         // --- 1C. Normalized 2D (ΔC, ΔS_syn) Envelope ---
-        val bosFlags = posClassTable?.flagsFor(nodes[0].l.toInt()) ?: 0L
         val bosIsStandaloneAffix = posClassTable != null &&
             nodes[0].l == nodes[0].r &&
             (bosFlags and (PosClassFlags.PREFIX or PosClassFlags.NOUN_SUFFIX)) != 0L
@@ -975,7 +1052,7 @@ internal object NBestCandidateFilter {
             val cap = SAME_STRUCT_CAP_BASE +
                 SAME_STRUCT_CAP_PER_BUNSETSU * bunsetsuSteps +
                 if (candHasPerson) SAME_STRUCT_PERSON_BONUS else 0
-            if (dc > cap) return Verdict.BAD_CANDIDATE
+            if (effDc > cap) return Verdict.BAD_CANDIDATE
         } else {
             if (hasNormalizedSyn) {
                 val maxDsyn = when {
@@ -994,7 +1071,7 @@ internal object NBestCandidateFilter {
                 DIFF_JOINT_CAP_PER_BUNSETSU * bunsetsuSteps +
                 idiomBonus
             val synPenalty = if (hasNormalizedSyn && effDsyn > 0) effDsyn / 2 else 0
-            if (dc + synPenalty > jointCap) return Verdict.BAD_CANDIDATE
+            if (effDc + synPenalty > jointCap) return Verdict.BAD_CANDIDATE
         }
 
         return Verdict.GOOD

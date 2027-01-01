@@ -31,7 +31,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.BeforeClass
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -48,6 +48,11 @@ import java.nio.channels.FileChannel
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class NBestCandidateFilterCorpusRegressionTest {
+
+    @Before
+    fun ensureInitialized() {
+        initSharedEngine()
+    }
 
     @After
     fun restoreFlags() {
@@ -75,6 +80,7 @@ class NBestCandidateFilterCorpusRegressionTest {
         userDict: UserDictionaryRepository = emptyUserDict,
         predictionConfig: PredictionConfig = PredictionConfig(),
         session: KanaKanjiConversionSession? = null,
+        hasLeftContext: Boolean = false,
     ): List<com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate> = runBlocking {
         val req = KanaKanjiQueryRequest(
             input = input,
@@ -92,6 +98,7 @@ class NBestCandidateFilterCorpusRegressionTest {
             beamWidth = 24,
             predictionConfig = predictionConfig,
             collectCandidateSegments = false,
+            hasLeftContext = hasLeftContext,
         )
         if (session != null) {
             val res = session.query(req)
@@ -602,6 +609,50 @@ class NBestCandidateFilterCorpusRegressionTest {
         assertTrue("Numeral+counter regressions:\n${failures.joinToString("\n")}", failures.isEmpty())
     }
 
+    @Test
+    fun corpusDim8_generalizedContextMidTypingPrefixAndArabicSuffix() {
+        val session = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
+        try {
+            // 1. Mid-sentence left context allows particle/auxiliary continuation without polluting BOS=false.
+            val midConst = queryCandidates("たけんぽうかいせいをただちに", n = 20, bunsetsu = true, session = session, hasLeftContext = true).map { it.string }
+            assertTrue("Expected た憲法改正を直ちに with hasLeftContext=true: $midConst", "た憲法改正を直ちに" in midConst)
+            val midParticle = queryCandidates("をみました", n = 20, bunsetsu = true, session = session, hasLeftContext = true).map { it.string }
+            assertTrue("Expected を見ました with hasLeftContext=true: $midParticle", "を見ました" in midParticle)
+            val bosTime = queryCandidates("にじかん", n = 20, bunsetsu = true, session = session, hasLeftContext = false).map { it.string }
+            assertEquals("BOS=false にじかん Rank #1", "2時間", bosTime.first())
+            assertFalse("BOS=false にじかん must not admit に時間: $bosTime", "に時間" in bosTime.take(5))
+
+            // 2. Mid-typing unfinished predicate stem (`len>=2`, `input>=6`, non-FUNC Top-1).
+            val unfinishedStem = queryCandidates("ゆくゆくはせいかいしんしゅつをもくろん", n = 20, bunsetsu = true, session = session).map { it.string }
+            assertTrue(
+                "Expected unfinished predicate stem ending with を目論ん: $unfinishedStem",
+                unfinishedStem.any { it.endsWith("を目論ん") && ("政界進出" in it || "正解進出" in it) },
+            )
+
+            // 3. NOUN_PREFIX + punctuation/bracket (e.g. 新・日本史, 超・入門, ド・ロ神父).
+            val shinNihon = queryCandidates("しん・にほんし", n = 20, bunsetsu = true, session = session).map { it.string }
+            assertTrue("Expected 新・日本史: $shinNihon", "新・日本史" in shinNihon)
+            val choNyumon = queryCandidates("ちょう・にゅうもん", n = 20, bunsetsu = true, session = session).map { it.string }
+            assertTrue("Expected 超・入門: $choNyumon", "超・入門" in choNyumon)
+            val doro = queryCandidates("ど・ろしんぷはおおうらてんしゅどうで「", n = 20, bunsetsu = true, session = session).map { it.string }
+            assertTrue("Expected ド・ロ神父は大浦天主堂で「: $doro", "ド・ロ神父は大浦天主堂で「" in doro)
+
+            // 4. NUMBER_ARABIC + general/region NOUN_SUFFIX (1駅, 3勝).
+            val ichiEki = queryCandidates("いちえきいく", n = 20, bunsetsu = true, session = session).map { it.string }
+            assertTrue("Expected 1駅行く or 一駅行く: $ichiEki", "1駅行く" in ichiEki || "一駅行く" in ichiEki)
+            val sanSho = queryCandidates("さんしょう", n = 20, bunsetsu = true, session = session).map { it.string }
+            assertTrue("Expected 3勝 or 三勝: $sanSho", "3勝" in sanSho || "三勝" in sanSho)
+
+            // 5. Precision guard: existing clean phrases remain clean.
+            val ryoiki = queryCandidates("りょういきです", n = 20, bunsetsu = true, session = session).map { it.string }
+            assertEquals("りょういきです Rank #1", "領域です", ryoiki.first())
+            val yotei = queryCandidates("よていです", n = 20, bunsetsu = true, session = session).map { it.string }
+            assertEquals("よていです Rank #1", "予定です", yotei.first())
+        } finally {
+            session.close()
+        }
+    }
+
     private class InMemoryUserWordDao(
         initialWords: List<UserWord> = emptyList(),
     ) : UserWordDao {
@@ -629,9 +680,8 @@ class NBestCandidateFilterCorpusRegressionTest {
         private lateinit var posClassTable: PosClassTable
         private lateinit var emptyUserDict: UserDictionaryRepository
 
-        @JvmStatic
-        @BeforeClass
-        fun setUp() {
+        private fun initSharedEngine() {
+            if (::engine.isInitialized) return
             val context = ApplicationProvider.getApplicationContext<Context>()
             val assetsDir = listOf(File("app/src/main/assets"), File("src/main/assets")).first { it.exists() }
             posClassTable = FileInputStream(File(assetsDir, "mozc/pos_class_table.dat")).use {

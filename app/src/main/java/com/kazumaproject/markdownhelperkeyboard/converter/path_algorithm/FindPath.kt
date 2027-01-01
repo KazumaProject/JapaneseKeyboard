@@ -21,6 +21,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcBoundaryCheck
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcBoundaryChecker
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcBoundaryMode
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassFlags
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import com.kazumaproject.markdownhelperkeyboard.converter.ngram.EmptySystemNgramDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.ngram.SystemNgramDictionary
@@ -1255,6 +1256,7 @@ class FindPath(
         sessionState: SessionState? = null,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         originalInput: String? = null,
+        hasLeftContext: Boolean = false,
     ): MutableList<Candidate> {
         val connectionMatrix = ConnectionMatrix.fromShortArray(connectionIds, connectionMatrixSize)
         return try {
@@ -1268,6 +1270,7 @@ class FindPath(
                 cancellationCheck = cancellationCheck,
                 sessionState = sessionState,
                 candidateSegmentCollector = candidateSegmentCollector,
+                hasLeftContext = hasLeftContext,
             )
         } finally {
             connectionMatrix.releaseNativeHandle()
@@ -1285,6 +1288,7 @@ class FindPath(
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         originalInput: String? = null,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
+        hasLeftContext: Boolean = false,
     ): MutableList<Candidate> {
         cancellationCheck()
         val effectiveBeamWidth = beamWidth.coerceAtLeast(1)
@@ -1372,6 +1376,7 @@ class FindPath(
                         originalInput = originalInput,
                         candidateSegmentCollector = candidateSegmentCollector,
                         chunkLatticeCollector = chunkLatticeCollector,
+                        hasLeftContext = hasLeftContext,
                     )
                 }
             }
@@ -1534,7 +1539,7 @@ class FindPath(
             mozcSegmenter = null,
             boundaryMode = null,
         )
-        searchScratch.filterState.begin(searchCount, originalInput)
+        searchScratch.filterState.begin(searchCount, originalInput, hasLeftContext)
         val pQueue = searchScratch.queue
 
         graph[length + 1]?.get(0)?.let { eos ->
@@ -1603,6 +1608,7 @@ class FindPath(
                     leftId = element.next?.node?.l,
                     rightId = lastRealNodeFromPath(element)?.r ?: element.next?.node?.r,
                     fullLength = length,
+                    hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
                 )
                 resultFinal.add(candidate)
                 if (isTailPred) tailPredCount++ else nonPredCount++
@@ -1839,6 +1845,7 @@ class FindPath(
         originalInput: String?,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)?,
+        hasLeftContext: Boolean = false,
     ): MutableList<Candidate>? {
         val numPositions = length + 2
         val posOffsets = IntArray(numPositions + 1)
@@ -1963,6 +1970,7 @@ class FindPath(
             ngramRuleScorer.requiredSuffixNodeCount,
             0,
             0,
+            if (hasLeftContext) 1 else 0,
         )
 
         val posClassTable = posClassTableProvider()
@@ -2088,7 +2096,7 @@ class FindPath(
         val seedPaths = if (n >= 8 && length >= 4) ArrayList<SeedNodePath>(MAX_HOMOPHONE_SEED_PATHS) else null
 
         val filterState = sessionState?.backwardSearchScratch?.filterState ?: NBestCandidateFilter.FilterState()
-        filterState.begin(searchCount, originalInput)
+        filterState.begin(searchCount, originalInput, hasLeftContext)
         var top1Recorded = false
         for (pi in 0 until numPaths) {
             val p0 = packed[outPathOffStart + pi]
@@ -2174,6 +2182,7 @@ class FindPath(
                     leftId = firstReal?.l,
                     rightId = realNodes.lastOrNull()?.r ?: firstReal?.r,
                     fullLength = length,
+                    hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
                 )
             )
             if (seedPaths != null && seedPaths.size < MAX_HOMOPHONE_SEED_PATHS && realNodes.size >= 2) {
@@ -2739,6 +2748,7 @@ class FindPath(
         sessionState: SessionState? = null,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         originalInput: String? = null,
+        hasLeftContext: Boolean = false,
     ): BunsetsuCandidateResult {
         val connectionMatrix = ConnectionMatrix.fromShortArray(connectionIds, connectionMatrixSize)
         return try {
@@ -2756,6 +2766,7 @@ class FindPath(
                 cancellationCheck = cancellationCheck,
                 sessionState = sessionState,
                 candidateSegmentCollector = candidateSegmentCollector,
+                hasLeftContext = hasLeftContext,
             )
         } finally {
             connectionMatrix.releaseNativeHandle()
@@ -2777,6 +2788,7 @@ class FindPath(
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>? = null,
         originalInput: String? = null,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)? = null,
+        hasLeftContext: Boolean = false,
     ): BunsetsuCandidateResult {
         cancellationCheck()
         val performanceState = sessionState?.takeIf { it.performanceProbeEnabled }
@@ -2903,6 +2915,7 @@ class FindPath(
                         originalInput = originalInput,
                         candidateSegmentCollector = candidateSegmentCollector,
                         chunkLatticeCollector = chunkLatticeCollector,
+                        hasLeftContext = hasLeftContext,
                         cancellationCheck = cancellationCheck,
                     )
                 }
@@ -3044,7 +3057,7 @@ class FindPath(
             mozcSegmenter = mozcSegmenter,
             boundaryMode = boundaryMode,
         )
-        searchScratch.filterState.begin(internalCandidateCount, originalInput)
+        searchScratch.filterState.begin(internalCandidateCount, originalInput, hasLeftContext)
         val pQueue = searchScratch.queue
 
         graph[length + 1]?.get(0)?.let {
@@ -3128,6 +3141,7 @@ class FindPath(
                     leftId = element.next?.node?.l,
                     rightId = lastRealNodeFromPath(element)?.r ?: element.next?.node?.r,
                     fullLength = length,
+                    hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
                 )
                 resultFinal.add(candidate)
                 if (isTailPred) tailPredCount++ else nonPredCount++
@@ -3617,6 +3631,7 @@ class FindPath(
                         leftId = node.first.next?.l,
                         rightId = lastRealNodeFromNode(node.first)?.r ?: node.first.next?.r,
                         fullLength = length,
+                        hasProperNounPerson = hasProperNounPersonFromNode(node.first, posClassTableProvider()),
                     )
                     resultFinal.add(candidate)
                 }
@@ -3789,6 +3804,7 @@ class FindPath(
         originalInput: String?,
         candidateSegmentCollector: MutableMap<String, List<CandidateConversionSegment>>?,
         chunkLatticeCollector: ((ChunkLattice) -> Unit)?,
+        hasLeftContext: Boolean = false,
         cancellationCheck: () -> Unit,
     ): BunsetsuCandidateResult? {
         val mozcHandle = mozcSegmenter?.nativeHandle ?: 0L
@@ -3939,6 +3955,7 @@ class FindPath(
             ngramRuleScorer.requiredSuffixNodeCount,
             nativeBoundaryMode,
             1, // disable_early_standalone_break so Kotlin applies exact bunsetsu systemNgram stop rule
+            if (hasLeftContext) 1 else 0,
         )
 
         val posClassTable = posClassTableProvider()
@@ -4064,7 +4081,7 @@ class FindPath(
         var distinctBosPaths = 0
 
         val filterState = sessionState?.backwardSearchScratch?.filterState ?: NBestCandidateFilter.FilterState()
-        filterState.begin(internalCountPost, originalInput)
+        filterState.begin(internalCountPost, originalInput, hasLeftContext)
         var top1Recorded = false
         for (pi in 0 until numPaths) {
             val p0 = packed[outPathOffStart + pi]
@@ -4167,6 +4184,7 @@ class FindPath(
                         leftId = firstReal?.l,
                         rightId = tailNode?.r ?: firstReal?.r,
                         fullLength = length,
+                        hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
                     )
                 )
                 if (!isTailPred) nonPredCount++
@@ -4663,6 +4681,28 @@ class FindPath(
         return mask
     }
 
+    private fun hasProperNounPerson(nodes: List<Node>, posClassTable: PosClassTable?): Boolean {
+        val pct = posClassTable ?: return false
+        for (node in nodes) {
+            if ((pct.flagsFor(node.l.toInt()) and PosClassFlags.PROPER_NOUN_PERSON) != 0L) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun hasProperNounPersonFromNode(bosNode: Node, posClassTable: PosClassTable?): Boolean {
+        val pct = posClassTable ?: return false
+        var cur = bosNode.next
+        while (cur != null && cur.tango != "EOS") {
+            if ((pct.flagsFor(cur.l.toInt()) and PosClassFlags.PROPER_NOUN_PERSON) != 0L) {
+                return true
+            }
+            cur = cur.next
+        }
+        return false
+    }
+
     /**
      * Detects whether a non-prediction path ends with an incomplete or unnatural tail signal
      * (unknown node, tail typo/omission node, high EOS transition cost, or awkward 1-2 char fragment).
@@ -4807,6 +4847,7 @@ class FindPath(
                 leftId = reversed.first().l,
                 rightId = reversed.last().r,
                 fullLength = length,
+                hasProperNounPerson = hasProperNounPerson(reversed, posClassTableProvider()),
             ),
             segments = segments,
             bunsetsuPositions = splits,
@@ -5123,6 +5164,7 @@ class FindPath(
                 leftId = replacedNodes.first().l,
                 rightId = replacedNodes.last().r,
                 fullLength = length,
+                hasProperNounPerson = hasProperNounPerson(replacedNodes, posClassTableProvider()),
             )
             produced.add(
                 ScoredSwap(

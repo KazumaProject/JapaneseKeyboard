@@ -5,6 +5,8 @@ import com.kazumaproject.graph.MozcNodeType
 import com.kazumaproject.graph.Node
 import com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenter
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.MozcSegmenterData
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassFlags
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.NBestCandidateFilter.Verdict
@@ -46,6 +48,8 @@ class NBestCandidateFilterTest {
     private val ID_U_CONN = 27
     private val ID_AUX = 28
     private val ID_IMPERATIVE = 29
+    private val ID_REGION_SUFFIX = 30
+    private val ID_PERSON_SUFFIX = 31
     private val ID_MATRIX_SIZE = 32
 
     private fun buildTable(): PosClassTable {
@@ -67,6 +71,8 @@ class NBestCandidateFilterTest {
         flags[ID_ADJ_RENYO_TE] = PosClassFlags.ADJECTIVE or PosClassFlags.CONJ_RENYO_TE
         flags[ID_ARABIC_NUM] = PosClassFlags.NUMBER or PosClassFlags.NUMBER_ARABIC
         flags[ID_COUNTER] = PosClassFlags.COUNTER_SUFFIX or PosClassFlags.NOUN_SUFFIX
+        flags[ID_REGION_SUFFIX] = PosClassFlags.REGION_SUFFIX or PosClassFlags.NOUN_SUFFIX
+        flags[ID_PERSON_SUFFIX] = PosClassFlags.PERSON_SUFFIX or PosClassFlags.NOUN_SUFFIX
         flags[ID_FILLER] = PosClassFlags.FILLER
         flags[ID_SYMBOL] = PosClassFlags.SYMBOL_GENERAL_OR_PUNCT
         flags[ID_ALIEN_FUNC] = PosClassFlags.ALIEN_FUNC
@@ -638,6 +644,186 @@ class NBestCandidateFilterTest {
         assertEquals(
             Verdict.BAD_CANDIDATE,
             NBestCandidateFilter.evaluateCandidate(stEdge, altNewBadEdge, 3400, conn, null, table, "かくほんきかい", false),
+        )
+    }
+
+    @Test
+    fun generalizedContextMidTypingPrefixAndArabicSuffixGuards() {
+        val table = buildTable()
+        val conn = buildConn()
+        val boundaryData = IntArray(ID_MATRIX_SIZE * 2)
+        boundaryData[2 * ID_PARTICLE] = 3000
+        boundaryData[2 * ID_TA_AUX] = 3000
+        boundaryData[2 * ID_VERB_TA_CONN + 1] = 7000
+        boundaryData[2 * ID_U_CONN + 1] = 7000
+        val seg = MozcSegmenter(
+            MozcSegmenterData(
+                lNumElements = 1,
+                rNumElements = 1,
+                lTable = IntArray(ID_MATRIX_SIZE),
+                rTable = IntArray(ID_MATRIX_SIZE),
+                bitArrayData = byteArrayOf(1),
+                boundaryData = boundaryData,
+            )
+        )
+
+        // 0. isMidSentenceLeftContext punctuation boundary detection
+        assertFalse(NBestCandidateFilter.isMidSentenceLeftContext(null))
+        assertFalse(NBestCandidateFilter.isMidSentenceLeftContext(""))
+        assertFalse(NBestCandidateFilter.isMidSentenceLeftContext("   "))
+        assertFalse(NBestCandidateFilter.isMidSentenceLeftContext("今日は晴れ。"))
+        assertFalse(NBestCandidateFilter.isMidSentenceLeftContext("しかし、"))
+        assertFalse(NBestCandidateFilter.isMidSentenceLeftContext("「"))
+        assertTrue(NBestCandidateFilter.isMidSentenceLeftContext("映画"))
+        assertTrue(NBestCandidateFilter.isMidSentenceLeftContext("し"))
+        assertTrue(NBestCandidateFilter.isMidSentenceLeftContext("「ほげ」"))
+
+        // 1. hasLeftContext=true allows BOS particle/auxiliary continuation with prefPen=3000 discount,
+        //    while hasLeftContext=false keeps BOS particle blocked.
+        val topNoun = listOf(node("多憲法", 0, 4, ID_NOUN), node("改正", 4, 4, ID_NOUN))
+        val candAuxCont = listOf(node("た", 0, 1, ID_TA_AUX), node("憲法", 1, 3, ID_NOUN), node("改正", 4, 4, ID_NOUN))
+        val stMid = NBestCandidateFilter.FilterState().also {
+            it.begin(20, "たけんぽうかいせい", hasLeftContext = true)
+            NBestCandidateFilter.recordTop1(it, topNoun, 3000, conn, seg, table)
+        }
+        assertEquals(
+            Verdict.GOOD,
+            NBestCandidateFilter.evaluateCandidate(stMid, candAuxCont, 6500, conn, seg, table, "たけんぽうかいせい", false),
+        )
+        val candPartCont = listOf(node("を", 0, 1, ID_PARTICLE), node("見まし", 1, 3, ID_VERB_RENYO), node("た", 4, 1, ID_TA_AUX))
+        val topNoPart = listOf(node("お", 0, 1, ID_NOUN), node("見まし", 1, 3, ID_VERB_RENYO), node("た", 4, 1, ID_TA_AUX))
+        val stMidPart = NBestCandidateFilter.FilterState().also {
+            it.begin(20, "をみました", hasLeftContext = true)
+            NBestCandidateFilter.recordTop1(it, topNoPart, 2000, conn, seg, table)
+        }
+        assertEquals(
+            Verdict.GOOD,
+            NBestCandidateFilter.evaluateCandidate(stMidPart, candPartCont, 5200, conn, seg, table, "をみました", false),
+        )
+        val stBos = NBestCandidateFilter.FilterState().also {
+            it.begin(20, "をみました", hasLeftContext = false)
+            NBestCandidateFilter.recordTop1(it, topNoPart, 2000, conn, seg, table)
+        }
+        assertEquals(
+            Verdict.BAD_CANDIDATE,
+            NBestCandidateFilter.evaluateCandidate(stBos, candPartCont, 5200, conn, seg, table, "をみました", false),
+        )
+
+        // 2. Mid-typing unfinished predicate stem (`len>=2`, `input>=6`, non-FUNC Top-1, clean intSyn)
+        val longInput = "しんしゅつをもくろん"
+        val topStem = listOf(node("進出", 0, 5, ID_NOUN), node("を", 5, 1, ID_PARTICLE), node("木論", 6, 4, ID_NOUN))
+        val candStem = listOf(node("進出", 0, 5, ID_NOUN), node("を", 5, 1, ID_PARTICLE), node("目論ん", 6, 4, ID_VERB_TA_CONN))
+        val stStem = NBestCandidateFilter.FilterState().also {
+            it.begin(20, longInput, hasLeftContext = false)
+            NBestCandidateFilter.recordTop1(it, topStem, 3000, conn, seg, table)
+        }
+        // Raw dc = 7400 (includes suffPen=7000); discounted effDc = 400 -> GOOD
+        assertEquals(
+            Verdict.GOOD,
+            NBestCandidateFilter.evaluateCandidate(stStem, candStem, 10400, conn, seg, table, longInput, false),
+        )
+        // Guard A: short input (<6) must NOT receive discount
+        val shortSt = NBestCandidateFilter.FilterState().also {
+            it.begin(20, "かい", hasLeftContext = false)
+            NBestCandidateFilter.recordTop1(it, listOf(node("貝", 0, 2, ID_NOUN)), 1000, conn, seg, table)
+        }
+        assertEquals(
+            Verdict.BAD_CANDIDATE,
+            NBestCandidateFilter.evaluateCandidate(shortSt, listOf(node("書", 0, 1, ID_NOUN), node("い", 1, 1, ID_VERB_TA_CONN)), 8400, conn, seg, table, "かい", false),
+        )
+        // Guard B: 1-char stem must NOT receive discount
+        val candOneCharStem = listOf(node("進出", 0, 5, ID_NOUN), node("を", 5, 1, ID_PARTICLE), node("目", 6, 3, ID_NOUN), node("論", 9, 1, ID_VERB_TA_CONN))
+        assertEquals(
+            Verdict.BAD_CANDIDATE,
+            NBestCandidateFilter.evaluateCandidate(stStem, candOneCharStem, 10400, conn, seg, table, longInput, false),
+        )
+        // Guard C: FUNC-ending Top-1 must NOT receive discount
+        val topFuncEnd = listOf(node("領域", 0, 5, ID_NOUN), node("です", 5, 2, ID_COPULA))
+        val stFuncEnd = NBestCandidateFilter.FilterState().also {
+            it.begin(20, "りょういきです", hasLeftContext = false)
+            NBestCandidateFilter.recordTop1(it, topFuncEnd, 3000, conn, seg, table)
+        }
+        assertEquals(
+            Verdict.STOP_ENUMERATION,
+            NBestCandidateFilter.evaluateCandidate(
+                stFuncEnd,
+                listOf(node("領域", 0, 5, ID_NOUN), node("出選", 5, 2, ID_VERB_TA_CONN)),
+                10400, conn, seg, table, "りょういきです", false,
+            ),
+        )
+        // Guard D: noisy internal connection (>1200) must NOT receive discount
+        val noisyConn = buildConn(mapOf((ID_PARTICLE to ID_VERB_TA_CONN) to 2500))
+        val stNoisyStem = NBestCandidateFilter.FilterState().also {
+            it.begin(20, longInput, hasLeftContext = false)
+            NBestCandidateFilter.recordTop1(it, topStem, 3000, noisyConn, seg, table)
+        }
+        assertEquals(
+            Verdict.BAD_CANDIDATE,
+            NBestCandidateFilter.evaluateCandidate(stNoisyStem, candStem, 10400, noisyConn, seg, table, longInput, false),
+        )
+
+        // 3. NOUN_PREFIX + punctuation/bracket allowed; FUNC/CONJ/FILLER still rejected
+        assertTrue(
+            NBestCandidateFilter.passesTop1HardMorphotactics(
+                listOf(node("新", 0, 2, ID_NOUN_PREFIX), node("・", 2, 1, ID_SYMBOL), node("日本史", 3, 4, ID_NOUN)),
+                table, "しん・にほんし", inputHasDigit = false,
+            )
+        )
+        assertFalse(
+            NBestCandidateFilter.passesTop1HardMorphotactics(
+                listOf(node("お", 0, 1, ID_NOUN_PREFIX), node("です", 1, 2, ID_COPULA)),
+                table, "おです", inputHasDigit = false,
+            )
+        )
+        assertFalse(
+            NBestCandidateFilter.passesTop1HardMorphotactics(
+                listOf(node("新", 0, 2, ID_NOUN_PREFIX), node("は", 2, 1, ID_PARTICLE)),
+                table, "しんは", inputHasDigit = false,
+            )
+        )
+        assertFalse(
+            NBestCandidateFilter.passesTop1HardMorphotactics(
+                listOf(node("非", 0, 1, ID_NOUN_PREFIX), node("しかし", 1, 3, ID_CONJ)),
+                table, "ひしかし", inputHasDigit = false,
+            )
+        )
+        assertFalse(
+            NBestCandidateFilter.passesTop1HardMorphotactics(
+                listOf(node("お", 0, 1, ID_NOUN_PREFIX), node("えー", 1, 2, ID_FILLER)),
+                table, "おえー", inputHasDigit = false,
+            )
+        )
+
+        // 4. NUMBER_ARABIC + NOUN_SUFFIX_GENERAL / REGION_SUFFIX allowed; PERSON_SUFFIX / PARTICLE / NOUN rejected
+        assertTrue(
+            NBestCandidateFilter.passesTop1HardMorphotactics(
+                listOf(node("1", 0, 2, ID_ARABIC_NUM), node("駅", 2, 2, ID_REGION_SUFFIX)),
+                table, "いちえき", inputHasDigit = false,
+            )
+        )
+        assertTrue(
+            NBestCandidateFilter.passesTop1HardMorphotactics(
+                listOf(node("3", 0, 2, ID_ARABIC_NUM), node("勝", 2, 3, ID_NOUN_SUFFIX_GEN)),
+                table, "さんしょう", inputHasDigit = false,
+            )
+        )
+        assertFalse(
+            NBestCandidateFilter.passesTop1HardMorphotactics(
+                listOf(node("1", 0, 2, ID_ARABIC_NUM), node("さん", 2, 2, ID_PERSON_SUFFIX)),
+                table, "いちさん", inputHasDigit = false,
+            )
+        )
+        assertFalse(
+            NBestCandidateFilter.passesTop1HardMorphotactics(
+                listOf(node("1", 0, 2, ID_ARABIC_NUM), node("て", 2, 1, ID_PARTICLE)),
+                table, "いちて", inputHasDigit = false,
+            )
+        )
+        assertFalse(
+            NBestCandidateFilter.passesTop1HardMorphotactics(
+                listOf(node("1", 0, 2, ID_ARABIC_NUM), node("猫", 2, 2, ID_NOUN)),
+                table, "いちねこ", inputHasDigit = false,
+            )
         )
     }
 

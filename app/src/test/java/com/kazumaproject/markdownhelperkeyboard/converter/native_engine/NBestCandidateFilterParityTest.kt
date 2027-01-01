@@ -77,69 +77,126 @@ class NBestCandidateFilterParityTest {
             "あぷりをあっぷでーとする",
             "おおさかしにすんでいます",
             "できるだけのことはした",
+            "しん・にほんし",
+            "いちえきいく",
+            "ゆくゆくはせいかいしんしゅつをもくろん",
         )
 
         for (bunsetsu in listOf(false, true)) {
-            for (input in inputs) {
-                val req = KanaKanjiQueryRequest(
-                    input = input,
-                    mode = CandidateQueryMode.NO_TAB_DEFAULT,
-                    bunsetsuSeparation = bunsetsu,
-                    n = 20,
-                    enabledDictionaryCategories = emptySet(),
-                    userDictionaryRepository = emptyUserDict,
-                    learnRepository = null,
-                    omissionSearchEnabled = false,
-                    typoCorrectionJapaneseFlickEnabled = false,
-                    typoCorrectionQwertyEnglishEnabled = false,
-                    typoCorrectionOffsetScore = 3000,
-                    omissionSearchOffsetScore = 1900,
-                    beamWidth = 20,
-                    collectCandidateSegments = false,
-                )
-
-                // 1. Pure Kotlin fallback
-                ConverterNativeBridge.forceKotlinFallbackForTest = true
-                ConverterNativeBridge.disableNativeBunsetsuForTest = true
-                val kotlinSession = KanaKanjiConversionSession(engine, ConversionBackend.LEGACY)
-                val kotlinRes = try {
-                    kotlinSession.query(req).candidates.map { c -> c.string to c.score }
-                } finally {
-                    kotlinSession.close()
-                }
-
-                // 2. converter_native (`nativeSolveViterbiAStar`)
-                ConverterNativeBridge.forceKotlinFallbackForTest = false
-                ConverterNativeBridge.disableNativeBunsetsuForTest = false
-                val convNativeSession = KanaKanjiConversionSession(engine, ConversionBackend.LEGACY)
-                val convNativeRes = try {
-                    convNativeSession.query(req).candidates.map { c -> c.string to c.score }
-                } finally {
-                    convNativeSession.close()
-                }
-
-                // 3. session_native (`INCREMENTAL_SESSION` — verify true resident hit)
-                val sessionNative = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
-                val sessionNativeRes = try {
-                    val qRes = sessionNative.query(req)
-                    assertTrue(
-                        "Expected resident session hit for bunsetsu=$bunsetsu input=$input",
-                        sessionNative.lastResidentExactHit(),
+            for (hasLeftContext in listOf(false, true)) {
+                for (input in inputs) {
+                    val req = KanaKanjiQueryRequest(
+                        input = input,
+                        mode = CandidateQueryMode.NO_TAB_DEFAULT,
+                        bunsetsuSeparation = bunsetsu,
+                        n = 20,
+                        enabledDictionaryCategories = emptySet(),
+                        userDictionaryRepository = emptyUserDict,
+                        learnRepository = null,
+                        omissionSearchEnabled = false,
+                        typoCorrectionJapaneseFlickEnabled = false,
+                        typoCorrectionQwertyEnglishEnabled = false,
+                        typoCorrectionOffsetScore = 3000,
+                        omissionSearchOffsetScore = 1900,
+                        beamWidth = 20,
+                        collectCandidateSegments = false,
+                        hasLeftContext = hasLeftContext,
                     )
-                    qRes.candidates.map { c -> c.string to c.score }
-                } finally {
-                    sessionNative.close()
-                }
 
-                assertEquals(
-                    "converter_native parity mismatch for bunsetsu=$bunsetsu input=$input",
-                    kotlinRes,
-                    convNativeRes,
-                )
-                assertEquals(
-                    "session_native parity mismatch for bunsetsu=$bunsetsu input=$input",
-                    kotlinRes,
-                    sessionNativeRes,
+                    // 1. Pure Kotlin fallback
+                    ConverterNativeBridge.forceKotlinFallbackForTest = true
+                    ConverterNativeBridge.disableNativeBunsetsuForTest = true
+                    val kotlinSession = KanaKanjiConversionSession(engine, ConversionBackend.LEGACY)
+                    val kotlinRes = try {
+                        kotlinSession.query(req).candidates.map { c -> c.string to c.score }
+                    } finally {
+                        kotlinSession.close()
+                    }
+
+                    // 2. converter_native (`nativeSolveViterbiAStar`)
+                    ConverterNativeBridge.forceKotlinFallbackForTest = false
+                    ConverterNativeBridge.disableNativeBunsetsuForTest = false
+                    val convNativeSession = KanaKanjiConversionSession(engine, ConversionBackend.LEGACY)
+                    val convNativeRes = try {
+                        convNativeSession.query(req).candidates.map { c -> c.string to c.score }
+                    } finally {
+                        convNativeSession.close()
+                    }
+
+                    // 3. session_native (`INCREMENTAL_SESSION` — verify true resident hit)
+                    val sessionNative = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
+                    val sessionNativeRes = try {
+                        val qRes = sessionNative.query(req)
+                        assertTrue(
+                            "Expected resident session hit for bunsetsu=$bunsetsu hasLeft=$hasLeftContext input=$input",
+                            sessionNative.lastResidentExactHit(),
+                        )
+                        qRes.candidates.map { c -> c.string to c.score }
+                    } finally {
+                        sessionNative.close()
+                    }
+
+                    assertEquals(
+                        "converter_native parity mismatch for bunsetsu=$bunsetsu hasLeft=$hasLeftContext input=$input",
+                        kotlinRes,
+                        convNativeRes,
+                    )
+                    assertEquals(
+                        "session_native parity mismatch for bunsetsu=$bunsetsu hasLeft=$hasLeftContext input=$input",
+                        kotlinRes,
+                        sessionNativeRes,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun hasProperNounPerson_matchesAcrossKotlinConverterNativeAndSessionNativeForInteriorSurnames() = runBlocking {
+        assumeTrue("Host libconverter_native must be available", ConverterNativeBridge.isAvailable)
+        val inputs = listOf(
+            "わたしのなまえはさいとうです",
+            "ともだちがわたなべをよんだ",
+            "りょういきです",
+        )
+        for (input in inputs) {
+            val req = KanaKanjiQueryRequest(
+                input = input,
+                mode = CandidateQueryMode.NO_TAB_DEFAULT,
+                bunsetsuSeparation = true,
+                n = 20,
+                enabledDictionaryCategories = emptySet(),
+                userDictionaryRepository = emptyUserDict,
+                learnRepository = null,
+                omissionSearchEnabled = false,
+                typoCorrectionJapaneseFlickEnabled = false,
+                typoCorrectionQwertyEnglishEnabled = false,
+                typoCorrectionOffsetScore = 3000,
+                omissionSearchOffsetScore = 1900,
+                beamWidth = 20,
+                collectCandidateSegments = false,
+            )
+            ConverterNativeBridge.forceKotlinFallbackForTest = true
+            ConverterNativeBridge.disableNativeBunsetsuForTest = true
+            val kt = KanaKanjiConversionSession(engine, ConversionBackend.LEGACY).use {
+                it.query(req).candidates.map { c -> c.string to c.hasProperNounPerson }
+            }
+            ConverterNativeBridge.forceKotlinFallbackForTest = false
+            ConverterNativeBridge.disableNativeBunsetsuForTest = false
+            val cn = KanaKanjiConversionSession(engine, ConversionBackend.LEGACY).use {
+                it.query(req).candidates.map { c -> c.string to c.hasProperNounPerson }
+            }
+            val sn = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use {
+                val r = it.query(req)
+                assertTrue("Expected resident hit for $input", it.lastResidentExactHit())
+                r.candidates.map { c -> c.string to c.hasProperNounPerson }
+            }
+            assertEquals("converter_native hasProperNounPerson parity for $input", kt, cn)
+            assertEquals("session_native hasProperNounPerson parity for $input", kt, sn)
+            if (input == "わたしのなまえはさいとうです") {
+                assertTrue(
+                    "Expected interior surname 斉藤/斎藤/齋藤 flagged hasProperNounPerson=true: $kt",
+                    kt.any { (s, p) -> p && (s.contains("斉藤") || s.contains("斎藤") || s.contains("齋藤")) },
                 )
             }
         }

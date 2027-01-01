@@ -450,8 +450,8 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     auto* pos_table = reinterpret_cast<const NativePosClassTable*>(pos_class_table_handle);
 
     const jsize params_len = env->GetArrayLength(j_params);
-    jint params[14] = {0};
-    const jsize copy_params = (params_len < 14) ? params_len : 14;
+    jint params[15] = {0};
+    const jsize copy_params = (params_len < 15) ? params_len : 15;
     env->GetIntArrayRegion(j_params, 0, copy_params, params);
 
     const jsize num_nodes = env->GetArrayLength(j_node_l);
@@ -541,6 +541,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     in.mozc_segmenter = mozc_seg;
     in.mozc_boundary_mode = (params_len >= 13) ? params[12] : 0;
     in.disable_early_standalone_break = (params_len >= 14) ? (params[13] != 0) : false;
+    in.has_left_context = (params_len >= 15) ? (params[14] != 0) : false;
     in.pos_class_table = pos_table;
     in.input_utf16 = reinterpret_cast<const uint16_t*>(input_utf16);
     in.input_len = static_cast<int32_t>(input_len);
@@ -1527,7 +1528,8 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jint homophone_requested_n,
     jboolean collect_chunk_lattice,
     jboolean run_native_tail_pred,
-    jint tail_pred_lookahead
+    jint tail_pred_lookahead,
+    jboolean has_left_context
 ) {
     auto* wrapper = reinterpret_cast<JniResidentSession*>(handle);
     if (!wrapper || !wrapper->session) return nullptr;
@@ -1549,7 +1551,8 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
         static_cast<int32_t>(homophone_requested_n),
         collect_chunk_lattice == JNI_TRUE,
         run_native_tail_pred == JNI_TRUE,
-        static_cast<int32_t>(tail_pred_lookahead)
+        static_cast<int32_t>(tail_pred_lookahead),
+        has_left_context == JNI_TRUE
     );
     if (res.cancelled) {
         res.shrinkIfOversized();
@@ -1627,10 +1630,13 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
                 ? res.sys_ngram_matched[static_cast<size_t>(i)]
                 : 0;
             // Bit 0: tailIncomplete, Bit 1: systemNgramMatched (bit 0 of sys_flags),
-            // Bit 2: standaloneUnigramMatched (bit 1 of sys_flags), Bit 3: best1StrictUnique (candidate 0)
+            // Bit 2: standaloneUnigramMatched (bit 1 of sys_flags), Bit 3: best1StrictUnique (candidate 0),
+            // Bit 4: hasProperNounPerson
             const jint sys_hit_bits = (static_cast<jint>(sys_flags & 3u) << 1);
             const jint strict_unique_bit = (i == 0 && res.best1_strict_unique) ? 8 : 0;
-            meta[static_cast<size_t>(i) * 5u + 4u] = tail_inc_bit | sys_hit_bits | strict_unique_bit;
+            const jint person_bit = (i < static_cast<jsize>(res.has_proper_noun_person.size()) &&
+                res.has_proper_noun_person[static_cast<size_t>(i)] != 0) ? 16 : 0;
+            meta[static_cast<size_t>(i) * 5u + 4u] = tail_inc_bit | sys_hit_bits | strict_unique_bit | person_bit;
         }
         if (count > 0) {
             env->SetIntArrayRegion(j_meta, 0, count * 5, meta.data());
