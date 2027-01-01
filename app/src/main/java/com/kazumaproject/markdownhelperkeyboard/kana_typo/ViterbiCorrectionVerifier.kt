@@ -496,7 +496,7 @@ object ViterbiCorrectionVerifier {
         val uncertain = !edit.viaTwoAxis && edit.confidence < config.highConfidenceThreshold
         val interior = extra == 1 || (!edit.touchesTrailingEdge && !original.tailIncompleteSignal)
         val plausible = original.score / yomi.length <= config.healthyReadingMaxPerCharCost
-        if (!uncertain && (extra < 0 || !interior || !plausible)) return false
+        if (extra >= 0 && !uncertain && (!interior || !plausible)) return false
         if (extra == 1 || original.standaloneUnigramMatched ||
             KanaTypoUserProtection.isProtectedCandidate(original)) return true
 
@@ -513,26 +513,33 @@ object ViterbiCorrectionVerifier {
             // by dropping a character, even when the first two taps match.
             val netGain = verified.costImprovement.toLong() - config.healthyReadingMaxPerCharCost
             val weakGain = netGain < config.healthyReadingMinUncertainImprovement
+            // A single missing kanji can turn one valid noun into another.
+            // Check both neighbours of the deletion in the written form. A
+            // kanji interrupting an otherwise continuous katakana run is a
+            // different case: removing it can repair a fragmented loanword.
+            val local = start < proposed.length && literal.length == proposed.length + 1 &&
+                literal.regionMatches(start + 1, proposed, start, proposed.length - start)
+            if (local && literal[start] in '一'..'鿿' && (plausible || original.hasProperNounPerson)) {
+                val left = literal.getOrNull(start - 1)
+                val right = literal[start + 1]
+                val leftKata = left != null && left in 'ァ'..'ー'
+                val rightKata = right in 'ァ'..'ー'
+                val compound = left != null && left in '一'..'鿿' || right in '一'..'鿿'
+                if (leftKata != rightKata || compound) {
+                    if (weakGain || (uncertain && keep > 0.05f &&
+                            netGain < 2L * config.healthyReadingMinUncertainImprovement)) return true
+                }
+            }
+            if (!uncertain) return false
             if (index == 1 && input[0] == input[1]) {
                 if (edit.confidence < 2 * keep && literal.all { it in '一'..'鿿' }) return true
                 if (weakGain && keep > 0.12f && literal.startsWith(input.substring(0, 2)) &&
                     !proposed.startsWith(input[0])) return true
             }
 
-            // Only a single surface character can be attributed to the
-            // deletion. A resegmentation isn't evidence of a valid affix.
-            if (start == 0 || start >= proposed.length || literal.length != proposed.length + 1 ||
-                !literal.regionMatches(start + 1, proposed, start, proposed.length - start)) return false
-            val previous = literal[start - 1]
+            if (!local || start == 0 || literal[start] != input[index] ||
+                literal[start - 1] !in 'ぁ'..'ん') return false
             val next = literal[start + 1]
-            if (literal[start] in '一'..'鿿') {
-                // A written prefix before a loanword can reverse its meaning.
-                // A large reduction beyond the deleted character still permits
-                // rejoining an isolated kanji to the word it split.
-                return plausible && next in 'ァ'..'ー' && keep > 0.05f &&
-                    netGain < 2L * config.healthyReadingMinUncertainImprovement
-            }
-            if (literal[start] != input[index] || previous !in 'ぁ'..'ん') return false
             if (isBounceOrSokuonDelete(input, edit.reading)) return plausible && weakGain && keep > 0.05f
             return edit.viaBranch && keep > 0.12f && next in '一'..'鿿' &&
                 literal.take(start).all { it in 'ぁ'..'ん' }
