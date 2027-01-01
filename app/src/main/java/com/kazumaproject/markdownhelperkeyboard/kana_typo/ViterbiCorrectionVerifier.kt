@@ -333,6 +333,11 @@ object ViterbiCorrectionVerifier {
 
         // Sort ascending by combinedRankScore (lower = better), deduplicate surface strings
         accepted.sortBy { it.combinedRankScore }
+        val bestReading = accepted.first().readingCandidate.reading
+        val singleReading = accepted.all { it.readingCandidate.reading == bestReading }
+        // Alternative spellings of a single edit must share its eligibility.
+        // Otherwise the runner-up spelling can bypass protection of the reading.
+        val preserve = mutableMapOf<String, Boolean>()
         val seen = LinkedHashSet<String>()
         val selected = ArrayList<VerifiedCandidate>(config.maxCorrectionCandidates)
         for (item in accepted) {
@@ -400,10 +405,15 @@ object ViterbiCorrectionVerifier {
                     rc.confidence < 0.78f &&
                     item.costImprovement < uncertainPrimaryMargin
                 val suggestionOnly = !originalHasAscii && originalBest != null &&
-                    shouldPreserveReading(originalNormalized, originalBest, item, config)
+                    preserve.getOrPut(rc.reading) {
+                        shouldPreserveReading(originalNormalized, originalBest, item, config)
+                    }
+                val supportedStructuralEdit = rc.touchesTrailingEdge && singleReading &&
+                    originalBest != null && canRepairTrailingStructure(originalNormalized, originalBest, item, config)
                 val placeAtSecondary = suggestionOnly || rc.viaSoftRescue ||
                     isUncertainBranchLowMargin ||
                     (rc.touchesTrailingEdge &&
+                        !supportedStructuralEdit &&
                         !isHighConfSameLenReplace &&
                         !isHighConfTrailingSwap &&
                         !isHighConfBlockTransposition &&
@@ -426,6 +436,36 @@ object ViterbiCorrectionVerifier {
             }
         }
         return selected
+    }
+
+    // At the cursor a prefix and a typo can be indistinguishable. Consider
+    // only edits preserving every typed kana: an adjacent transposition, or
+    // a missing internal kana with a typed anchor after it. Neither may
+    // extend the input at the cursor or shorten a valid expression.
+    private fun canRepairTrailingStructure(
+        input: String,
+        original: Candidate,
+        verified: VerifiedCandidate,
+        config: Config,
+    ): Boolean {
+        val edit = verified.readingCandidate
+        if (input.length <= 6 || original.standaloneUnigramMatched ||
+            original.hasProperNounPerson || KanaTypoUserProtection.isProtectedCandidate(original) ||
+            edit.editCount != 1 || !edit.isPrimary || edit.viaBranch || edit.viaSoftRescue ||
+            edit.viaTwoAxis || edit.viaSpatialRescue || edit.confidence < config.highConfidenceThreshold ||
+            edit.maxKeepProbAtEdits > 0.22f ||
+            verified.costImprovement < config.healthyReadingMinUncertainImprovement
+        ) return false
+        val corrected = edit.reading
+        val i = input.commonPrefixWith(corrected).length
+        if (i == 0 || i == input.length) return false
+        return when (corrected.length - input.length) {
+            0 -> edit.hasSwapEdit && i < input.lastIndex &&
+                input[i] == corrected[i + 1] && input[i + 1] == corrected[i] &&
+                input.regionMatches(i + 2, corrected, i + 2, input.length - i - 2)
+            1 -> input.regionMatches(i, corrected, i + 1, input.length - i)
+            else -> false
+        }
     }
 
     // A more frequent spelling can win both dictionary and language-model scores even
@@ -469,33 +509,39 @@ object ViterbiCorrectionVerifier {
         val suffix = literal.commonSuffixWith(proposed).length
         val keep = edit.maxKeepProbAtEdits
         if (extra == -1) {
-            // An initial repetition may itself be an interjection or part
-            // of a name. Distinguish that from a stray kana before a word.
-            if (index == 1 && input[0] == input[1] &&
-                (literal.startsWith(input.substring(0, 2)) || literal.all { it in '一'..'鿿' }) &&
-                keep >= 0.12f) return true
-            // Deleting a kana naturally saves one character's cost. Protect
-            // a well-formed span unless the remaining gain and edit agree.
+            // A deletion naturally saves a character's cost. Compare the net
+            // improvement only for a literal repetition or a local kana edit.
             val netGain = verified.costImprovement.toLong() - config.healthyReadingMaxPerCharCost
-            return plausible && keep > 0.05f && netGain < config.healthyReadingMinUncertainImprovement
+            val leadingRepeat = index == 1 && input[0] == input[1]
+            if (leadingRepeat && edit.confidence < 2 * keep && literal.all { it in '一'..'鿿' }) return true
+            if (leadingRepeat && literal.startsWith(input.substring(0, 2)) &&
+                !proposed.startsWith(input[0]) && netGain < config.healthyReadingMinUncertainImprovement) return true
+            val local = start > 0 && suffix > 0 && literal.length == proposed.length + 1 &&
+                literal.regionMatches(start + 1, proposed, start, proposed.length - start) &&
+                literal[start] == input[index] && literal[start - 1] in 'ぁ'..'ん'
+            return local && keep > 0.05f && (plausible && netGain < config.healthyReadingMinUncertainImprovement ||
+                !isBounceOrSokuonDelete(input, edit.reading) && edit.viaBranch && keep > 0.12f)
         }
 
         if (literal.length != proposed.length || start + 1 + suffix != literal.length) return false
-        if (literal[start] in 'ァ'..'ー' && proposed[start] in 'ァ'..'ー') return uncertain
+        if (literal[start] in 'ァ'..'ー' && proposed[start] in 'ァ'..'ー') return edit.viaBranch && uncertain
         if (start == 0 || suffix == 0 || proposed[start] !in 'ぁ'..'ん' ||
+            literal[start - 1] !in 'ぁ'..'ん' ||
             !literal.substring(start + 1).all { it in 'ぁ'..'ん' }) return false
 
-        // Two predicates may differ in their stem but have the same written
-        // ending. A frequent alternative can score higher in both models.
+        // At a predicate boundary a more frequent stem may win both
+        // estimates while using the same inflected ending. Require strong
+        // independent evidence before changing an established stem.
+        val strong = verified.costImprovement >= config.healthyReadingMinUncertainImprovement
         val strongRepair = edit.isPrimary && !edit.viaBranch && keep <= 0.12f &&
             !original.hasProperNounPerson && !plausible &&
-            verified.viterbiScore / edit.reading.length <= config.healthyReadingMaxPerCharCost &&
-            verified.costImprovement >= config.healthyReadingMinUncertainImprovement
+            verified.viterbiScore / edit.reading.length <= config.healthyReadingMaxPerCharCost && strong
         if (strongRepair) return false
-        return literal[start] in '一'..'鿿' || keep > 0.05f ||
-            (edit.viaTwoAxis && (original.hasProperNounPerson ||
-                verified.costImprovement < config.healthyReadingMinUncertainImprovement)) ||
-            (literal[start - 1] in 'ぁ'..'ん' && verified.costImprovement < config.healthyReadingMinUncertainImprovement)
+        if (suffix == 1) return plausible && keep > 0.0f && edit.isPrimary && !strong &&
+            literal[start] in 'ぁ'..'ん' && !edit.viaTwoAxis
+        return plausible && literal[start] in '一'..'鿿' ||
+            literal[start - 1] !in "っん" && keep > 0.05f ||
+            (edit.viaTwoAxis && (original.hasProperNounPerson || !strong))
     }
 
     /**
