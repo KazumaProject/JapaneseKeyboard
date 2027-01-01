@@ -1058,28 +1058,22 @@ class GraphBuilder {
                             )
                         }
                         val leftId = localSystemUserTokenArray.leftIds[posTableIndex.toInt()]
-                        addOrUpdateNode(
-                            graph,
-                            endIndex,
-                            Node(
-                                l = leftId,
-                                r = localSystemUserTokenArray.rightIds[posTableIndex.toInt()],
-                                score = wordCost.toInt(),
-                                f = wordCost.toInt(),
-                                g = wordCost.toInt(),
-                                tango = tango,
-                                yomiUsed = yomiStr,
-                                len = yomiStr.length.toShort(),
-                                sPos = i,
-                                mozcAttributes = mozcAttributesFor(
-                                    leftId,
-                                ),
-                            ),
-                            graphNodeDedupMode,
-                            graphNodeTrace,
-                            str,
-                            "SYSTEM_USER",
+                        // Protect explicitly registered readings, not typo or omission expansions.
+                        val node = Node(
+                            l = leftId,
+                            r = localSystemUserTokenArray.rightIds[posTableIndex.toInt()],
+                            score = wordCost.toInt(),
+                            f = wordCost.toInt(),
+                            g = wordCost.toInt(),
+                            tango = tango,
+                            yomiUsed = yomiStr,
+                            len = yomiStr.length.toShort(),
+                            sPos = i,
+                            mozcAttributes = mozcAttributesFor(leftId),
+                            candidateSource = CandidateSource.USER_DICTIONARY,
                         )
+                        (personalNodes ?: ArrayList<Node>().also { personalNodes = it }).add(node)
+                        addOrUpdateNode(graph, endIndex, node, graphNodeDedupMode, graphNodeTrace, str, "SYSTEM_USER")
                     }
                 }
 

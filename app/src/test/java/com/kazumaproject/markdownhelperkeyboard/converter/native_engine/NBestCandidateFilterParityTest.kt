@@ -21,6 +21,9 @@ import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase
 import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
+import com.kazumaproject.markdownhelperkeyboard.system_user_dictionary.SystemUserDictionaryBuilder
+import com.kazumaproject.markdownhelperkeyboard.system_user_dictionary.SystemUserDictionaryFileManager
+import com.kazumaproject.markdownhelperkeyboard.system_user_dictionary.database.SystemUserDictionaryEntry
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.PosMapper
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWord
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWordDao
@@ -184,6 +187,15 @@ class NBestCandidateFilterParityTest {
                 LearnEntity(verb.reading, verb.word, verb.posScore, verbId, verbId, isManualScore = true),
             )
             learned.warmAllBucketsSnapshot()
+            val systemFiles = SystemUserDictionaryFileManager(context)
+            SystemUserDictionaryBuilder(systemFiles).build(
+                listOf(
+                    SystemUserDictionaryEntry(
+                        yomi = verb.reading, tango = verb.word, score = verb.posScore,
+                        leftId = verbId.toInt(), rightId = verbId.toInt(),
+                    ),
+                ),
+            )
             val baseRequest = KanaKanjiQueryRequest(
                 input = "えいがをみる",
                 mode = CandidateQueryMode.NO_TAB_DEFAULT,
@@ -223,6 +235,16 @@ class NBestCandidateFilterParityTest {
                         listOf(setOf(CandidateDictionaryOrigin.LEARNED_DICTIONARY)),
                         origins(request.copy(learnRepository = learned)),
                     )
+                    localEngine.loadSystemUserDictionaryFromFiles(context)
+                    try {
+                        assertEquals(
+                            "$case system user",
+                            listOf(setOf(CandidateDictionaryOrigin.USER_DICTIONARY)),
+                            origins(request),
+                        )
+                    } finally {
+                        localEngine.releaseSystemUserDictionary()
+                    }
                 }
             }
             checkPaths("Kotlin", resident = false, kotlin = true)
@@ -231,6 +253,7 @@ class NBestCandidateFilterParityTest {
                 checkPaths("session_native", resident = true, kotlin = false)
             }
         } finally {
+            SystemUserDictionaryFileManager(context).clearAll()
             db.close()
         }
     }
