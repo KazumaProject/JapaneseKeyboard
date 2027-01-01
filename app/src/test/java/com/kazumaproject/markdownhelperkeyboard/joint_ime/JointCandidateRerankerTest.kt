@@ -890,7 +890,7 @@ class JointCandidateRerankerTest {
             val expected = listOf(original.string, correction.string)
             val merged = KanaTypoCandidateMerger.mergeWithOriginal(originals, verified.map { it.candidate })
             assertEquals(input, expected, merged.map { it.string })
-            if (existing != null) assertEquals(existing, merged.last())
+            if (existing != null) assertEquals(existing.copy(rankBeforeCorrection = 2), merged.last())
 
             val pool = JointCandidatePoolBuilder.buildPool(input, originals, verified)
             val ranked = JointCandidateFusion.fuseAndRank(pool, scores)!!
