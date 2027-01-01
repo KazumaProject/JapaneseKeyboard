@@ -129,6 +129,9 @@ static int runTests(const char* smbd_path, const char* parity_path, int fuzz_ite
 
         size_t pos = 12;
         float max_logit_diff = 0.0f;
+        uint32_t worst_idx = 0;
+        std::string worst_ctx;
+        std::string worst_raw;
         double sum_abs_logit_diff = 0.0;
         uint64_t total_logits = 0;
         float max_neon_scalar_diff = 0.0f;
@@ -156,7 +159,12 @@ static int runTests(const char* smbd_path, const char* parity_path, int fuzz_ite
                 float exp_v = 0.0f;
                 std::memcpy(&exp_v, pbuf.data() + (pos - rlen - static_cast<size_t>(rlen) * kNumTags * 4) + j * 4, 4);
                 const float diff = std::fabs(res.emissions[j] - exp_v);
-                if (diff > max_logit_diff) max_logit_diff = diff;
+                if (diff > max_logit_diff) {
+                    max_logit_diff = diff;
+                    worst_idx = i;
+                    worst_ctx = std::string(ctx);
+                    worst_raw = std::string(raw);
+                }
                 sum_abs_logit_diff += static_cast<double>(diff);
                 ++total_logits;
                 const float ns_diff = std::fabs(res.emissions[j] - res_scalar.emissions[j]);
@@ -175,16 +183,22 @@ static int runTests(const char* smbd_path, const char* parity_path, int fuzz_ite
         const float seq_acc = static_cast<float>(exact_tag_matches) / std::max(1u, count);
         const float ch_acc = static_cast<float>(exact_chars) / std::max(1u, total_chars);
         const float mean_abs_diff = static_cast<float>(sum_abs_logit_diff / std::max<uint64_t>(1, total_logits));
-        std::cout << "[PASS] 3. Parity count=" << count
+        std::cout << "[info] 3. Parity count=" << count
                   << " mean_abs_logit_diff=" << mean_abs_diff
                   << " max_logit_diff=" << max_logit_diff
                   << " neon_vs_scalar_diff=" << max_neon_scalar_diff
                   << " seq_match=" << (seq_acc * 100.0f) << "% char_match=" << (ch_acc * 100.0f) << "%\n";
-        assertTrue(mean_abs_diff < 2e-3f, "mean_abs_logit_diff exceeded 2e-3");
-        assertTrue(max_logit_diff < 0.05f, "max_logit_diff exceeded 0.05");
+        if (max_logit_diff > 1e-4f) {
+            std::cerr << "[warn] Worst parity mismatch idx=" << worst_idx
+                      << " diff=" << max_logit_diff
+                      << " ctx='" << worst_ctx << "' raw='" << worst_raw << "'\n";
+        }
+        assertTrue(mean_abs_diff < 1e-5f, "mean_abs_logit_diff exceeded 1e-5");
+        assertTrue(max_logit_diff < 1e-3f, "max_logit_diff exceeded 1e-3");
         assertTrue(max_neon_scalar_diff == 0.0f, "NEON vs Scalar not bit-exact");
-        assertTrue(seq_acc >= 0.995f, "Parity exact sequence agreement below 99.5%");
-        assertTrue(ch_acc >= 0.999f, "Parity char agreement below 99.9%");
+        assertTrue(seq_acc == 1.0f, "Parity exact sequence agreement below 100%");
+        assertTrue(ch_acc == 1.0f, "Parity char agreement below 100%");
+        std::cout << "[PASS] 3. Strict parity gates passed (max<1e-3, mean<1e-5, seq/char=100%)\n";
     }
 
     // 4. Gate G6: Dynamic Rules (HARD/SOFT, 2-guard scopes, adjacent HARD, 1-char HARD, c++/wi-fi)
@@ -221,7 +235,7 @@ static int runTests(const char* smbd_path, const char* parity_path, int fuzz_ite
         // gitni -> [0..3) EN*
         check("gitni");
         assertTrue(hasSpan(res.top1_spans, 0, 3, SpanLang::EN), "gitni failed: " + formatSpans("gitni", res.top1_spans));
-        // Guard 1: digital / githubde must NOT split out "git" as locked HARD span when EN LOUDS is present
+        // Guard 1: digital / githubde / legit must NOT split out "git" as locked HARD span when EN LOUDS is present
         if (engine.hasLexicon()) {
             check("digital");
             for (const auto& sp : res.top1_spans) {
@@ -230,6 +244,10 @@ static int runTests(const char* smbd_path, const char* parity_path, int fuzz_ite
             check("githubde");
             for (const auto& sp : res.top1_spans) {
                 assertTrue(!(sp.locked_by_hard_rule && sp.start == 0 && sp.end == 3), "githubde falsely locked by git rule!");
+            }
+            check("legit");
+            for (const auto& sp : res.top1_spans) {
+                assertTrue(!(sp.locked_by_hard_rule && sp.end - sp.start == 3), "legit falsely locked by git rule!");
             }
         }
         // Guard 2: nagita must NOT trigger git HARD rule
@@ -244,10 +262,16 @@ static int runTests(const char* smbd_path, const char* parity_path, int fuzz_ite
         for (const auto& sp : res.top1_spans) assertTrue(!sp.locked_by_hard_rule, "nihongo falsely locked by go!");
         check("kaigi");
         for (const auto& sp : res.top1_spans) assertTrue(!sp.locked_by_hard_rule, "kaigi falsely locked by ai!");
-        // Adjacent HARD rules stay separate (sumire + git)
+        // Adjacent HARD rules stay separate AND both remain locked (sumire + git)
         check("sumiregit");
-        assertTrue(hasSpan(res.top1_spans, 0, 6, SpanLang::EN) && hasSpan(res.top1_spans, 6, 9, SpanLang::EN),
-                   "adjacent HARD merged: " + formatSpans("sumiregit", res.top1_spans));
+        bool sumire_locked = false;
+        bool git_locked = false;
+        for (const auto& sp : res.top1_spans) {
+            if (sp.start == 0 && sp.end == 6 && sp.lang == SpanLang::EN && sp.locked_by_hard_rule) sumire_locked = true;
+            if (sp.start == 6 && sp.end == 9 && sp.lang == SpanLang::EN && sp.locked_by_hard_rule) git_locked = true;
+        }
+        assertTrue(sumire_locked && git_locked,
+                   "adjacent HARD merged or unlocked: " + formatSpans("sumiregit", res.top1_spans));
         // Symbols in rule key: c++, wi-fi, ANY_SUBSTRING ktv4, 1-char HARD 'q'
         check("c++de");
         assertTrue(hasSpan(res.top1_spans, 0, 3, SpanLang::EN), "c++de failed");

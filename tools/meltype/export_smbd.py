@@ -201,15 +201,18 @@ def _qlinear_int32(x_f32: np.ndarray, w_q: np.ndarray, w_scales: np.ndarray, bia
 
 
 def _layernorm_np(x: np.ndarray, gamma: np.ndarray, beta: np.ndarray, eps: float = 1e-5) -> np.ndarray:
-    mean = x.mean(axis=-1, keepdims=True)
-    diff = x - mean
+    x64 = x.astype(np.float64)
+    mean = x64.mean(axis=-1, keepdims=True)
+    diff = x64 - mean
     var = (diff * diff).mean(axis=-1, keepdims=True)
-    inv_std = np.float32(1.0) / np.sqrt(var + np.float32(eps))
-    return diff * inv_std * gamma[None, :] + beta[None, :]
+    inv_std = 1.0 / np.sqrt(var + float(eps))
+    out = diff * inv_std * gamma.astype(np.float64)[None, :] + beta.astype(np.float64)[None, :]
+    return out.astype(np.float32)
 
 
 def _silu_np(x: np.ndarray) -> np.ndarray:
-    return x / (np.float32(1.0) + np.exp(-np.clip(x, -40.0, 40.0)))
+    x64 = x.astype(np.float64)
+    return (x64 / (1.0 + np.exp(-np.clip(x64, -40.0, 40.0)))).astype(np.float32)
 
 
 def _quantized_forward_from_model(
@@ -231,8 +234,9 @@ def _quantized_forward_from_model(
     for idx, dil in enumerate(model.dilations):
         p = f"layers.{idx}."
         h = _layernorm_np(x, sd[p + "norm1.weight"], sd[p + "norm1.bias"])
-        dw_w = sd[p + "dwconv.weight"].reshape(model.d_model, model.kernel_size)
-        dw_b = sd[p + "dwconv.bias"]
+        dw_w = sd[p + "dwconv.weight"].reshape(model.d_model, model.kernel_size).astype(np.float64)
+        dw_b = sd[p + "dwconv.bias"].astype(np.float64)
+        h64 = h.astype(np.float64)
         half_k = model.kernel_size // 2
         conv_out = np.broadcast_to(dw_b[None, :], (s_len, model.d_model)).copy()
         for k in range(model.kernel_size):
@@ -240,8 +244,8 @@ def _quantized_forward_from_model(
             src_s = max(0, -shift)
             src_e = min(s_len, s_len - shift)
             if src_s < src_e:
-                conv_out[src_s:src_e] += h[src_s + shift:src_e + shift] * dw_w[:, k][None, :]
-        x = x + conv_out
+                conv_out[src_s:src_e] += h64[src_s + shift:src_e + shift] * dw_w[:, k][None, :]
+        x = x + conv_out.astype(np.float32)
 
         h2 = _layernorm_np(x, sd[p + "norm2.weight"], sd[p + "norm2.bias"])
         g = qlin(h2, p + "pw1")
@@ -252,7 +256,10 @@ def _quantized_forward_from_model(
         x = x + h2
 
     x = _layernorm_np(x, sd["final_norm.weight"], sd["final_norm.bias"])
-    em = x @ sd["head.weight"].T + sd["head.bias"][None, :]
+    em = (
+        x.astype(np.float64) @ sd["head.weight"].astype(np.float64).T
+        + sd["head.bias"].astype(np.float64)[None, :]
+    ).astype(np.float32)
 
     with torch.no_grad():
         s_t, e_t, tr_t = model.crf.effective_params()

@@ -181,6 +181,8 @@ class MeltypeMicroLm {
 public:
     bool attachSection(const uint8_t* data, size_t size);
     bool isLoaded() const { return loaded_; }
+    double enScoreD(uint8_t c0, uint8_t c1, uint8_t c2) const;
+    double jaScoreD(uint8_t prev_h, uint8_t cur_h) const;
     float enScore(uint8_t c0, uint8_t c1, uint8_t c2) const;
     float jaScore(uint8_t prev_h, uint8_t cur_h) const;
 
@@ -354,6 +356,15 @@ private:
     };
 
     bool parseTcnSection(const uint8_t* data, size_t size);
+    void fillWindowFeatures(
+        std::string_view w_ctx,
+        std::string_view w_raw,
+        int32_t raw_offset_in_full,
+        const SegmentOptions& opts,
+        ScratchArena& arena,
+        int32_t& out_cur_offset,
+        int32_t& out_seq_len
+    ) const;
     bool runTcnWindow(
         int32_t seq_len,
         const SegmentOptions& opts,

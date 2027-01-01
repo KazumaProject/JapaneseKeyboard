@@ -38,6 +38,7 @@ from .romaji import hira_ids_to_utf8, kana_to_romaji_styled, kata_to_hira
 from .spec import (
     MAX_CTX_LEN,
     MAX_RAW_LEN,
+    MAX_WINDOW_LEN,
     is_valid_bio,
     sha256_file,
     spans_to_tags,
@@ -195,7 +196,7 @@ def _make_sample(
     if not segs:
         return None
     raw = "".join(p for p, _ in segs)
-    if not raw or len(raw) > MAX_RAW_LEN:
+    if not raw or len(raw) > MAX_WINDOW_LEN:
         return None
     # Reject control characters
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
@@ -274,6 +275,54 @@ def _is_leaked(sample: dict, exact_pairs: Set[Tuple[str, str]], raw_lowers: Set[
 # ---------------------------------------------------------------------------
 # Synthetic / template generator (used in local mode + as augmentation in hf mode)
 # ---------------------------------------------------------------------------
+_REAL_DUAL_WORDS = (
+    "home", "take", "make", "made", "note", "demo", "node", "are", "you",
+    "name", "same", "game", "date", "rate", "base", "site", "mode", "mine",
+    "more", "some", "bake", "tame", "mate", "hate", "sake", "kane", "sore",
+    "no", "to", "go", "me", "do", "so", "be", "on", "in", "at", "ai",
+)
+_REAL_JA_AMBIG_TEMPLATES: Dict[str, Tuple[str, ...]] = {
+    "home": ("homerareru", "hometa", "homekotoba"),
+    "take": ("takenoko", "takebayashi", "taketori"),
+    "make": ("makerarenai", "maketa", "makenai"),
+    "made": ("ekimadeikimasu", "ashitamade", "kokomade"),
+    "note": ("sonote", "konote", "tewonoteru"),
+    "demo": ("demoikimasu", "demokuru", "nanidemo"),
+    "node": ("nanodeiku", "kurunode", "ikanainode"),
+    "are": ("arehadoko", "arewomiru", "arekara"),
+    "you": ("youisuru", "youninaru", "youken"),
+    "name": ("nameraka", "namenai", "nameru"),
+    "same": ("samegairu", "samenai", "samehada"),
+    "game": ("umigame", "aogame", "gamegairu"),
+    "date": ("sodateru", "dateotoko", "tatedate"),
+    "rate": ("arateno", "korareru", "kirarete"),
+    "base": ("nobaseru", "tobasete", "kibaseru"),
+    "site": ("sitemiru", "sitekuru", "siteiru"),
+    "mode": ("kodomodeha", "imamode", "kokomode"),
+    "mine": ("minewokoeru", "yamano mine".replace(" ", ""), "minegishi"),
+    "more": ("moreru", "morenai", "kigamore"),
+    "some": ("someru", "somenai", "somemono"),
+    "bake": ("obakegaderu", "bakemono", "bakeru"),
+    "tame": ("tameninaru", "tamesuru", "tameshi"),
+    "mate": ("matenrou", "mattete", "matteiru"),
+    "hate": ("hatenaku", "hatemade", "hatenai"),
+    "sake": ("sakewonomu", "sakegaumai", "sakenomi"),
+    "kane": ("okanegaaru", "kanewokau", "kanemochi"),
+    "sore": ("sorede", "soreha", "sorekara"),
+    "no": ("honno", "konohako", "watashino"),
+    "to": ("anatato", "tomodachi", "tokidoki"),
+    "go": ("gogonokaigi", "gohannwo", "gokai"),
+    "me": ("amegafuru", "kamenoko", "megane"),
+    "do": ("dorega", "dokode", "doushite"),
+    "so": ("soreha", "sokohe", "soshite"),
+    "be": ("tabemono", "subete", "kabe"),
+    "on": ("ongaku", "onaji", "onsen"),
+    "in": ("inuhakawaii", "inaka", "inochi"),
+    "at": ("atama", "atarashii", "ato"),
+    "ai": ("ainouta", "aisatsu", "aite"),
+}
+
+
 def generate_synthetic_samples(
     qgix_words: Sequence[Tuple[str, int]],
     ja_words_hira: Sequence[str],
@@ -284,26 +333,30 @@ def generate_synthetic_samples(
     en_all_words = [w for w, _ in qgix_words if 2 <= len(w) <= 20]
     tech_words = list(TECH_TERMS_CANONICAL.keys())
     loan_words = [w for w in JA_LOANWORDS]
-    dual_words = [w for w in EXPLICIT_DUAL_VALID if 2 <= len(w) <= 6]
+    dual_words = list(_REAL_DUAL_WORDS)
     ja_pool = [w for w in ja_words_hira if 2 <= len(w) <= 9]
     if not en_freq_words:
         en_freq_words = tech_words
     if not ja_pool:
         ja_pool = ["きょうは", "にほんご", "へんかん", "かいぎ", "がっこう", "でんしゃ"]
 
-    def pick_en(prefer_tech: bool = False) -> str:
+    def pick_en(prefer_tech: bool = False, prefer_lower: bool = False) -> str:
         r = rng.random()
         if prefer_tech and r < 0.45:
-            return rng.choice(_EXTRA_ALNUM_EN_TOKENS) if rng.random() < 0.25 else rng.choice(tech_words)
-        if r < 0.14:
-            return rng.choice(tech_words)
-        if r < 0.22:
-            return rng.choice(_EXTRA_OOV_EN_PATTERNS)
-        if r < 0.24:
-            return rng.choice(_CODE_PUNCT_SAMPLES)
-        if r < 0.78:
-            return rng.choice(en_freq_words)
-        return rng.choice(en_all_words)
+            tok = rng.choice(_EXTRA_ALNUM_EN_TOKENS) if rng.random() < 0.28 else rng.choice(tech_words)
+        elif r < 0.14:
+            tok = rng.choice(tech_words)
+        elif r < 0.22:
+            tok = rng.choice(_EXTRA_OOV_EN_PATTERNS)
+        elif r < 0.28:
+            tok = rng.choice(_CODE_PUNCT_SAMPLES)
+        elif r < 0.80:
+            tok = rng.choice(en_freq_words)
+        else:
+            tok = rng.choice(en_all_words)
+        if prefer_lower and "://" not in tok and "/" not in tok and rng.random() < 0.80:
+            return tok.lower()
+        return _apply_case_variation(tok, rng)
 
     def pick_ja_romaji(style: str, next_is_en: bool = False) -> str:
         n_toks = rng.choices([1, 2, 3], weights=[45, 38, 17])[0]
@@ -322,7 +375,7 @@ def generate_synthetic_samples(
         cat = "mixed"
         has_typo = False
 
-        if r < 0.28:
+        if r < 0.26:
             # Pure JA Romaji (incl. loanwords inside JA sentences)
             cat = "pure_ro"
             if rng.random() < 0.25:
@@ -341,25 +394,31 @@ def generate_synthetic_samples(
                 segs = [(inject_qwerty_typo(segs[0][0], rng), RO)]
                 has_typo = True
 
-        elif r < 0.50:
+        elif r < 0.46:
             # Pure EN & Tech (including multi-word left_ctx!)
             cat = "pure_en"
             sub = rng.random()
             if sub < 0.20:
                 ctx = rng.choice(_EN_CONTEXT_PREFIXES)
-                w = rng.choice(dual_words) if rng.random() < 0.55 else _apply_case_variation(pick_en(), rng)
+                w = rng.choice(dual_words) if rng.random() < 0.55 else pick_en()
                 segs = [(w, EN)]
-            elif sub < 0.35:
+            elif sub < 0.34:
                 # 2-word EN phrase
-                w1 = _apply_case_variation(pick_en(), rng)
-                w2 = _apply_case_variation(pick_en(), rng)
+                w1 = pick_en()
+                w2 = pick_en()
                 segs = [(w1, EN), (" ", SYM), (w2, EN)]
-            elif sub < 0.50:
-                # Code / URL / CamelCase / OOV
-                w = rng.choice(_CODE_PUNCT_SAMPLES if rng.random() < 0.5 else _EXTRA_OOV_EN_PATTERNS)
+            elif sub < 0.56:
+                # Code / URL / CamelCase / alnum / OOV
+                roll = rng.random()
+                if roll < 0.45:
+                    w = rng.choice(_CODE_PUNCT_SAMPLES)
+                elif roll < 0.72:
+                    w = rng.choice(_EXTRA_ALNUM_EN_TOKENS)
+                else:
+                    w = rng.choice(_EXTRA_OOV_EN_PATTERNS)
                 segs = [(w, EN)]
             else:
-                w = _apply_case_variation(pick_en(prefer_tech=True), rng)
+                w = pick_en(prefer_tech=True)
                 segs = [(w, EN)]
             if rng.random() < 0.18:
                 idx_en = [i for i, (_, c) in enumerate(segs) if c == EN]
@@ -369,14 +428,14 @@ def generate_synthetic_samples(
                     has_typo = True
 
         elif r < 0.88:
-            # Mixed code-switching (concatenated + spaced + digits + 'n' boundary)
+            # Mixed code-switching (concatenated + spaced + digits + 'n' boundary + multi-switch + tech/code)
             cat = "mixed"
-            pattern = rng.randint(0, 5)
-            spaced = rng.random() < 0.22
+            pattern = rng.randint(0, 7)
+            spaced = rng.random() < 0.20
             if pattern == 0:
                 # <RO><EN><RO>
                 ro1 = kana_to_romaji_styled(rng.choice(_JA_PREFIXES), rng, style=style, next_char_is_en_or_vowel=True)
-                en1 = _apply_case_variation(pick_en(prefer_tech=True), rng)
+                en1 = pick_en(prefer_tech=True, prefer_lower=True)
                 p = kana_to_romaji_styled(rng.choice(_JA_PARTICLES), rng, style=style)
                 v = kana_to_romaji_styled(rng.choice(_JA_VERBS_END), rng, style=style) if rng.random() < 0.7 else ""
                 if spaced:
@@ -385,7 +444,7 @@ def generate_synthetic_samples(
                     segs = [(ro1, RO), (en1, EN), (p + v, RO)]
             elif pattern == 1:
                 # <EN><particle><verb>
-                en1 = _apply_case_variation(pick_en(prefer_tech=True), rng)
+                en1 = pick_en(prefer_tech=True, prefer_lower=True)
                 p = kana_to_romaji_styled(rng.choice(_JA_PARTICLES), rng, style=style)
                 v = kana_to_romaji_styled(rng.choice(_JA_VERBS_END), rng, style=style) if rng.random() < 0.8 else ""
                 segs = [(en1, EN), (p + v, RO)]
@@ -394,28 +453,54 @@ def generate_synthetic_samples(
                 ro1 = pick_ja_romaji(style=style, next_is_en=True)
                 if rng.random() < 0.25 and not ro1.endswith("n"):
                     ro1 += "n"
-                en1 = _apply_case_variation(pick_en(prefer_tech=True), rng)
+                en1 = pick_en(prefer_tech=True, prefer_lower=True)
                 segs = [(ro1, RO), (en1, EN)]
             elif pattern == 3:
-                # <EN><RO><EN><RO>
-                en1 = _apply_case_variation(pick_en(prefer_tech=True), rng)
-                p1 = kana_to_romaji_styled(rng.choice(_JA_PARTICLES), rng, style=style)
-                en2 = _apply_case_variation(pick_en(prefer_tech=True), rng)
-                p2 = kana_to_romaji_styled(rng.choice(_JA_PARTICLES), rng, style=style)
-                segs = [(en1, EN), (p1, RO), (en2, EN), (p2, RO)]
+                # <en1><p1><en2><p2+verb> (lowercase-heavy multi-switch!)
+                en1 = pick_en(prefer_tech=True, prefer_lower=True)
+                p1 = kana_to_romaji_styled(rng.choice(("で", "に", "の", "と", "を", "が", "は", "から", "して")), rng, style=style)
+                en2 = pick_en(prefer_tech=True, prefer_lower=True)
+                p2 = kana_to_romaji_styled(rng.choice(("で", "に", "の", "と", "を", "が", "は", "する", "した", "して")), rng, style=style)
+                v = kana_to_romaji_styled(rng.choice(_JA_VERBS_END), rng, style=style) if p2 not in ("する", "した", "して") and rng.random() < 0.75 else ""
+                segs = [(en1, EN), (p1, RO), (en2, EN), (p2 + v, RO)]
             elif pattern == 4:
                 # Digits + RO + EN
                 num = str(rng.choice([2024, 2025, 2026, 100, 50, 3, 4, 8, 16, 32, 64, 128]))
                 ro_u = kana_to_romaji_styled(rng.choice(["ねん", "がつ", "にち", "えん", "じ", "かい", "こ", "ばい"]), rng, style=style)
-                en1 = _apply_case_variation(pick_en(prefer_tech=True), rng)
+                en1 = pick_en(prefer_tech=True, prefer_lower=True)
                 segs = [(num, SYM), (ro_u, RO), (en1, EN)] if rng.random() < 0.5 else [(en1, EN), (ro_u, RO)]
-            else:
+            elif pattern == 5:
                 # Multi-word EN inside JA sentence
                 ro1 = kana_to_romaji_styled(rng.choice(_JA_PREFIXES), rng, style=style)
-                en1 = _apply_case_variation(pick_en(prefer_tech=True), rng)
-                en2 = _apply_case_variation(pick_en(prefer_tech=True), rng)
+                en1 = pick_en(prefer_tech=True, prefer_lower=True)
+                en2 = pick_en(prefer_tech=True, prefer_lower=True)
                 p = kana_to_romaji_styled(rng.choice(_JA_PARTICLES), rng, style=style)
                 segs = [(ro1, RO), (en1, EN), (" ", SYM), (en2, EN), (p, RO)]
+            elif pattern == 6:
+                if rng.random() < 0.5:
+                    # <en1><particle><en2> (no trailing verb, e.g. tailwinddestyling)
+                    en1 = pick_en(prefer_tech=True, prefer_lower=True)
+                    p1 = kana_to_romaji_styled(rng.choice(("で", "に", "の", "と", "を")), rng, style=style)
+                    en2 = pick_en(prefer_tech=True, prefer_lower=True)
+                    segs = [(en1, EN), (p1, RO), (en2, EN)]
+                else:
+                    # <en1><en2><particle><en3><verb> (e.g. linuxservernisshsuru)
+                    en1 = pick_en(prefer_tech=True, prefer_lower=True)
+                    en2 = pick_en(prefer_tech=True, prefer_lower=True)
+                    p1 = kana_to_romaji_styled(rng.choice(("で", "に", "の", "を")), rng, style=style)
+                    en3 = pick_en(prefer_tech=True, prefer_lower=True)
+                    v = kana_to_romaji_styled(rng.choice(("する", "した", "して", "をみる", "をよむ", "をかく", "をつかう")), rng, style=style)
+                    segs = [(en1 + en2, EN), (p1, RO), (en3, EN), (v, RO)]
+            else:
+                # Code / URL / snake_case / alnum mixed with Japanese (consistently EN!)
+                tech_tok = rng.choice(_CODE_PUNCT_SAMPLES + _EXTRA_ALNUM_EN_TOKENS + ("wi-fi", "utf-8", "c++", "next.js", "node.js"))
+                p = kana_to_romaji_styled(rng.choice(("を", "で", "に", "の", "が", "は")), rng, style=style)
+                v = kana_to_romaji_styled(rng.choice(_JA_VERBS_END), rng, style=style) if rng.random() < 0.8 else ""
+                if rng.random() < 0.35:
+                    pref = kana_to_romaji_styled(rng.choice(_JA_PREFIXES), rng, style=style)
+                    segs = [(pref, RO), (tech_tok, EN), (p + v, RO)]
+                else:
+                    segs = [(tech_tok, EN), (p + v, RO)]
 
             if rng.random() < 0.22:
                 # Inject QWERTY typo on one span (preserving boundaries)
@@ -426,7 +511,7 @@ def generate_synthetic_samples(
                     has_typo = True
 
         else:
-            # Ambiguous dual-valid contrastive mining
+            # Ambiguous dual-valid contrastive mining (using real Japanese only!)
             cat = "ambiguous"
             dw = rng.choice(dual_words)
             if rng.random() < 0.5:
@@ -435,16 +520,17 @@ def generate_synthetic_samples(
                     ctx = rng.choice(_EN_CONTEXT_PREFIXES)
                     segs = [(dw, EN)]
                 else:
-                    en2 = _apply_case_variation(pick_en(prefer_tech=True), rng)
+                    en2 = pick_en(prefer_tech=True, prefer_lower=True)
                     segs = [(dw, EN), (en2, EN)] if rng.random() < 0.4 else [(dw, EN), (" ", SYM), (en2, EN)]
             else:
-                # JA context
-                p = kana_to_romaji_styled(rng.choice(_JA_PARTICLES), rng, style=style)
-                if rng.random() < 0.5:
+                # Genuine JA context containing dw
+                ja_tems = _REAL_JA_AMBIG_TEMPLATES.get(dw)
+                if ja_tems:
+                    segs = [(rng.choice(ja_tems), RO)]
+                else:
+                    p = kana_to_romaji_styled(rng.choice(_JA_PARTICLES), rng, style=style)
                     pref = kana_to_romaji_styled(rng.choice(_JA_PREFIXES), rng, style=style)
                     segs = [(pref + dw + p, RO)]
-                else:
-                    segs = [(dw + p, RO)] if dw not in ("home", "code", "note", "mode", "name", "game", "time", "line", "site", "base", "case", "rate", "date", "size") else [(dw, EN), (p, RO)]
 
         is_prefix = False
         if rng.random() < 0.24:
@@ -463,6 +549,45 @@ def generate_synthetic_samples(
 _RE_HAS_JA = re.compile(r"[\u3040-\u30FF\u4E00-\u9FFF]")
 _RE_ASCII_RUN = re.compile(r"[A-Za-z][A-Za-z0-9'_./+-]{0,28}")
 _RE_SENT_SPLIT = re.compile(r"[。！？\n]+")
+
+
+_ASCII_TOKEN_ALLOWED = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'_./:+@-#")
+_ASCII_STRIP_LEADING = ":;,()[]{}<>\"'._/-+@#"
+_ASCII_STRIP_TRAILING = ":;,()[]{}<>\"'.-_/"
+
+
+def _flush_ascii_run(buf: List[str], raw_segs: List[Tuple[str, int]], rng: random.Random) -> bool:
+    """Coalesce buffered pure-ASCII morphemes into a single EN or SYM token. Returns False if token invalid."""
+    if not buf:
+        return True
+    tok = "".join(buf)
+    buf.clear()
+    # Preserve c++ / c# endings while stripping stray boundary punctuation
+    tok = tok.lstrip(_ASCII_STRIP_LEADING)
+    while tok and tok[-1] in _ASCII_STRIP_TRAILING:
+        tok = tok[:-1]
+    if not tok:
+        return True
+    if any(ch.isalpha() for ch in tok):
+        if len(tok) > 28:
+            return False
+        if not all(ch in _ASCII_TOKEN_ALLOWED for ch in tok):
+            return False
+        if tok != tok.lower() and "://" not in tok and "/" not in tok and rng.random() < 0.65:
+            tok = tok.lower()
+        raw_segs.append((tok, EN))
+    elif tok.isdigit() and len(tok) <= 12:
+        raw_segs.append((tok, SYM))
+    return True
+
+
+def _truncate_ro_cleanly(text: str, max_len: int) -> str:
+    if len(text) <= max_len:
+        return text
+    for i in range(max_len - 1, max(7, max_len - 16), -1):
+        if text[i] in "aiueon":
+            return text[:i + 1]
+    return text[:max_len]
 
 
 def _extract_ja_mixed_from_text(
@@ -488,33 +613,53 @@ def _extract_ja_mixed_from_text(
         if not morphemes:
             continue
         style = _pick_style(rng)
-        # Convert morphemes into contiguous (piece, lang) segments
+        # Convert morphemes into contiguous (piece, lang) segments, coalescing ASCII runs
         raw_segs: List[Tuple[str, int]] = []
+        ascii_buf: List[str] = []
         ok_sent = True
         for idx, m in enumerate(morphemes):
             surf = m.surface()
             if not surf:
                 continue
+            pos0 = m.part_of_speech()[0]
             if all(ord(ch) < 128 for ch in surf):
                 if surf.isspace():
-                    raw_segs.append((" ", SYM))
-                elif any(ch.isalpha() for ch in surf):
-                    # Genuine ASCII English / Tech word
-                    if len(surf) > 28:
+                    if not _flush_ascii_run(ascii_buf, raw_segs, rng):
                         ok_sent = False
                         break
-                    raw_segs.append((surf, EN))
-                elif surf.isdigit():
-                    raw_segs.append((surf, SYM))
+                    if raw_segs and raw_segs[-1] != (" ", SYM):
+                        raw_segs.append((" ", SYM))
+                elif all(ch in _ASCII_TOKEN_ALLOWED for ch in surf):
+                    ascii_buf.append(surf)
                 else:
-                    # Skip noisy markup symbols
-                    if len(surf) <= 2 and surf in "-'_./:+#":
-                        raw_segs.append((surf, SYM))
+                    if not _flush_ascii_run(ascii_buf, raw_segs, rng):
+                        ok_sent = False
+                        break
+                    # Split mixed delimiter ASCII fragments safely (e.g. `,` or `)` inside token)
+                    cur_part: List[str] = []
+                    for ch in surf:
+                        if ch in _ASCII_TOKEN_ALLOWED:
+                            cur_part.append(ch)
+                        else:
+                            if not _flush_ascii_run(cur_part, raw_segs, rng):
+                                ok_sent = False
+                                break
+                            if ch.isspace() and raw_segs and raw_segs[-1] != (" ", SYM):
+                                raw_segs.append((" ", SYM))
+                    if not ok_sent:
+                        break
+                    if cur_part and not _flush_ascii_run(cur_part, raw_segs, rng):
+                        ok_sent = False
+                        break
             else:
-                reading = m.reading_form()
-                if not reading or reading == "*":
+                if not _flush_ascii_run(ascii_buf, raw_segs, rng):
                     ok_sent = False
                     break
+                if pos0 in ("補助記号", "記号", "空白"):
+                    continue
+                reading = m.reading_form()
+                if not reading or reading in ("*", "キゴウ"):
+                    continue
                 hira = kata_to_hira(reading)
                 if not all((0x3041 <= ord(ch) <= 0x3096 or ch in "ーゔ") for ch in hira):
                     continue
@@ -526,15 +671,31 @@ def _extract_ja_mixed_from_text(
                 rom = kana_to_romaji_styled(hira, rng, style=style, next_char_is_en_or_vowel=bool(next_is_ascii))
                 if rom:
                     raw_segs.append((rom, RO))
+        if ok_sent and not _flush_ascii_run(ascii_buf, raw_segs, rng):
+            ok_sent = False
         if not ok_sent or not raw_segs:
             continue
 
-        # Merge adjacent same-lang segments (keep SYM spaces only ~50% of time for concat realism)
+        # Trim leading/trailing spaces
+        while raw_segs and raw_segs[0] == (" ", SYM):
+            raw_segs.pop(0)
+        while raw_segs and raw_segs[-1] == (" ", SYM):
+            raw_segs.pop()
+        if not raw_segs:
+            continue
+
+        # Merge adjacent same-lang segments (keep single space between two EN words ~70% of the time)
         drop_spaces = rng.random() < 0.55
         merged: List[Tuple[str, int]] = []
-        for p, c in raw_segs:
-            if drop_spaces and c == SYM and p == " ":
-                continue
+        for idx, (p, c) in enumerate(raw_segs):
+            if c == SYM and p == " ":
+                prev_cls = merged[-1][1] if merged else -1
+                next_cls = raw_segs[idx + 1][1] if idx + 1 < len(raw_segs) else -1
+                keep_en_space = (prev_cls == EN and next_cls == EN and rng.random() < 0.70)
+                if drop_spaces and not keep_en_space:
+                    continue
+                if merged and merged[-1] == (" ", SYM):
+                    continue
             if merged and merged[-1][1] == c:
                 merged[-1] = (merged[-1][0] + p, c)
             else:
@@ -542,20 +703,53 @@ def _extract_ja_mixed_from_text(
 
         if not merged:
             continue
-        # Sub-window long sentences to realistic IME composing length (4..52 chars)
+
+        # Clean window slicing <= 56 chars (never drop silently > MAX_WINDOW_LEN!)
         total_len = sum(len(p) for p, _ in merged)
         if total_len < 3:
             continue
-        if total_len > 52:
-            # Slice first k segments up to ~48 chars
+        if total_len > 56:
+            has_both = any(c == RO for _, c in merged) and any(c == EN for _, c in merged)
+            start_idx = 0
+            if has_both:
+                trans_idxs = [i for i in range(1, len(merged)) if merged[i][1] != merged[i - 1][1] and merged[i][1] in (RO, EN)]
+                if trans_idxs:
+                    pick = rng.choice(trans_idxs)
+                    start_idx = max(0, pick - 1)
             sliced: List[Tuple[str, int]] = []
             acc = 0
-            for p, c in merged:
-                if acc + len(p) > 48 and acc >= 8:
+            for p, c in merged[start_idx:]:
+                if acc + len(p) <= 56:
+                    sliced.append((p, c))
+                    acc += len(p)
+                elif c == RO and acc < 40:
+                    rem_cap = 56 - acc
+                    trunc = _truncate_ro_cleanly(p, min(rem_cap, rng.randint(18, 52)))
+                    if trunc:
+                        sliced.append((trunc, RO))
+                        acc += len(trunc)
                     break
-                sliced.append((p, c))
-                acc += len(p)
+                else:
+                    if acc >= 4:
+                        break
+                    if c == RO:
+                        trunc = _truncate_ro_cleanly(p, rng.randint(18, 52))
+                        if trunc:
+                            sliced.append((trunc, RO))
+                            acc += len(trunc)
+                    break
             merged = sliced
+
+        # Strip leading/trailing spaces after slicing and ensure <= MAX_WINDOW_LEN
+        while merged and merged[0] == (" ", SYM):
+            merged.pop(0)
+        while merged and merged[-1] == (" ", SYM):
+            merged.pop()
+        if not merged:
+            continue
+        total_len = sum(len(p) for p, _ in merged)
+        if not (3 <= total_len <= MAX_WINDOW_LEN):
+            continue
 
         has_ro = any(c == RO for _, c in merged)
         has_en = any(c == EN for _, c in merged)
@@ -699,9 +893,11 @@ def run_8_gate_qa(
     leaks = 0
     invalid_bio = 0
     bad_chars = 0
+    over_window = 0
+    kigou_count = 0
 
     def audit_shard(path: str, is_train: bool) -> int:
-        nonlocal typo_count, pfx_count, nonempty_ctx, leaks, invalid_bio, bad_chars
+        nonlocal typo_count, pfx_count, nonempty_ctx, leaks, invalid_bio, bad_chars, over_window, kigou_count
         cnt = 0
         with open(path, "r", encoding="utf-8") as f:
             for line in f:
@@ -723,6 +919,10 @@ def run_8_gate_qa(
                         invalid_bio += 1
                 if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
                     bad_chars += 1
+                if len(raw) > MAX_WINDOW_LEN:
+                    over_window += 1
+                if "kigou" in raw.lower():
+                    kigou_count += 1
                 if is_train:
                     if (ctx.lower(), raw.lower()) in exact_eval_pairs or raw.lower() in eval_raw_lowers:
                         leaks += 1
@@ -765,8 +965,15 @@ def run_8_gate_qa(
         "prefix_frac": pfx_count / max(1, train_total),
     }
 
-    # Gate 4: char cleanliness
-    gates["G4_chars"] = {"pass": bad_chars == 0, "bad_chars": bad_chars}
+    # Gate 4: char cleanliness + window cap + kigou leak guard
+    kigou_frac = kigou_count / max(1, train_total + val_total)
+    gates["G4_chars"] = {
+        "pass": (bad_chars == 0 and over_window == 0 and kigou_frac < 0.005),
+        "bad_chars": bad_chars,
+        "over_window": over_window,
+        "kigou_count": kigou_count,
+        "kigou_frac": kigou_frac,
+    }
 
     # Gate 5: lexicon CRC32 & sanity
     lex = SmbdLexicons.from_container(lexicon_path)

@@ -375,6 +375,7 @@ def _save_checkpoint(
     epoch: int,
     step: int,
     best_val: float,
+    best_val_qat: float = float("inf"),
 ) -> None:
     tmp = path + ".tmp"
     torch.save({
@@ -384,6 +385,7 @@ def _save_checkpoint(
         "epoch": epoch,
         "step": step,
         "best_val": best_val,
+        "best_val_qat": best_val_qat,
     }, tmp)
     os.replace(tmp, path)
 
@@ -403,6 +405,8 @@ def main() -> None:
     ap.add_argument("--qat-start-frac", type=float, default=0.80)
     ap.add_argument("--save-every-steps", type=int, default=5000)
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--re-export-only", action="store_true", help="Skip training and re-export from best checkpoint.")
+    ap.add_argument("--commit", default="", help="Optional git commit hash recorded in eval_report.json.")
     ap.add_argument("--max-train-samples", type=int, default=0)
     ap.add_argument("--max-val-samples", type=int, default=0)
     ap.add_argument("--num-workers", type=int, default=0)
@@ -432,6 +436,7 @@ def main() -> None:
         report = {
             "ablation": "rule_only",
             "preset": "rule_only",
+            "commit": args.commit,
             "smbd_bytes": len(smbd_bytes),
             "gold_eval": metrics,
         }
@@ -446,115 +451,138 @@ def main() -> None:
     preset = PRESETS[args.preset]
     print(f"[train] preset={preset.name} ablation={args.ablation} device={device} amp={args.amp} (active_dtype={amp_dtype}) use_lex={use_lexicon}", flush=True)
 
-    train_records = _load_jsonl_records(args.corpus_dir, "train", args.max_train_samples)
-    val_records = _load_jsonl_records(args.corpus_dir, "val", args.max_val_samples)
-    print(f"[train] Loaded train={len(train_records):,}, val={len(val_records):,}", flush=True)
-
-    train_ds = SmbdDataset(train_records, lexicons, use_lexicon=use_lexicon, is_train=True, seed=args.seed)
-    val_ds = SmbdDataset(val_records, lexicons, use_lexicon=use_lexicon, is_train=False, seed=args.seed)
-    train_loader = DataLoader(
-        train_ds, batch_size=args.batch_size, shuffle=True,
-        collate_fn=collate_batch, num_workers=args.num_workers, drop_last=False,
-    )
-    val_loader = DataLoader(
-        val_ds, batch_size=args.batch_size, shuffle=False,
-        collate_fn=collate_batch, num_workers=args.num_workers, drop_last=False,
-    )
-
-    model = SmbdModel(preset=preset, use_lexicon=use_lexicon).to(device)
-    print(f"[train] Model params: {model.count_parameters():,}", flush=True)
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
-    total_steps = max(1, args.epochs * len(train_loader))
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=total_steps, eta_min=args.lr * 0.05)
-
     ckpt_path = os.path.join(args.out_dir, "checkpoint_latest.pt")
     best_path = os.path.join(args.out_dir, "checkpoint_best.pt")
+    best_qat_path = os.path.join(args.out_dir, "checkpoint_best_qat.pt")
     start_epoch = 0
     global_step = 0
     best_val = float("inf")
+    best_val_qat = float("inf")
 
-    if args.resume and os.path.isfile(ckpt_path):
-        ck = torch.load(ckpt_path, map_location=device, weights_only=False)
-        model.load_state_dict(ck["model"])
-        opt.load_state_dict(ck["optimizer"])
-        if "scheduler" in ck:
-            sched.load_state_dict(ck["scheduler"])
-        start_epoch = int(ck["epoch"])
-        global_step = int(ck["step"])
-        best_val = float(ck["best_val"])
-        print(f"[train] Resumed from epoch={start_epoch} step={global_step} best_val={best_val:.4f}", flush=True)
+    need_train = not args.re_export_only
+    preloaded_ck = None
+    if need_train and args.resume and os.path.isfile(ckpt_path):
+        preloaded_ck = torch.load(ckpt_path, map_location=device, weights_only=False)
+        start_epoch = int(preloaded_ck["epoch"])
+        global_step = int(preloaded_ck["step"])
+        best_val = float(preloaded_ck["best_val"])
+        best_val_qat = float(preloaded_ck.get("best_val_qat", float("inf")))
+        if start_epoch >= args.epochs:
+            print(f"[train] Already completed {start_epoch}/{args.epochs} epochs; proceeding directly to eval/export.", flush=True)
+            need_train = False
 
-    qat_start_epoch = max(0, int(math.floor(args.epochs * args.qat_start_frac)))
-    grad_checked = False
-    t0 = time.time()
+    val_records = _load_jsonl_records(args.corpus_dir, "val", args.max_val_samples)
+    model = SmbdModel(preset=preset, use_lexicon=use_lexicon).to(device)
+    print(f"[train] Model params: {model.count_parameters():,}", flush=True)
 
-    for epoch in range(start_epoch, args.epochs):
-        qat_on = (epoch >= qat_start_epoch)
-        model.set_qat_enabled(qat_on)
-        model.train()
-        ep_loss = 0.0
-        ep_steps = 0
-        for ids_t, feats_t, tags_t, mask_t, offs in train_loader:
-            ids_t = ids_t.to(device)
-            feats_t = feats_t.to(device)
-            tags_t = tags_t.to(device)
-            mask_t = mask_t.to(device)
+    if need_train:
+        train_records = _load_jsonl_records(args.corpus_dir, "train", args.max_train_samples)
+        print(f"[train] Loaded train={len(train_records):,}, val={len(val_records):,}", flush=True)
 
-            opt.zero_grad(set_to_none=True)
-            if amp_dtype is not None:
-                with torch.amp.autocast(device_type=device.type, dtype=amp_dtype):
-                    em_full = model.forward_emissions(ids_t, feats_t)
-            else:
-                em_full = model.forward_emissions(ids_t, feats_t)
-            em_cur = slice_cur_emissions(em_full, offs, tags_t.shape[1])
-            loss = model.crf.neg_log_likelihood(em_cur, tags_t, mask_t)
-            loss.backward()
-
-            if args.check_grads and not grad_checked:
-                zero_grads = []
-                bad_grads = []
-                for name, p in model.named_parameters():
-                    if not p.requires_grad:
-                        continue
-                    if p.grad is None:
-                        zero_grads.append(name + ":None")
-                    elif not torch.isfinite(p.grad).all():
-                        bad_grads.append(name)
-                    elif float(p.grad.abs().sum().item()) == 0.0:
-                        zero_grads.append(name + ":0")
-                if bad_grads:
-                    raise RuntimeError(f"Non-finite gradients detected: {bad_grads}")
-                if zero_grads:
-                    raise RuntimeError(f"Zero/missing gradients detected: {zero_grads}")
-                print(f"[grad-check] PASS: all {sum(1 for p in model.parameters() if p.requires_grad)} trainable tensors have finite non-zero gradients (amp={amp_dtype}, qat={qat_on})", flush=True)
-                grad_checked = True
-
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
-            opt.step()
-            sched.step()
-            ep_loss += float(loss.item())
-            ep_steps += 1
-            global_step += 1
-
-            if args.save_every_steps > 0 and global_step % args.save_every_steps == 0:
-                _save_checkpoint(ckpt_path, model, opt, sched, epoch, global_step, best_val)
-
-        val_loss, val_acc = evaluate_val_loss_and_acc(model, val_loader, device, amp_dtype)
-        elapsed = time.time() - t0
-        print(
-            f"[epoch {epoch + 1:02d}/{args.epochs}] qat={int(qat_on)} "
-            f"train_loss={ep_loss / max(1, ep_steps):.4f} val_loss={val_loss:.4f} "
-            f"val_char_acc={val_acc:.4f} lr={sched.get_last_lr()[0]:.2e} t={elapsed:.1f}s",
-            flush=True,
+        train_ds = SmbdDataset(train_records, lexicons, use_lexicon=use_lexicon, is_train=True, seed=args.seed)
+        val_ds = SmbdDataset(val_records, lexicons, use_lexicon=use_lexicon, is_train=False, seed=args.seed)
+        train_loader = DataLoader(
+            train_ds, batch_size=args.batch_size, shuffle=True,
+            collate_fn=collate_batch, num_workers=args.num_workers, drop_last=False,
         )
-        if val_loss < best_val:
-            best_val = val_loss
-            torch.save(model.state_dict(), best_path)
-        _save_checkpoint(ckpt_path, model, opt, sched, epoch + 1, global_step, best_val)
+        val_loader = DataLoader(
+            val_ds, batch_size=args.batch_size, shuffle=False,
+            collate_fn=collate_batch, num_workers=args.num_workers, drop_last=False,
+        )
 
-    # Restore best checkpoint
-    if os.path.isfile(best_path):
-        model.load_state_dict(torch.load(best_path, map_location=device, weights_only=True))
+        opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-2)
+        total_steps = max(1, args.epochs * len(train_loader))
+        sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=total_steps, eta_min=args.lr * 0.05)
+
+        if preloaded_ck is not None:
+            model.load_state_dict(preloaded_ck["model"])
+            opt.load_state_dict(preloaded_ck["optimizer"])
+            if "scheduler" in preloaded_ck:
+                sched.load_state_dict(preloaded_ck["scheduler"])
+            print(f"[train] Resumed from epoch={start_epoch} step={global_step} best_val={best_val:.4f} best_val_qat={best_val_qat:.4f}", flush=True)
+
+        qat_start_epoch = max(0, int(math.floor(args.epochs * args.qat_start_frac)))
+        grad_checked = False
+        t0 = time.time()
+
+        for epoch in range(start_epoch, args.epochs):
+            qat_on = (epoch >= qat_start_epoch)
+            model.set_qat_enabled(qat_on)
+            model.train()
+            ep_loss = 0.0
+            ep_steps = 0
+            for ids_t, feats_t, tags_t, mask_t, offs in train_loader:
+                ids_t = ids_t.to(device)
+                feats_t = feats_t.to(device)
+                tags_t = tags_t.to(device)
+                mask_t = mask_t.to(device)
+
+                opt.zero_grad(set_to_none=True)
+                if amp_dtype is not None:
+                    with torch.amp.autocast(device_type=device.type, dtype=amp_dtype):
+                        em_full = model.forward_emissions(ids_t, feats_t)
+                else:
+                    em_full = model.forward_emissions(ids_t, feats_t)
+                em_cur = slice_cur_emissions(em_full, offs, tags_t.shape[1])
+                loss = model.crf.neg_log_likelihood(em_cur, tags_t, mask_t)
+                loss.backward()
+
+                if args.check_grads and not grad_checked:
+                    zero_grads = []
+                    bad_grads = []
+                    for name, p in model.named_parameters():
+                        if not p.requires_grad:
+                            continue
+                        if p.grad is None:
+                            zero_grads.append(name + ":None")
+                        elif not torch.isfinite(p.grad).all():
+                            bad_grads.append(name)
+                        elif float(p.grad.abs().sum().item()) == 0.0:
+                            zero_grads.append(name + ":0")
+                    if bad_grads:
+                        raise RuntimeError(f"Non-finite gradients detected: {bad_grads}")
+                    if zero_grads:
+                        raise RuntimeError(f"Zero/missing gradients detected: {zero_grads}")
+                    print(f"[grad-check] PASS: all {sum(1 for p in model.parameters() if p.requires_grad)} trainable tensors have finite non-zero gradients (amp={amp_dtype}, qat={qat_on})", flush=True)
+                    grad_checked = True
+
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
+                opt.step()
+                sched.step()
+                ep_loss += float(loss.item())
+                ep_steps += 1
+                global_step += 1
+
+                if args.save_every_steps > 0 and global_step % args.save_every_steps == 0:
+                    _save_checkpoint(ckpt_path, model, opt, sched, epoch, global_step, best_val, best_val_qat)
+
+            val_loss, val_acc = evaluate_val_loss_and_acc(model, val_loader, device, amp_dtype)
+            elapsed = time.time() - t0
+            print(
+                f"[epoch {epoch + 1:02d}/{args.epochs}] qat={int(qat_on)} "
+                f"train_loss={ep_loss / max(1, ep_steps):.4f} val_loss={val_loss:.4f} "
+                f"val_char_acc={val_acc:.4f} lr={sched.get_last_lr()[0]:.2e} t={elapsed:.1f}s",
+                flush=True,
+            )
+            if not qat_on:
+                if val_loss < best_val:
+                    best_val = val_loss
+                    torch.save(model.state_dict(), best_path)
+            else:
+                if val_loss < best_val_qat:
+                    best_val_qat = val_loss
+                    torch.save(model.state_dict(), best_qat_path)
+            _save_checkpoint(ckpt_path, model, opt, sched, epoch + 1, global_step, best_val, best_val_qat)
+    else:
+        print(f"[train] Loaded val={len(val_records):,} (skipping train loop)", flush=True)
+
+    # Restore best QAT checkpoint if present (so QAT fine-tuning is never discarded!), else FP32 best
+    restore_path = best_qat_path if os.path.isfile(best_qat_path) else best_path
+    if os.path.isfile(restore_path):
+        print(f"[restore] Loading best weights from {os.path.basename(restore_path)}", flush=True)
+        model.load_state_dict(torch.load(restore_path, map_location=device, weights_only=True))
+    elif args.re_export_only:
+        raise FileNotFoundError(f"Neither {best_qat_path} nor {best_path} exists for --re-export-only")
     model.set_qat_enabled(False)
     model.eval()
 
@@ -572,6 +600,8 @@ def main() -> None:
     )
 
     out_smbd = os.path.join(args.out_dir, "meltype_boundary_v1.smbd")
+    best_val_qat_out = best_val_qat if math.isfinite(best_val_qat) else None
+    best_val_out = best_val if math.isfinite(best_val) else None
     smbd_bytes = export_smbd(
         model=model,
         lexicons=lexicons,
@@ -579,7 +609,13 @@ def main() -> None:
         temperature=temp,
         use_lexicon=use_lexicon,
         qat_int8=True,
-        metadata={"ablation": args.ablation, "best_val_loss": best_val},
+        metadata={
+            "ablation": args.ablation,
+            "commit": args.commit,
+            "best_val_loss": best_val_out,
+            "best_val_qat_loss": best_val_qat_out,
+            "restored_checkpoint": os.path.basename(restore_path) if os.path.isfile(restore_path) else "",
+        },
     )
 
     # Export parity vectors (mix of gold cases + val records)
@@ -600,9 +636,12 @@ def main() -> None:
     report = {
         "ablation": args.ablation,
         "preset": preset.name,
+        "commit": args.commit,
         "params": model.count_parameters(),
         "smbd_bytes": len(smbd_bytes),
-        "best_val_loss": best_val,
+        "best_val_loss": best_val_out,
+        "best_val_qat_loss": best_val_qat_out,
+        "restored_checkpoint": os.path.basename(restore_path) if os.path.isfile(restore_path) else "",
         "temperature": temp,
         "gold_eval_fp32": gold_fp32,
         "gold_eval_int8": gold_int8,

@@ -571,27 +571,33 @@ void runLayerNorm(
     const uint8_t* weight_bytes,
     const uint8_t* bias_bytes
 ) {
+    const double d_dim = static_cast<double>(dim);
+    const double d_eps = static_cast<double>(kLayerNormEps);
     for (uint32_t t = 0; t < seq_len; ++t) {
         const float* src = x + static_cast<size_t>(t) * dim;
         float* dst = out + static_cast<size_t>(t) * dim;
-        float sum = 0.0f;
-        for (uint32_t i = 0; i < dim; ++i) sum += src[i];
-        const float mean = sum / static_cast<float>(dim);
-        float var_sum = 0.0f;
+        double sum = 0.0;
+        for (uint32_t i = 0; i < dim; ++i) sum += static_cast<double>(src[i]);
+        const double mean = sum / d_dim;
+        double var_sum = 0.0;
         for (uint32_t i = 0; i < dim; ++i) {
-            const float d = src[i] - mean;
+            const double d = static_cast<double>(src[i]) - mean;
             var_sum += d * d;
         }
-        const float inv_std = 1.0f / std::sqrt(var_sum / static_cast<float>(dim) + kLayerNormEps);
+        const double inv_std = 1.0 / std::sqrt(var_sum / d_dim + d_eps);
         for (uint32_t i = 0; i < dim; ++i) {
-            dst[i] = (src[i] - mean) * inv_std * loadF32(weight_bytes, i) + loadF32(bias_bytes, i);
+            const double v = (static_cast<double>(src[i]) - mean) * inv_std *
+                             static_cast<double>(loadF32(weight_bytes, i)) +
+                             static_cast<double>(loadF32(bias_bytes, i));
+            dst[i] = static_cast<float>(v);
         }
     }
 }
 
 inline float siluFast(float x) {
-    const float xc = std::max(-40.0f, std::min(40.0f, x));
-    return x / (1.0f + std::exp(-xc));
+    const double xd = static_cast<double>(x);
+    const double xc = std::max(-40.0, std::min(40.0, xd));
+    return static_cast<float>(xd / (1.0 + std::exp(-xc)));
 }
 
 inline bool isParticleStartAt(const char* lower, int32_t n, int32_t pos) {
@@ -781,16 +787,28 @@ bool MeltypeMicroLm::attachSection(const uint8_t* data, size_t size) {
     return true;
 }
 
-float MeltypeMicroLm::enScore(uint8_t c0, uint8_t c1, uint8_t c2) const {
-    if (!loaded_) return kLmLogpMin;
+double MeltypeMicroLm::enScoreD(uint8_t c0, uint8_t c1, uint8_t c2) const {
+    if (!loaded_) return static_cast<double>(kLmLogpMin);
     const size_t idx = (static_cast<size_t>(c0) * kEnLmAlpha + c1) * kEnLmAlpha + c2;
-    return kLmLogpMin + (static_cast<float>(en_3gram_[idx]) / 255.0f) * (kLmLogpMax - kLmLogpMin);
+    return static_cast<double>(kLmLogpMin) +
+           (static_cast<double>(en_3gram_[idx]) / 255.0) *
+               static_cast<double>(kLmLogpMax - kLmLogpMin);
+}
+
+double MeltypeMicroLm::jaScoreD(uint8_t prev_h, uint8_t cur_h) const {
+    if (!loaded_) return static_cast<double>(kLmLogpMin);
+    const size_t idx = static_cast<size_t>(prev_h) * kJaLmAlpha + cur_h;
+    return static_cast<double>(kLmLogpMin) +
+           (static_cast<double>(ja_2gram_[idx]) / 255.0) *
+               static_cast<double>(kLmLogpMax - kLmLogpMin);
+}
+
+float MeltypeMicroLm::enScore(uint8_t c0, uint8_t c1, uint8_t c2) const {
+    return static_cast<float>(enScoreD(c0, c1, c2));
 }
 
 float MeltypeMicroLm::jaScore(uint8_t prev_h, uint8_t cur_h) const {
-    if (!loaded_) return kLmLogpMin;
-    const size_t idx = static_cast<size_t>(prev_h) * kJaLmAlpha + cur_h;
-    return kLmLogpMin + (static_cast<float>(ja_2gram_[idx]) / 255.0f) * (kLmLogpMax - kLmLogpMin);
+    return static_cast<float>(jaScoreD(prev_h, cur_h));
 }
 
 // ---------------------------------------------------------------------------
@@ -1041,10 +1059,28 @@ void DynamicRuleAutomaton::findAcceptedMatches(
                                 const int32_t we = p + 1;
                                 if (we >= e && (ws < s || we > e)) {
                                     uint8_t meta = 0;
-                                    if (en_lex->lookupMeta(nid, meta) && (meta & kEnMetaJaLoan) == 0) {
-                                        // Strictly larger known EN word contains [s, e) -> reject partial match!
-                                        accept = false;
-                                        break;
+                                    if (en_lex->lookupMeta(nid, meta) &&
+                                        (meta & kEnMetaJaLoan) == 0 &&
+                                        ((meta & kEnMetaFreqMask) >= 9u || (meta & kEnMetaTech) != 0)) {
+                                        // Require valid outer word/mora boundaries so obscure boundary-straddling
+                                        // entries cannot falsely block adjacent HARD rules (e.g. `sumiregit` / `regit`).
+                                        const bool outer_left_ok =
+                                            (ws == 0 || isSeparatorChar(lower_buf[ws - 1]) ||
+                                             isVowelAscii(lower_buf[ws - 1]) || lower_buf[ws - 1] == 'n' ||
+                                             (isAsciiUpper(raw_ascii[static_cast<size_t>(ws)]) &&
+                                              isAsciiLower(raw_ascii[static_cast<size_t>(ws - 1)])));
+                                        int32_t mlen_dummy = 0;
+                                        const bool outer_right_ok =
+                                            (we == eff_n || isSeparatorChar(lower_buf[we]) ||
+                                             (isAsciiUpper(raw_ascii[static_cast<size_t>(we)]) &&
+                                              isAsciiLower(raw_ascii[static_cast<size_t>(we - 1)])) ||
+                                             isParticleStartAt(lower_buf, eff_n, we) ||
+                                             isMoraAt(lower_buf, static_cast<size_t>(eff_n), static_cast<size_t>(we), mlen_dummy));
+                                        if (outer_left_ok && outer_right_ok) {
+                                            // Strictly larger known EN word contains [s, e) -> reject partial match!
+                                            accept = false;
+                                            break;
+                                        }
                                     }
                                 }
                             }
@@ -1403,15 +1439,16 @@ bool MeltypeBoundaryEngine::runTcnWindow(
         for (int32_t t = 0; t < seq_len; ++t) {
             float* dst = arena.conv_out.data() + static_cast<size_t>(t) * d;
             for (uint32_t c = 0; c < d; ++c) {
-                float acc = loadF32(lv.dw_bias_bytes, c);
+                double acc = static_cast<double>(loadF32(lv.dw_bias_bytes, c));
                 const size_t wbase = static_cast<size_t>(c) * kernel_size_;
                 for (uint32_t k = 0; k < kernel_size_; ++k) {
                     const int32_t src_t = t + (static_cast<int32_t>(k) - half_k) * dil;
                     if (src_t >= 0 && src_t < seq_len) {
-                        acc += arena.x[static_cast<size_t>(src_t) * d + c] * loadF32(lv.dw_weight_bytes, wbase + k);
+                        acc += static_cast<double>(arena.x[static_cast<size_t>(src_t) * d + c]) *
+                               static_cast<double>(loadF32(lv.dw_weight_bytes, wbase + k));
                     }
                 }
-                dst[c] = acc;
+                dst[c] = static_cast<float>(acc);
             }
         }
         for (size_t i = 0; i < static_cast<size_t>(s) * d; ++i) {
@@ -1440,15 +1477,243 @@ bool MeltypeBoundaryEngine::runTcnWindow(
         const float* xr = arena.x.data() + static_cast<size_t>(t) * d;
         float* er = out_em + static_cast<size_t>(t) * kNumTags;
         for (uint32_t k = 0; k < kNumTags; ++k) {
-            float acc = loadF32(head_bias_bytes_, k);
+            double acc = static_cast<double>(loadF32(head_bias_bytes_, k));
             const size_t wbase = static_cast<size_t>(k) * d;
             for (uint32_t c = 0; c < d; ++c) {
-                acc += xr[c] * loadF32(head_weight_bytes_, wbase + c);
+                acc += static_cast<double>(xr[c]) * static_cast<double>(loadF32(head_weight_bytes_, wbase + c));
             }
-            er[k] = acc;
+            er[k] = static_cast<float>(acc);
         }
     }
     return true;
+}
+
+void MeltypeBoundaryEngine::fillWindowFeatures(
+    std::string_view w_ctx,
+    std::string_view w_raw,
+    int32_t raw_offset_in_full,
+    const SegmentOptions& opts,
+    ScratchArena& arena,
+    int32_t& out_cur_offset,
+    int32_t& out_seq_len
+) const {
+    uint32_t ctx_cps[kMaxCtxLen];
+    int32_t ctx_len = 0;
+    decodeUtf8TailNoAlloc(w_ctx, kMaxCtxLen, ctx_cps, ctx_len);
+    const int32_t cur_off = 1 + ctx_len + 1;
+    const int32_t wn = static_cast<int32_t>(w_raw.size());
+    const int32_t seq_len = cur_off + wn;
+    out_cur_offset = cur_off;
+    out_seq_len = seq_len;
+
+    std::memset(arena.features.data(), 0, static_cast<size_t>(seq_len) * kNumFeatures * sizeof(float));
+    arena.token_ids[0] = 2; // CTX_ID
+    for (int32_t i = 0; i < ctx_len; ++i) {
+        const uint32_t cp = ctx_cps[i];
+        arena.token_ids[1 + i] = codePointToVocabId(cp);
+        if (cp >= 'A' && cp <= 'Z') arena.features[static_cast<size_t>(1 + i) * kNumFeatures + 0] = 1.0f;
+        if (cp >= '0' && cp <= '9') arena.features[static_cast<size_t>(1 + i) * kNumFeatures + 3] = 1.0f;
+    }
+    arena.token_ids[cur_off - 1] = 3; // SEP_ID
+
+    char lower[kMaxWindowLen + 4];
+    for (int32_t i = 0; i < wn; ++i) {
+        const char ch = w_raw[static_cast<size_t>(i)];
+        lower[i] = toLowerAscii(ch);
+        arena.token_ids[cur_off + i] = codePointToVocabId(static_cast<uint8_t>(ch));
+        float* fc = arena.features.data() + static_cast<size_t>(cur_off + i) * kNumFeatures;
+        if (isAsciiUpper(ch)) {
+            fc[0] = 1.0f;
+            if (i > 0 && isAsciiLower(w_raw[static_cast<size_t>(i - 1)])) fc[1] = 1.0f;
+            const bool pu = i > 0 && isAsciiUpper(w_raw[static_cast<size_t>(i - 1)]);
+            const bool nu = i + 1 < wn && isAsciiUpper(w_raw[static_cast<size_t>(i + 1)]);
+            if (pu || nu) fc[2] = 1.0f;
+        }
+        if (isAsciiDigit(ch)) fc[3] = 1.0f;
+        else if (ch == '-') fc[4] = 1.0f;
+        else if (ch == '\'') fc[5] = 1.0f;
+        else if (isCodePunct(ch)) fc[6] = 1.0f;
+    }
+
+    analyzeRomajiAscii(lower, wn, arena.rom_valid.data(), arena.rom_mora_start.data(),
+                       arena.rom_mora_end.data(), arena.rom_impossible.data(),
+                       arena.rom_particle_after.data());
+    for (int32_t i = 0; i < wn; ++i) {
+        float* fc = arena.features.data() + static_cast<size_t>(cur_off + i) * kNumFeatures;
+        fc[7] = (opts.custom_romaji_valid != nullptr)
+                    ? opts.custom_romaji_valid[raw_offset_in_full + i]
+                    : arena.rom_valid[i];
+        fc[8] = arena.rom_mora_start[i];
+        fc[9] = arena.rom_mora_end[i];
+        fc[10] = arena.rom_impossible[i];
+        fc[19] = arena.rom_particle_after[i];
+    }
+
+    if (has_lexicon_ && en_lex_.isLoaded()) {
+        // EN LOUDS features [11..17]
+        for (int32_t s = 0; s < wn; ++s) {
+            const char c0 = lower[s];
+            if (!isAsciiLower(c0) && c0 != '-' && c0 != '\'') continue;
+            int32_t nid = 1;
+            const int32_t max_l = std::min(24, wn - s);
+            for (int32_t off = 0; off < max_l; ++off) {
+                const char ch = lower[s + off];
+                if (!isAsciiLower(ch) && ch != '-' && ch != '\'') break;
+                nid = en_lex_.findChild(nid, static_cast<uint8_t>(ch));
+                if (nid < 0) break;
+                const int32_t e = s + off + 1;
+                if (e == wn && off >= 1) {
+                    for (int32_t k = s; k < wn; ++k) {
+                        float* fc = arena.features.data() + static_cast<size_t>(cur_off + k) * kNumFeatures;
+                        if (fc[17] < 1.0f) fc[17] = 1.0f;
+                    }
+                }
+                uint8_t meta = 0;
+                if (en_lex_.lookupMeta(nid, meta)) {
+                    if (e - s == 1) {
+                        const bool lok = (s == 0 || !isAsciiLower(lower[s - 1]));
+                        const bool rok = (e == wn || !isAsciiLower(lower[e]));
+                        if (!lok || !rok || (lower[s] != 'a' && lower[s] != 'i')) continue;
+                    }
+                    const double freq = static_cast<double>(meta & kEnMetaFreqMask) / 15.0;
+                    const double len_w = std::min(1.0, 0.35 + 0.13 * static_cast<double>(e - s));
+                    const float weighted = static_cast<float>(freq * len_w);
+                    float* fs = arena.features.data() + static_cast<size_t>(cur_off + s) * kNumFeatures;
+                    float* fe = arena.features.data() + static_cast<size_t>(cur_off + e - 1) * kNumFeatures;
+                    if (weighted > fs[11]) fs[11] = weighted;
+                    if (weighted > fe[12]) fe[12] = weighted;
+                    const float dual = (meta & kEnMetaDualValid) ? 1.0f : 0.0f;
+                    const float loan = (meta & kEnMetaJaLoan) ? 1.0f : 0.0f;
+                    const float tech = (meta & kEnMetaTech) ? 1.0f : 0.0f;
+                    for (int32_t k = s; k < e; ++k) {
+                        float* fc = arena.features.data() + static_cast<size_t>(cur_off + k) * kNumFeatures;
+                        if (weighted > fc[13]) fc[13] = weighted;
+                        if (dual > fc[14]) fc[14] = dual;
+                        if (loan > fc[15]) fc[15] = loan;
+                        if (tech > fc[16]) fc[16] = tech;
+                    }
+                }
+            }
+        }
+
+        // JA LOUDS cover feature [18]
+        if (ja_lex_.isLoaded()) {
+            for (int32_t s = 0; s < wn; ++s) {
+                if (!isAsciiLower(lower[s])) continue;
+                int32_t i = s;
+                const int32_t limit = std::min(wn, s + 26);
+                int32_t nid = 1;
+                while (i < limit) {
+                    const char ch = lower[i];
+                    if (!isAsciiLower(ch) && ch != '-' && ch != '\'') break;
+                    uint8_t em_ids[2] = {0, 0};
+                    int32_t em_len = 0;
+                    int32_t step = 0;
+                    if (i + 1 < limit && isSokuonPair(ch, lower[i + 1])) {
+                        em_ids[0] = kHiraSokuonId;
+                        em_len = 1;
+                        step = 1;
+                    } else if (const RomajiEntry* e = lookupRomajiTable(lower + i, static_cast<size_t>(limit - i))) {
+                        em_len = e->out_len;
+                        em_ids[0] = e->ids[0];
+                        em_ids[1] = e->ids[1];
+                        step = e->len;
+                    } else if (ch == 'n' && i + 1 < limit && !isVowelAscii(lower[i + 1]) && lower[i + 1] != 'y') {
+                        em_ids[0] = kHiraHatsuonId;
+                        em_len = 1;
+                        step = 1;
+                    }
+                    if (step <= 0 || em_len <= 0) break;
+                    bool ok = true;
+                    for (int32_t m = 0; m < em_len; ++m) {
+                        nid = ja_lex_.findChild(nid, em_ids[m]);
+                        if (nid < 0) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (!ok) break;
+                    i += step;
+                    uint8_t meta = 0;
+                    if (i - s >= 3 && ja_lex_.lookupMeta(nid, meta)) {
+                        const double freq = static_cast<double>(meta & 0x0Fu) / 15.0;
+                        const double len_w = std::min(1.0, 0.30 + 0.10 * static_cast<double>(i - s));
+                        const float weighted = static_cast<float>(freq * len_w);
+                        for (int32_t k = s; k < i; ++k) {
+                            float* fc = arena.features.data() + static_cast<size_t>(cur_off + k) * kNumFeatures;
+                            if (weighted > fc[18]) fc[18] = weighted;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Micro-LM features [20, 21] (computed in double to match Python features.py bit-for-bit)
+        if (micro_lm_.isLoaded()) {
+            for (int32_t i = 0; i < wn; ++i) {
+                arena.lm_ids[i] = enLmCharId(lower[i]);
+            }
+            for (int32_t i = 0; i < wn; ++i) {
+                const uint8_t c0 = (i >= 2) ? arena.lm_ids[i - 2] : 0u;
+                const uint8_t c1 = (i >= 1) ? arena.lm_ids[i - 1] : 0u;
+                const uint8_t c2 = arena.lm_ids[i];
+                const double lp = micro_lm_.enScoreD(c0, c1, c2);
+                arena.features[static_cast<size_t>(cur_off + i) * kNumFeatures + 20] =
+                    static_cast<float>((lp + 10.0) * 0.1);
+            }
+            int32_t i = 0;
+            while (i < wn) {
+                if (!isAsciiLower(lower[i]) && lower[i] != '-' && lower[i] != '\'') {
+                    ++i;
+                    continue;
+                }
+                int32_t j = i;
+                while (j < wn && (isAsciiLower(lower[j]) || lower[j] == '-' || lower[j] == '\'')) ++j;
+                uint8_t prev_h = kHiraBosId;
+                int32_t p = i;
+                while (p < j) {
+                    const char ch = lower[p];
+                    uint8_t em_ids[2] = {0, 0};
+                    int32_t em_len = 0;
+                    int32_t step = 0;
+                    if (p + 1 < j && isSokuonPair(ch, lower[p + 1])) {
+                        em_ids[0] = kHiraSokuonId;
+                        em_len = 1;
+                        step = 1;
+                    } else if (const RomajiEntry* e = lookupRomajiTable(lower + p, static_cast<size_t>(j - p))) {
+                        em_len = e->out_len;
+                        em_ids[0] = e->ids[0];
+                        em_ids[1] = e->ids[1];
+                        step = e->len;
+                    } else if (ch == 'n') {
+                        if (p + 1 == j || (!isVowelAscii(lower[p + 1]) && lower[p + 1] != 'y')) {
+                            em_ids[0] = kHiraHatsuonId;
+                            em_len = 1;
+                            step = 1;
+                        }
+                    }
+                    if (step <= 0 || em_len <= 0) {
+                        arena.features[static_cast<size_t>(cur_off + p) * kNumFeatures + 21] = 0.0f;
+                        prev_h = kHiraBosId;
+                        ++p;
+                        continue;
+                    }
+                    double avg_lp = 0.0;
+                    for (int32_t m = 0; m < em_len; ++m) {
+                        avg_lp += micro_lm_.jaScoreD(prev_h, em_ids[m]);
+                        prev_h = em_ids[m];
+                    }
+                    avg_lp /= static_cast<double>(em_len);
+                    const float norm = static_cast<float>(std::max(0.0, std::min(1.0, (avg_lp + 10.0) * 0.1)));
+                    for (int32_t k = p; k < p + step; ++k) {
+                        arena.features[static_cast<size_t>(cur_off + k) * kNumFeatures + 21] = norm;
+                    }
+                    p += step;
+                }
+                i = j;
+            }
+        }
+    }
 }
 
 bool MeltypeBoundaryEngine::computeRawEmissions(
@@ -1471,231 +1736,11 @@ bool MeltypeBoundaryEngine::computeRawEmissions(
         return true;
     }
 
-    auto fillWindowFeatures = [&](std::string_view w_ctx, std::string_view w_raw, int32_t raw_offset_in_full,
-                                  int32_t& out_cur_offset, int32_t& out_seq_len) -> void {
-        uint32_t ctx_cps[kMaxCtxLen];
-        int32_t ctx_len = 0;
-        decodeUtf8TailNoAlloc(w_ctx, kMaxCtxLen, ctx_cps, ctx_len);
-        const int32_t cur_off = 1 + ctx_len + 1;
-        const int32_t wn = static_cast<int32_t>(w_raw.size());
-        const int32_t seq_len = cur_off + wn;
-        out_cur_offset = cur_off;
-        out_seq_len = seq_len;
-
-        std::memset(arena.features.data(), 0, static_cast<size_t>(seq_len) * kNumFeatures * sizeof(float));
-        arena.token_ids[0] = 2; // CTX_ID
-        for (int32_t i = 0; i < ctx_len; ++i) {
-            const uint32_t cp = ctx_cps[i];
-            arena.token_ids[1 + i] = codePointToVocabId(cp);
-            if (cp >= 'A' && cp <= 'Z') arena.features[static_cast<size_t>(1 + i) * kNumFeatures + 0] = 1.0f;
-            if (cp >= '0' && cp <= '9') arena.features[static_cast<size_t>(1 + i) * kNumFeatures + 3] = 1.0f;
-        }
-        arena.token_ids[cur_off - 1] = 3; // SEP_ID
-
-        char lower[kMaxWindowLen + 4];
-        for (int32_t i = 0; i < wn; ++i) {
-            const char ch = w_raw[static_cast<size_t>(i)];
-            lower[i] = toLowerAscii(ch);
-            arena.token_ids[cur_off + i] = codePointToVocabId(static_cast<uint8_t>(ch));
-            float* fc = arena.features.data() + static_cast<size_t>(cur_off + i) * kNumFeatures;
-            if (isAsciiUpper(ch)) {
-                fc[0] = 1.0f;
-                if (i > 0 && isAsciiLower(w_raw[static_cast<size_t>(i - 1)])) fc[1] = 1.0f;
-                const bool pu = i > 0 && isAsciiUpper(w_raw[static_cast<size_t>(i - 1)]);
-                const bool nu = i + 1 < wn && isAsciiUpper(w_raw[static_cast<size_t>(i + 1)]);
-                if (pu || nu) fc[2] = 1.0f;
-            }
-            if (isAsciiDigit(ch)) fc[3] = 1.0f;
-            else if (ch == '-') fc[4] = 1.0f;
-            else if (ch == '\'') fc[5] = 1.0f;
-            else if (isCodePunct(ch)) fc[6] = 1.0f;
-        }
-
-        analyzeRomajiAscii(lower, wn, arena.rom_valid.data(), arena.rom_mora_start.data(),
-                           arena.rom_mora_end.data(), arena.rom_impossible.data(),
-                           arena.rom_particle_after.data());
-        for (int32_t i = 0; i < wn; ++i) {
-            float* fc = arena.features.data() + static_cast<size_t>(cur_off + i) * kNumFeatures;
-            fc[7] = (opts.custom_romaji_valid != nullptr)
-                        ? opts.custom_romaji_valid[raw_offset_in_full + i]
-                        : arena.rom_valid[i];
-            fc[8] = arena.rom_mora_start[i];
-            fc[9] = arena.rom_mora_end[i];
-            fc[10] = arena.rom_impossible[i];
-            fc[19] = arena.rom_particle_after[i];
-        }
-
-        if (has_lexicon_ && en_lex_.isLoaded()) {
-            // EN LOUDS features [11..17]
-            for (int32_t s = 0; s < wn; ++s) {
-                const char c0 = lower[s];
-                if (!isAsciiLower(c0) && c0 != '-' && c0 != '\'') continue;
-                int32_t nid = 1;
-                const int32_t max_l = std::min(24, wn - s);
-                for (int32_t off = 0; off < max_l; ++off) {
-                    const char ch = lower[s + off];
-                    if (!isAsciiLower(ch) && ch != '-' && ch != '\'') break;
-                    nid = en_lex_.findChild(nid, static_cast<uint8_t>(ch));
-                    if (nid < 0) break;
-                    const int32_t e = s + off + 1;
-                    if (e == wn && off >= 1) {
-                        for (int32_t k = s; k < wn; ++k) {
-                            float* fc = arena.features.data() + static_cast<size_t>(cur_off + k) * kNumFeatures;
-                            if (fc[17] < 1.0f) fc[17] = 1.0f;
-                        }
-                    }
-                    uint8_t meta = 0;
-                    if (en_lex_.lookupMeta(nid, meta)) {
-                        if (e - s == 1) {
-                            const bool lok = (s == 0 || !isAsciiLower(lower[s - 1]));
-                            const bool rok = (e == wn || !isAsciiLower(lower[e]));
-                            if (!lok || !rok || (lower[s] != 'a' && lower[s] != 'i')) continue;
-                        }
-                        const float freq = static_cast<float>(meta & kEnMetaFreqMask) / 15.0f;
-                        const float len_w = std::min(1.0f, 0.35f + 0.13f * static_cast<float>(e - s));
-                        const float weighted = freq * len_w;
-                        float* fs = arena.features.data() + static_cast<size_t>(cur_off + s) * kNumFeatures;
-                        float* fe = arena.features.data() + static_cast<size_t>(cur_off + e - 1) * kNumFeatures;
-                        if (weighted > fs[11]) fs[11] = weighted;
-                        if (weighted > fe[12]) fe[12] = weighted;
-                        const float dual = (meta & kEnMetaDualValid) ? 1.0f : 0.0f;
-                        const float loan = (meta & kEnMetaJaLoan) ? 1.0f : 0.0f;
-                        const float tech = (meta & kEnMetaTech) ? 1.0f : 0.0f;
-                        for (int32_t k = s; k < e; ++k) {
-                            float* fc = arena.features.data() + static_cast<size_t>(cur_off + k) * kNumFeatures;
-                            if (weighted > fc[13]) fc[13] = weighted;
-                            if (dual > fc[14]) fc[14] = dual;
-                            if (loan > fc[15]) fc[15] = loan;
-                            if (tech > fc[16]) fc[16] = tech;
-                        }
-                    }
-                }
-            }
-
-            // JA LOUDS cover feature [18]
-            if (ja_lex_.isLoaded()) {
-                for (int32_t s = 0; s < wn; ++s) {
-                    if (!isAsciiLower(lower[s])) continue;
-                    int32_t i = s;
-                    const int32_t limit = std::min(wn, s + 26);
-                    int32_t nid = 1;
-                    while (i < limit) {
-                        const char ch = lower[i];
-                        if (!isAsciiLower(ch) && ch != '-' && ch != '\'') break;
-                        uint8_t em_ids[2] = {0, 0};
-                        int32_t em_len = 0;
-                        int32_t step = 0;
-                        if (i + 1 < limit && isSokuonPair(ch, lower[i + 1])) {
-                            em_ids[0] = kHiraSokuonId;
-                            em_len = 1;
-                            step = 1;
-                        } else if (const RomajiEntry* e = lookupRomajiTable(lower + i, static_cast<size_t>(limit - i))) {
-                            em_len = e->out_len;
-                            em_ids[0] = e->ids[0];
-                            em_ids[1] = e->ids[1];
-                            step = e->len;
-                        } else if (ch == 'n' && i + 1 < limit && !isVowelAscii(lower[i + 1]) && lower[i + 1] != 'y') {
-                            em_ids[0] = kHiraHatsuonId;
-                            em_len = 1;
-                            step = 1;
-                        }
-                        if (step <= 0 || em_len <= 0) break;
-                        bool ok = true;
-                        for (int32_t m = 0; m < em_len; ++m) {
-                            nid = ja_lex_.findChild(nid, em_ids[m]);
-                            if (nid < 0) {
-                                ok = false;
-                                break;
-                            }
-                        }
-                        if (!ok) break;
-                        i += step;
-                        uint8_t meta = 0;
-                        if (i - s >= 3 && ja_lex_.lookupMeta(nid, meta)) {
-                            const float freq = static_cast<float>(meta & 0x0Fu) / 15.0f;
-                            const float len_w = std::min(1.0f, 0.30f + 0.10f * static_cast<float>(i - s));
-                            const float weighted = freq * len_w;
-                            for (int32_t k = s; k < i; ++k) {
-                                float* fc = arena.features.data() + static_cast<size_t>(cur_off + k) * kNumFeatures;
-                                if (weighted > fc[18]) fc[18] = weighted;
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Micro-LM features [20, 21]
-            if (micro_lm_.isLoaded()) {
-                for (int32_t i = 0; i < wn; ++i) {
-                    arena.lm_ids[i] = enLmCharId(lower[i]);
-                }
-                for (int32_t i = 0; i < wn; ++i) {
-                    const uint8_t c0 = (i >= 2) ? arena.lm_ids[i - 2] : 0u;
-                    const uint8_t c1 = (i >= 1) ? arena.lm_ids[i - 1] : 0u;
-                    const uint8_t c2 = arena.lm_ids[i];
-                    const float lp = micro_lm_.enScore(c0, c1, c2);
-                    arena.features[static_cast<size_t>(cur_off + i) * kNumFeatures + 20] = (lp + 10.0f) * 0.1f;
-                }
-                int32_t i = 0;
-                while (i < wn) {
-                    if (!isAsciiLower(lower[i]) && lower[i] != '-' && lower[i] != '\'') {
-                        ++i;
-                        continue;
-                    }
-                    int32_t j = i;
-                    while (j < wn && (isAsciiLower(lower[j]) || lower[j] == '-' || lower[j] == '\'')) ++j;
-                    uint8_t prev_h = kHiraBosId;
-                    int32_t p = i;
-                    while (p < j) {
-                        const char ch = lower[p];
-                        uint8_t em_ids[2] = {0, 0};
-                        int32_t em_len = 0;
-                        int32_t step = 0;
-                        if (p + 1 < j && isSokuonPair(ch, lower[p + 1])) {
-                            em_ids[0] = kHiraSokuonId;
-                            em_len = 1;
-                            step = 1;
-                        } else if (const RomajiEntry* e = lookupRomajiTable(lower + p, static_cast<size_t>(j - p))) {
-                            em_len = e->out_len;
-                            em_ids[0] = e->ids[0];
-                            em_ids[1] = e->ids[1];
-                            step = e->len;
-                        } else if (ch == 'n') {
-                            if (p + 1 == j || (!isVowelAscii(lower[p + 1]) && lower[p + 1] != 'y')) {
-                                em_ids[0] = kHiraHatsuonId;
-                                em_len = 1;
-                                step = 1;
-                            }
-                        }
-                        if (step <= 0 || em_len <= 0) {
-                            arena.features[static_cast<size_t>(cur_off + p) * kNumFeatures + 21] = 0.0f;
-                            prev_h = kHiraBosId;
-                            ++p;
-                            continue;
-                        }
-                        float avg_lp = 0.0f;
-                        for (int32_t m = 0; m < em_len; ++m) {
-                            avg_lp += micro_lm_.jaScore(prev_h, em_ids[m]);
-                            prev_h = em_ids[m];
-                        }
-                        avg_lp /= static_cast<float>(em_len);
-                        const float norm = std::max(0.0f, std::min(1.0f, (avg_lp + 10.0f) * 0.1f));
-                        for (int32_t k = p; k < p + step; ++k) {
-                            arena.features[static_cast<size_t>(cur_off + k) * kNumFeatures + 21] = norm;
-                        }
-                        p += step;
-                    }
-                    i = j;
-                }
-            }
-        }
-    };
-
     const int32_t max_w = static_cast<int32_t>(max_window_len_);
     if (raw_len <= max_w) {
         int32_t cur_off = 0;
         int32_t seq_len = 0;
-        fillWindowFeatures(left_ctx_utf8, raw_ascii, 0, cur_off, seq_len);
+        fillWindowFeatures(left_ctx_utf8, raw_ascii, 0, opts, arena, cur_off, seq_len);
         if (!runTcnWindow(seq_len, opts, arena, arena.win_emissions.data())) {
             return false;
         }
@@ -1717,7 +1762,7 @@ bool MeltypeBoundaryEngine::computeRawEmissions(
         std::string_view w_raw = raw_ascii.substr(static_cast<size_t>(pos), static_cast<size_t>(wlen));
         int32_t cur_off = 0;
         int32_t seq_len = 0;
-        fillWindowFeatures(w_ctx, w_raw, pos, cur_off, seq_len);
+        fillWindowFeatures(w_ctx, w_raw, pos, opts, arena, cur_off, seq_len);
         if (!runTcnWindow(seq_len, opts, arena, arena.win_emissions.data())) {
             return false;
         }
@@ -2068,199 +2113,8 @@ bool MeltypeBoundaryEngine::segment(
     } else {
         auto fillAndRun = [&](std::string_view w_ctx, std::string_view w_raw, int32_t raw_off,
                               int32_t& out_off, int32_t& out_seq) -> bool {
-            uint32_t ctx_cps[kMaxCtxLen];
-            int32_t ctx_len = 0;
-            decodeUtf8TailNoAlloc(w_ctx, kMaxCtxLen, ctx_cps, ctx_len);
-            const int32_t cur_off = 1 + ctx_len + 1;
-            const int32_t wn = static_cast<int32_t>(w_raw.size());
-            const int32_t seq_len = cur_off + wn;
-            out_off = cur_off;
-            out_seq = seq_len;
-
-            std::memset(arena.features.data(), 0, static_cast<size_t>(seq_len) * kNumFeatures * sizeof(float));
-            arena.token_ids[0] = 2;
-            for (int32_t i = 0; i < ctx_len; ++i) {
-                const uint32_t cp = ctx_cps[i];
-                arena.token_ids[1 + i] = codePointToVocabId(cp);
-                if (cp >= 'A' && cp <= 'Z') arena.features[static_cast<size_t>(1 + i) * kNumFeatures + 0] = 1.0f;
-                if (cp >= '0' && cp <= '9') arena.features[static_cast<size_t>(1 + i) * kNumFeatures + 3] = 1.0f;
-            }
-            arena.token_ids[cur_off - 1] = 3;
-
-            char lower[kMaxWindowLen + 4];
-            for (int32_t i = 0; i < wn; ++i) {
-                const char ch = w_raw[static_cast<size_t>(i)];
-                lower[i] = toLowerAscii(ch);
-                arena.token_ids[cur_off + i] = codePointToVocabId(static_cast<uint8_t>(ch));
-                float* fc = arena.features.data() + static_cast<size_t>(cur_off + i) * kNumFeatures;
-                if (isAsciiUpper(ch)) {
-                    fc[0] = 1.0f;
-                    if (i > 0 && isAsciiLower(w_raw[static_cast<size_t>(i - 1)])) fc[1] = 1.0f;
-                    const bool pu = i > 0 && isAsciiUpper(w_raw[static_cast<size_t>(i - 1)]);
-                    const bool nu = i + 1 < wn && isAsciiUpper(w_raw[static_cast<size_t>(i + 1)]);
-                    if (pu || nu) fc[2] = 1.0f;
-                }
-                if (isAsciiDigit(ch)) fc[3] = 1.0f;
-                else if (ch == '-') fc[4] = 1.0f;
-                else if (ch == '\'') fc[5] = 1.0f;
-                else if (isCodePunct(ch)) fc[6] = 1.0f;
-            }
-            analyzeRomajiAscii(lower, wn, arena.rom_valid.data(), arena.rom_mora_start.data(),
-                               arena.rom_mora_end.data(), arena.rom_impossible.data(),
-                               arena.rom_particle_after.data());
-            for (int32_t i = 0; i < wn; ++i) {
-                float* fc = arena.features.data() + static_cast<size_t>(cur_off + i) * kNumFeatures;
-                fc[7] = (opts.custom_romaji_valid != nullptr)
-                            ? opts.custom_romaji_valid[raw_off + i]
-                            : arena.rom_valid[i];
-                fc[8] = arena.rom_mora_start[i];
-                fc[9] = arena.rom_mora_end[i];
-                fc[10] = arena.rom_impossible[i];
-                fc[19] = arena.rom_particle_after[i];
-            }
-            if (has_lexicon_ && en_lex_.isLoaded()) {
-                for (int32_t s = 0; s < wn; ++s) {
-                    const char c0 = lower[s];
-                    if (!isAsciiLower(c0) && c0 != '-' && c0 != '\'') continue;
-                    int32_t nid = 1;
-                    const int32_t max_l = std::min(24, wn - s);
-                    for (int32_t off = 0; off < max_l; ++off) {
-                        const char ch = lower[s + off];
-                        if (!isAsciiLower(ch) && ch != '-' && ch != '\'') break;
-                        nid = en_lex_.findChild(nid, static_cast<uint8_t>(ch));
-                        if (nid < 0) break;
-                        const int32_t e = s + off + 1;
-                        if (e == wn && off >= 1) {
-                            for (int32_t k = s; k < wn; ++k) {
-                                float* fc = arena.features.data() + static_cast<size_t>(cur_off + k) * kNumFeatures;
-                                if (fc[17] < 1.0f) fc[17] = 1.0f;
-                            }
-                        }
-                        uint8_t meta = 0;
-                        if (en_lex_.lookupMeta(nid, meta)) {
-                            if (e - s == 1) {
-                                const bool lok = (s == 0 || !isAsciiLower(lower[s - 1]));
-                                const bool rok = (e == wn || !isAsciiLower(lower[e]));
-                                if (!lok || !rok || (lower[s] != 'a' && lower[s] != 'i')) continue;
-                            }
-                            const float freq = static_cast<float>(meta & kEnMetaFreqMask) / 15.0f;
-                            const float len_w = std::min(1.0f, 0.35f + 0.13f * static_cast<float>(e - s));
-                            const float weighted = freq * len_w;
-                            float* fs = arena.features.data() + static_cast<size_t>(cur_off + s) * kNumFeatures;
-                            float* fe = arena.features.data() + static_cast<size_t>(cur_off + e - 1) * kNumFeatures;
-                            if (weighted > fs[11]) fs[11] = weighted;
-                            if (weighted > fe[12]) fe[12] = weighted;
-                            const float dual = (meta & kEnMetaDualValid) ? 1.0f : 0.0f;
-                            const float loan = (meta & kEnMetaJaLoan) ? 1.0f : 0.0f;
-                            const float tech = (meta & kEnMetaTech) ? 1.0f : 0.0f;
-                            for (int32_t k = s; k < e; ++k) {
-                                float* fc = arena.features.data() + static_cast<size_t>(cur_off + k) * kNumFeatures;
-                                if (weighted > fc[13]) fc[13] = weighted;
-                                if (dual > fc[14]) fc[14] = dual;
-                                if (loan > fc[15]) fc[15] = loan;
-                                if (tech > fc[16]) fc[16] = tech;
-                            }
-                        }
-                    }
-                }
-                if (ja_lex_.isLoaded()) {
-                    for (int32_t s = 0; s < wn; ++s) {
-                        if (!isAsciiLower(lower[s])) continue;
-                        int32_t i = s;
-                        const int32_t limit = std::min(wn, s + 26);
-                        int32_t nid = 1;
-                        while (i < limit) {
-                            const char ch = lower[i];
-                            if (!isAsciiLower(ch) && ch != '-' && ch != '\'') break;
-                            uint8_t em_ids[2] = {0, 0};
-                            int32_t em_len = 0;
-                            int32_t step = 0;
-                            if (i + 1 < limit && isSokuonPair(ch, lower[i + 1])) {
-                                em_ids[0] = kHiraSokuonId;
-                                em_len = 1;
-                                step = 1;
-                            } else if (const RomajiEntry* e = lookupRomajiTable(lower + i, static_cast<size_t>(limit - i))) {
-                                em_len = e->out_len;
-                                em_ids[0] = e->ids[0];
-                                em_ids[1] = e->ids[1];
-                                step = e->len;
-                            } else if (ch == 'n' && i + 1 < limit && !isVowelAscii(lower[i + 1]) && lower[i + 1] != 'y') {
-                                em_ids[0] = kHiraHatsuonId;
-                                em_len = 1;
-                                step = 1;
-                            }
-                            if (step <= 0 || em_len <= 0) break;
-                            bool ok = true;
-                            for (int32_t m = 0; m < em_len; ++m) {
-                                nid = ja_lex_.findChild(nid, em_ids[m]);
-                                if (nid < 0) { ok = false; break; }
-                            }
-                            if (!ok) break;
-                            i += step;
-                            uint8_t meta = 0;
-                            if (i - s >= 3 && ja_lex_.lookupMeta(nid, meta)) {
-                                const float freq = static_cast<float>(meta & 0x0Fu) / 15.0f;
-                                const float len_w = std::min(1.0f, 0.30f + 0.10f * static_cast<float>(i - s));
-                                const float weighted = freq * len_w;
-                                for (int32_t k = s; k < i; ++k) {
-                                    float* fc = arena.features.data() + static_cast<size_t>(cur_off + k) * kNumFeatures;
-                                    if (weighted > fc[18]) fc[18] = weighted;
-                                }
-                            }
-                        }
-                    }
-                }
-                if (micro_lm_.isLoaded()) {
-                    for (int32_t i = 0; i < wn; ++i) arena.lm_ids[i] = enLmCharId(lower[i]);
-                    for (int32_t i = 0; i < wn; ++i) {
-                        const uint8_t c0 = (i >= 2) ? arena.lm_ids[i - 2] : 0u;
-                        const uint8_t c1 = (i >= 1) ? arena.lm_ids[i - 1] : 0u;
-                        const uint8_t c2 = arena.lm_ids[i];
-                        arena.features[static_cast<size_t>(cur_off + i) * kNumFeatures + 20] =
-                            (micro_lm_.enScore(c0, c1, c2) + 10.0f) * 0.1f;
-                    }
-                    int32_t i = 0;
-                    while (i < wn) {
-                        if (!isAsciiLower(lower[i]) && lower[i] != '-' && lower[i] != '\'') { ++i; continue; }
-                        int32_t j = i;
-                        while (j < wn && (isAsciiLower(lower[j]) || lower[j] == '-' || lower[j] == '\'')) ++j;
-                        uint8_t prev_h = kHiraBosId;
-                        int32_t p = i;
-                        while (p < j) {
-                            const char ch = lower[p];
-                            uint8_t em_ids[2] = {0, 0};
-                            int32_t em_len = 0;
-                            int32_t step = 0;
-                            if (p + 1 < j && isSokuonPair(ch, lower[p + 1])) {
-                                em_ids[0] = kHiraSokuonId; em_len = 1; step = 1;
-                            } else if (const RomajiEntry* e = lookupRomajiTable(lower + p, static_cast<size_t>(j - p))) {
-                                em_len = e->out_len; em_ids[0] = e->ids[0]; em_ids[1] = e->ids[1]; step = e->len;
-                            } else if (ch == 'n' && (p + 1 == j || (!isVowelAscii(lower[p + 1]) && lower[p + 1] != 'y'))) {
-                                em_ids[0] = kHiraHatsuonId; em_len = 1; step = 1;
-                            }
-                            if (step <= 0 || em_len <= 0) {
-                                arena.features[static_cast<size_t>(cur_off + p) * kNumFeatures + 21] = 0.0f;
-                                prev_h = kHiraBosId;
-                                ++p;
-                                continue;
-                            }
-                            float avg_lp = 0.0f;
-                            for (int32_t m = 0; m < em_len; ++m) {
-                                avg_lp += micro_lm_.jaScore(prev_h, em_ids[m]);
-                                prev_h = em_ids[m];
-                            }
-                            avg_lp /= static_cast<float>(em_len);
-                            const float norm = std::max(0.0f, std::min(1.0f, (avg_lp + 10.0f) * 0.1f));
-                            for (int32_t k = p; k < p + step; ++k) {
-                                arena.features[static_cast<size_t>(cur_off + k) * kNumFeatures + 21] = norm;
-                            }
-                            p += step;
-                        }
-                        i = j;
-                    }
-                }
-            }
-            return runTcnWindow(seq_len, opts, arena, arena.win_emissions.data());
+            fillWindowFeatures(w_ctx, w_raw, raw_off, opts, arena, out_off, out_seq);
+            return runTcnWindow(out_seq, opts, arena, arena.win_emissions.data());
         };
 
         const int32_t max_w = static_cast<int32_t>(max_window_len_);
