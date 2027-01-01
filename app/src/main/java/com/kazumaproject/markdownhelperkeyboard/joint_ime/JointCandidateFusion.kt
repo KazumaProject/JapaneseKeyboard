@@ -690,6 +690,7 @@ object JointCandidateFusion {
         // with a smaller LM lead.
         val activeIndices = ArrayList<Int>(totalHypotheses)
         val suppressedIndices = ArrayList<Int>()
+        var manualSurfaces: MutableSet<String>? = null
         for (i in 0 until totalHypotheses) {
             val c = hypInputs[i]
             val ch = hypChannels[i]
@@ -731,7 +732,14 @@ object JointCandidateFusion {
                     c.surface != incumbent.surface && c.reading != incumbent.reading
                 else -> false
             }
-            val suppress = isAltOfCleanIncumbent || (
+            // Manual corrections do not set the score baseline for automatic
+            // selection or pruning. Remember which also meet the usual evidence
+            // threshold, including corrections with a dictionary equivalent.
+            if (c.suggestionOnly && !isAltOfCleanIncumbent && (canRescueByLm || canRescueStrongLayerB)) {
+                if (manualSurfaces == null) manualSurfaces = HashSet()
+                manualSurfaces.add(c.surface)
+            }
+            val suppress = isAltOfCleanIncumbent || c.suggestionOnly || (
                 requiresRescue &&
                     !isPinnedExact(c) &&
                     !canRescueByLm &&
@@ -908,9 +916,6 @@ object JointCandidateFusion {
                 var blockedStandardKanjiVariant = false
                 for (candidateIdx in 0 until incIdx) {
                     val challenger = unProtected[candidateIdx]
-                    // A verified manual alternative can still earn a high rank.
-                    // It must not replace the literal conversion automatically.
-                    if (challenger.input.suggestionOnly) continue
                     val word = challenger.input.candidate
                     if (hasParticleSpellingPair && challenger.channel == EditChannel.CLEAN &&
                         challenger.input.reading == incumbent.reading && challenger.input.predictedExtraChars == 0 &&
@@ -1021,8 +1026,19 @@ object JointCandidateFusion {
             addUnique(unProtected)
             addUnique(suppressed)
         }
+        // Move only surviving choices. Preserve the automatic winner, pinned
+        // entries, and all exclusions from the normal naturalness gate.
+        fun placeManualChoices(ranked: List<FusedCandidate>): List<FusedCandidate> {
+            val eligible = manualSurfaces ?: return ranked
+            val fixed = maxOf(1, protectedExact.size)
+            if (ranked.size <= fixed + 1) return ranked
+            val rest = ranked.subList(fixed, ranked.size)
+            val (suggestions, others) = rest.partition { it.input.surface in eligible }
+            if (suggestions.isEmpty()) return ranked
+            return ranked.take(fixed) + suggestions + others
+        }
         if (!config.enableLmNaturalnessGate || combined.size <= 1) {
-            return FusionResult(ranked = combined, prunedSurfaces = emptySet())
+            return FusionResult(ranked = placeManualChoices(combined), prunedSurfaces = emptySet())
         }
         val tokenSpanBySurface = if (config.enableLmCollocationGate && tokenLogProbs.size == candidates.size) {
             HashMap<String, CandidateTokenLogProbs>(candidates.size * 2).apply {
@@ -1126,7 +1142,7 @@ object JointCandidateFusion {
                 if (mayHaveNumeral) keptNumeralRefs.add(item)
             }
         }
-        return FusionResult(ranked = kept, prunedSurfaces = prunedSurfaces)
+        return FusionResult(ranked = placeManualChoices(kept), prunedSurfaces = prunedSurfaces)
     }
 
     /**
