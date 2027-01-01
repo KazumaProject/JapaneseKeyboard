@@ -731,7 +731,7 @@ object JointCandidateFusion {
                     c.surface != incumbent.surface && c.reading != incumbent.reading
                 else -> false
             }
-            val suppress = isAltOfCleanIncumbent || c.suggestionOnly || (
+            val suppress = isAltOfCleanIncumbent || (
                 requiresRescue &&
                     !isPinnedExact(c) &&
                     !canRescueByLm &&
@@ -908,6 +908,9 @@ object JointCandidateFusion {
                 var blockedStandardKanjiVariant = false
                 for (candidateIdx in 0 until incIdx) {
                     val challenger = unProtected[candidateIdx]
+                    // A verified manual alternative can still earn a high rank.
+                    // It must not replace the literal conversion automatically.
+                    if (challenger.input.suggestionOnly) continue
                     val word = challenger.input.candidate
                     if (hasParticleSpellingPair && challenger.channel == EditChannel.CLEAN &&
                         challenger.input.reading == incumbent.reading && challenger.input.predictedExtraChars == 0 &&
