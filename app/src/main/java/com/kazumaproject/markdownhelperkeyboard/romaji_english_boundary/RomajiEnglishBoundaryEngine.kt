@@ -65,9 +65,34 @@ data class BoundarySegmentResult(
     val calibratedMargin: Float,
     val top1Score: Float,
     val top2Score: Float,
+    val boundaryProbs: FloatArray = FloatArray(0),
+    val charLangProbs: FloatArray = FloatArray(0),
 ) {
     val hasTop2: Boolean
         get() = top2Spans.isNotEmpty()
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is BoundarySegmentResult) return false
+        return top1Spans == other.top1Spans &&
+            top2Spans == other.top2Spans &&
+            calibratedMargin == other.calibratedMargin &&
+            top1Score == other.top1Score &&
+            top2Score == other.top2Score &&
+            boundaryProbs.contentEquals(other.boundaryProbs) &&
+            charLangProbs.contentEquals(other.charLangProbs)
+    }
+
+    override fun hashCode(): Int {
+        var result = top1Spans.hashCode()
+        result = 31 * result + top2Spans.hashCode()
+        result = 31 * result + calibratedMargin.hashCode()
+        result = 31 * result + top1Score.hashCode()
+        result = 31 * result + top2Score.hashCode()
+        result = 31 * result + boundaryProbs.contentHashCode()
+        result = 31 * result + charLangProbs.contentHashCode()
+        return result
+    }
 }
 
 data class BoundaryThresholds(
@@ -108,6 +133,21 @@ class RomajiEnglishBoundaryEngine : Closeable {
         context: Context,
         assetPath: String = DEFAULT_ASSET_PATH,
     ): Boolean {
+        if (!RomajiEnglishBoundaryNative.isAvailable) return false
+        // Try zero-copy mmap via uncompressed AssetFileDescriptor first (v1 & v2).
+        val mapped = runCatching {
+            context.assets.openFd(assetPath).use { afd ->
+                val fd = afd.parcelFileDescriptor.fd
+                val newHandle = RomajiEnglishBoundaryNative.nativeCreateFromFd(
+                    fd,
+                    afd.startOffset,
+                    afd.declaredLength,
+                )
+                installHandle(newHandle)
+            }
+        }.getOrDefault(false)
+        if (mapped) return true
+
         val bytes = runCatching {
             context.assets.open(assetPath).use { it.readBytes() }
         }.getOrNull() ?: return false
@@ -119,6 +159,10 @@ class RomajiEnglishBoundaryEngine : Closeable {
         val newHandle = runCatching {
             RomajiEnglishBoundaryNative.nativeCreateFromBytes(modelBytes)
         }.getOrDefault(0L)
+        return installHandle(newHandle)
+    }
+
+    private fun installHandle(newHandle: Long): Boolean {
         if (newHandle == 0L) return false
 
         val thresholdsArray = runCatching {
@@ -259,6 +303,82 @@ class RomajiEnglishBoundaryEngine : Closeable {
             calibratedMargin = margin,
             top1Score = score1,
             top2Score = score2,
+        )
+    }
+
+    /**
+     * Same as [segment], plus per-gap switch probabilities (`boundaryProbs`, len `L - 1`)
+     * and per-character language marginals (`charLangProbs`, len `L * 3`: RO, EN, SYM)
+     * for downstream/upstream separate typo correction integration.
+     */
+    fun segmentWithProbs(
+        leftCtx: String,
+        rawAscii: String,
+        prevTailStart: Int = -1,
+        prevTailLang: BoundarySpanLang = BoundarySpanLang.RO,
+        stickyBonus: Float = 0f,
+        computeTop2: Boolean = true,
+    ): BoundarySegmentResult? {
+        if (rawAscii.isEmpty()) return null
+        val packed = handleLock.read {
+            val h = nativeHandle
+            if (h == 0L) return null
+            RomajiEnglishBoundaryNative.nativeSegmentWithProbs(
+                h,
+                leftCtx,
+                rawAscii,
+                prevTailStart,
+                prevTailLang.nativeValue,
+                stickyBonus,
+                computeTop2,
+            )
+        } ?: return null
+        if (packed.size < 8 || packed[0] == 0) return null
+
+        val n1 = packed[1].coerceAtLeast(0)
+        val n2 = packed[2].coerceAtLeast(0)
+        val nb = packed[6].coerceAtLeast(0)
+        val nc = packed[7].coerceAtLeast(0)
+        val expectedSize = 8 + (n1 + n2) * 5 + nb + nc
+        if (packed.size < expectedSize) return null
+
+        val margin = Float.fromBits(packed[3])
+        val score1 = Float.fromBits(packed[4])
+        val score2 = Float.fromBits(packed[5])
+        val rawLen = rawAscii.length
+
+        var offset = 8
+        val top1 = ArrayList<BoundarySpan>(n1)
+        repeat(n1) {
+            val start = packed[offset].coerceIn(0, rawLen)
+            val end = packed[offset + 1].coerceIn(start, rawLen)
+            val lang = BoundarySpanLang.fromNative(packed[offset + 2])
+            val locked = packed[offset + 3] != 0
+            val ruleIdx = packed[offset + 4]
+            offset += 5
+            if (end > start) top1.add(BoundarySpan(start, end, lang, locked, ruleIdx))
+        }
+        val top2 = ArrayList<BoundarySpan>(n2)
+        repeat(n2) {
+            val start = packed[offset].coerceIn(0, rawLen)
+            val end = packed[offset + 1].coerceIn(start, rawLen)
+            val lang = BoundarySpanLang.fromNative(packed[offset + 2])
+            val locked = packed[offset + 3] != 0
+            val ruleIdx = packed[offset + 4]
+            offset += 5
+            if (end > start) top2.add(BoundarySpan(start, end, lang, locked, ruleIdx))
+        }
+        val bndProbs = FloatArray(nb) { Float.fromBits(packed[offset + it]) }
+        offset += nb
+        val charProbs = FloatArray(nc) { Float.fromBits(packed[offset + it]) }
+        return BoundarySegmentResult(
+            top1Spans = top1,
+            top2Spans = top2,
+            calibratedMargin = margin,
+            top1Score = score1,
+            top2Score = score2,
+            boundaryProbs = bndProbs,
+            charLangProbs = charProbs,
         )
     }
 

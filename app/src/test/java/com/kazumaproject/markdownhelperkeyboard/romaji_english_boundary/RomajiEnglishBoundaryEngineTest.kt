@@ -160,6 +160,39 @@ class RomajiEnglishBoundaryEngineTest {
             engine.close()
             assertNull(engine.canonicalForEnWord("myapp"))
             assertNull(engine.segment("", "demowoyaru"))
+            assertNull(engine.segmentWithProbs("", "demowoyaru"))
+        }
+    }
+
+    @Test
+    fun segmentWithProbsAndInvalidBytesBehaveSafely() {
+        RomajiEnglishBoundaryEngine().use { engine ->
+            assertFalse(engine.loadFromBytes(byteArrayOf(1, 2, 3, 4)))
+            assertFalse(engine.isLoaded)
+            assertTrue(engine.loadFromBytes(loadRealModelBytes()))
+            val res = engine.segmentWithProbs("", "githubnipushsuru")
+            assertNotNull(res)
+            assertEquals("github:EN|ni:RO|push:EN|suru:RO", formatSpans("githubnipushsuru", res!!.top1Spans))
+            assertTrue(res.calibratedMargin.isFinite())
+            assertEquals(0, res.boundaryProbs.size)
+            assertEquals(0, res.charLangProbs.size)
+
+            // Verify value equality compares FloatArray contents properly.
+            val copy = res.copy(
+                boundaryProbs = floatArrayOf(0.25f, 0.75f),
+                charLangProbs = floatArrayOf(0.1f, 0.8f, 0.1f),
+            )
+            val equalCopy = res.copy(
+                boundaryProbs = floatArrayOf(0.25f, 0.75f),
+                charLangProbs = floatArrayOf(0.1f, 0.8f, 0.1f),
+            )
+            val diffCopy = res.copy(
+                boundaryProbs = floatArrayOf(0.30f, 0.70f),
+                charLangProbs = floatArrayOf(0.1f, 0.8f, 0.1f),
+            )
+            assertEquals(copy, equalCopy)
+            assertEquals(copy.hashCode(), equalCopy.hashCode())
+            assertFalse(copy == diffCopy)
         }
     }
 }

@@ -66,6 +66,105 @@ Java_com_kazumaproject_markdownhelperkeyboard_romaji_1english_1boundary_RomajiEn
     return reinterpret_cast<jlong>(holder);
 }
 
+JNIEXPORT jlong JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_romaji_1english_1boundary_RomajiEnglishBoundaryNative_nativeCreateFromFd(
+    JNIEnv* /* env */,
+    jclass /* clazz */,
+    jint fd,
+    jlong offset,
+    jlong length
+) {
+    if (fd < 0 || offset < 0 || length <= 0) return 0L;
+    auto engine = std::make_unique<RomajiEnglishBoundaryEngine>();
+    if (!engine->loadFromFd(static_cast<int>(fd), static_cast<int64_t>(offset), static_cast<int64_t>(length))) {
+        return 0L;
+    }
+    auto* holder = new JniBoundaryHolder();
+    holder->engine = std::move(engine);
+    return reinterpret_cast<jlong>(holder);
+}
+
+JNIEXPORT jintArray JNICALL
+Java_com_kazumaproject_markdownhelperkeyboard_romaji_1english_1boundary_RomajiEnglishBoundaryNative_nativeSegmentWithProbs(
+    JNIEnv* env,
+    jclass /* clazz */,
+    jlong handle,
+    jstring leftCtx,
+    jstring rawAscii,
+    jint prevTailStart,
+    jint prevTailLang,
+    jfloat stickyBonus,
+    jboolean computeTop2
+) {
+    if (handle == 0L || !rawAscii) return nullptr;
+    auto* holder = reinterpret_cast<JniBoundaryHolder*>(handle);
+    if (!holder->engine) return nullptr;
+
+    const std::string ctx = jstringToUtf8(env, leftCtx);
+    const std::string raw = jstringToUtf8(env, rawAscii);
+
+    SegmentOptions opts;
+    opts.prev_tail_start = static_cast<int32_t>(prevTailStart);
+    opts.prev_tail_lang = (prevTailLang == static_cast<jint>(SpanLang::EN))
+        ? SpanLang::EN
+        : (prevTailLang == static_cast<jint>(SpanLang::SYM) ? SpanLang::SYM : SpanLang::RO);
+    opts.sticky_bonus = std::isfinite(stickyBonus) ? static_cast<float>(stickyBonus) : 0.0f;
+    opts.compute_top2 = (computeTop2 == JNI_TRUE);
+    opts.compute_marginals = true;
+
+    std::lock_guard<std::mutex> lock(holder->seg_mutex);
+    const bool ok = holder->engine->segment(
+        ctx, raw, opts, holder->arena, holder->result, false
+    );
+    if (!ok || !holder->result.ok) {
+        jint fail_header[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+        jintArray arr = env->NewIntArray(8);
+        if (env->ExceptionCheck() || !arr) return nullptr;
+        env->SetIntArrayRegion(arr, 0, 8, fail_header);
+        return arr;
+    }
+
+    const int32_t n1 = static_cast<int32_t>(holder->result.top1_spans.size());
+    const int32_t n2 = holder->result.has_top2 ? static_cast<int32_t>(holder->result.top2_spans.size()) : 0;
+    const int32_t nb = static_cast<int32_t>(holder->result.boundary_probs.size());
+    const int32_t nc = static_cast<int32_t>(holder->result.char_lang_probs.size());
+    const jsize total_ints = static_cast<jsize>(8 + (n1 + n2) * 5 + nb + nc);
+    std::vector<jint> packed;
+    packed.reserve(static_cast<size_t>(total_ints));
+    packed.push_back(1);
+    packed.push_back(n1);
+    packed.push_back(n2);
+    packed.push_back(floatToBits(holder->result.calibrated_margin));
+    packed.push_back(floatToBits(holder->result.top1_score));
+    packed.push_back(floatToBits(holder->result.has_top2 ? holder->result.top2_score : 0.0f));
+    packed.push_back(nb);
+    packed.push_back(nc);
+
+    for (const SpanResult& s : holder->result.top1_spans) {
+        packed.push_back(s.start);
+        packed.push_back(s.end);
+        packed.push_back(static_cast<jint>(s.lang));
+        packed.push_back(s.locked_by_hard_rule ? 1 : 0);
+        packed.push_back(s.matched_rule_index);
+    }
+    if (holder->result.has_top2) {
+        for (const SpanResult& s : holder->result.top2_spans) {
+            packed.push_back(s.start);
+            packed.push_back(s.end);
+            packed.push_back(static_cast<jint>(s.lang));
+            packed.push_back(s.locked_by_hard_rule ? 1 : 0);
+            packed.push_back(s.matched_rule_index);
+        }
+    }
+    for (float bp : holder->result.boundary_probs) packed.push_back(floatToBits(bp));
+    for (float cp : holder->result.char_lang_probs) packed.push_back(floatToBits(cp));
+
+    jintArray out = env->NewIntArray(total_ints);
+    if (env->ExceptionCheck() || !out) return nullptr;
+    env->SetIntArrayRegion(out, 0, total_ints, packed.data());
+    return out;
+}
+
 JNIEXPORT void JNICALL
 Java_com_kazumaproject_markdownhelperkeyboard_romaji_1english_1boundary_RomajiEnglishBoundaryNative_nativeDestroy(
     JNIEnv* /* env */,

@@ -14,16 +14,20 @@
 namespace converter_native::boundary {
 
 // ---------------------------------------------------------------------------
-// Shared SMBD v1 constants (must match tools/boundary/spec.py bit-for-bit)
+// Shared SMBD v1 constants (must match v1 container)
 // ---------------------------------------------------------------------------
 constexpr uint32_t kSmbdMagicLe = 0x44424D53u;  // "SMBD"
 constexpr uint32_t kSmbdVersion = 1u;
+constexpr uint32_t kSmbdVersionV2 = 2u;
 constexpr uint32_t kSmblMagicLe = 0x4C424D53u;  // "SMBL"
 constexpr uint32_t kHeaderSize = 64u;
 constexpr uint32_t kNumSections = 6u;
+constexpr uint32_t kNumSectionsV2 = 8u;
 constexpr uint32_t kSectionEntrySize = 16u;
 constexpr uint32_t kDataStartOffset = kHeaderSize + kNumSections * kSectionEntrySize;
+constexpr uint32_t kDataStartOffsetV2 = kHeaderSize + kNumSectionsV2 * kSectionEntrySize;  // 192
 
+// v1 sections
 constexpr uint32_t kSecTcnCrf = 0u;
 constexpr uint32_t kSecEnLouds = 1u;
 constexpr uint32_t kSecJaLouds = 2u;
@@ -31,20 +35,40 @@ constexpr uint32_t kSecMicroLm = 3u;
 constexpr uint32_t kSecCanonical = 4u;
 constexpr uint32_t kSecMetadataJson = 5u;
 
+// v2 sections (must match tools/boundary_v2/spec.py)
+constexpr uint32_t kSecV2NgramHash = 0u;
+constexpr uint32_t kSecV2CtxHash = 1u;
+constexpr uint32_t kSecV2Conformer = 2u;
+constexpr uint32_t kSecV2SemiMarkov = 3u;
+constexpr uint32_t kSecV2MicroLm = 4u;
+constexpr uint32_t kSecV2Canonical = 5u;
+constexpr uint32_t kSecV2AuxLouds = 6u;
+constexpr uint32_t kSecV2MetadataJson = 7u;
+
 constexpr uint32_t kVocabSize = 72u;
 constexpr uint32_t kDEmb = 24u;
 constexpr uint32_t kNumFeatures = 22u;
+constexpr uint32_t kNumFeaturesV2 = 29u;
 constexpr uint32_t kInputDim = kDEmb + kNumFeatures;  // 46
 constexpr uint32_t kNumTags = 6u;
+constexpr uint32_t kNumClassesV2 = 3u;
 
 constexpr int32_t kMaxCtxLen = 16;
 constexpr int32_t kMaxWindowLen = 64;
+constexpr int32_t kMaxWindowLenV2 = 96;
+constexpr int32_t kMaxSpanLenV2 = 96;
 constexpr int32_t kSlidingStride = 48;
 constexpr int32_t kSlidingMargin = 8;
+constexpr int32_t kSlidingStrideV2 = 72;
+constexpr int32_t kSlidingMarginV2 = 12;
 constexpr int32_t kMaxRawLen = 256;
 
 constexpr uint32_t kEnLmAlpha = 28u;
 constexpr uint32_t kJaLmAlpha = 88u;
+constexpr uint32_t kEnLmAlphaV2 = 27u;
+constexpr uint32_t kEn4GramSizeV2 = 27u * 27u * 27u * 27u;  // 531,441
+constexpr uint32_t kJa2GramSizeV2 = 88u * 88u;              // 7,744
+constexpr uint32_t kJa3GramMaxEntriesV2 = 32768u;
 
 constexpr uint8_t kEnMetaFreqMask = 0x0Fu;
 constexpr uint8_t kEnMetaDualValid = 1u << 4;
@@ -55,12 +79,15 @@ constexpr uint8_t kEnMetaHasCanon = 1u << 7;
 constexpr uint32_t kModelFlagHasLexicon = 1u << 0;
 constexpr uint32_t kModelFlagRuleOnly = 1u << 1;
 constexpr uint32_t kModelFlagQatInt8 = 1u << 2;
+constexpr uint32_t kModelFlagHasNgramHash = 1u << 3;
+constexpr uint32_t kModelFlagHasCtxHash = 1u << 4;
+constexpr uint32_t kModelFlagSemiMarkov = 1u << 5;
 
 constexpr size_t kMaxDynamicRules = 4096u;
 constexpr size_t kMaxDynamicKeyLen = 48u;
 constexpr float kSoftBonusClamp = 6.0f;
 
-// BIO tag constants
+// BIO tag constants (v1)
 enum BioTag : uint8_t {
     kTagBRo = 0,
     kTagIRo = 1,
@@ -94,7 +121,7 @@ struct DynamicRuleEntry {
     RuleMatchScope match_scope = RuleMatchScope::SEGMENT_BOUNDARY;
     float soft_delta = 0.0f;         // Used when strength == SOFT, clamped to [-6, +6]
     int64_t updated_at_ms = 0;       // Tie-breaker for overlapping HARD rules
-    std::string canonical_display;   // Optional exact surface override (e.g. "Sumire")
+    std::string canonical_display;   // Optional exact surface override
 };
 
 struct SpanResult {
@@ -102,7 +129,7 @@ struct SpanResult {
     int32_t end = 0;
     SpanLang lang = SpanLang::RO;
     bool locked_by_hard_rule = false;
-    int32_t matched_rule_index = -1; // Index into automaton rules if exact rule span matched
+    int32_t matched_rule_index = -1;
 };
 
 struct SegmentOptions {
@@ -114,6 +141,7 @@ struct SegmentOptions {
     int64_t expected_revision = 0;
     bool force_scalar_for_test = false;
     bool compute_top2 = true;
+    bool compute_marginals = false; // v2: populate boundary_probs & char_lang_probs
 };
 
 struct SegmentResult {
@@ -129,7 +157,11 @@ struct SegmentResult {
     float top2_score = 0.0f;
 
     float calibrated_margin = 0.0f;  // (top1_score - top2_score) / temperature
-    std::vector<float> emissions;    // [raw_len * 6], optional / populated on demand
+    std::vector<float> emissions;    // v1: [raw_len * 6]
+
+    // v2 interoperable outputs (for downstream/upstream separate typo correction model)
+    std::vector<float> boundary_probs;  // [max(0, raw_len - 1)] switch probability at gap t|t+1
+    std::vector<float> char_lang_probs; // [raw_len * 3] RO, EN, SYM marginal probs
 };
 
 // ---------------------------------------------------------------------------
@@ -161,7 +193,7 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// Canonical casing table & micro-LM views
+// Canonical casing tables (v1 indexed by word_id; v2 standalone binary search)
 // ---------------------------------------------------------------------------
 class BoundaryCanonicalTable {
 public:
@@ -177,6 +209,25 @@ private:
     size_t blob_size_ = 0;
 };
 
+class CanonicalTableV2 {
+public:
+    bool attachSection(const uint8_t* data, size_t size);
+    std::string_view lookup(std::string_view lower_word) const;
+    uint32_t count() const { return count_; }
+
+private:
+    uint32_t count_ = 0;
+    const uint8_t* key_offs_bytes_ = nullptr;
+    const uint8_t* val_offs_bytes_ = nullptr;
+    const char* key_blob_ = nullptr;
+    size_t key_blob_size_ = 0;
+    const char* val_blob_ = nullptr;
+    size_t val_blob_size_ = 0;
+};
+
+// ---------------------------------------------------------------------------
+// Statistical Micro-LMs (v1: EN 3g + JA 2g; v2: EN 4g + JA 2g/3g)
+// ---------------------------------------------------------------------------
 class BoundaryMicroLm {
 public:
     bool attachSection(const uint8_t* data, size_t size);
@@ -190,6 +241,34 @@ private:
     bool loaded_ = false;
     const uint8_t* en_3gram_ = nullptr;
     const uint8_t* ja_2gram_ = nullptr;
+};
+
+class MicroLmV2View {
+public:
+    bool attachSection(const uint8_t* data, size_t size);
+    bool isLoaded() const { return loaded_; }
+    double enScoreD(uint8_t c0, uint8_t c1, uint8_t c2, uint8_t c3) const;
+    double jaScoreD(uint8_t h0, uint8_t h1, uint8_t h2) const;
+
+private:
+    bool loaded_ = false;
+    const uint8_t* en_4gram_ = nullptr;
+    const uint8_t* ja_2gram_ = nullptr;
+    uint32_t num_ja_3gram_ = 0;
+    const uint8_t* ja_3gram_keys_bytes_ = nullptr;
+    const uint8_t* ja_3gram_vals_ = nullptr;
+};
+
+// ---------------------------------------------------------------------------
+// Row-wise INT8 quantized hash embedding view (v2)
+// ---------------------------------------------------------------------------
+struct RowQuantHashTableView {
+    uint32_t buckets = 0;
+    uint32_t dim = 0;
+    const uint8_t* scales_bytes = nullptr;
+    const int8_t* weights = nullptr;
+
+    bool isLoaded() const { return buckets > 0 && dim > 0 && scales_bytes && weights; }
 };
 
 // ---------------------------------------------------------------------------
@@ -210,10 +289,6 @@ public:
     size_t ruleCount() const { return rules_.size(); }
     const DynamicRuleEntry& ruleAt(int32_t idx) const { return rules_[static_cast<size_t>(idx)]; }
 
-    /**
-     * Collect all matching rule spans inside `raw_ascii` that pass scope guards
-     * (EXACT_ONLY, SEGMENT_BOUNDARY with 2-guard protection, ANY_SUBSTRING).
-     */
     void findAcceptedMatches(
         std::string_view raw_ascii,
         const BoundaryLoudsLexicon* en_lex,
@@ -241,9 +316,10 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// Caller-owned pre-allocated arena (guarantees 0 heap allocs during segment())
+// Caller-owned pre-allocated arena (0 heap allocs during segment())
 // ---------------------------------------------------------------------------
 struct ScratchArena {
+    // Shared / v1 buffers
     std::vector<int32_t> token_ids;
     std::vector<float> features;
     std::vector<float> x;
@@ -276,23 +352,70 @@ struct ScratchArena {
     std::vector<std::vector<int32_t>> soft_by_end;
     std::vector<int32_t> hard_by_end;
 
+    // v2 buffers (hash indices, Conformer attention, Semi-Markov Span CRF)
+    std::vector<float> rom_pending_tail;
+    std::vector<float> rom_continuity;
+    std::vector<int32_t> ng_left_ids;
+    std::vector<int32_t> ng_center_ids;
+    std::vector<int32_t> ng_right_ids;
+    std::vector<uint8_t> ng_mask;
+    std::vector<int32_t> ctx1_ids;
+    std::vector<int32_t> ctx2_ids;
+    std::vector<uint8_t> ctx_mask;
+    std::vector<float> qkv_out;
+    std::vector<float> attn_scores;
+    std::vector<float> attn_ctx;
+    std::vector<float> sm_hs;
+    std::vector<float> sm_he;
+    std::vector<float> sm_hu;
+    std::vector<float> sm_emit;
+    std::vector<float> sm_pref;
+    std::vector<float> sm_gl;
+    std::vector<float> sm_gr;
+    std::vector<float> sm_gcat;
+    std::vector<float> sm_s_span;
+    std::vector<float> sm_t_gap;
+    std::vector<double> sm_dp;
+    std::vector<int32_t> sm_back_s;
+    std::vector<int32_t> sm_back_pc;
+    std::vector<int32_t> sm_back_rule;
+    std::vector<double> sm_alpha;
+    std::vector<double> sm_prev_score;
+    std::vector<double> sm_beta;
+    std::vector<double> sm_end_val;
+    std::vector<double> sm_start_mass;
+    std::vector<double> sm_end_mass;
+    std::vector<float> sm_win_s_span;
+    std::vector<float> sm_win_t_gap;
+    std::vector<float> full_char_probs;
+    std::vector<float> full_bnd_probs;
+    std::vector<float> win_char_probs;
+    std::vector<float> win_bnd_probs;
+
     void reserveFor(int32_t max_raw_len, uint32_t d_model);
+    void reserveForV2(int32_t max_raw_len, uint32_t d_model, uint32_t raw_in_dim,
+                      uint32_t num_heads, uint32_t d_span);
 };
 
 // ---------------------------------------------------------------------------
-// Main SMBD v1 Engine (thread-safe reads via immutable RCU rule snapshot)
+// Main SMBD v1/v2 Engine (thread-safe reads via immutable RCU rule snapshot)
 // ---------------------------------------------------------------------------
 class RomajiEnglishBoundaryEngine {
 public:
     RomajiEnglishBoundaryEngine() = default;
-    ~RomajiEnglishBoundaryEngine() = default;
+    ~RomajiEnglishBoundaryEngine();
 
     RomajiEnglishBoundaryEngine(const RomajiEnglishBoundaryEngine&) = delete;
     RomajiEnglishBoundaryEngine& operator=(const RomajiEnglishBoundaryEngine&) = delete;
 
     bool loadFromMemory(const uint8_t* data, size_t size);
     bool loadFromFile(const char* path);
+    // Zero-copy POSIX mmap loaders (RAII munmap on reload/destruction)
+    bool loadFromFileMapped(const char* path);
+    bool loadFromFd(int fd, int64_t offset, int64_t length);
+
     bool isLoaded() const { return loaded_; }
+    uint32_t modelVersion() const { return model_version_; }
     bool isRuleOnly() const { return rule_only_; }
     bool hasLexicon() const { return has_lexicon_; }
 
@@ -305,9 +428,10 @@ public:
     const BoundaryLoudsLexicon& enLexicon() const { return en_lex_; }
     const BoundaryLoudsLexicon& jaLexicon() const { return ja_lex_; }
     const BoundaryCanonicalTable& canonicalTable() const { return canonical_; }
+    const CanonicalTableV2& canonicalTableV2() const { return canonical_v2_; }
     const BoundaryMicroLm& microLm() const { return micro_lm_; }
+    const MicroLmV2View& microLmV2() const { return micro_lm_v2_; }
 
-    // RCU atomic rule snapshot update (never blocks active segment() readers).
     void setDynamicRules(const std::vector<DynamicRuleEntry>& entries);
     size_t dynamicRuleCount() const;
     std::string_view canonicalForEnWord(std::string_view lower_word) const;
@@ -322,13 +446,25 @@ public:
         bool export_emissions = false
     ) const;
 
-    // Exposed helper for parity tests (single window forward, no sliding).
+    // Parity test helper for v1 emissions.
     bool computeRawEmissions(
         std::string_view left_ctx_utf8,
         std::string_view raw_ascii,
         const SegmentOptions& opts,
         ScratchArena& arena,
         std::vector<float>& out_emissions
+    ) const;
+
+    // Parity test helper for v2 raw Semi-Markov potentials [s_span, t_gap, sb, eb].
+    bool computeRawPotentialsV2(
+        std::string_view left_ctx_utf8,
+        std::string_view raw_ascii,
+        const SegmentOptions& opts,
+        ScratchArena& arena,
+        std::vector<float>& out_s_span,
+        std::vector<float>& out_t_gap,
+        float out_sb[kNumClassesV2],
+        float out_eb[kNumClassesV2]
     ) const;
 
 private:
@@ -353,9 +489,52 @@ private:
         QuantLinearView pw1;
         QuantLinearView pw2;
         uint32_t dilation = 1;
+        bool has_attn = false;
+        LayerNormView attn_norm;
+        QuantLinearView qkv;
+        QuantLinearView out_proj;
+        const uint8_t* rel_bias_bytes = nullptr;
     };
 
+    struct SemiMarkovView {
+        uint32_t d_model = 0;
+        uint32_t d_span = 0;
+        uint32_t num_classes = kNumClassesV2;
+        uint32_t max_len_bucket = 32;
+        const uint8_t* start_proj_w = nullptr;
+        const uint8_t* start_proj_b = nullptr;
+        const uint8_t* end_proj_w = nullptr;
+        const uint8_t* end_proj_b = nullptr;
+        const uint8_t* U = nullptr;
+        const uint8_t* v_s = nullptr;
+        const uint8_t* v_e = nullptr;
+        const uint8_t* emit_proj_w = nullptr;
+        const uint8_t* emit_proj_b = nullptr;
+        const uint8_t* gap_left_w = nullptr;
+        const uint8_t* gap_left_b = nullptr;
+        const uint8_t* gap_right_w = nullptr;
+        const uint8_t* gap_right_b = nullptr;
+        const uint8_t* gap_mlp_w = nullptr;
+        const uint8_t* gap_mlp_b = nullptr;
+        const uint8_t* static_trans = nullptr;
+        const uint8_t* start_bias = nullptr;
+        const uint8_t* end_bias = nullptr;
+        const uint8_t* phi_len = nullptr;
+        float sb[kNumClassesV2] = {};
+        float eb[kNumClassesV2] = {};
+    };
+
+    void releaseStorage();
+    bool parseLoadedBlob(const uint8_t* base, size_t size);
+    bool parseV1Blob(const uint8_t* base, size_t size, uint32_t flags);
+    bool parseV2Blob(const uint8_t* base, size_t size, uint32_t flags);
     bool parseTcnSection(const uint8_t* data, size_t size);
+    bool parseV2NgramHashSection(const uint8_t* data, size_t size);
+    bool parseV2CtxHashSection(const uint8_t* data, size_t size);
+    bool parseV2ConformerSection(const uint8_t* data, size_t size);
+    bool parseV2SemiMarkovSection(const uint8_t* data, size_t size);
+    bool parseV2AuxLoudsSection(const uint8_t* data, size_t size);
+
     void fillWindowFeatures(
         std::string_view w_ctx,
         std::string_view w_raw,
@@ -370,6 +549,32 @@ private:
         const SegmentOptions& opts,
         ScratchArena& arena,
         float* out_em
+    ) const;
+    void fillWindowFeaturesV2(
+        std::string_view w_ctx,
+        std::string_view w_raw,
+        int32_t raw_offset_in_full,
+        const SegmentOptions& opts,
+        ScratchArena& arena,
+        int32_t& out_cur_offset,
+        int32_t& out_seq_len
+    ) const;
+    bool runConformerV2Window(
+        int32_t cur_off,
+        int32_t seq_len,
+        int32_t raw_len,
+        const SegmentOptions& opts,
+        ScratchArena& arena,
+        float* out_s_span,
+        float* out_t_gap
+    ) const;
+    void computeMarginalsV2(
+        int32_t n,
+        const float* s_span,
+        const float* t_gap,
+        ScratchArena& arena,
+        float* out_char_probs,
+        float* out_bnd_probs
     ) const;
     void computeRuleOnlyEmissions(
         std::string_view raw_ascii,
@@ -389,15 +594,45 @@ private:
         std::vector<SpanResult>& out_spans,
         float& out_score
     ) const;
+    void decodeSemiMarkovV2(
+        std::string_view raw_ascii,
+        const float* s_span,
+        const float* t_gap,
+        const DynamicRuleAutomaton* rules,
+        const SegmentOptions& opts,
+        int32_t forbid_start,
+        int32_t forbid_end,
+        SpanLang forbid_lang,
+        bool apply_forbid,
+        ScratchArena& arena,
+        std::vector<uint8_t>& out_tags,
+        std::vector<SpanResult>& out_spans,
+        float& out_score
+    ) const;
+    bool segmentV2(
+        std::string_view left_ctx_utf8,
+        std::string_view raw_ascii,
+        const DynamicRuleAutomaton* rules_snap,
+        const SegmentOptions& opts,
+        ScratchArena& arena,
+        SegmentResult& out_result
+    ) const;
 
     std::vector<uint8_t> owned_blob_;
+    void* mapped_base_ = nullptr;
+    size_t mapped_size_ = 0;
+
     bool loaded_ = false;
+    uint32_t model_version_ = 0;
     bool rule_only_ = false;
     bool has_lexicon_ = false;
 
     uint32_t d_model_ = 0;
     uint32_t num_layers_ = 0;
     uint32_t kernel_size_ = 5;
+    uint32_t num_heads_ = 0;
+    uint32_t max_rel_pos_ = 96;
+    uint32_t raw_in_dim_v2_ = 0;
     uint32_t max_window_len_ = kMaxWindowLen;
     float temperature_ = 1.0f;
     float hysteresis_margin_ = 0.6f;
@@ -413,6 +648,16 @@ private:
     float crf_end_[kNumTags] = {};
     float crf_trans_[kNumTags * kNumTags] = {};
 
+    // v2 views
+    RowQuantHashTableView ng_left_;
+    RowQuantHashTableView ng_center_;
+    RowQuantHashTableView ng_right_;
+    RowQuantHashTableView ctx1_;
+    RowQuantHashTableView ctx2_;
+    SemiMarkovView sm_;
+    MicroLmV2View micro_lm_v2_;
+    CanonicalTableV2 canonical_v2_;
+
     BoundaryLoudsLexicon en_lex_;
     BoundaryLoudsLexicon ja_lex_;
     BoundaryMicroLm micro_lm_;
@@ -422,7 +667,6 @@ private:
     std::shared_ptr<const DynamicRuleAutomaton> rules_snapshot_;
 };
 
-// Utility exposed for testing exact CRC32 compatibility
 uint32_t computeCrc32(const uint8_t* data, size_t size);
 
 } // namespace converter_native::boundary

@@ -14,6 +14,9 @@ internal object RomajiEnglishBoundaryNative {
     external fun nativeCreateFromBytes(modelBytes: ByteArray): Long
 
     @JvmStatic
+    external fun nativeCreateFromFd(fd: Int, offset: Long, length: Long): Long
+
+    @JvmStatic
     external fun nativeDestroy(handle: Long)
 
     @JvmStatic
@@ -30,6 +33,17 @@ internal object RomajiEnglishBoundaryNative {
 
     @JvmStatic
     external fun nativeSegment(
+        handle: Long,
+        leftCtx: String,
+        rawAscii: String,
+        prevTailStart: Int,
+        prevTailLang: Int,
+        stickyBonus: Float,
+        computeTop2: Boolean,
+    ): IntArray?
+
+    @JvmStatic
+    external fun nativeSegmentWithProbs(
         handle: Long,
         leftCtx: String,
         rawAscii: String,
