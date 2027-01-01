@@ -906,6 +906,73 @@ class JointCandidateRerankerTest {
     }
 
     @Test
+    fun aSecondSpellingCannotBypassProtectionOfTheSameReading() {
+        val input = "あたらしいれいがいります"
+        val original = cand("新しい例がいります", 15985, input, input.length)
+        val reading = "あたらしいれいがあります"
+        val edit = ReadingCandidate(
+            reading = reading, confidence = 0.66691786f, maxKeepProbAtEdits = 0.11823735f,
+            isPrimary = false, viaTwoAxis = false, viaBranch = true, editCount = 1,
+        )
+        val spellings = listOf(
+            cand("新しい例があります", 11974, reading, reading.length),
+            cand("新しいレイがあります", 12558, reading, reading.length),
+        )
+        val choices = ViterbiCorrectionVerifier.verifyAndSelect(
+            input, input, listOf(original),
+            listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, spellings)),
+        )
+        assertEquals(2, choices.size)
+        assertTrue(choices.all { it.suggestionOnly })
+        val merged = KanaTypoCandidateMerger.mergeWithOriginal(listOf(original), choices.map { it.candidate })
+        assertEquals(listOf(original.string) + spellings.map { it.string }, merged.map { it.string })
+    }
+
+    @Test
+    fun aConfidentTrailingRepairMustAccountForEveryTypedKana() {
+        fun check(
+            input: String, before: String, cost: Int, reading: String, after: String, newCost: Int,
+            confidence: Float, keep: Float, auto: Boolean,
+        ) {
+            val original = cand(before, cost, input, input.length)
+            val corrected = cand(after, newCost, reading, reading.length)
+            val delta = reading.length - input.length
+            val edit = ReadingCandidate(
+                reading = reading, confidence = confidence, maxKeepProbAtEdits = keep,
+                isPrimary = true, viaTwoAxis = false, viaBranch = false, editCount = 1,
+                lengthDelta = delta, hasDeleteEdit = delta < 0, hasSwapEdit = delta == 0,
+                touchesTrailingEdge = true,
+            )
+            fun merged(source: Candidate): List<String> {
+                val verified = ViterbiCorrectionVerifier.verifyAndSelect(
+                    input, input, listOf(source),
+                    listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, listOf(corrected))),
+                )
+                return KanaTypoCandidateMerger.mergeWithOriginal(
+                    listOf(source), verified.map { it.candidate },
+                ).map { it.string }
+            }
+            val manual = listOf(before, after)
+            assertEquals(input, if (auto) manual.reversed() else manual, merged(original))
+            assertEquals(input, manual, merged(original.copy(standaloneUnigramMatched = true)))
+            assertEquals(input, manual, merged(original.copy(hasProperNounPerson = true)))
+        }
+
+        check(
+            "おせんやせいつぶ", "汚染野生粒", 17048, "おせんやせいぶつ", "汚染や生物", 12430,
+            0.95980966f, 0.008827747f, auto = true,
+        )
+        check(
+            "これはめずらい", "これはめづらい", 15284, "これはめずらしい", "これは珍しい", 9022,
+            0.9939101f, 0.0022649209f, auto = true,
+        )
+        check(
+            "しごとにたえうる", "仕事に耐えうる", 13739, "しごとにたえる", "仕事に耐える", 10906,
+            0.9655536f, 0.01704248f, auto = false,
+        )
+    }
+
+    @Test
     fun singleEditsStaySelectableBehindPlausibleReadingsWithAndWithoutReranking() {
         fun checkRanking(
             original: Candidate,

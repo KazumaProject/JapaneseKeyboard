@@ -500,48 +500,62 @@ object ViterbiCorrectionVerifier {
         if (extra == 1 || original.standaloneUnigramMatched ||
             KanaTypoUserProtection.isProtectedCandidate(original)) return true
 
-        // The decoder and dictionary have already admitted the edit. Add a
-        // literal alternative only for a competing word, not an entire
-        // sentence whose average cost can hide an isolated bad transition.
+        // The decoder and dictionary have already admitted the edit. Look
+        // for a competing word in the changed span, not a low average cost
+        // across an entire sentence with a locally broken transition.
         val literal = original.string
         val proposed = verified.candidate.string
         val start = literal.commonPrefixWith(proposed).length
-        val suffix = literal.commonSuffixWith(proposed).length
         val keep = edit.maxKeepProbAtEdits
+        val strong = verified.costImprovement >= config.healthyReadingMinUncertainImprovement
         if (extra == -1) {
-            // A deletion naturally saves a character's cost. Compare the net
-            // improvement only for a literal repetition or a local kana edit.
+            // An uncertain deletion needs to earn more than the cost saved
+            // by dropping a character, even when the first two taps match.
             val netGain = verified.costImprovement.toLong() - config.healthyReadingMaxPerCharCost
-            val leadingRepeat = index == 1 && input[0] == input[1]
-            if (leadingRepeat && edit.confidence < 2 * keep && literal.all { it in '一'..'鿿' }) return true
-            if (leadingRepeat && literal.startsWith(input.substring(0, 2)) &&
-                !proposed.startsWith(input[0]) && netGain < config.healthyReadingMinUncertainImprovement) return true
-            val local = start > 0 && suffix > 0 && literal.length == proposed.length + 1 &&
-                literal.regionMatches(start + 1, proposed, start, proposed.length - start) &&
-                literal[start] == input[index] && literal[start - 1] in 'ぁ'..'ん'
-            return local && keep > 0.05f && (plausible && netGain < config.healthyReadingMinUncertainImprovement ||
-                !isBounceOrSokuonDelete(input, edit.reading) && edit.viaBranch && keep > 0.12f)
+            val weakGain = netGain < config.healthyReadingMinUncertainImprovement
+            if (index == 1 && input[0] == input[1]) {
+                if (edit.confidence < 2 * keep && literal.all { it in '一'..'鿿' }) return true
+                if (weakGain && keep > 0.12f && literal.startsWith(input.substring(0, 2)) &&
+                    !proposed.startsWith(input[0])) return true
+            }
+
+            // Only a single surface character can be attributed to the
+            // deletion. A resegmentation isn't evidence of a valid affix.
+            if (start == 0 || start >= proposed.length || literal.length != proposed.length + 1 ||
+                !literal.regionMatches(start + 1, proposed, start, proposed.length - start)) return false
+            val previous = literal[start - 1]
+            val next = literal[start + 1]
+            if (literal[start] in '一'..'鿿') {
+                return plausible && (previous in 'ァ'..'ー' || next in 'ァ'..'ー') && keep > 0.05f
+            }
+            if (literal[start] != input[index] || previous !in 'ぁ'..'ん') return false
+            if (isBounceOrSokuonDelete(input, edit.reading)) return plausible && weakGain && keep > 0.05f
+            return edit.viaBranch && keep > 0.12f && next in '一'..'鿿' &&
+                literal.take(start).all { it in 'ぁ'..'ん' }
         }
 
-        if (literal.length != proposed.length || start + 1 + suffix != literal.length) return false
-        if (literal[start] in 'ァ'..'ー' && proposed[start] in 'ァ'..'ー') return edit.viaBranch && uncertain
-        if (start == 0 || suffix == 0 || proposed[start] !in 'ぁ'..'ん' ||
-            literal[start - 1] !in 'ぁ'..'ん' ||
-            !literal.substring(start + 1).all { it in 'ぁ'..'ん' }) return false
+        if (start == literal.length || literal.length != proposed.length ||
+            !literal.regionMatches(start + 1, proposed, start + 1, literal.lastIndex - start)) return false
+        val from = literal[start]
+        val to = proposed[start]
+        if (from in '一'..'鿿' && to in '一'..'鿿') return plausible && uncertain && keep > 0.05f
+        if (from in 'ァ'..'ー' && to in 'ァ'..'ー') return edit.viaBranch && uncertain
 
-        // At a predicate boundary a more frequent stem may win both
-        // estimates while using the same inflected ending. Require strong
-        // independent evidence before changing an established stem.
-        val strong = verified.costImprovement >= config.healthyReadingMinUncertainImprovement
-        val strongRepair = edit.isPrimary && !edit.viaBranch && keep <= 0.12f &&
-            !original.hasProperNounPerson && !plausible &&
-            verified.viterbiScore / edit.reading.length <= config.healthyReadingMaxPerCharCost && strong
-        if (strongRepair) return false
-        if (suffix == 1) return plausible && keep > 0.0f && edit.isPrimary && !strong &&
-            literal[start] in 'ぁ'..'ん' && !edit.viaTwoAxis
-        return plausible && literal[start] in '一'..'鿿' ||
-            literal[start - 1] !in "っん" && keep > 0.05f ||
-            (edit.viaTwoAxis && (original.hasProperNounPerson || !strong))
+        // Two predicates can share an ending yet express different things.
+        // A two-axis edit has low KEEP by construction, so require evidence
+        // from the dictionary before using it to override an inflection.
+        val suffix = literal.lastIndex - start
+        if (start == 0 || suffix == 0 || to !in 'ぁ'..'ん' ||
+            !literal.substring(start + 1).all { it in 'ぁ'..'ん' }) return false
+        if (edit.viaTwoAxis) return original.hasProperNounPerson || !strong
+        if (literal[start - 1] !in 'ぁ'..'ん') return false
+        if (suffix == 1) return plausible && edit.isPrimary && !strong &&
+            edit.confidence < 0.95f && from in 'ぁ'..'ん'
+        if (from in '一'..'鿿') return plausible
+        if (literal[start - 1] in "っん" || keep <= 0.05f) return false
+        return plausible || original.hasProperNounPerson || !edit.isPrimary || edit.viaBranch ||
+            keep > 0.12f || !strong ||
+            verified.viterbiScore / edit.reading.length > config.healthyReadingMaxPerCharCost
     }
 
     /**
