@@ -452,19 +452,31 @@ object ViterbiCorrectionVerifier {
         // ungrammatical inflection by splitting it into unrelated words. Only lift the
         // guard when the decoder and the normalized path costs agree on an interior
         // repair. Leave short inputs, names, exact words and completions protected.
-        if (edit.isPrimary && !edit.viaBranch &&
-            extra in -1..0 && edit.editCount == 1 && !edit.touchesTrailingEdge &&
+        if (extra in -1..0 && edit.editCount == 1 && !edit.touchesTrailingEdge &&
             input.length > 6 && original.correctionMask == 0 &&
-            // Preserve the opening of the reading, including emphasis or a double tap.
             input.regionMatches(0, edit.reading, 0, 2) &&
-            !original.standaloneUnigramMatched && !original.hasProperNounPerson &&
-            !KanaTypoUserProtection.isProtectedCandidate(original) &&
+            !original.standaloneUnigramMatched && !KanaTypoUserProtection.isProtectedCandidate(original) &&
             edit.maxKeepProbAtEdits <= 0.22f &&
-            verified.viterbiScore / edit.reading.length <= config.healthyReadingMaxPerCharCost &&
-            verified.costImprovement >= config.healthyReadingMinUncertainImprovement &&
-            ((uncertain && original.score / input.length > config.healthyReadingMaxPerCharCost) ||
-                isKanaEndingRepair(original.string, verified.candidate.string, input, edit.reading))
-        ) return false
+            verified.viterbiScore / edit.reading.length <= config.healthyReadingMaxPerCharCost
+        ) {
+            val primary = edit.isPrimary && !edit.viaBranch
+            val margin = verified.costImprovement
+            val strong = margin >= config.healthyReadingMinUncertainImprovement
+            if (primary && uncertain && strong && !original.hasProperNounPerson &&
+                original.score / input.length > config.healthyReadingMaxPerCharCost
+            ) return false
+
+            // A deletion already saves the cost of one input character. Require additional
+            // evidence before shortening a grammatical expression, even on a double tap.
+            val deletion = extra == -1
+            val corroborated = if (deletion) {
+                margin - config.healthyReadingMaxPerCharCost >= config.healthyReadingMinUncertainImprovement
+            } else {
+                primary && !original.hasProperNounPerson &&
+                    (strong || (!uncertain && margin >= config.minPerCharOmissionImprovement * input.length))
+            }
+            if (corroborated && isLocalKanaRepair(input, original, verified, deletion)) return false
+        }
         if (extra == -1) return edit.editCount == 1 && uncertain
         if (extra !in 0..1 || edit.editCount != 1 + extra) return false
         val index = input.indices.firstOrNull { input[it] != edit.reading[it] } ?: return false
@@ -475,20 +487,39 @@ object ViterbiCorrectionVerifier {
         return uncertain || (interior && original.score / yomi.length <= config.healthyReadingMaxPerCharCost)
     }
 
-    // Whole-sentence averages can hide a broken inflection in a long input.
-    // Require the same written stem and suffix around a single changed kana.
-    private fun isKanaEndingRepair(
-        before: String, after: String, input: String, corrected: String,
+    // Whole-sentence averages can hide a stray kana. Both the reading and the
+    // written form must show the same single edit, with the rest unchanged.
+    private fun isLocalKanaRepair(
+        input: String, original: Candidate, verified: VerifiedCandidate, deletion: Boolean,
     ): Boolean {
-        if (input.length != corrected.length || before.length != after.length) return false
-        val i = before.indices.firstOrNull { before[it] != after[it] } ?: return false
-        if (i == 0 || i == before.lastIndex || before[i - 1] !in '\u4E00'..'\u9FFF' ||
-            before[i] !in 'ぁ'..'ん' || after[i] !in 'ぁ'..'ん' || before[i + 1] !in 'ぁ'..'ん'
+        val before = original.string
+        val after = verified.candidate.string
+        val corrected = verified.readingCandidate.reading
+        val removed = input.length - corrected.length
+        if (before.length - after.length != removed) return false
+        val i = after.indices.firstOrNull { before[it] != after[it] } ?: return false
+        val offset = corrected.indices.firstOrNull { input[it] != corrected[it] } ?: return false
+        if (i == 0 || i == before.lastIndex || before[i] !in 'ぁ'..'ん' ||
+            before[i] != input[offset] || after[i] != corrected[offset] && !deletion ||
+            !before.regionMatches(i + 1, after, i + 1 - removed, before.lastIndex - i) ||
+            !input.regionMatches(offset + 1, corrected, offset + 1 - removed, input.lastIndex - offset)
         ) return false
-        if (!before.regionMatches(i + 1, after, i + 1, before.lastIndex - i)) return false
-        val offset = input.indices.firstOrNull { input[it] != corrected[it] } ?: return false
-        return input[offset] == before[i] && corrected[offset] == after[i] &&
-            input.regionMatches(offset + 1, corrected, offset + 1, input.lastIndex - offset)
+        if (deletion) {
+            // A name elsewhere in the sentence is only safe if we leave its
+            // spelling intact and remove a repeated kana outside it.
+            val doubled = before[i - 1] == before[i] && input[offset - 1] == input[offset]
+            return before[i] !in "ぁぃぅぇぉっゃゅょゎ" &&
+                (doubled || !original.hasProperNounPerson && before[i - 1] == 'っ')
+        }
+        if (after[i] !in 'ぁ'..'ん') return false
+        // A neighbouring written word anchors the kana boundary. Inside a
+        // kana span contractions can be intentional, so require low keep
+        // probability and leave nasal / geminate sequences alone.
+        val prev = before[i - 1]
+        val next = before[i + 1]
+        return prev in '一'..'鿿' || next in '一'..'鿿' ||
+            (prev in 'ぁ'..'ん' && prev != 'っ' && prev != 'ん' && next in 'ぁ'..'ん' &&
+                verified.readingCandidate.maxKeepProbAtEdits <= 0.05f)
     }
 
     /**

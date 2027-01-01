@@ -795,7 +795,8 @@ class JointCandidateRerankerTest {
         assertEquals(original.string, first(original.copy(hasProperNounPerson = true)))
         assertEquals(original.string, first(original.copy(standaloneUnigramMatched = true)))
         assertEquals(original.string, first(original.copy(type = CANDIDATE_TYPE_USER_DICTIONARY)))
-        assertEquals(original.string, first(original, corrected.copy(score = original.score - 1)))
+        val margin = ViterbiCorrectionVerifier.Config().healthyReadingMinUncertainImprovement
+        assertEquals(original.string, first(original, corrected.copy(score = original.score - margin + 1)))
     }
 
     @Test
