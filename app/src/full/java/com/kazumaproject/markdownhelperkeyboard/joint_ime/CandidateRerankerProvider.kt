@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.preference.PreferenceManager
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassFlags
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 import kotlinx.coroutines.CancellationException
@@ -308,6 +309,7 @@ object CandidateRerankerProvider {
         rawInput: String,
         style: String,
         candidates: List<RerankCandidateInput>,
+        posClassTable: PosClassTable? = null,
     ): String {
         val clippedLeft = CandidateReranker.clipLeftContext(leftContext)
         val clippedRight = CandidateReranker.clipRightContext(rightContext)
@@ -325,6 +327,12 @@ object CandidateRerankerProvider {
                 append(c.predictedExtraChars).append('\u001D')
                 append(if (c.isUserOrLearnedExact) '1' else '0')
                 append(if (c.isStandaloneUnigram) '1' else '0').append('\u001D')
+                // A cached exclusion must not outlive a change in the candidate's pruning protection.
+                val leftFlags = c.candidate.leftId?.let { posClassTable?.flagsFor(it.toInt()) } ?: 0L
+                val isPerson = c.candidate.hasProperNounPerson || (leftFlags and PosClassFlags.PROPER_NOUN_PERSON) != 0L
+                append(if (isPerson) '1' else '0')
+                append(if (c.candidate.dictionaryOrigins.isNotEmpty()) '1' else '0')
+                append(c.candidate.type).append('\u001D')
                 append(c.candidate.correctionMask).append('\u001D')
                 append(c.sourceBucket.ordinal)
             }
@@ -571,6 +579,7 @@ private class LazyAiRuntimeCandidateReranker(
         rawInput = rawInput,
         style = style,
         candidates = candidates,
+        posClassTable = posClassTableProvider(),
     )
 
     override fun getCachedRerank(
