@@ -4,7 +4,7 @@
     "versionCode": 1041,
     "date": "2027-01",
     "headline": "What's new in v1.7.216",
-    "summary": "Flick input is less likely to change a valid reading. It’s also easier to choose saved words and English spellings within a sentence.",
+    "summary": "Suggestions now use more of the sentence to distinguish words that sound alike. Flick input is also less likely to change a valid reading.",
     "items": [
       {
         "type": "fix",
@@ -21,6 +21,18 @@
       {
         "type": "improvement",
         "text": "Suggestions that start with a particle, such as は待て for はまて, now rank more consistently when you switch phrase splitting on or off."
+      },
+      {
+        "type": "improvement",
+        "text": "Words around a homophone help the keyboard choose the right spelling. Fewer suggestions split a single word into unrelated parts."
+      },
+      {
+        "type": "improvement",
+        "text": "In Nazuna’s Formal style, context now helps distinguish short words with different parts of speech. The standard style also keeps mixed kanji and kana spellings more consistent."
+      },
+      {
+        "type": "improvement",
+        "text": "In Nazuna’s Soft style, readings for numbers followed by a counter are less likely to be mistaken for a particle followed by a noun."
       }
     ]
   },
