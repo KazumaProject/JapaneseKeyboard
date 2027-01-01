@@ -3409,6 +3409,24 @@ int32_t NativeConversionSession::setInputWithNativeFlickTypo(
     return reused;
 }
 
+inline int32_t NativeConversionSession::pathEdgeCost(int32_t prev, int32_t curr) {
+    const int32_t rid = node_r_[prev], lid = curr < 0 ? 0 : node_l_[curr];
+    const int32_t edge = conn_->costFast(rid, lid, local_conn_cache_.data(), kConnCacheMask);
+    // Negative ids represent the virtual EOS. Resident source bit 0 is SYSTEM.
+    if (prev == 0 || curr < 0 || rid == 0 || node_spos_[prev] != 0 || node_len_[curr] < 2 ||
+        node_l_[prev] != rid || node_r_[curr] != lid || !pos_class_table_ ||
+        node_corr_mask_[prev] || node_corr_mask_[curr] ||
+        ((node_flags_[prev] >> 8) & 0xff) != 1 || ((node_flags_[curr] >> 8) & 0xff) != 1) {
+        return edge;
+    }
+    const int32_t adjusted = initialParticleEdgeCost(*conn_, *pos_class_table_, rid, lid, edge);
+    if (adjusted == edge) return edge;
+    const uint16_t* surface = nullptr;
+    int32_t len = 0;
+    getTangoSpan(curr, surface, len);
+    return nbest_filter::detail::isPureHiragana(surface, len) ? edge : adjusted;
+}
+
 void NativeConversionSession::runForwardDpAtPosition(int32_t pos) {
     const int32_t n_start = pos_node_offsets_[static_cast<size_t>(pos)];
     const int32_t n_end = pos_node_offsets_[static_cast<size_t>(pos + 1)];
@@ -3449,7 +3467,7 @@ void NativeConversionSession::runForwardDpAtPosition(int32_t pos) {
                     const int32_t pf = node_f_[prev_id];
                     if (pf == INT32_MAX) continue;
                     if (can_bnb && best_score != INT32_MAX && pf + lb_base >= best_score) break;
-                    const int32_t edge_cost = conn_->costFast(static_cast<int32_t>(node_r_[prev_id]), node_l, ccache, kConnCacheMask);
+                    const int32_t edge_cost = pathEdgeCost(prev_id, nid);
                     const int32_t prev_lex = node_last_lex_[prev_id];
                     const int32_t lex_cost = (prev_lex >= 0)
                         ? lex_->edgeCostFast(prev_lex, curr_lex, lcache, kLexCacheMask)
@@ -3468,7 +3486,7 @@ void NativeConversionSession::runForwardDpAtPosition(int32_t pos) {
                     const int32_t pf = node_f_[prev_id];
                     if (pf == INT32_MAX) continue;
                     if (can_bnb && best_score != INT32_MAX && pf + node_score >= best_score) break;
-                    const int32_t edge_cost = conn_->costFast(static_cast<int32_t>(node_r_[prev_id]), node_l, ccache, kConnCacheMask);
+                    const int32_t edge_cost = pathEdgeCost(prev_id, nid);
                     const int32_t temp = pf + node_score + edge_cost;
                     if (temp < best_score) {
                         best_score = temp;
@@ -3853,7 +3871,6 @@ void NativeConversionSession::solveKBest(int32_t n_best, int32_t confluence_wind
     sc.found_path_ids.clear();
 
     const bool use_lex = (lex_ != nullptr && lex_->isReady());
-    uint64_t* ccache = local_conn_cache_.data();
     uint64_t* lcache = local_lex_cache_.data();
 
     // Virtual EOS node ID = -100
@@ -3998,7 +4015,7 @@ void NativeConversionSession::solveKBest(int32_t n_best, int32_t confluence_wind
                     return;
                 }
             }
-            const int32_t edge_cost = conn_->costFast(static_cast<int32_t>(node_r_[prev_id]), curr_l, ccache, kConnCacheMask);
+            const int32_t edge_cost = pathEdgeCost(prev_id, curr_id);
             const int32_t lex_cost = (curr_lex >= 0 && node_last_lex_[prev_id] >= 0)
                 ? lex_->edgeCostFast(node_last_lex_[prev_id], curr_lex, lcache, kLexCacheMask)
                 : 0;
@@ -4175,7 +4192,6 @@ void NativeConversionSession::solveKBestUtf16(int32_t n_best, int32_t confluence
     sc.found_path_ids.clear();
 
     const bool use_lex = (lex_ != nullptr && lex_->isReady());
-    uint64_t* ccache = local_conn_cache_.data();
     uint64_t* lcache = local_lex_cache_.data();
 
     constexpr int32_t kVirtualEosId = -100;
@@ -4316,7 +4332,7 @@ void NativeConversionSession::solveKBestUtf16(int32_t n_best, int32_t confluence
                     return;
                 }
             }
-            const int32_t edge_cost = conn_->costFast(static_cast<int32_t>(node_r_[prev_id]), curr_l, ccache, kConnCacheMask);
+            const int32_t edge_cost = pathEdgeCost(prev_id, curr_id);
             const int32_t lex_cost = (curr_lex >= 0 && node_last_lex_[prev_id] >= 0)
                 ? lex_->edgeCostFast(node_last_lex_[prev_id], curr_lex, lcache, kLexCacheMask)
                 : 0;
@@ -6522,7 +6538,7 @@ void NativeConversionSession::solveRich(
                     return;
                 }
             }
-            const int32_t edge_cost = conn_->costFast(static_cast<int32_t>(node_r_[prev_id]), curr_l, ccache, kConnCacheMask);
+            const int32_t edge_cost = pathEdgeCost(prev_id, curr_id);
             const int32_t lex_cost = (curr_lex >= 0 && node_last_lex_[prev_id] >= 0)
                 ? lex_->edgeCostFast(node_last_lex_[prev_id], curr_lex, lcache, kLexCacheMask)
                 : 0;
@@ -6781,8 +6797,6 @@ void NativeConversionSession::solveRich(
                     const int32_t prev_id = (k == 0) ? 0 : replaced_nodes[k - 1];
                     const bool curr_is_eos = (k == m);
                     const int32_t curr_id = curr_is_eos ? kVirtualEosId : replaced_nodes[k];
-                    const int32_t prev_r = static_cast<int32_t>(node_r_[prev_id]);
-                    const int32_t curr_l = curr_is_eos ? 0 : static_cast<int32_t>(node_l_[curr_id]);
                     const int32_t curr_cost = curr_is_eos ? 0 : node_cost_[curr_id];
                     int32_t ngram_cost = 0;
                     if (ngram_rules_ && !ngram_rules_->empty() && !curr_is_eos && prev_id > 0) {
@@ -6794,7 +6808,7 @@ void NativeConversionSession::solveRich(
                             prev_id, curr_id, n1, n2, n3
                         );
                     }
-                    total_cost += conn_->costFast(prev_r, curr_l, ccache, kConnCacheMask) + curr_cost + ngram_cost;
+                    total_cost += pathEdgeCost(prev_id, curr_id) + curr_cost + ngram_cost;
                 }
 
                 bool is_tail = false;
@@ -6874,8 +6888,6 @@ void NativeConversionSession::solveRich(
                     const int32_t v = nodes[idx];
                     const int32_t prev_id = (idx == 0) ? 0 : nodes[idx - 1];
                     const int32_t next_id = (idx + 1 == m) ? kVirtualEosId : nodes[idx + 1];
-                    const int32_t prev_r = static_cast<int32_t>(node_r_[prev_id]);
-                    const int32_t next_l = (next_id == kVirtualEosId) ? 0 : static_cast<int32_t>(node_l_[next_id]);
                     const int32_t v_spos = node_spos_[v];
                     const int32_t end_pos = v_spos + static_cast<int32_t>(node_len_[v]);
 
@@ -6883,9 +6895,9 @@ void NativeConversionSession::solveRich(
                         const int32_t pb0 = beam_pos_offsets_[static_cast<size_t>(end_pos)];
                         const int32_t pb1 = beam_pos_offsets_[static_cast<size_t>(end_pos + 1)];
                         const int32_t old_local =
-                            conn_->costFast(prev_r, static_cast<int32_t>(node_l_[v]), ccache, kConnCacheMask) +
+                            pathEdgeCost(prev_id, v) +
                             node_cost_[v] +
-                            conn_->costFast(static_cast<int32_t>(node_r_[v]), next_l, ccache, kConnCacheMask);
+                            pathEdgeCost(v, next_id);
 
                         ensureTangoDecoded(v);
                         const uint16_t* v_tptr = nullptr;
@@ -6920,9 +6932,9 @@ void NativeConversionSession::solveRich(
                             if (!checkMozcPair(prev_id, alt) || !checkMozcPair(alt, next_id)) continue;
 
                             const int32_t new_local =
-                                conn_->costFast(prev_r, static_cast<int32_t>(node_l_[alt]), ccache, kConnCacheMask) +
+                                pathEdgeCost(prev_id, alt) +
                                 node_cost_[alt] +
-                                conn_->costFast(static_cast<int32_t>(node_r_[alt]), next_l, ccache, kConnCacheMask);
+                                pathEdgeCost(alt, next_id);
                             const int32_t delta = new_local - old_local;
                             if (delta > kMaxHomophoneSwapDelta) continue;
 
@@ -6998,17 +7010,16 @@ void NativeConversionSession::solveRich(
                     if (idx + 1 < m) {
                         const int32_t v2 = nodes[idx + 1];
                         const int32_t next_after = (idx + 2 == m) ? kVirtualEosId : nodes[idx + 2];
-                        const int32_t next_after_l = (next_after == kVirtualEosId) ? 0 : static_cast<int32_t>(node_l_[next_after]);
                         const int32_t pair_end_pos = node_spos_[v2] + static_cast<int32_t>(node_len_[v2]);
                         if (pair_end_pos >= 1 && pair_end_pos <= L) {
                             const int32_t pb0 = beam_pos_offsets_[static_cast<size_t>(pair_end_pos)];
                             const int32_t pb1 = beam_pos_offsets_[static_cast<size_t>(pair_end_pos + 1)];
                             const int32_t old_pair_local =
-                                conn_->costFast(prev_r, static_cast<int32_t>(node_l_[v]), ccache, kConnCacheMask) +
+                                pathEdgeCost(prev_id, v) +
                                 node_cost_[v] +
-                                conn_->costFast(static_cast<int32_t>(node_r_[v]), static_cast<int32_t>(node_l_[v2]), ccache, kConnCacheMask) +
+                                pathEdgeCost(v, v2) +
                                 node_cost_[v2] +
-                                conn_->costFast(static_cast<int32_t>(node_r_[v2]), next_after_l, ccache, kConnCacheMask);
+                                pathEdgeCost(v2, next_after);
                             int32_t best_merge = -1;
                             int32_t best_merge_delta = INT32_MAX;
                             for (int32_t bi = pb0; bi < pb1; ++bi) {
@@ -7020,9 +7031,9 @@ void NativeConversionSession::solveRich(
                                 if (!checkMozcPair(prev_id, alt) || !checkMozcPair(alt, next_after)) continue;
 
                                 const int32_t new_local =
-                                    conn_->costFast(prev_r, static_cast<int32_t>(node_l_[alt]), ccache, kConnCacheMask) +
+                                    pathEdgeCost(prev_id, alt) +
                                     node_cost_[alt] +
-                                    conn_->costFast(static_cast<int32_t>(node_r_[alt]), next_after_l, ccache, kConnCacheMask);
+                                    pathEdgeCost(alt, next_after);
                                 const int32_t delta = new_local - old_pair_local;
                                 if (delta <= kMaxHomophoneSwapDelta && delta < best_merge_delta) {
                                     best_merge_delta = delta;
@@ -7315,7 +7326,7 @@ void NativeConversionSession::solveRich(
                             continue;
                         }
                     }
-                    const int32_t e_cost = conn_->costFast(static_cast<int32_t>(node_r_[pid]), c_l, ccache, kConnCacheMask);
+                    const int32_t e_cost = pathEdgeCost(pid, cid);
                     const int32_t l_cost = (c_lex >= 0 && node_last_lex_[pid] >= 0)
                         ? lex_->edgeCostFast(node_last_lex_[pid], c_lex, lcache, kLexCacheMask)
                         : 0;
@@ -7667,7 +7678,7 @@ void NativeConversionSession::extractChunkLattice(
                             ? lex_->edgeCostFast(prev.last_lex, curr_lex, lcache, kLexCacheMask)
                             : 0;
                         const int32_t c = prev.f +
-                            conn_->costFast(static_cast<int32_t>(node_r_[prev.nid]), static_cast<int32_t>(node_l_[nid]), ccache, kConnCacheMask) +
+                            pathEdgeCost(prev.nid, nid) +
                             lex_c +
                             node_cost_[nid];
                         if (c < best) {
@@ -7760,11 +7771,7 @@ void NativeConversionSession::extractChunkLattice(
                         }
                     }
                     if (prev_nid >= 0) {
-                        cand.internal_cost += conn_->costFast(
-                            static_cast<int32_t>(node_r_[prev_nid]),
-                            static_cast<int32_t>(node_l_[wn]),
-                            ccache, kConnCacheMask
-                        );
+                        cand.internal_cost += pathEdgeCost(prev_nid, wn);
                         if (use_lex && running_lex >= 0 && wlex >= 0) {
                             cand.internal_cost += lex_->edgeCostFast(running_lex, wlex, lcache, kLexCacheMask);
                         }
@@ -7880,11 +7887,7 @@ void NativeConversionSession::extractChunkLattice(
                     const int32_t lex_c = (use_lex && prev.last_lex >= 0 && curr_lex >= 0)
                         ? lex_->edgeCostFast(prev.last_lex, curr_lex, lcache, kLexCacheMask)
                         : 0;
-                    const int32_t step = conn_->costFast(
-                        static_cast<int32_t>(node_r_[prev.nid]),
-                        static_cast<int32_t>(node_l_[nid]),
-                        ccache, kConnCacheMask
-                    ) + lex_c + node_cost_[nid];
+                    const int32_t step = pathEdgeCost(prev.nid, nid) + lex_c + node_cost_[nid];
                     const int32_t new_g = cur.g + step;
                     const int32_t nidx = static_cast<int32_t>(pool.size());
                     pool.push_back(LocalState{prev.nid, prev.f, new_g, top.pool_idx, seq});

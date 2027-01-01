@@ -1,13 +1,14 @@
 #pragma once
 
+#include "pos_class_table.h"
+
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
 namespace converter_native {
-
-class NativePosClassTable;
 
 /**
  * Exact C++17 port of Mozc's compressed Connector (`ConnectionMatrix.CompactCostTable`)
@@ -85,6 +86,25 @@ private:
     mutable std::atomic<uint64_t> cache_entries_[kCacheSize];
     uint64_t instance_id_ = 0;
 };
+
+// Mirror of FindPath.kt pathEdgeCost. Keep both POS baselines and charge only
+// the larger excess for BOS -> particle -> independent finite predicate.
+// Never reduce a nonnegative edge below zero (resident DP lower bound).
+inline int32_t initialParticleEdgeCost(
+    const NativeConnectionMatrix& conn, const NativePosClassTable& table,
+    int32_t rid, int32_t lid, int32_t edge
+) {
+    using namespace pos_flags;
+    if ((table.flagsFor(rid) & kParticle) == 0) return edge;
+    const auto flags = table.flagsFor(lid);
+    if ((flags & (kVerbIndependent | kAdjective)) == 0 ||
+        (flags & (kNonIndependent | kAdjectiveSuffix)) != 0 ||
+        (flags & (kConjBase | kConjImperative)) == 0) return edge;
+    const int32_t excess = edge - std::max(0, table.baselineInCostFor(lid));
+    if (excess <= 0) return edge;
+    const int32_t bos_excess = std::max(0, conn.cost(0, rid) - table.baselineInCostFor(rid));
+    return edge - std::min(excess, bos_excess);
+}
 
 /**
  * Exact C++17 + ARM64 NEON dotprod port of `Int8BilinearLexicalEdgeScorer`.

@@ -591,6 +591,7 @@ private:
         bool tail_pred_active,
         SessionChunkLatticeResult& out
     );
+    int32_t pathEdgeCost(int32_t prev, int32_t curr);
     void runForwardDpAtPosition(int32_t pos);
     void recomputeForwardDpAtTail(int32_t pos);
     void clearEphemeralTailIfPresent();

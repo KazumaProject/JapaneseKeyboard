@@ -135,6 +135,34 @@ class NBestCandidateFilterTest {
     }
 
     @Test
+    fun initialParticleSharesOnlyExcessConnectionCostWithAnExactIndependentPredicate() {
+        val table = buildTable()
+        val conn = buildConn(mapOf(
+            (ID_BOS to ID_CASE_PARTICLE) to 800,
+            (ID_CASE_PARTICLE to ID_ADJ_BASE) to 1000,
+            (ID_CASE_PARTICLE to ID_NOUN) to 1000,
+            (ID_CASE_PARTICLE to ID_ADJ_RENYO_TE) to 1000,
+            (ID_PARTICLE to ID_ADJ_BASE) to 1000,
+        ))
+        val particle = node("が", 0, 1, ID_CASE_PARTICLE)
+        val predicate = node("痛い", 1, 3, ID_ADJ_BASE)
+        // Each baseline is 500. The smaller excess (300) is shared by the two edges.
+        assertEquals(700, conn.pathEdgeCost(particle, predicate) { table })
+        assertEquals(1000, conn.pathEdgeCost(particle, predicate) { null })
+        assertEquals(1000, conn.pathEdgeCost(node("は", 0, 1, ID_PARTICLE), predicate) { table })
+        assertEquals(1000, conn.pathEdgeCost(particle, predicate.copy(tango = "いたい")) { table })
+        assertEquals(1000, conn.pathEdgeCost(particle.copy(sPos = 1), predicate.copy(sPos = 2)) { table })
+        assertEquals(1000, conn.pathEdgeCost(particle, node("遺体", 1, 3, ID_NOUN)) { table })
+        assertEquals(1000, conn.pathEdgeCost(particle, node("痛く", 1, 3, ID_ADJ_RENYO_TE)) { table })
+        for (source in CandidateSource.entries.filter { it != CandidateSource.SYSTEM }) {
+            assertEquals(1000, conn.pathEdgeCost(particle, predicate.copy(candidateSource = source)) { table })
+        }
+        for (mask in listOf(ConversionCorrection.OMISSION, ConversionCorrection.TAIL_PREDICTION)) {
+            assertEquals(1000, conn.pathEdgeCost(particle, predicate.copy(correctionMask = mask)) { table })
+        }
+    }
+
+    @Test
     fun hardMorphotactics_blocksInvalidPairsSymbolsFillersSmallKanaAndBareArabic() {
         val table = buildTable()
         assertFalse(
