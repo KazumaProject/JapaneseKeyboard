@@ -721,6 +721,11 @@ class JointCandidateRerankerTest {
             listOf(exact, other, alternate), listOf(proposed),
         )
         assertEquals(listOf(exact, alternate, other), merged)
+        val primary = proposed.copy(score = KanaTypoCandidateMerger.SCORE_PRIMARY_CORRECTION_BASE)
+        assertEquals(
+            listOf(alternate, exact, other),
+            KanaTypoCandidateMerger.mergeWithOriginal(listOf(exact, other, alternate), listOf(primary)),
+        )
         assertEquals(
             listOf(exact, alternate),
             WholeSentenceDisplayLimitPolicy.apply(input, merged, maxWholeSentenceCount = 2),

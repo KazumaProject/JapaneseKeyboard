@@ -442,6 +442,8 @@ object ViterbiCorrectionVerifier {
         if (uncertain && edit.isPrimary && !edit.viaBranch &&
             extra in -1..0 && edit.editCount == 1 && !edit.touchesTrailingEdge &&
             input.length > 6 && original.correctionMask == 0 &&
+            // Preserve the opening of the reading, including emphasis or a double tap.
+            input.regionMatches(0, edit.reading, 0, 2) &&
             !original.standaloneUnigramMatched && !original.hasProperNounPerson &&
             !KanaTypoUserProtection.isProtectedCandidate(original) &&
             edit.maxKeepProbAtEdits <= 0.22f &&

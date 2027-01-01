@@ -114,36 +114,25 @@ object KanaTypoCandidateMerger {
             effectiveCorrections.filter { it.score >= SCORE_SECONDARY_CORRECTION_BASE }
         }
 
-        if (secondaryCorrections.isEmpty()) {
-            return buildList(effectiveCorrections.size + withoutExistingCorrection.size) {
-                addAll(effectiveCorrections)
-                addAll(withoutExistingCorrection)
-            }
-        }
-
-        // Place primary (interior) corrections at Rank #1, keep the #1 original candidate above
-        // trailing-edge secondary corrections, then insert secondary corrections right at Rank #2.
+        // A matching dictionary candidate can be below the whole-sentence display
+        // limit. Move it into the verified slot, keeping segmentation and commit
+        // metadata. A different reading, commit action or input range is not a match.
         return buildList(effectiveCorrections.size + withoutExistingCorrection.size) {
-            addAll(primaryCorrections)
-            if (withoutExistingCorrection.isNotEmpty()) {
-                add(withoutExistingCorrection.first())
-                // A duplicate deep in the dictionary list may fall past the display cap.
-                // Move its original object, including segments and commit behavior, to
-                // the verified suggestion slot instead of discarding both alternatives.
-                val promoted = HashSet<Int>()
-                for (correction in secondaryCorrections) {
-                    val existing = withoutExistingCorrection.indexOfFirst {
-                        it.string == correction.string && it.yomi == correction.yomi &&
-                            it.effectiveLength == correction.effectiveLength
-                    }
-                    if (existing < 0) add(correction)
-                    else if (promoted.add(existing)) add(withoutExistingCorrection[existing])
+            val promoted = HashSet<Int>()
+            fun addVerified(correction: Candidate) {
+                val existing = withoutExistingCorrection.indexOfFirst {
+                    it.string == correction.string && it.yomi == correction.yomi &&
+                        it.effectiveLength == correction.effectiveLength &&
+                        it.commitText == correction.commitText && it.sourceId == correction.sourceId
                 }
-                for (i in 1 until withoutExistingCorrection.size) {
-                    if (i !in promoted) add(withoutExistingCorrection[i])
-                }
-            } else {
-                addAll(secondaryCorrections)
+                if (existing < 0) add(correction)
+                else if (promoted.add(existing)) add(withoutExistingCorrection[existing])
+            }
+            primaryCorrections.forEach(::addVerified)
+            if (firstCandidate != null) add(firstCandidate)
+            secondaryCorrections.forEach(::addVerified)
+            for (i in 1 until withoutExistingCorrection.size) {
+                if (i !in promoted) add(withoutExistingCorrection[i])
             }
         }
     }
