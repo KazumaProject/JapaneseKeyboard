@@ -800,6 +800,50 @@ class JointCandidateRerankerTest {
     }
 
     @Test
+    fun preserveValidLocalAlternativesAndOnlyRepairCorroboratedEdits() {
+        fun check(
+            input: String, original: String, cost: Int,
+            reading: String, surface: String, correctedCost: Int,
+            confidence: Float, keep: Float, promote: Boolean, containsName: Boolean = false,
+        ) {
+            val source = cand(original, cost, input, input.length).copy(hasProperNounPerson = containsName)
+            val corrected = cand(surface, correctedCost, reading, input.length)
+            val edit = ReadingCandidate(
+                reading = reading, confidence = confidence, maxKeepProbAtEdits = keep,
+                isPrimary = true, viaTwoAxis = false, viaBranch = false, editCount = 1,
+                lengthDelta = reading.length - input.length, hasDeleteEdit = reading.length < input.length,
+            )
+            val result = ViterbiCorrectionVerifier.verifyAndSelect(
+                input, input, listOf(source),
+                listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, listOf(corrected))),
+            ).single()
+            val merged = KanaTypoCandidateMerger.mergeWithOriginal(listOf(source), listOf(result.candidate))
+            val expected = listOf(original, surface)
+            assertEquals(input, if (promote) expected.reversed() else expected, merged.map { it.commitText })
+        }
+
+        check(
+            "しゅうまつはりょこうにいけよてい", "週末は旅行に池予定", 23434,
+            "しゅうまつはりょこうにいくよてい", "週末は旅行に行く予定", 18921,
+            0.90486693f, 0.014909281f, promote = true,
+        )
+        check(
+            "げんきんでしか", "現金でしか", 10011,
+            "げんきんですか", "現金ですか", 8113, 0.94281876f, 0.027167723f, promote = false,
+        )
+        check(
+            "ながのけんののすわ", "長野県のの諏訪", 17800,
+            "ながのけんのすわ", "長野県の諏訪", 13088,
+            0.85745835f, 0.11370831f, promote = true, containsName = true,
+        )
+        check(
+            "かのじょはそのこととは", "彼女はそのこととは", 14658,
+            "かのじょはそのことは", "彼女はそのことは", 11958,
+            0.87209797f, 0.09827986f, promote = false,
+        )
+    }
+
+    @Test
     fun singleEditsStaySelectableBehindPlausibleReadingsWithAndWithoutReranking() {
         fun checkRanking(
             original: Candidate,
