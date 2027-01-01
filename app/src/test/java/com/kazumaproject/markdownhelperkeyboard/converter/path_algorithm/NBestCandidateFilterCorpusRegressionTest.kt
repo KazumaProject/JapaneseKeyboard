@@ -663,6 +663,26 @@ class NBestCandidateFilterCorpusRegressionTest {
     }
 
     @Test
+    fun initialCaseParticleAndAdjectiveKeepTheirLeadAndTheHomophoneRemainsSelectable() {
+        for (bunsetsu in listOf(false, true)) {
+            for (n in listOf(4, 20)) {
+                KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                    for (reading in listOf("が", "がよ", "がよい", "がよ", "がよい")) {
+                        val candidates = queryCandidates(reading, n = n, bunsetsu = bunsetsu, session = session)
+                        if (reading != "がよい") continue
+                        val detail = "bunsetsu=$bunsetsu n=$n " + candidates.map { it.string }
+                        assertEquals(detail, "が良い", candidates.first().commitText)
+                        assertEquals(detail, ConversionCorrection.NONE, candidates.first().correctionMask)
+                        assertTrue(detail, candidates.any {
+                            it.string == "通い" && it.commitText == it.string && it.effectiveLength == reading.length
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun corpusDim8_generalizedContextMidTypingPrefixAndArabicSuffix() {
         val session = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
         try {

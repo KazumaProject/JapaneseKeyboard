@@ -78,6 +78,7 @@ class NBestCandidateFilterParityTest {
         val inputs = listOf(
             "はまて",
             "がいたい",
+            "がよい",
             "をためす",
             "はいる",
             "りょういきです",
