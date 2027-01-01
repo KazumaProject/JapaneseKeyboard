@@ -802,8 +802,21 @@ internal object NBestCandidateFilter {
                         }
                         if (i == 0 && !hasAnyUserOrLearned) {
                             val t0f = state.topFirstFlags
-                            if (!state.hasLeftContext && m >= 2 && (fl and PosClassFlags.PARTICLE) != 0L && (t0f and PosClassFlags.PARTICLE) == 0L) {
-                                return Verdict.BAD_CANDIDATE
+                            if (!state.hasLeftContext && m >= 2 && (fl and PosClassFlags.PARTICLE) != 0L &&
+                                (t0f and PosClassFlags.PARTICLE) == 0L
+                            ) {
+                                // A conversion may start inside a clause. A competing case particle
+                                // and verb must rejoin the original verb at the same boundary with
+                                // the same inflection. Keep its cost and all subsequent checks.
+                                val verb = nodes[1]
+                                val samePredicateBoundary = topCount > 0 && candMask == 0 &&
+                                    dc < EDGE_SPIKE_MIN_DC && (fl and PosClassFlags.CASE_PARTICLE) != 0L &&
+                                    (t0f and PosClassFlags.VERB_INDEPENDENT) != 0L &&
+                                    verb.sPos + verb.len == state.topSpans[0].ePos &&
+                                    verb.r.toInt() == state.topSpans[0].r &&
+                                    (posClassTable.flagsFor(verb.l.toInt()) and PosClassFlags.VERB_INDEPENDENT) != 0L &&
+                                    verb.tango.length >= 2 && verb.tango[0] in '\u4E00'..'\u9FFF'
+                                if (!samePredicateBoundary) return Verdict.BAD_CANDIDATE
                             }
                             val hardSuffixMask = PosClassFlags.VERB_SUFFIX or
                                 PosClassFlags.ADJECTIVE_SUFFIX or

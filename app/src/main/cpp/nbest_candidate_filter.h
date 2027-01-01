@@ -723,7 +723,15 @@ inline Verdict evaluateCandidate(
                     if (i == 0 && !has_any_ul) {
                         const uint64_t t0f = st.top_first_flags;
                         if (!st.has_left_context && m >= 2 && (fl & kParticle) != 0ULL && (t0f & kParticle) == 0ULL) {
-                            return Verdict::kBadCandidate;
+                            // Mirror the competing case particle + verb check in NBestCandidateFilter.
+                            const auto& verb = nodes[1];
+                            const bool same_predicate_boundary = top_count > 0 && cand_mask == 0 &&
+                                dc < detail::kEdgeSpikeMinDc && (fl & kCaseParticle) != 0ULL &&
+                                (t0f & kVerbIndependent) != 0ULL && verb.e_pos == st.top_spans[0].e_pos &&
+                                verb.r == st.top_spans[0].r && (pos_table->flagsFor(verb.l) & kVerbIndependent) != 0ULL &&
+                                verb.tango && verb.tango_len >= 2 &&
+                                verb.tango[0] >= 0x4E00u && verb.tango[0] <= 0x9FFFu;
+                            if (!same_predicate_boundary) return Verdict::kBadCandidate;
                         }
                         const uint64_t hard_suffix = kVerbSuffix | kAdjectiveSuffix | kCounterSuffix | kPersonSuffix | kRegionSuffix;
                         if ((fl & hard_suffix) != 0ULL && (t0f & hard_suffix) == 0ULL) {

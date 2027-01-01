@@ -689,6 +689,26 @@ class NBestCandidateFilterCorpusRegressionTest {
     }
 
     @Test
+    fun dictionaryVerbAndPostpositionWithPurchaseVerbRemainSelectable() {
+        for (bunsetsu in listOf(false, true)) {
+            KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                for (q in listOf("からかう", "からかうのはいい", "みせからかう")) {
+                    val shown = queryCandidates(q, n = 20, bunsetsu = bunsetsu, session = session)
+                        .filter { it.effectiveLength == q.length }.map { it.commitText }
+                    val detail = "bunsetsu=$bunsetsu $q $shown"
+                    if (q == "みせからかう") {
+                        assertTrue(detail, "店から買う" in shown)
+                    } else {
+                        val suffix = q.removePrefix("からかう")
+                        assertTrue(detail, "からかう" + suffix in shown)
+                        assertTrue(detail, "から買う" + suffix in shown)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun aNonCaseParticleDoesNotDisplaceAnIntactVerbDuringRetyping() {
         for (bunsetsu in listOf(false, true)) {
             KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
