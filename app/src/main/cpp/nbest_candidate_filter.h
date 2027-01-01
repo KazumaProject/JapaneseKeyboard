@@ -919,9 +919,17 @@ inline Verdict evaluateCandidate(
         (st.top_is_pure_kata || st.top_spans[0].is_pure_hira);
     if (pos_table && has_shattered_top_node && (!st.top_has_idiom || known_kana_word) &&
         dc >= detail::kF2MinDc && draw_full >= detail::kF2MinDrawFull) {
+        // Mirror the noun + kanji content word check in NBestCandidateFilter.kt.
+        const bool katakana_split = st.top_is_pure_kata && m == 2 && cand_mask == 0 &&
+            nodes[0].l != st.top_spans[0].l && last_node.r != st.top_spans[0].r &&
+            (bos_flags & kContentNoun) != 0ULL &&
+            (last_flags_l & (kContentNoun | kVerbIndependent)) != 0ULL &&
+            (last_flags_l & kProperNounOther) == 0ULL &&
+            last_node.tango && last_node.tango_len > 0 &&
+            last_node.tango[0] >= 0x4E00u && last_node.tango[0] <= 0x9FFFu;
         for (size_t t = 0; t < top_count; ++t) {
             if (st.top_span_inside_count[t] >= 2 &&
-                st.top_span_has_gen_suffix[t] != 0u &&
+                (st.top_span_has_gen_suffix[t] != 0u || katakana_split) &&
                 (st.top_spans[t].flags_l & kProperNounPerson) == 0ULL) {
                 return Verdict::kBadCandidate;
             }
