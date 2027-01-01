@@ -452,7 +452,7 @@ object ViterbiCorrectionVerifier {
         // ungrammatical inflection by splitting it into unrelated words. Only lift the
         // guard when the decoder and the normalized path costs agree on an interior
         // repair. Leave short inputs, names, exact words and completions protected.
-        if (uncertain && edit.isPrimary && !edit.viaBranch &&
+        if (edit.isPrimary && !edit.viaBranch &&
             extra in -1..0 && edit.editCount == 1 && !edit.touchesTrailingEdge &&
             input.length > 6 && original.correctionMask == 0 &&
             // Preserve the opening of the reading, including emphasis or a double tap.
@@ -462,7 +462,7 @@ object ViterbiCorrectionVerifier {
             edit.maxKeepProbAtEdits <= 0.22f &&
             verified.viterbiScore / edit.reading.length <= config.healthyReadingMaxPerCharCost &&
             verified.costImprovement >= config.healthyReadingMinUncertainImprovement &&
-            (original.score / input.length > config.healthyReadingMaxPerCharCost ||
+            ((uncertain && original.score / input.length > config.healthyReadingMaxPerCharCost) ||
                 isKanaEndingRepair(original.string, verified.candidate.string, input, edit.reading))
         ) return false
         if (extra == -1) return edit.editCount == 1 && uncertain

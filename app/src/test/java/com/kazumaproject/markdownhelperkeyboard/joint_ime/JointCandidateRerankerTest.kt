@@ -774,6 +774,31 @@ class JointCandidateRerankerTest {
     }
 
     @Test
+    fun twoAxisEvidenceCanRepairTheEndingWithoutReplacingProtectedReadings() {
+        val input = "ばんごはんをつくろます"
+        val reading = "ばんごはんをつくります"
+        val original = cand("晩ごはんを作ろます", 17049, input, input.length)
+        val corrected = cand("晩ごはんを作ります", 13263, reading, input.length)
+        val edit = ReadingCandidate(
+            reading = reading, confidence = 0.74218714f, maxKeepProbAtEdits = 0.00028085f,
+            isPrimary = true, viaTwoAxis = true, viaBranch = false, editCount = 1,
+        )
+        fun first(source: Candidate, target: Candidate = corrected): String {
+            val result = ViterbiCorrectionVerifier.verifyAndSelect(
+                input, input, listOf(source),
+                listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, listOf(target))),
+            ).single()
+            return KanaTypoCandidateMerger.mergeWithOriginal(listOf(source), listOf(result.candidate)).first().string
+        }
+
+        assertEquals(corrected.string, first(original))
+        assertEquals(original.string, first(original.copy(hasProperNounPerson = true)))
+        assertEquals(original.string, first(original.copy(standaloneUnigramMatched = true)))
+        assertEquals(original.string, first(original.copy(type = CANDIDATE_TYPE_USER_DICTIONARY)))
+        assertEquals(original.string, first(original, corrected.copy(score = original.score - 1)))
+    }
+
+    @Test
     fun singleEditsStaySelectableBehindPlausibleReadingsWithAndWithoutReranking() {
         fun checkRanking(
             original: Candidate,
