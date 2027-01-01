@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.converter.candidate
 
+import com.kazumaproject.markdownhelperkeyboard.ime_service.extensions.toNumber
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoUserProtection
 
 /**
@@ -561,6 +562,16 @@ object NumeralCounterOrthography {
      */
     internal fun extractNumeralForms(text: String, reading: String = ""): NumeralForms? =
         extractNumeralFormsWithSpans(text, reading)?.forms
+
+    /** Only the first kana may differ. Require a whole counter, never a prefix of a phrase. */
+    internal fun matchesKanaCounterSplit(split: String, numeral: String, reading: String): Boolean {
+        if (split.length < 2 || split.length != numeral.length || split[0] != reading.firstOrNull() ||
+            !split.regionMatches(1, numeral, 1, split.length - 1)
+        ) return false
+        val arabic = extractNumeralForms(numeral, reading)?.arabic ?: return false
+        val digit = split.take(1).toNumber()?.second ?: return false
+        return arabic == digit + split.substring(1) && ARABIC_COUNTER_REGEX.matches(arabic)
+    }
 
     internal fun extractNumeralFormsWithSpans(text: String, reading: String = ""): NumeralFormsWithSpans? {
         if (text.length < 2) return null

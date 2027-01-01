@@ -1140,10 +1140,20 @@ object JointCandidateFusion {
             else -> config.minPromotionMarginNats
         }
         if (applyCleanGate) {
-            effectivePromotionMargin = maxOf(
-                effectivePromotionMargin,
-                config.cleanPromotionMarginNats,
-            )
+            // At line start, a leading case particle may be the mis-segmented reading of a
+            // numeral. Keep the clean LM floor and the base fused margin for this exact split.
+            val isIsolatedCounter = notationStyle == NotationStyle.KANA && !hasRightContext &&
+                incumbentIsClean && challenger.channel == EditChannel.CLEAN && sameReadingSwap &&
+                !incumbent.input.isStandaloneUnigram &&
+                incumbent.input.candidate.type == CANDIDATE_TYPE_CONVERSION &&
+                challenger.input.candidate.type == CANDIDATE_TYPE_CONVERSION &&
+                incumbent.input.surface.isNotEmpty() && incumbent.input.surface[0] in CASE_PARTICLES &&
+                NumeralCounterOrthography.matchesKanaCounterSplit(
+                    incumbent.input.surface, challenger.input.surface, challenger.input.reading,
+                )
+            if (!isIsolatedCounter) {
+                effectivePromotionMargin = maxOf(effectivePromotionMargin, config.cleanPromotionMarginNats)
+            }
         } else if (
             (incumbentIsClean || sameReadingSwap) &&
             hasExternalContext &&
