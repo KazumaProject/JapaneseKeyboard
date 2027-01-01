@@ -458,5 +458,36 @@ class MemoryLeakCleanupRegressionTest {
             "prewarm() must call unlockAndCloseIfClosed() in finally",
             kanaTypoSource.substring(prewarmStart, prewarmEnd).contains("unlockAndCloseIfClosed()"),
         )
+
+        val qwertyTypoSource = listOf(
+            File("app/src/main/java/com/kazumaproject/markdownhelperkeyboard/kana_typo/QwertyTypoCorrector.kt"),
+            File("src/main/java/com/kazumaproject/markdownhelperkeyboard/kana_typo/QwertyTypoCorrector.kt"),
+        ).first { it.isFile }.readText()
+        assertTrue(
+            "QwertyTypoCorrector must use Dekker post-unlock re-check helper",
+            qwertyTypoSource.contains("private fun unlockAndCloseIfClosed()"),
+        )
+        val qwertyPrewarmStart = qwertyTypoSource.indexOf("suspend fun prewarm()")
+        val qwertyPrewarmEnd = qwertyTypoSource.indexOf("fun setCancelRevision(", qwertyPrewarmStart)
+        assertTrue(
+            "QwertyTypoCorrector.prewarm() must call unlockAndCloseIfClosed() in finally",
+            qwertyTypoSource.substring(qwertyPrewarmStart, qwertyPrewarmEnd).contains("unlockAndCloseIfClosed()"),
+        )
+        assertTrue(onDestroyBody.contains("qwertyEnTypoPrewarmJob?.cancel()"))
+        assertTrue(onDestroyBody.contains("qwertyEnTypoCorrectorInstance?.close()"))
+        assertTrue(onDestroyBody.contains("qwertyEnTypoCorrectorInstance = null"))
+        assertTrue(onDestroyBody.contains("qwertyEnTypoCache.clear()"))
+        val idleStart = imeSource.indexOf("private suspend fun releaseIdleMemoryNow(")
+        val idleEnd = imeSource.indexOf("override fun onDestroy()", idleStart)
+        val idleBody = imeSource.substring(idleStart, idleEnd)
+        assertTrue(idleBody.contains("qwertyEnTypoPrewarmJob?.let"))
+        assertTrue(idleBody.contains("qwertyEnTypoCorrectorInstance?.close()"))
+        assertTrue(idleBody.contains("qwertyEnTypoCache.clear()"))
+        assertTrue(
+            "QWERTY English typo correction must skip unedited Glide output",
+            imeSource.contains("canCorrectQwertyEnglish(insertString)") &&
+                imeSource.substringAfter("private fun canCorrectQwertyEnglish(").substringBefore("private fun ")
+                    .contains("currentQwertyGlideCompositionText != input"),
+        )
     }
 }

@@ -37,6 +37,12 @@ import com.kazumaproject.core.domain.physical_keyboard.PhysicalCandidateCommit
 import com.kazumaproject.core.domain.state.InputMode
 import com.kazumaproject.core.domain.state.TenKeyQWERTYMode
 import com.kazumaproject.markdownhelperkeyboard.R
+import com.kazumaproject.markdownhelperkeyboard.candidate_order.database.CandidateOrderOverrideDao
+import com.kazumaproject.markdownhelperkeyboard.candidate_order.database.CandidateOrderOverrideEntity
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_ENGLISH
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_ENGLISH_CORRECTION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_TYPO_CORRECTION
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_TEXT_MACRO
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.session.KanaKanjiConversionSession
@@ -65,6 +71,12 @@ import com.kazumaproject.markdownhelperkeyboard.ime_service.keyboard_geometry.Ke
 import com.kazumaproject.markdownhelperkeyboard.ime_service.models.CandidateShowFlag
 import com.kazumaproject.markdownhelperkeyboard.ime_service.state.InputTypeForIME
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateReranker
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.CandidateRerankerProvider
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.QwertyEnTypoResult
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.QwertyTypoCorrector
+import com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWord
+import com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWordMatchMode
+import com.kazumaproject.markdownhelperkeyboard.repository.CandidateOrderOverrideRepository
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.short_cut.ShortcutType
 import com.kazumaproject.markdownhelperkeyboard.text_macro.ExpandedMacro
@@ -95,6 +107,7 @@ import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.spy
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.mockito.kotlin.any
 import org.mockito.kotlin.whenever
@@ -1449,6 +1462,83 @@ class CandidateStripZeroFlickerRegressionTest {
             assertTrue(ReflectionHelpers.getField<Map<*, *>>(harness.adapter, "attachedRecyclerViews").isEmpty())
             assertTrue(ReflectionHelpers.getField<Map<*, *>>(harness.adapter, "stripTouchGuards").isEmpty())
             assertNotNull(rvRef.get())
+        }
+    }
+
+    @Test
+    fun cachedEnglishCorrectionKeepsOriginalsAndRespectsNgWordsGlideAndSavedOrder() = runBlocking {
+        Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+            val service = createHarness(controller.get(), mode = TenKeyQWERTYMode.TenKeyQWERTY).service
+            val input = "hellp"
+            val length = input.length.toUByte()
+            val existing = Candidate("hello", CANDIDATE_TYPE_ENGLISH_CORRECTION, length, 100)
+            val literal = Candidate(input, CANDIDATE_TYPE_ENGLISH, length, 200)
+            val originals = listOf(existing, literal)
+            val correction = Candidate("help", CANDIDATE_TYPE_KANA_TYPO_CORRECTION, length, Int.MIN_VALUE, yomi = "help")
+            val dao = mock(CandidateOrderOverrideDao::class.java)
+            whenever(dao.findByInputs(any())).thenReturn(listOf(
+                CandidateOrderOverrideEntity(input = input, candidate = existing.string, rank = 1, createdAt = 0, updatedAt = 0)
+            ))
+            service.candidateOrderOverrideRepository = CandidateOrderOverrideRepository(dao)
+            AppPreference.enable_joint_ime_reranker_preference = false
+            AppPreference.candidate_order_override_enable_preference = false
+            ReflectionHelpers.setField(service, "currentInputModeForSession", InputMode.ModeEnglish)
+            ReflectionHelpers.setField(service, "enableTypoCorrectionQwertyEnglishKeyboardPreference", true)
+            ReflectionHelpers.setField(service, "isNgWordEnable", true)
+            val blocked = ReflectionHelpers.getField<MutableStateFlow<List<NgWord>>>(service, "_ngWordsList")
+            service.englishEngine = mock()
+            whenever(service.englishEngine.isDictionaryWarm(includeGrammar = false)).thenReturn(true)
+            whenever(service.userDictionaryRepository.exactMatchesForConversion(input)).thenReturn(emptyList())
+            val corrector = mock(QwertyTypoCorrector::class.java)
+            whenever(corrector.isInitialized).thenReturn(true)
+            whenever(corrector.correctEnglish(any(), any(), any(), any(), any(), any(), any())).thenReturn(
+                QwertyEnTypoResult(input, "help", listOf("help"), "auto", 1f, passesExecuted = 1, latencyMs = 1)
+            )
+            ReflectionHelpers.setField(service, "qwertyEnTypoCorrectorInstance", corrector)
+            inputFlow(service).value = input
+
+            val update = IMEService::class.java.getDeclaredMethod(
+                "updateDisplayedCandidates", String::class.java, List::class.java,
+                CandidateRequestToken::class.java, kotlinx.coroutines.Deferred::class.java,
+                Long::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!, Continuation::class.java,
+            ).apply { isAccessible = true }
+            suspend fun refresh(candidates: List<Candidate> = originals): List<Candidate> = requireNotNull(
+                suspendCoroutineUninterceptedOrReturn<List<Candidate>?> { continuation ->
+                    update.invoke(service, input, candidates, null, null, 0L, false, continuation)
+                }
+            )
+
+            val enabled = CandidateRerankerProvider.isSupported
+            val normal = if (enabled) listOf(correction) + originals else originals
+            assertEquals(normal, refresh())
+            assertEquals(normal, refresh())
+
+            // A macro executes its body. Its label can also be a selectable dictionary or model result.
+            for (label in listOf(existing.string, correction.string)) {
+                val macro = Candidate(
+                    string = label, type = CANDIDATE_TYPE_TEXT_MACRO, length = length,
+                    score = Int.MIN_VALUE + 52, yomi = input, sourceId = 1L,
+                )
+                assertEquals("Macro named $label", listOf(macro) + normal, refresh(listOf(macro) + originals))
+            }
+
+            for (mode in NgWordMatchMode.entries) {
+                blocked.value = listOf(NgWord(yomi = input, tango = correction.string, matchMode = mode))
+                assertEquals(originals, refresh())
+            }
+            blocked.value = emptyList()
+            assertEquals(normal, refresh())
+
+            ReflectionHelpers.setField(service, "currentQwertyGlideCompositionText", input)
+            assertEquals(originals, refresh())
+            ReflectionHelpers.setField(service, "currentQwertyGlideCompositionText", null)
+            assertEquals(normal, refresh())
+
+            AppPreference.candidate_order_override_enable_preference = true
+            val reordered = refresh()
+            verify(corrector, times(if (enabled) 1 else 0))
+                .correctEnglish(any(), any(), any(), any(), any(), any(), any())
+            assertEquals(if (enabled) listOf(existing, correction, literal) else originals, reordered)
         }
     }
 

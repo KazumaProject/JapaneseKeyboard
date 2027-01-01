@@ -52,5 +52,11 @@
             app:defaultValue="false"
             app:summary="@string/qwerty_english_japanese_key_labels_preference_summary" />
 
+        <SwitchPreferenceCompat
+            android:key="enable_typo_correction_qwerty_english_keyboard_preference"
+            android:title="@string/enable_typo_correction_qwerty_english_keyboard_preference_title"
+            app:defaultValue="false"
+            app:summary="@string/enable_typo_correction_qwerty_english_keyboard_preference_summary" />
+
     </PreferenceCategory>
 </PreferenceScreen>

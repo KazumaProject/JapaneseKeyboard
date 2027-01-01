@@ -180,6 +180,57 @@ class EnglishEngine : QwertyGlideCandidateProvider {
     }
 
     /**
+     * Fast non-blocking exact-word membership check for the QWERTY English neural typo decoder.
+     * Triggers async warmup without blocking the caller when the dictionary is not yet loaded.
+     */
+    internal fun containsExactWord(word: String): Boolean {
+        val lower = word.lowercase()
+        if (lower.isEmpty() || !lower.all { it in 'a'..'z' || it == '\'' || it == '-' }) return false
+        val data = dictionaryData ?: run {
+            if (dictionaryLoader != null) warmUpDictionariesAsync(includeGrammar = false)
+            return false
+        }
+        val dictionary = data.dictionary
+        val nodeIndex = dictionary.readingTrie.getNodeIndex(
+            lower,
+            succinctBitVector = dictionary.readingLbsIndex,
+        )
+        if (nodeIndex <= 0) return false
+        val termId = dictionary.readingTrie.getTermId(
+            nodeIndex,
+            succinctBitVector = dictionary.readingLeafIndex,
+        )
+        if (termId < 0) return false
+        return dictionary.tokenArray.getListDictionaryByYomiTermId(termId, dictionary.tokenIndex).isNotEmpty()
+    }
+
+    /**
+     * Fast non-blocking prefix membership check for mid-typing protection in the QWERTY English
+     * neural typo decoder (returns true only when [prefix] is a valid trie prefix in the dictionary).
+     */
+    internal fun hasPrefixInDictionary(prefix: String): Boolean {
+        val lower = prefix.lowercase()
+        if (lower.length < 3 || !lower.all { it in 'a'..'z' || it == '\'' || it == '-' }) return false
+        val data = dictionaryData ?: run {
+            if (dictionaryLoader != null) warmUpDictionariesAsync(includeGrammar = false)
+            return false
+        }
+        val dictionary = data.dictionary
+        return dictionary.readingTrie.getNodeIndex(
+            lower,
+            succinctBitVector = dictionary.readingLbsIndex,
+        ) > 0
+    }
+
+    /**
+     * Returns the top canonical casing (e.g. `Monday`, `I'm`) from the warm dictionary without I/O.
+     */
+    internal fun canonicalDictionaryCasing(word: String): String? {
+        if (!isDictionaryWarm(includeGrammar = false)) return null
+        return lookupExactDictionaryWords(word, allowLoad = false).firstOrNull()
+    }
+
+    /**
      * Registers a callback invoked once the optional English grammar/phrase table finishes warming
      * up in the background. Interactive IME queries pass `blockForGrammar = false` so 2+ letter
      * keystrokes return fast trie candidates immediately while non-IME callers (such as settings

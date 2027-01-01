@@ -151,6 +151,16 @@ class UserDictionaryRepository @Inject constructor(
     }
 
     /**
+     * Synchronous lock-free exact reading lookup against the cached [conversionSnapshot].
+     * Returns `false` if the snapshot has not been warmed yet.
+     */
+    fun peekHasExactMatchForConversion(reading: String): Boolean {
+        val firstCharacter = reading.firstOrNull() ?: return false
+        val snap = conversionSnapshot ?: return false
+        return snap[firstCharacter]?.any { it.reading == reading } == true
+    }
+
+    /**
      * Zero-substring-on-miss lookup of all user dictionary entries ending at [endPos] in [fullInput].
      * Returns pairs of (sPos, UserWord).
      */

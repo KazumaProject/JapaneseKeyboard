@@ -2511,6 +2511,8 @@ tasks.withType(Test).configureEach {
         .optional()
     inputs.file(hostKanaTypoLibrary).withPathSensitivity(PathSensitivity.NONE)
     // Both flavors exercise the same model on the host. Lite packaging stays independent.
+    inputs.dir(layout.projectDirectory.dir("src/full/assets/qwerty_typo_en_v4"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(layout.projectDirectory.dir("src/full/assets/kana_typo_flick_v4"))
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }
