@@ -335,9 +335,10 @@ object ViterbiCorrectionVerifier {
         accepted.sortBy { it.combinedRankScore }
         val bestReading = accepted.first().readingCandidate.reading
         val singleReading = accepted.all { it.readingCandidate.reading == bestReading }
-        // Alternative spellings of a single edit must share its eligibility.
-        // Otherwise the runner-up spelling can bypass protection of the reading.
-        val preserve = mutableMapOf<String, Boolean>()
+        // If even the best edit loses to the typed reading, neither a
+        // different spelling nor a lower-ranked edit may bypass that decision.
+        val preserveBest = !originalHasAscii && originalBest != null &&
+            shouldPreserveReading(originalNormalized, originalBest, accepted.first(), config)
         val seen = LinkedHashSet<String>()
         val selected = ArrayList<VerifiedCandidate>(config.maxCorrectionCandidates)
         for (item in accepted) {
@@ -404,10 +405,9 @@ object ViterbiCorrectionVerifier {
                     !rc.viaSpatialRescue &&
                     rc.confidence < 0.78f &&
                     item.costImprovement < uncertainPrimaryMargin
-                val suggestionOnly = !originalHasAscii && originalBest != null &&
-                    preserve.getOrPut(rc.reading) {
-                        shouldPreserveReading(originalNormalized, originalBest, item, config)
-                    }
+                val suggestionOnly = preserveBest || (rc.reading != bestReading &&
+                    !originalHasAscii && originalBest != null &&
+                    shouldPreserveReading(originalNormalized, originalBest, item, config))
                 val supportedStructuralEdit = rc.touchesTrailingEdge && singleReading &&
                     originalBest != null && canRepairTrailingStructure(originalNormalized, originalBest, item, config)
                 val placeAtSecondary = suggestionOnly || rc.viaSoftRescue ||
@@ -526,7 +526,11 @@ object ViterbiCorrectionVerifier {
             val previous = literal[start - 1]
             val next = literal[start + 1]
             if (literal[start] in '一'..'鿿') {
-                return plausible && (previous in 'ァ'..'ー' || next in 'ァ'..'ー') && keep > 0.05f
+                // A written prefix before a loanword can reverse its meaning.
+                // A large reduction beyond the deleted character still permits
+                // rejoining an isolated kanji to the word it split.
+                return plausible && next in 'ァ'..'ー' && keep > 0.05f &&
+                    netGain < 2L * config.healthyReadingMinUncertainImprovement
             }
             if (literal[start] != input[index] || previous !in 'ぁ'..'ん') return false
             if (isBounceOrSokuonDelete(input, edit.reading)) return plausible && weakGain && keep > 0.05f
@@ -547,7 +551,10 @@ object ViterbiCorrectionVerifier {
         val suffix = literal.lastIndex - start
         if (start == 0 || suffix == 0 || to !in 'ぁ'..'ん' ||
             !literal.substring(start + 1).all { it in 'ぁ'..'ん' }) return false
-        if (edit.viaTwoAxis) return original.hasProperNounPerson || !strong
+        if (edit.viaTwoAxis) {
+            // A particle following a loanword isn't part of a verb stem.
+            return original.hasProperNounPerson || (!strong && literal[start - 1] !in 'ァ'..'ー')
+        }
         if (literal[start - 1] !in 'ぁ'..'ん') return false
         if (suffix == 1) return plausible && edit.isPrimary && !strong &&
             edit.confidence < 0.95f && from in 'ぁ'..'ん'
