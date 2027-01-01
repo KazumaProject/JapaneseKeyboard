@@ -31133,7 +31133,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 beamCandidates = inlineBeamResult.candidates,
                 learningStrength = learningStrength,
                 hasExternalContext = hasEffectiveContext,
-                maxTrieCharBudget = JointCandidatePoolBuilder.INLINE_TRIE_CHAR_BUDGET,
+                maxTrieCharBudget = JointCandidatePoolBuilder.inlineTrieCharBudgetFor(insertString.length),
             )
             if (basePool.size > 1) {
                 candidateReranker.getCachedRerankOutcome(lc, rc, insertString, rerankerStyle, basePool)
