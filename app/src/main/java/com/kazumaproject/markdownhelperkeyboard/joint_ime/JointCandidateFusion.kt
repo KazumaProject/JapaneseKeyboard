@@ -360,14 +360,16 @@ object JointCandidateFusion {
         return (tailLpRef - tailLpCand) >= config.lmCollocationSameSuffixMinTailGapNats
     }
 
-    internal fun isAllHiragana(text: String): Boolean =
-        text.isNotEmpty() && text.all { ch -> ch in '\u3041'..'\u3096' || ch == 'ー' }
+    private fun isHiragana(ch: Char): Boolean = ch in '\u3041'..'\u3096' || ch == 'ー'
+
+    internal fun isAllHiragana(text: String): Boolean = text.isNotEmpty() && text.all(::isHiragana)
 
     internal fun isAllKatakana(text: String): Boolean =
         text.isNotEmpty() && text.all { ch -> ch in '\u30A1'..'\u30F6' || ch == 'ー' }
 
-    internal fun containsKanji(text: String): Boolean =
-        text.any { ch -> ch in '\u4E00'..'\u9FFF' || ch == '々' }
+    private fun isKanji(ch: Char): Boolean = ch in '\u4E00'..'\u9FFF' || ch == '々'
+
+    internal fun containsKanji(text: String): Boolean = text.any(::isKanji)
 
     private enum class NotationStyle {
         STANDARD,
@@ -1075,6 +1077,30 @@ object JointCandidateFusion {
             containsKanji(challenger.input.surface)
     }
 
+    // A partial spelling change must leave some kanji intact and replace only kanji
+    // with hiragana. Matching readings alone cannot establish lexical equivalence.
+    private fun isPartialKanaVariant(original: RerankCandidateInput, variant: RerankCandidateInput): Boolean {
+        if (original.candidate.type != CANDIDATE_TYPE_CONVERSION ||
+            variant.candidate.type != CANDIDATE_TYPE_CONVERSION ||
+            original.candidate.dictionaryOrigins.isNotEmpty() || variant.candidate.dictionaryOrigins.isNotEmpty()
+        ) return false
+        val a = original.surface
+        val b = variant.surface
+        if (!containsKanji(b) || NumeralCounterOrthography.mayContainNumeralChar(a)) return false
+        var start = 0
+        while (start < a.length && start < b.length && a[start] == b[start]) start++
+        var aEnd = a.length
+        var bEnd = b.length
+        while (aEnd > start && bEnd > start && a[aEnd - 1] == b[bEnd - 1]) {
+            aEnd--
+            bEnd--
+        }
+        if (start == aEnd || start == bEnd) return false
+        for (i in start until aEnd) if (!isKanji(a[i])) return false
+        for (i in start until bEnd) if (!isHiragana(b[i])) return false
+        return NumeralCounterOrthography.isOrthographyEquivalentPair(a, b, original.reading)
+    }
+
     private fun canPromoteChallengerOverIncumbent(
         challenger: FusedCandidate,
         incumbent: FusedCandidate,
@@ -1122,7 +1148,16 @@ object JointCandidateFusion {
             rawInputLength in 1..SHORT_KANA_GUARD_MAX_LENGTH &&
             incumbent.input.surface == incumbent.input.reading &&
             isAllHiragana(incumbent.input.surface)
-        val isStandardLongHiraganaIncumbent = isStandardLongHiraganaKanjiGuard(
+        // At line start, use the same standard-script stability margins for an
+        // equivalent partial kana spelling far behind the dictionary's first choice.
+        val dictionaryGap = (challenger.input.viterbiCost - incumbent.input.viterbiCost) / 1000f
+        val stabilizePartialKana = notationStyle == NotationStyle.STANDARD &&
+            !hasExternalContext && !hasRightContext && incumbentIsClean &&
+            challenger.channel == EditChannel.CLEAN && sameReadingSwap && !isNumeralPair &&
+            incumbent.input.reading.length == rawInputLength &&
+            dictionaryGap > config.highViterbiDeltaThresholdUnits &&
+            isPartialKanaVariant(incumbent.input, challenger.input)
+        val applyStandardScriptGuard = stabilizePartialKana || isStandardLongHiraganaKanjiGuard(
             challenger = challenger,
             incumbent = incumbent,
             incumbentIsClean = incumbentIsClean,
@@ -1161,7 +1196,7 @@ object JointCandidateFusion {
                 config.shortLiteralHiraganaPromotionMarginNats,
             )
         }
-        if (isStandardLongHiraganaIncumbent) {
+        if (applyStandardScriptGuard) {
             effectivePromotionMargin = maxOf(
                 effectivePromotionMargin,
                 config.standardHiraganaIncumbentPromotionMarginNats,
@@ -1182,7 +1217,7 @@ object JointCandidateFusion {
         }
         val failedLmFloor = (applyCleanGate && rawLmDelta < config.cleanMinLmAdvantageNats) ||
             (isShortLiteralHiraganaIncumbent && rawLmDelta < config.shortLiteralHiraganaMinLmAdvantageNats) ||
-            (isStandardLongHiraganaIncumbent && rawLmDelta < config.standardHiraganaIncumbentMinLmAdvantageNats) ||
+            (applyStandardScriptGuard && rawLmDelta < config.standardHiraganaIncumbentMinLmAdvantageNats) ||
             (applyPureOmissionGuard && rawLmDelta < pureOmissionMinLm)
         if (failedLmFloor) return false
         return !(effectivePromotionMargin > 0f && challenger.finalScore < incumbent.finalScore + effectivePromotionMargin)
