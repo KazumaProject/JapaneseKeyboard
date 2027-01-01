@@ -307,6 +307,11 @@ class ModelessQwertyCompositionSession {
         fun isModelessInputChar(ch: Char): Boolean =
             ch.code in 0x21..0x7E
 
+        fun normalizeLeftContext(raw: String, maxChars: Int = 16): String {
+            val currentLine = raw.substringAfterLast('\n').substringAfterLast('\r')
+            return if (currentLine.length > maxChars) currentLine.takeLast(maxChars) else currentLine
+        }
+
         fun renderSpans(
             raw: String,
             spans: List<BoundarySpan>,

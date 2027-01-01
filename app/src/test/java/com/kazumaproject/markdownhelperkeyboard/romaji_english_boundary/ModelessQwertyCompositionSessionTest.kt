@@ -293,4 +293,66 @@ class ModelessQwertyCompositionSessionTest {
             assertEquals("GITHUB", explicitUpper)
         }
     }
+
+    @Test
+    fun normalizeLeftContextResetsAtNewlineAndPreventsCrossLineEnglishBias() {
+        assertEquals("", ModelessQwertyCompositionSession.normalizeLeftContext("GitHub app\n"))
+        assertEquals("今日は", ModelessQwertyCompositionSession.normalizeLeftContext("line1\r\n今日は"))
+        assertEquals(
+            "6789012345678901",
+            ModelessQwertyCompositionSession.normalizeLeftContext("123456789012345678901"),
+        )
+
+        loadEngine().use { engine ->
+            engine.setDynamicRules(
+                listOf(
+                    BoundaryDynamicRule(
+                        key = "demo",
+                        targetLang = BoundarySpanLang.EN,
+                        strength = BoundaryRuleStrength.HARD,
+                        scope = BoundaryRuleScope.SEGMENT_BOUNDARY,
+                    ),
+                ),
+            )
+            val ctx = ModelessQwertyCompositionSession.normalizeLeftContext("GitHub app\n")
+            val demoSession = ModelessQwertyCompositionSession()
+            var demoRendered = ""
+            for (ch in "demowoyaru") {
+                demoRendered = demoSession.appendChar(
+                    ch = ch,
+                    leftContext = ctx,
+                    engine = engine,
+                    romajiToKana = { r, flush ->
+                        when (r) {
+                            "woyaru" -> "をやる"
+                            else -> simpleRomajiToKana(r, flush)
+                        }
+                    },
+                    canonicalCasingEnabled = true,
+                    halfWidthNumber = false,
+                    halfWidthSymbol = false,
+                    currentInput = demoRendered,
+                    currentTail = "",
+                ).renderedPrefix
+            }
+            assertEquals("demoをやる", demoRendered)
+
+            val roSession = ModelessQwertyCompositionSession()
+            var roRendered = ""
+            for (ch in "watashi") {
+                roRendered = roSession.appendChar(
+                    ch = ch,
+                    leftContext = ctx,
+                    engine = engine,
+                    romajiToKana = ::simpleRomajiToKana,
+                    canonicalCasingEnabled = true,
+                    halfWidthNumber = false,
+                    halfWidthSymbol = false,
+                    currentInput = roRendered,
+                    currentTail = "",
+                ).renderedPrefix
+            }
+            assertEquals("わたし", roRendered)
+        }
+    }
 }

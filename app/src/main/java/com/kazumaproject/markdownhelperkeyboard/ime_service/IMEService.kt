@@ -15345,7 +15345,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val raw = runCatching {
             currentInputConnection?.getTextBeforeCursor(16, 0)?.toString().orEmpty()
         }.getOrDefault("")
-        return if (raw.length > 16) raw.takeLast(16) else raw
+        return ModelessQwertyCompositionSession.normalizeLeftContext(raw, maxChars = 16)
     }
 
     private fun applyModelessCharInput(ch: Char, beforeInput: String): Boolean {
