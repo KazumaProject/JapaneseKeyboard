@@ -43,6 +43,7 @@ import org.mockito.Mockito.spy
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowChoreographer
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.util.concurrent.atomic.AtomicReference
@@ -303,6 +304,31 @@ class IMEServiceComposingSwipeLiveConversionTest {
     }
 
     @Test
+    fun finalMoveInTheSameFrameIsNotOverwrittenByThePreviousCaret() {
+        // Keep the vsync clock separate from draining the main message queue.
+        ShadowChoreographer.setPaused(true)
+        inputFlow.value = "あいうえお"
+        service.setComposingText(inputFlow.value, 1)
+        service.onUpdateSelection(0, 0, 5, 5, 0, 5)
+        val writes = editor.setComposingCalls
+        editor.setSelection(4, 4)
+        service.onUpdateSelection(5, 5, 4, 4, 0, 5)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(writes, editor.setComposingCalls)
+
+        // The last MOVE reaches the editor one main-loop turn later, before touch-up.
+        editor.setSelection(3, 3)
+        service.onUpdateSelection(4, 4, 3, 3, 0, 5)
+        val main = shadowOf(Looper.getMainLooper())
+        main.idle()
+        repeat(2) { main.idleFor(ShadowChoreographer.getFrameDelay().plusMillis(1)) }
+        assertEquals(writes + 1, editor.setComposingCalls)
+        assertEquals(3, editor.selectionStart())
+        assertEquals("あいう", inputFlow.value)
+        assertEquals("えお", tailRef.get())
+    }
+
+    @Test
     fun queuedMovesSettleAfterReleaseEvenWithoutEditorSnapshots() {
         val reading = "あしたはとうきょうにいきます"
         inputFlow.value = reading
@@ -312,23 +338,22 @@ class IMEServiceComposingSwipeLiveConversionTest {
         val reads = StandardTestDispatcher()
         ReflectionHelpers.setField(service, "editorSelectionDispatcher", reads)
         editor.exposeSurroundingText = false
-        val main = shadowOf(Looper.getMainLooper())
         val writes = editor.setComposingCalls
         editor.setSelection(9, 9)
         service.onUpdateSelection(14, 14, 9, 9, 0, 14)
-        main.idle()
+        shadowOf(Looper.getMainLooper()).idle()
 
         // Two more moves arrive while the first read is in flight. A write to 9 or 6
         // would move the caret back and generate another notification after release.
         editor.setSelection(3, 3)
         service.onUpdateSelection(9, 9, 6, 6, 0, 14)
         service.onUpdateSelection(6, 6, 3, 3, 0, 14)
-        main.idle()
+        shadowOf(Looper.getMainLooper()).idle()
         reads.scheduler.runCurrent()
-        main.idle()
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals(writes, editor.setComposingCalls)
         reads.scheduler.runCurrent()
-        main.idle()
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals(3, editor.selectionStart())
         assertEquals(reading.take(3), inputFlow.value)
         assertEquals(reading.drop(3), tailRef.get())

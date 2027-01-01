@@ -577,6 +577,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -14949,7 +14950,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             cursorOperation() == CursorOperation.PREEDIT && preeditState.snapshot() == preedit
 
         scope.launch {
-            // Coalesce queued moves even when the editor cannot report its selection.
+            // Motion events are batched by frame in the editor process. A read during
+            // a drag can still be followed by a final MOVE before setSelection arrives.
+            // Require the same split across a complete frame before reading it back.
+            awaitFrame()
+            if (!isCurrent()) return@launch
+            awaitFrame()
             val actual = editorConnectionReadMutex.withLock {
                 if (!isCurrent()) return@launch
                 withContext(editorSelectionDispatcher) { readEditorSelection(editor) }
