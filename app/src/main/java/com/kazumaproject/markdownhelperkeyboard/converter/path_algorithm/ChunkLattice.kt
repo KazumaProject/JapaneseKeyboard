@@ -120,7 +120,7 @@ data class ChunkLattice(
 internal object ChunkLatticeExtractor {
 
     const val MIN_INPUT_LENGTH: Int = 8
-    private const val MAX_CHUNKS: Int = 3
+    private const val MAX_CHUNKS_BASE: Int = 3
     private const val MAX_CANDIDATES_PER_CHUNK: Int = 6
     private const val MAX_CANDIDATES_FINAL_TAIL_CHUNK: Int = 8
     private const val MAX_LOCAL_A_STAR_POPS: Int = 72
@@ -128,9 +128,18 @@ internal object ChunkLatticeExtractor {
     private const val SINGLE_CHAR_TAIL_EOS_THRESHOLD: Int = 350
     private const val HIGH_TAIL_WORD_COST_THRESHOLD: Int = 6500
 
+    internal fun maxChunksForLength(length: Int): Int = when {
+        length <= 18 -> MAX_CHUNKS_BASE
+        length <= 28 -> 4
+        length <= 44 -> 5
+        else -> 6
+    }
+
+    private val BOUNDARY_PUNCTUATION: Set<String> = setOf("、", "。", "・", ",", ".")
+
     private val BOUNDARY_PARTICLES: Set<String> = setOf(
         "は", "が", "を", "に", "で", "の", "と", "て", "へ", "も", "か", "や",
-    )
+    ) + BOUNDARY_PUNCTUATION
 
     private val BOUNDARY_MULTI_CHAR_PARTICLES: Set<String> = setOf(
         "まで", "から", "ので", "のに", "には", "では", "へと", "より", "ながら",
@@ -144,19 +153,81 @@ internal object ChunkLatticeExtractor {
         tailPredActive: Boolean,
         posClassTable: PosClassTable? = null,
         originalInput: String? = null,
+        lexicalEdgeScorer: LexicalEdgeScorer = LexicalEdgeScorer.NO_OP,
     ): ChunkLattice? {
         if (length < MIN_INPUT_LENGTH || topPathNodes.size < 2) return null
 
         val boundaries = computeChunkBoundaries(topPathNodes, length)
         if (boundaries.size < 3) return null // need at least 2 chunks: [0, p1, length]
 
+        val useLex = lexicalEdgeScorer.isReady
+        val topEndIdxByPos = IntArray(length + 1) { -1 }
+        val topStartIdxByPos = IntArray(length + 1) { -1 }
+        val topLastLexAfter = if (useLex) IntArray(topPathNodes.size) { -1 } else null
+        val topFirstLexFrom = if (useLex) IntArray(topPathNodes.size) { -1 } else null
+        val topLexIds = if (useLex) IntArray(topPathNodes.size) { -1 } else null
+        val topIsBridge = if (useLex) BooleanArray(topPathNodes.size) else null
+        for (i in topPathNodes.indices) {
+            val n = topPathNodes[i]
+            val sPos = n.sPos
+            val ePos = (sPos + n.len.toInt()).coerceAtMost(length)
+            if (sPos in 0..length && topStartIdxByPos[sPos] < 0) {
+                topStartIdxByPos[sPos] = i
+            }
+            if (ePos in 0..length) {
+                topEndIdxByPos[ePos] = i
+            }
+            if (useLex) {
+                val lexId = lexicalEdgeScorer.lookupId(n.tango)
+                topLexIds!![i] = lexId
+                topIsBridge!![i] = lexId < 0 && lexicalEdgeScorer.isBridgeToken(n.tango)
+            }
+        }
+        if (useLex) {
+            var runLex = -1
+            for (i in topPathNodes.indices) {
+                val lexId = topLexIds!![i]
+                runLex = if (lexId >= 0) lexId else if (topIsBridge!![i]) runLex else -1
+                topLastLexAfter!![i] = runLex
+            }
+            var nextLex = -1
+            for (i in topPathNodes.indices.reversed()) {
+                val lexId = topLexIds!![i]
+                nextLex = if (lexId >= 0) lexId else if (topIsBridge!![i]) nextLex else -1
+                topFirstLexFrom!![i] = nextLex
+            }
+        }
         val chunkCount = boundaries.size - 1
         val chunks = ArrayList<List<ChunkCandidate>>(chunkCount)
+        val chunkFirstLexIds = ArrayList<IntArray>(chunkCount)
+        val chunkLastLexIds = ArrayList<IntArray>(chunkCount)
         for (t in 0 until chunkCount) {
             val spanStart = boundaries[t]
             val spanEnd = boundaries[t + 1]
             val isFinal = (t == chunkCount - 1)
-            val cands = extractSpanCandidates(
+            val leftAnchorIdx = if (spanStart > 0) topEndIdxByPos[spanStart] else -1
+            val leftAnchorRightId = when {
+                spanStart == 0 -> 0
+                leftAnchorIdx >= 0 -> topPathNodes[leftAnchorIdx].r.toInt()
+                else -> -1
+            }
+            val leftAnchorLastLex = if (useLex && spanStart > 0 && leftAnchorIdx >= 0) {
+                topLastLexAfter!![leftAnchorIdx]
+            } else {
+                -1
+            }
+            val rightAnchorIdx = if (spanEnd < length) topStartIdxByPos[spanEnd] else -1
+            val rightAnchorLeftId = when {
+                spanEnd == length -> 0
+                rightAnchorIdx >= 0 -> topPathNodes[rightAnchorIdx].l.toInt()
+                else -> -1
+            }
+            val rightAnchorFirstLex = if (useLex && spanEnd < length && rightAnchorIdx >= 0) {
+                topFirstLexFrom!![rightAnchorIdx]
+            } else {
+                -1
+            }
+            val spanRes = extractSpanCandidates(
                 graph = graph,
                 spanStart = spanStart,
                 spanEnd = spanEnd,
@@ -165,9 +236,17 @@ internal object ChunkLatticeExtractor {
                 allowTailPred = isFinal && tailPredActive,
                 posClassTable = posClassTable,
                 originalInput = originalInput,
+                lexicalEdgeScorer = lexicalEdgeScorer,
+                useLex = useLex,
+                leftAnchorRightId = leftAnchorRightId,
+                leftAnchorLastLex = leftAnchorLastLex,
+                rightAnchorLeftId = rightAnchorLeftId,
+                rightAnchorFirstLex = rightAnchorFirstLex,
             )
-            if (cands.isEmpty()) return null
-            chunks.add(cands)
+            if (spanRes.candidates.isEmpty()) return null
+            chunks.add(spanRes.candidates)
+            chunkFirstLexIds.add(spanRes.firstLexIds)
+            chunkLastLexIds.add(spanRes.lastLexIds)
         }
 
         val firstChunk = chunks.first()
@@ -181,12 +260,21 @@ internal object ChunkLatticeExtractor {
         val boundaryCosts = Array(chunkCount - 1) { t ->
             val prev = chunks[t]
             val next = chunks[t + 1]
+            val prevLastLex = chunkLastLexIds[t]
+            val nextFirstLex = chunkFirstLexIds[t + 1]
             val table = IntArray(prev.size * next.size)
             for (i in prev.indices) {
                 val rid = prev[i].rightId.toInt()
+                val pLex = prevLastLex[i]
                 val rowOffset = i * next.size
                 for (j in next.indices) {
-                    table[rowOffset + j] = connectionMatrix.cost(rid, next[j].leftId.toInt())
+                    val connC = connectionMatrix.cost(rid, next[j].leftId.toInt())
+                    val lexC = if (useLex && pLex >= 0 && nextFirstLex[j] >= 0) {
+                        lexicalEdgeScorer.edgeCost(pLex, nextFirstLex[j])
+                    } else {
+                        0
+                    }
+                    table[rowOffset + j] = connC + lexC
                 }
             }
             table
@@ -204,13 +292,15 @@ internal object ChunkLatticeExtractor {
     }
 
     /**
-     * Groups the Viterbi Top-1 path nodes into `2..4` coarse spans preferring particle boundaries
-     * (`は`, `が`, `を`, `に`, `で`, `の`, `と`, `て`, `まで`, `ので`, ...) so re-segmentations
-     * inside a phrase stay enclosed inside a single chunk span.
+     * Groups the Viterbi Top-1 path nodes into `2..6` coarse spans (length-adaptive via
+     * [maxChunksForLength]) preferring particle and punctuation boundaries (`は`, `が`, `を`,
+     * `に`, `で`, `の`, `と`, `て`, `まで`, `ので`, `、`, `。`, `・`, ...) so re-segmentations inside
+     * a phrase stay enclosed inside a single chunk span while long sentences decompose cleanly.
      */
     internal fun computeChunkBoundaries(topPathNodes: List<Node>, length: Int): List<Int> {
-        val maxChunkLen = maxOf(4, (length + 2) / 3)
-        val cuts = ArrayList<Int>(6)
+        val maxChunks = maxChunksForLength(length)
+        val maxChunkLen = maxOf(4, minOf(10, (length + maxChunks - 1) / maxChunks))
+        val cuts = ArrayList<Int>(maxChunks + 4)
         cuts.add(0)
 
         var currentStart = 0
@@ -220,6 +310,13 @@ internal object ChunkLatticeExtractor {
             if (endPos <= currentStart) continue
             val spanLen = endPos - currentStart
             val remaining = length - endPos
+            val isPunct = node.len.toInt() == 1 && node.tango in BOUNDARY_PUNCTUATION
+            if (isPunct && cuts.size > 1 && spanLen == 1 && remaining >= 2) {
+                // Attach trailing punctuation to the preceding clause instead of starting a new chunk with `。`/`、`.
+                cuts[cuts.lastIndex] = endPos
+                currentStart = endPos
+                continue
+            }
             val isParticleBoundary = (node.len.toInt() == 1 && node.tango in BOUNDARY_PARTICLES) ||
                 node.tango in BOUNDARY_MULTI_CHAR_PARTICLES
             val shouldSplit = remaining >= 2 && (
@@ -235,8 +332,8 @@ internal object ChunkLatticeExtractor {
             cuts.add(length)
         }
 
-        // If splitting created > MAX_CHUNKS spans, merge the shortest adjacent pair iteratively.
-        while (cuts.size - 1 > MAX_CHUNKS) {
+        // If splitting created > maxChunks spans, merge the shortest adjacent pair iteratively.
+        while (cuts.size - 1 > maxChunks) {
             var bestMergeCutIdx = 1
             var bestCombinedLen = Int.MAX_VALUE
             for (i in 1 until cuts.size - 1) {
@@ -284,10 +381,22 @@ internal object ChunkLatticeExtractor {
         }
     }
 
+    private class ChunkCandidateWithLex(
+        val candidate: ChunkCandidate,
+        val firstLexId: Int,
+        val lastLexId: Int,
+    )
+
+    private class SpanExtractionResult(
+        val candidates: List<ChunkCandidate>,
+        val firstLexIds: IntArray,
+        val lastLexIds: IntArray,
+    )
+
     /**
      * Runs a fast local forward-DP + backward A* strictly inside `[spanStart, spanEnd]` to extract
-     * up to `6..7` distinct-surface sub-paths (including multi-node re-segmentations and tail
-     * predictions on the final span).
+     * up to `6..8` distinct-surface sub-paths (including multi-node re-segmentations, lexical
+     * co-occurrence edge costs, and tail predictions on the final span).
      */
     private fun extractSpanCandidates(
         graph: Map<Int, List<Node>>,
@@ -298,13 +407,22 @@ internal object ChunkLatticeExtractor {
         allowTailPred: Boolean,
         posClassTable: PosClassTable? = null,
         originalInput: String? = null,
-    ): List<ChunkCandidate> {
+        lexicalEdgeScorer: LexicalEdgeScorer = LexicalEdgeScorer.NO_OP,
+        useLex: Boolean = false,
+        leftAnchorRightId: Int = 0,
+        leftAnchorLastLex: Int = -1,
+        rightAnchorLeftId: Int = 0,
+        rightAnchorFirstLex: Int = -1,
+    ): SpanExtractionResult {
         val spanLen = spanEnd - spanStart
-        if (spanLen <= 0) return emptyList()
+        if (spanLen <= 0) return SpanExtractionResult(emptyList(), IntArray(0), IntArray(0))
 
         // 1. Collect valid nodes strictly within [spanStart, spanEnd] and compute local forward DP.
         val localNodesByRelEnd = arrayOfNulls<ArrayList<Node>>(spanLen + 1)
         val localF = HashMap<Node, Int>(32)
+        val localLexId = if (useLex) HashMap<Node, Int>(32) else null
+        val localLastLex = if (useLex) HashMap<Node, Int>(32) else null
+        val localIsBridge = if (useLex) HashMap<Node, Boolean>(32) else null
 
         for (relEnd in 1..spanLen) {
             val absEnd = spanStart + relEnd
@@ -316,22 +434,49 @@ internal object ChunkLatticeExtractor {
                 val isTail = (node.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
                 if (isTail && !allowTailPred) continue
 
+                val currLex = if (useLex) lexicalEdgeScorer.lookupId(node.tango) else -1
+                val isBridge = useLex && currLex < 0 && lexicalEdgeScorer.isBridgeToken(node.tango)
                 val relStart = node.sPos - spanStart
+                var bestPrevLastLex = -1
                 val fCost = if (relStart == 0) {
-                    val bosAdd = if (spanStart == 0) connectionMatrix.cost(0, node.l.toInt()) else 0
-                    bosAdd + node.adjustedScore
+                    val leftAdd = if (leftAnchorRightId >= 0) {
+                        connectionMatrix.cost(leftAnchorRightId, node.l.toInt()) +
+                            if (useLex && leftAnchorLastLex >= 0 && currLex >= 0) {
+                                lexicalEdgeScorer.edgeCost(leftAnchorLastLex, currLex)
+                            } else {
+                                0
+                            }
+                    } else {
+                        0
+                    }
+                    bestPrevLastLex = if (useLex && spanStart > 0) leftAnchorLastLex else -1
+                    leftAdd + node.adjustedScore
                 } else {
                     val prevs = localNodesByRelEnd[relStart] ?: continue
                     var best = Int.MAX_VALUE
                     for (prev in prevs) {
                         val pf = localF[prev] ?: continue
-                        val c = pf + connectionMatrix.cost(prev.r.toInt(), node.l.toInt()) + node.adjustedScore
-                        if (c < best) best = c
+                        val prevLastLex = if (useLex) (localLastLex!![prev] ?: -1) else -1
+                        val lexC = if (useLex && prevLastLex >= 0 && currLex >= 0) {
+                            lexicalEdgeScorer.edgeCost(prevLastLex, currLex)
+                        } else {
+                            0
+                        }
+                        val c = pf + connectionMatrix.cost(prev.r.toInt(), node.l.toInt()) + lexC + node.adjustedScore
+                        if (c < best) {
+                            best = c
+                            bestPrevLastLex = prevLastLex
+                        }
                     }
                     if (best == Int.MAX_VALUE) continue
                     best
                 }
                 localF[node] = fCost
+                if (useLex) {
+                    localLexId!![node] = currLex
+                    localIsBridge!![node] = isBridge
+                    localLastLex!![node] = if (currLex >= 0) currLex else if (isBridge) bestPrevLastLex else -1
+                }
                 validList.add(node)
             }
             if (validList.isNotEmpty()) {
@@ -339,7 +484,8 @@ internal object ChunkLatticeExtractor {
             }
         }
 
-        val endNodes = localNodesByRelEnd[spanLen] ?: return emptyList()
+        val endNodes = localNodesByRelEnd[spanLen]
+            ?: return SpanExtractionResult(emptyList(), IntArray(0), IntArray(0))
         val isFinalSpan = (spanEnd == totalLength)
 
         // 2. Local backward A* from `spanEnd` back to `spanStart`.
@@ -347,13 +493,23 @@ internal object ChunkLatticeExtractor {
         var seq = 0
         for (endNode in endNodes) {
             val f = localF[endNode] ?: continue
-            val eosAdd = if (isFinalSpan) connectionMatrix.cost(endNode.r.toInt(), 0) else 0
-            pq.add(LocalState(node = endNode, f = f, g = eosAdd, next = null, seq = seq++))
+            val endLastLex = if (useLex) (localLastLex!![endNode] ?: -1) else -1
+            val rightAdd = if (rightAnchorLeftId >= 0) {
+                connectionMatrix.cost(endNode.r.toInt(), rightAnchorLeftId) +
+                    if (useLex && endLastLex >= 0 && rightAnchorFirstLex >= 0) {
+                        lexicalEdgeScorer.edgeCost(endLastLex, rightAnchorFirstLex)
+                    } else {
+                        0
+                    }
+            } else {
+                0
+            }
+            pq.add(LocalState(node = endNode, f = f, g = rightAdd, next = null, seq = seq++))
         }
 
         val targetLimit = if (allowTailPred) MAX_CANDIDATES_FINAL_TAIL_CHUNK else MAX_CANDIDATES_PER_CHUNK
-        val rawNonPred = ArrayList<ChunkCandidate>(targetLimit * 2)
-        val rawTailPred = ArrayList<ChunkCandidate>(targetLimit * 2)
+        val rawNonPred = ArrayList<ChunkCandidateWithLex>(targetLimit * 2)
+        val rawTailPred = ArrayList<ChunkCandidateWithLex>(targetLimit * 2)
         val seenSurfaces = HashSet<String>(targetLimit * 4)
         var pops = 0
 
@@ -371,16 +527,23 @@ internal object ChunkLatticeExtractor {
                 if (!NBestCandidateFilter.isChunkHardValid(pathNodes, posClassTable, originalInput)) {
                     continue
                 }
-                val cand = buildChunkCandidate(cur, totalLength, connectionMatrix)
-                if (seenSurfaces.add(cand.surface)) {
-                    if (cand.isTailPred) {
-                        rawTailPred.add(cand)
+                val candWithLex = buildChunkCandidate(
+                    head = cur,
+                    connectionMatrix = connectionMatrix,
+                    lexicalEdgeScorer = lexicalEdgeScorer,
+                    useLex = useLex,
+                    localLexId = localLexId,
+                    localIsBridge = localIsBridge,
+                )
+                if (seenSurfaces.add(candWithLex.candidate.surface)) {
+                    if (candWithLex.candidate.isTailPred) {
+                        rawTailPred.add(candWithLex)
                     } else {
-                        rawNonPred.add(cand)
+                        rawNonPred.add(candWithLex)
                     }
                 }
                 val hasDistinctYomiNonPred = rawNonPred.size >= 2 &&
-                    rawNonPred.any { it.yomi != rawNonPred[0].yomi }
+                    rawNonPred.any { it.candidate.yomi != rawNonPred[0].candidate.yomi }
                 val done = if (allowTailPred) {
                     rawNonPred.size >= 4 && rawTailPred.size >= 6
                 } else {
@@ -390,28 +553,33 @@ internal object ChunkLatticeExtractor {
             } else {
                 val relStart = node.sPos - spanStart
                 val prevs = localNodesByRelEnd[relStart] ?: continue
+                val currLex = if (useLex) (localLexId!![node] ?: -1) else -1
                 for (prev in prevs) {
                     val pf = localF[prev] ?: continue
-                    val stepCost = connectionMatrix.cost(prev.r.toInt(), node.l.toInt()) + node.adjustedScore
+                    val prevLastLex = if (useLex) (localLastLex!![prev] ?: -1) else -1
+                    val lexC = if (useLex && prevLastLex >= 0 && currLex >= 0) {
+                        lexicalEdgeScorer.edgeCost(prevLastLex, currLex)
+                    } else {
+                        0
+                    }
+                    val stepCost = connectionMatrix.cost(prev.r.toInt(), node.l.toInt()) + lexC + node.adjustedScore
                     pq.add(LocalState(node = prev, f = pf, g = cur.g + stepCost, next = cur, seq = seq++))
                 }
             }
         }
 
-        fun selectDiverse(list: List<ChunkCandidate>, cap: Int): List<ChunkCandidate> {
+        fun selectDiverse(list: List<ChunkCandidateWithLex>, cap: Int): List<ChunkCandidateWithLex> {
             if (list.size <= cap) return list
-            val out = ArrayList<ChunkCandidate>(cap)
+            val out = ArrayList<ChunkCandidateWithLex>(cap)
             val seenYomi = HashSet<String>(cap * 2)
-            val overflow = ArrayList<ChunkCandidate>(list.size)
-            // First admit top-2 exact-best candidates regardless of reading, then prioritize
-            // distinct-reading alternatives (omission/flick/re-segmentation) before extra same-reading clones.
+            val overflow = ArrayList<ChunkCandidateWithLex>(list.size)
             val directKeep = minOf(2, cap)
             for (i in list.indices) {
                 val c = list[i]
                 if (out.size < directKeep) {
                     out.add(c)
-                    seenYomi.add(c.yomi)
-                } else if (out.size < cap && seenYomi.add(c.yomi)) {
+                    seenYomi.add(c.candidate.yomi)
+                } else if (out.size < cap && seenYomi.add(c.candidate.yomi)) {
                     out.add(c)
                 } else {
                     overflow.add(c)
@@ -424,29 +592,38 @@ internal object ChunkLatticeExtractor {
             return out
         }
 
-        if (!allowTailPred) {
-            return selectDiverse(rawNonPred, targetLimit)
-        }
-        val tailCap = minOf(5, targetLimit - 2)
-        val nonPredCap = if (rawTailPred.isNotEmpty()) minOf(3, targetLimit - minOf(tailCap, rawTailPred.size)) else targetLimit
-        val merged = ArrayList<ChunkCandidate>(targetLimit)
-        merged.addAll(selectDiverse(rawNonPred, nonPredCap))
-        merged.addAll(selectDiverse(rawTailPred, targetLimit - merged.size))
-        if (merged.size < targetLimit) {
-            val existing = merged.mapTo(HashSet()) { it.surface }
-            for (c in rawNonPred) {
-                if (merged.size >= targetLimit) break
-                if (existing.add(c.surface)) merged.add(c)
+        val selected = if (!allowTailPred) {
+            selectDiverse(rawNonPred, targetLimit)
+        } else {
+            val tailCap = minOf(5, targetLimit - 2)
+            val nonPredCap = if (rawTailPred.isNotEmpty()) minOf(3, targetLimit - minOf(tailCap, rawTailPred.size)) else targetLimit
+            val merged = ArrayList<ChunkCandidateWithLex>(targetLimit)
+            merged.addAll(selectDiverse(rawNonPred, nonPredCap))
+            merged.addAll(selectDiverse(rawTailPred, targetLimit - merged.size))
+            if (merged.size < targetLimit) {
+                val existing = merged.mapTo(HashSet()) { it.candidate.surface }
+                for (c in rawNonPred) {
+                    if (merged.size >= targetLimit) break
+                    if (existing.add(c.candidate.surface)) merged.add(c)
+                }
             }
+            merged
         }
-        return merged
+        return SpanExtractionResult(
+            candidates = selected.map { it.candidate },
+            firstLexIds = IntArray(selected.size) { selected[it].firstLexId },
+            lastLexIds = IntArray(selected.size) { selected[it].lastLexId },
+        )
     }
 
     private fun buildChunkCandidate(
         head: LocalState,
-        totalLength: Int,
         connectionMatrix: ConnectionMatrix.CostTable,
-    ): ChunkCandidate {
+        lexicalEdgeScorer: LexicalEdgeScorer,
+        useLex: Boolean,
+        localLexId: HashMap<Node, Int>?,
+        localIsBridge: HashMap<Node, Boolean>?,
+    ): ChunkCandidateWithLex {
         val surface = StringBuilder()
         val yomi = StringBuilder()
         var mask = 0
@@ -455,11 +632,30 @@ internal object ChunkLatticeExtractor {
         var internalCost = 0
         var prevNode: Node? = null
         var lastNode = head.node
+        var runningLex = -1
+        var firstLex = -1
+        var seenNonBridge = false
         var cur: LocalState? = head
         while (cur != null) {
             val n = cur.node
+            val wLex = if (useLex) (localLexId!![n] ?: -1) else -1
+            val wBridge = if (useLex) (localIsBridge!![n] == true) else false
+            if (useLex && !seenNonBridge) {
+                if (wLex >= 0) {
+                    firstLex = wLex
+                    seenNonBridge = true
+                } else if (!wBridge) {
+                    seenNonBridge = true
+                }
+            }
             if (prevNode != null) {
                 internalCost += connectionMatrix.cost(prevNode.r.toInt(), n.l.toInt())
+                if (useLex && runningLex >= 0 && wLex >= 0) {
+                    internalCost += lexicalEdgeScorer.edgeCost(runningLex, wLex)
+                }
+            }
+            if (useLex) {
+                runningLex = if (wLex >= 0) wLex else if (wBridge) runningLex else -1
             }
             internalCost += n.adjustedScore
             surface.append(n.tango)
@@ -486,17 +682,21 @@ internal object ChunkLatticeExtractor {
                 (lastNode.len.toInt() == 1 && eosCost >= SINGLE_CHAR_TAIL_EOS_THRESHOLD) ||
                 (lastNode.len.toInt() <= 2 && lastNode.score >= HIGH_TAIL_WORD_COST_THRESHOLD)
             )
-        return ChunkCandidate(
-            surface = surface.toString(),
-            yomi = yomi.toString(),
-            internalCost = internalCost,
-            leftId = head.node.l,
-            rightId = lastNode.r,
-            correctionMask = mask,
-            sourceMask = sourceMask,
-            categories = categories,
-            tailIncompleteSignal = tailIncomplete,
-            isTailPred = isTailPred,
+        return ChunkCandidateWithLex(
+            candidate = ChunkCandidate(
+                surface = surface.toString(),
+                yomi = yomi.toString(),
+                internalCost = internalCost,
+                leftId = head.node.l,
+                rightId = lastNode.r,
+                correctionMask = mask,
+                sourceMask = sourceMask,
+                categories = categories,
+                tailIncompleteSignal = tailIncomplete,
+                isTailPred = isTailPred,
+            ),
+            firstLexId = firstLex,
+            lastLexId = runningLex,
         )
     }
 }
