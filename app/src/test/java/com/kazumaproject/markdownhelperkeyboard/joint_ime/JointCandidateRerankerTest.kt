@@ -704,6 +704,46 @@ class JointCandidateRerankerTest {
     }
 
     @Test
+    fun uncertainEditsNeedIndependentEvidenceBeforeReplacingAnExactReading() {
+        val config = ViterbiCorrectionVerifier.Config()
+        val input = "あたらしいれいがいります"
+        val reading = "あたらしいれいがあります"
+        val boundary = config.healthyReadingMaxPerCharCost * input.length
+        val original = cand("新しい例がいります", boundary + input.length, input, input.length)
+        val correction = cand("新しい例があります", 11974, reading, reading.length)
+        val edit = ReadingCandidate(
+            reading = reading, confidence = 0.66691786f, maxKeepProbAtEdits = 0.11823735f,
+            isPrimary = false, viaTwoAxis = false, viaBranch = true, editCount = 1,
+        )
+
+        fun verify(
+            first: Candidate = original,
+            proposed: Candidate = correction,
+            hypothesis: ReadingCandidate = edit,
+            manual: Boolean = true,
+        ) {
+            val verified = ViterbiCorrectionVerifier.verifyAndSelect(
+                input, input, listOf(first),
+                listOf(ViterbiCorrectionVerifier.EvaluatedReading(hypothesis, listOf(proposed))),
+                config,
+            ).single()
+            assertEquals(manual, verified.suggestionOnly)
+            val merged = KanaTypoCandidateMerger.mergeWithOriginal(listOf(first), listOf(verified.candidate))
+            val order = listOf(first.string, proposed.string)
+            assertEquals(if (manual) order else order.reversed(), merged.map { it.string })
+        }
+
+        verify(manual = false)
+        verify(first = original.copy(score = boundary))
+        verify(first = original.copy(hasProperNounPerson = true))
+        verify(first = original.copy(standaloneUnigramMatched = true))
+        verify(first = original.copy(type = CANDIDATE_TYPE_USER_DICTIONARY))
+        verify(hypothesis = edit.copy(maxKeepProbAtEdits = 0.4f))
+        verify(proposed = correction.copy(score = original.score - config.healthyReadingMinUncertainImprovement + 1))
+        verify(first = original.copy(score = boundary * 2), proposed = correction.copy(score = boundary + input.length))
+    }
+
+    @Test
     fun singleEditsStaySelectableBehindPlausibleReadingsWithAndWithoutReranking() {
         fun checkRanking(
             original: Candidate,

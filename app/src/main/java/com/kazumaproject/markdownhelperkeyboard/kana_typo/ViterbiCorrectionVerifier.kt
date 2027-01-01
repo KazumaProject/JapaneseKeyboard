@@ -387,7 +387,7 @@ object ViterbiCorrectionVerifier {
                     rc.confidence < 0.78f &&
                     item.costImprovement < uncertainPrimaryMargin
                 val suggestionOnly = !originalHasAscii && originalBest != null &&
-                    shouldPreserveReading(originalNormalized, originalBest, rc, config)
+                    shouldPreserveReading(originalNormalized, originalBest, item, config)
                 val placeAtSecondary = suggestionOnly || rc.viaSoftRescue ||
                     isUncertainBranchLowMargin ||
                     (rc.touchesTrailingEdge &&
@@ -420,9 +420,10 @@ object ViterbiCorrectionVerifier {
     private fun shouldPreserveReading(
         input: String,
         original: Candidate,
-        edit: ReadingCandidate,
+        verified: VerifiedCandidate,
         config: Config,
     ): Boolean {
+        val edit = verified.readingCandidate
         val yomi = original.yomi ?: return false
         if (edit.hasSwapEdit || edit.viaSpatialRescue || edit.viaSoftRescue) return false
         when (original.correctionMask) {
@@ -434,6 +435,19 @@ object ViterbiCorrectionVerifier {
         // A prediction can both append a kana and replace one inside the typed prefix.
         // Only protect the latter. Pure completions and missing interior kana stay eligible.
         val extra = edit.reading.length - input.length
+        // A complete path is not necessarily plausible: the lattice can cover an
+        // ungrammatical inflection by splitting it into unrelated words. Only lift the
+        // guard when the decoder and the normalized path costs agree on an interior
+        // repair. Leave short inputs, names, exact words and completions protected.
+        if (uncertain && extra in -1..0 && edit.editCount == 1 && !edit.touchesTrailingEdge &&
+            input.length > 6 && original.correctionMask == 0 &&
+            !original.standaloneUnigramMatched && !original.hasProperNounPerson &&
+            !KanaTypoUserProtection.isProtectedCandidate(original) &&
+            edit.maxKeepProbAtEdits <= 0.22f &&
+            original.score / input.length > config.healthyReadingMaxPerCharCost &&
+            verified.viterbiScore / edit.reading.length <= config.healthyReadingMaxPerCharCost &&
+            verified.costImprovement >= config.healthyReadingMinUncertainImprovement
+        ) return false
         if (extra == -1) return edit.editCount == 1 && uncertain
         if (extra !in 0..1 || edit.editCount != 1 + extra) return false
         val index = input.indices.firstOrNull { input[it] != edit.reading[it] } ?: return false
