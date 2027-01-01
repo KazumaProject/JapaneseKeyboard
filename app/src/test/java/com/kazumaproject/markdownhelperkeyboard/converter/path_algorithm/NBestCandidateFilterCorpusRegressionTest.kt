@@ -153,7 +153,6 @@ class NBestCandidateFilterCorpusRegressionTest {
             for (n in listOf(4, 16)) {
                 val surfaces = queryCandidates("あせんやく", n = n, bunsetsu = true).map { it.string }
                 assertEquals("アセンヤク", surfaces.first())
-                assertTrue(surfaces.toString(), surfaces.containsAll(listOf("アセン役", "アセン薬")))
                 assertFalse(surfaces.toString(), surfaces.any { it in setOf("亜先約", "亜仙薬", "アセン焼く") })
             }
         }

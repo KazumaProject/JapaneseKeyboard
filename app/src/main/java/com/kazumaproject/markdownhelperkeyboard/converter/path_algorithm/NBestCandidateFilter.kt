@@ -1030,7 +1030,7 @@ internal object NBestCandidateFilter {
         ) {
             // A katakana word may split into a noun and a kanji-led noun or verb.
             // Preserve alternatives that keep either external connection of the word.
-            val katakanaSplit = state.topIsPureKata && m == 2 && candMask == 0 &&
+            val katakanaSplit = knownKanaWord && state.topIsPureKata && m == 2 && candMask == 0 &&
                 nodes[0].l.toInt() != state.topSpans[0].l && lastNode.r.toInt() != state.topSpans[0].r &&
                 (bosFlags and PosClassFlags.CONTENT_NOUN) != 0L &&
                 (lastFlagsL and (PosClassFlags.CONTENT_NOUN or PosClassFlags.VERB_INDEPENDENT)) != 0L &&
