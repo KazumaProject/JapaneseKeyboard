@@ -5,6 +5,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import com.kazumaproject.markdownhelperkeyboard.converter.graph.KanaFlickLayout
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidateFusion.CASE_PARTICLES
 
 /**
  * Model-agnostic hybrid verifier that validates Top-K neural reading candidates using
@@ -472,8 +473,17 @@ object ViterbiCorrectionVerifier {
             0 -> edit.hasSwapEdit && i < input.lastIndex &&
                 input[i] == corrected[i + 1] && input[i + 1] == corrected[i] &&
                 input.regionMatches(i + 2, corrected, i + 2, input.length - i - 2)
-            1 -> input.regionMatches(i, corrected, i + 1, input.length - i) &&
-                !replacesKanjiWithKana(original.string, verified.candidate.string)
+            1 -> {
+                if (!input.regionMatches(i, corrected, i + 1, input.length - i)) return false
+                // A case marker anchors the preceding noun, not a missing
+                // inflection. Other trailing kana can themselves be the end
+                // of the incomplete word (including an unconverted suffix).
+                val literal = original.string
+                val markedNoun = i == input.lastIndex && input.last() in CASE_PARTICLES &&
+                    literal.length >= 2 && literal.last() == input.last() &&
+                    literal[literal.lastIndex - 1] in '一'..'鿿'
+                !markedNoun || !replacesKanjiWithKana(literal, verified.candidate.string)
+            }
             else -> false
         }
     }
@@ -541,15 +551,20 @@ object ViterbiCorrectionVerifier {
                 literal.regionMatches(start + 1, proposed, start, proposed.length - start)
             val lexical = start < Long.SIZE_BITS && original.lexicalKanaDeletionMask and (1L shl start) != 0L
             val repeat = isBounceOrSokuonDelete(input, edit.reading)
-            if (!repeat && uncertain && keep > 0.12f && lexical &&
+            // A broken parse can itself create a spurious kanji. Allow
+            // one deletion's per-character margin around the healthy cost,
+            // without granting such a parse a veto over verified edits.
+            val nearHealthy = original.score / yomi.length - config.minPerCharDeleteImprovement <=
+                config.healthyReadingMaxPerCharCost
+            if (nearHealthy && !repeat && uncertain && keep > 0.12f && lexical &&
                 replacesKanjiWithKana(literal, proposed)
             ) return true
-            if (local && literal[start] in '一'..'鿿') {
+            if (nearHealthy && local && literal[start] in '一'..'鿿') {
                 val previous = literal.getOrNull(start - 1)
                 val next = literal[start + 1]
                 // A noun following a loanword can be independent in the
                 // dictionary. Require positive evidence before removing it.
-                if (!repeat && uncertain && weakGain && previous != null &&
+                if (!repeat && uncertain && keep > 0.12f && weakGain && previous != null &&
                     previous in 'ァ'..'ー' && next in 'ぁ'..'ん'
                 ) return true
                 if (lexical && previous != null) {
@@ -560,11 +575,13 @@ object ViterbiCorrectionVerifier {
                         literal.substring(start + 1).all { it in 'ぁ'..'ん' } &&
                         netGain < 2L * config.healthyReadingMinUncertainImprovement
                     ) return true
-                    // Repeated kana need not be repeated *words*. A new
-                    // kanji in the middle of a compound can have exactly
-                    // the same reading as the preceding syllable.
-                    if (repeat && uncertain && plausible && previous in '一'..'鿿' && next in '一'..'鿿' &&
-                        literal[start] != previous && literal[start] != next
+                    // Repeated readings in a compound can represent distinct
+                    // kanji. Require supporting phrase context outside that
+                    // compound before vetoing a repeated-tap correction.
+                    if (repeat && uncertain && plausible && !edit.viaBranch &&
+                        previous in '一'..'鿿' && next in '一'..'鿿' &&
+                        literal[start] != previous && literal[start] != next &&
+                        literal.any { it in 'ぁ'..'ん' }
                     ) return true
                 }
             }

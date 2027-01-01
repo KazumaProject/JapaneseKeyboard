@@ -271,7 +271,7 @@ object JointCandidateFusion {
         return trimmed.last() !in WEAK_LEFT_BOUNDARY_CHARS
     }
 
-    private const val CASE_PARTICLES: String = "をがにでへ"
+    internal const val CASE_PARTICLES: String = "をがにでへ"
     private const val EXCLUDED_PREV_CHARS_3A: String = "をがにでへ、。！？「」『』（）・ "
 
     private fun isCopulaDeAt(s: String, idx: Int): Boolean {
