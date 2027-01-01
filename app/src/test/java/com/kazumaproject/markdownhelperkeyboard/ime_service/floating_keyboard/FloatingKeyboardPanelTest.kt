@@ -139,13 +139,18 @@ class FloatingKeyboardPanelTest {
         layout(panel)
         val hide = binding.floatingHideKeyboardBtn
         assertSame(binding.suggestionViewParent, recycler.parent)
-        assertEquals(hide.width, expand.left)
-        assertEquals(expand.right, recycler.left)
+        // The expand button is nested in a slot. Compare both controls in the row.
+        fun expandBoundsInRow() = android.graphics.Rect(0, 0, expand.width, expand.height).also {
+            binding.suggestionViewParent.offsetDescendantRectToMyCoords(expand, it)
+        }
+        val bounds = expandBoundsInRow()
+        assertEquals(hide.width, bounds.left)
+        assertEquals(bounds.right, recycler.left)
         assertEquals(originalWidth - hide.width, recycler.width)
 
         prefs.edit().putString(FloatingKeyboardChromeSettings.HIDE_BUTTON_POSITION, "bottom_left").commit()
         layout(panel)
-        assertEquals(0, expand.left)
+        assertEquals(0, expandBoundsInRow().left)
         assertEquals(originalWidth, recycler.width)
         activity.finish()
     }
