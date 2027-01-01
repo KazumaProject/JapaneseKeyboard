@@ -1650,6 +1650,7 @@ class FindPath(
                     rightId = lastRealNodeFromPath(element)?.r ?: element.next?.node?.r,
                     fullLength = length,
                     hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
+                    lexicalKanaDeletionMask = lexicalKanaDeletionMask(realNodes, posClassTable),
                     initialParticleDiscount = initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
                 )
                 resultFinal.add(candidate)
@@ -2224,6 +2225,7 @@ class FindPath(
                     rightId = realNodes.lastOrNull()?.r ?: firstReal?.r,
                     fullLength = length,
                     hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
+                    lexicalKanaDeletionMask = lexicalKanaDeletionMask(realNodes, posClassTable),
                     initialParticleDiscount = initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
                 )
             )
@@ -3184,6 +3186,7 @@ class FindPath(
                     rightId = lastRealNodeFromPath(element)?.r ?: element.next?.node?.r,
                     fullLength = length,
                     hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
+                    lexicalKanaDeletionMask = lexicalKanaDeletionMask(realNodes, posClassTable),
                     initialParticleDiscount = initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
                 )
                 resultFinal.add(candidate)
@@ -3673,6 +3676,7 @@ class FindPath(
                         rightId = lastRealNodeFromNode(node.first)?.r ?: node.first.next?.r,
                         fullLength = length,
                         hasProperNounPerson = hasProperNounPersonFromNode(node.first, posClassTableProvider()),
+                        lexicalKanaDeletionMask = lexicalKanaDeletionMaskFromNode(node.first, posClassTableProvider()),
                         initialParticleDiscount = initialParticleDiscount(node.first.next, node.first.next?.next, connectionMatrix),
                     )
                     resultFinal.add(candidate)
@@ -4224,6 +4228,7 @@ class FindPath(
                         rightId = tailNode?.r ?: firstReal?.r,
                         fullLength = length,
                         hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
+                        lexicalKanaDeletionMask = lexicalKanaDeletionMask(realNodes, posClassTable),
                         initialParticleDiscount = initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
                     )
                 )
@@ -4721,6 +4726,46 @@ class FindPath(
         return mask
     }
 
+    // Match the resident solver. Position bits describe the displayed path,
+    // not the input: a kanji and its reading can have different lengths.
+    private fun deletionBits(node: Node, offset: Int, table: PosClassTable?): Long {
+        if (node.candidateSource == CandidateSource.UNKNOWN) return 0L
+        val width = node.tango.length.coerceAtMost(Long.SIZE_BITS - offset)
+        if (width == 0) return 0L
+        if (node.tango.length == 1) {
+            val flags = table?.flagsFor(node.l.toInt()) ?: 0L
+            val otherSuffix = PosClassFlags.NOUN_SUFFIX_GENERAL or PosClassFlags.COUNTER_SUFFIX or
+                PosClassFlags.REGION_SUFFIX or PosClassFlags.PERSON_SUFFIX
+            if (flags and PosClassFlags.NOUN_PREFIX == 0L &&
+                (flags and PosClassFlags.NOUN_SUFFIX == 0L || flags and otherSuffix != 0L)
+            ) return 0L
+        }
+        return (-1L ushr (Long.SIZE_BITS - width)) shl offset
+    }
+
+    private fun lexicalKanaDeletionMask(nodes: List<Node>, table: PosClassTable?): Long {
+        var offset = 0
+        var mask = 0L
+        for (node in nodes) {
+            if (offset >= Long.SIZE_BITS) break
+            mask = mask or deletionBits(node, offset, table)
+            offset += node.tango.length
+        }
+        return mask
+    }
+
+    private fun lexicalKanaDeletionMaskFromNode(bos: Node, table: PosClassTable?): Long {
+        var node = bos.next
+        var offset = 0
+        var mask = 0L
+        while (node != null && node.tango != "EOS" && offset < Long.SIZE_BITS) {
+            mask = mask or deletionBits(node, offset, table)
+            offset += node.tango.length
+            node = node.next
+        }
+        return mask
+    }
+
     private fun hasProperNounPerson(nodes: List<Node>, posClassTable: PosClassTable?): Boolean {
         val pct = posClassTable ?: return false
         for (node in nodes) {
@@ -4888,6 +4933,7 @@ class FindPath(
                 rightId = reversed.last().r,
                 fullLength = length,
                 hasProperNounPerson = hasProperNounPerson(reversed, posClassTableProvider()),
+                lexicalKanaDeletionMask = lexicalKanaDeletionMask(reversed, posClassTableProvider()),
                 initialParticleDiscount = initialParticleDiscount(reversed.getOrNull(0), reversed.getOrNull(1), connectionMatrix),
             ),
             segments = segments,
@@ -5207,6 +5253,7 @@ class FindPath(
                 rightId = replacedNodes.last().r,
                 fullLength = length,
                 hasProperNounPerson = hasProperNounPerson(replacedNodes, posClassTableProvider()),
+                lexicalKanaDeletionMask = lexicalKanaDeletionMask(replacedNodes, posClassTableProvider()),
                 initialParticleDiscount = initialParticleDiscount(replacedNodes.getOrNull(0), replacedNodes.getOrNull(1), connectionMatrix),
             )
             produced.add(

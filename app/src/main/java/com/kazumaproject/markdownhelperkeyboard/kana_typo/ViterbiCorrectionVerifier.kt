@@ -513,22 +513,18 @@ object ViterbiCorrectionVerifier {
             // by dropping a character, even when the first two taps match.
             val netGain = verified.costImprovement.toLong() - config.healthyReadingMaxPerCharCost
             val weakGain = netGain < config.healthyReadingMinUncertainImprovement
-            // A single missing kanji can turn one valid noun into another.
-            // Check both neighbours of the deletion in the written form. A
-            // kanji interrupting an otherwise continuous katakana run is a
-            // different case: removing it can repair a fragmented loanword.
+            // Protect a kanji inside a dictionary word or a bound affix.
+            // A single isolated noun could itself have been introduced by
+            // the typo. Do not infer a compound from adjacent scripts alone.
             val local = start < proposed.length && literal.length == proposed.length + 1 &&
                 literal.regionMatches(start + 1, proposed, start, proposed.length - start)
-            if (local && literal[start] in '一'..'鿿' && (plausible || original.hasProperNounPerson)) {
-                val left = literal.getOrNull(start - 1)
-                val right = literal[start + 1]
-                val leftKata = left != null && left in 'ァ'..'ー'
-                val rightKata = right in 'ァ'..'ー'
-                val compound = left != null && left in '一'..'鿿' || right in '一'..'鿿'
-                if (leftKata != rightKata || compound) {
-                    if (weakGain || (uncertain && keep > 0.05f &&
-                            netGain < 2L * config.healthyReadingMinUncertainImprovement)) return true
-                }
+            val lexical = start < Long.SIZE_BITS && original.lexicalKanaDeletionMask and (1L shl start) != 0L
+            if (local && lexical && literal[start] in '一'..'鿿' && (plausible || original.hasProperNounPerson)) {
+                val repeat = isBounceOrSokuonDelete(input, edit.reading)
+                val prefix = literal[start + 1] in 'ァ'..'ー'
+                val ambiguousDeletion = !repeat || prefix || original.hasProperNounPerson
+                if (ambiguousDeletion && (weakGain || (uncertain && keep > 0.05f &&
+                        netGain < 2L * config.healthyReadingMinUncertainImprovement))) return true
             }
             if (!uncertain) return false
             if (index == 1 && input[0] == input[1]) {

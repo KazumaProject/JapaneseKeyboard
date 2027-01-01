@@ -80,6 +80,10 @@ class NBestCandidateFilterParityTest {
             "がいたい",
             "がよい",
             "もうける",
+            "びじねすかのそうせつしゃ",
+            "ぼくのいろけがすきなんだ",
+            "ようしょくやのえいきょう",
+            "かれはとてもつらいたいけんやをした",
             "じゃばるぷーろ",
             "をためす",
             "はいる",
@@ -129,7 +133,7 @@ class NBestCandidateFilterParityTest {
                     ConverterNativeBridge.disableNativeBunsetsuForTest = true
                     val kotlinSession = KanaKanjiConversionSession(engine, ConversionBackend.LEGACY)
                     val kotlinRes = try {
-                        kotlinSession.query(req).candidates.map { c -> Triple(c.string, c.score, c.initialParticleDiscount) }
+                        kotlinSession.query(req).candidates.map { c -> Triple(c.string, c.score, c.initialParticleDiscount to c.lexicalKanaDeletionMask) }
                     } finally {
                         kotlinSession.close()
                     }
@@ -139,7 +143,7 @@ class NBestCandidateFilterParityTest {
                     ConverterNativeBridge.disableNativeBunsetsuForTest = false
                     val convNativeSession = KanaKanjiConversionSession(engine, ConversionBackend.LEGACY)
                     val convNativeRes = try {
-                        convNativeSession.query(req).candidates.map { c -> Triple(c.string, c.score, c.initialParticleDiscount) }
+                        convNativeSession.query(req).candidates.map { c -> Triple(c.string, c.score, c.initialParticleDiscount to c.lexicalKanaDeletionMask) }
                     } finally {
                         convNativeSession.close()
                     }
@@ -152,14 +156,29 @@ class NBestCandidateFilterParityTest {
                             "Expected resident session hit for bunsetsu=$bunsetsu hasLeft=$hasLeftContext input=$input",
                             sessionNative.lastResidentExactHit(),
                         )
-                        qRes.candidates.map { c -> Triple(c.string, c.score, c.initialParticleDiscount) }
+                        qRes.candidates.map { c -> Triple(c.string, c.score, c.initialParticleDiscount to c.lexicalKanaDeletionMask) }
                     } finally {
                         sessionNative.close()
                     }
 
+                    if (!bunsetsu && !hasLeftContext) {
+                        val item = kotlinRes.first()
+                        val offset = when (input) {
+                            "びじねすかのそうせつしゃ" -> item.first.indexOf('化')
+                            "ぼくのいろけがすきなんだ" -> item.first.indexOf('気')
+                            "ようしょくやのえいきょう", "かれはとてもつらいたいけんやをした" ->
+                                item.first.indexOf('屋')
+                            else -> null
+                        }
+                        if (offset != null) {
+                            assertTrue(item.first, offset >= 0)
+                            assertEquals(item.first, input != "かれはとてもつらいたいけんやをした",
+                                item.third.second and (1L shl offset) != 0L)
+                        }
+                    }
                     if (input == "はまて") {
-                        assertTrue("The particle-predicate path must carry the discount", kotlinRes.first().third > 0)
-                        assertEquals(0, kotlinRes.first { it.first == "浜手" }.third)
+                        assertTrue("The particle-predicate path must carry the discount", kotlinRes.first().third.first > 0)
+                        assertEquals(0, kotlinRes.first { it.first == "浜手" }.third.first)
                     }
                     assertEquals(
                         "converter_native parity mismatch for bunsetsu=$bunsetsu hasLeft=$hasLeftContext input=$input",

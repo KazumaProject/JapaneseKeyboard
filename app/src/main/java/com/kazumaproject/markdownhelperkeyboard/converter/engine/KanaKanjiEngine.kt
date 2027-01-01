@@ -666,6 +666,7 @@ class KanaKanjiEngine {
             conversionSegments = segs,
             fullLength = input.length,
             hasProperNounPerson = hasPerson,
+            lexicalKanaDeletionMask = rich.lexicalKanaDeletionMasks.getOrNull(0) ?: 0L,
             initialParticleDiscount = (rich.meta[4] ushr 8) and 0xFFFF,
         )
         return NumeralCounterOrthography.normalize(input, listOf(base)).firstOrNull() ?: base
@@ -1626,6 +1627,7 @@ class KanaKanjiEngine {
                         standaloneUnigramMatched = if (usedNativeSysNgram) nativeStandaloneHit else (!bunsetsuSeparation && sysHit),
                         fullLength = input.length,
                         hasProperNounPerson = hasPerson,
+                        lexicalKanaDeletionMask = rich.lexicalKanaDeletionMasks.getOrNull(i) ?: 0L,
                         initialParticleDiscount = (metaFlags ushr 8) and 0xFFFF,
                     )
                 )
