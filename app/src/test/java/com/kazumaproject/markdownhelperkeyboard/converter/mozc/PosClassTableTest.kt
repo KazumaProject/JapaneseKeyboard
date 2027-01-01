@@ -14,6 +14,7 @@ import java.io.FileInputStream
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.zip.ZipFile
 
 class PosClassTableTest {
 
@@ -64,6 +65,29 @@ class PosClassTableTest {
         assertEquals(0, table.baselineInCostFor(-1))
         assertEquals(0, table.baselineInCostFor(table.size))
         assertEquals(0, table.baselineInCostFor(Int.MAX_VALUE))
+    }
+
+    @Test
+    fun bundledBaselinesUseTenthSmallestPositiveIncomingCostExcludingBos() {
+        val table = asset("mozc/pos_class_table.dat").inputStream().use {
+            PosClassTableReader().read(it)
+        }
+        val matrix = ZipFile(asset("connectionId.dat.zip")).use { zip ->
+            val bytes = zip.getInputStream(zip.entries().nextElement()).use { it.readBytes() }
+            ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN).asShortBuffer()
+        }
+        assertEquals(table.size * table.size, matrix.remaining())
+        val incoming = IntArray(table.size - 1)
+        for (lid in 0 until table.size) {
+            var count = 0
+            for (rid in 1 until table.size) {
+                val cost = matrix.get(rid * table.size + lid).toInt()
+                if (cost > 0) incoming[count++] = cost
+            }
+            incoming.sort(0, count)
+            val expected = if (count == 0) 0 else incoming[minOf(9, count - 1)]
+            assertEquals("lid=$lid", expected, table.baselineInCostFor(lid))
+        }
     }
 
     @Test

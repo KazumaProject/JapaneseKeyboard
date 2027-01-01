@@ -1864,6 +1864,7 @@ tasks.register("generateMozcSegmenterData") {
         if (sanityBosNoun != 1066 || sanityNounDesu != 2240) {
             throw new GradleException("Unexpected connectionId layout: bos->1851=${sanityBosNoun}, 1851->172=${sanityNounDesu}")
         }
+        final int baselineRank = 10
         def baselineInCost = new short[idFeatureCount]
         def colCosts = new int[idFeatureCount - 1]
         for (int lid = 0; lid < idFeatureCount; lid++) {
@@ -1876,7 +1877,7 @@ tasks.register("generateMozcSegmenterData") {
             }
             if (nz > 0) {
                 java.util.Arrays.sort(colCosts, 0, nz)
-                int pick = Math.min(10, nz - 1)
+                int pick = Math.min(baselineRank, nz) - 1
                 baselineInCost[lid] = (short) colCosts[pick]
             } else {
                 baselineInCost[lid] = (short) 0
@@ -1902,7 +1903,7 @@ tasks.register("generateMozcSegmenterData") {
             num_pos_ids: idFeatureCount,
             particle_count: particleCount,
             alien_func_count: alienFuncCount,
-            baseline_percentile_rank: 10,
+            baseline_percentile_rank: baselineRank,
         ])) + "\n"
     }
 }
