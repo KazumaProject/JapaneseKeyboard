@@ -912,8 +912,12 @@ inline Verdict evaluateCandidate(
         }
     }
 
-    // Rule F2
-    if (pos_table && has_shattered_top_node && !st.top_has_idiom &&
+    // Rule F2: a single dictionary entry sets top_has_idiom even for ordinary kana
+    // words. Check high-cost suffix splits of those words too, without penalizing names.
+    const bool known_kana_word = st.top_node_count == 1 && st.top_is_clean &&
+        !st.top_is_tail_pred && !st.top_has_unknown && !cand_has_person &&
+        (st.top_is_pure_kata || st.top_spans[0].is_pure_hira);
+    if (pos_table && has_shattered_top_node && (!st.top_has_idiom || known_kana_word) &&
         dc >= detail::kF2MinDc && draw_full >= detail::kF2MinDrawFull) {
         for (size_t t = 0; t < top_count; ++t) {
             if (st.top_span_inside_count[t] >= 2 &&
