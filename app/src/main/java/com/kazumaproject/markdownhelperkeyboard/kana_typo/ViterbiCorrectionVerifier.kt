@@ -455,15 +455,16 @@ object ViterbiCorrectionVerifier {
         if (extra in -1..0 && edit.editCount == 1 && !edit.touchesTrailingEdge &&
             input.length > 6 && original.correctionMask == 0 &&
             input.regionMatches(0, edit.reading, 0, 2) &&
-            !original.standaloneUnigramMatched && !KanaTypoUserProtection.isProtectedCandidate(original) &&
-            edit.maxKeepProbAtEdits <= 0.22f
+            !original.standaloneUnigramMatched && !KanaTypoUserProtection.isProtectedCandidate(original)
         ) {
             val healthy = verified.viterbiScore / edit.reading.length <= config.healthyReadingMaxPerCharCost
             val primary = edit.isPrimary && !edit.viaBranch
             val margin = verified.costImprovement
             val strong = margin >= config.healthyReadingMinUncertainImprovement
-            if (healthy && primary && uncertain && strong && !original.hasProperNounPerson &&
-                original.score / input.length > config.healthyReadingMaxPerCharCost
+            val weakPath = original.score / input.length > config.healthyReadingMaxPerCharCost
+            val lowKeep = edit.maxKeepProbAtEdits <= 0.22f
+            if (healthy && lowKeep && primary && uncertain && strong &&
+                !original.hasProperNounPerson && weakPath
             ) return false
 
             // A deletion already saves the cost of one input character. Require additional
@@ -483,7 +484,19 @@ object ViterbiCorrectionVerifier {
                 healthy && primary && !original.hasProperNounPerson &&
                     (decisive || strong && perCharGain >= config.minPerCharOmissionImprovement)
             }
-            if (corroborated) {
+            if (healthy && !original.hasProperNounPerson) {
+                val before = original.string
+                val after = verified.candidate.string
+                if (deletion && weakPath && corroborated &&
+                    (isBounceOrSokuonDelete(input, edit.reading) ||
+                        lowKeep && edit.viaBranch && before.firstOrNull() == after.firstOrNull() &&
+                            before.lastOrNull() == after.lastOrNull())
+                ) return false
+                if (!deletion && primary && !uncertain && edit.maxKeepProbAtEdits <= 0.05f &&
+                    margin >= config.mediumBranchMinImprovement && isFragmentRepair(before, after)
+                ) return false
+            }
+            if (lowKeep && corroborated) {
                 if (isLocalKanaRepair(input, original, verified, deletion)) return false
                 if (!deletion && strong && edit.maxKeepProbAtEdits <= 0.05f &&
                     restoresOkurigana(input, original.string, verified.candidate.string, edit.reading)
@@ -498,6 +511,26 @@ object ViterbiCorrectionVerifier {
         if (KanaFlickLayout.baseOf(input[index]) == KanaFlickLayout.baseOf(edit.reading[index])) return false
         val interior = extra == 1 || (!edit.touchesTrailingEdge && !original.tailIncompleteSignal)
         return uncertain || (interior && original.score / yomi.length <= config.healthyReadingMaxPerCharCost)
+    }
+
+    // Re-segmentation can absorb an isolated noun or katakana fragment.
+    // Preserve ordinary changes of inflection and written verb stems: they
+    // can express a different intended meaning even with a high model score.
+    private fun isFragmentRepair(before: String, after: String): Boolean {
+        val start = before.commonPrefixWith(after).length
+        val tail = before.commonSuffixWith(after).length
+        val oldEnd = before.length - tail
+        val newEnd = after.length - tail
+        if (start == 0 || tail == 0 || oldEnd <= start || newEnd <= start) return false
+        val removed = before.substring(start, oldEnd)
+        val added = after.substring(start, newEnd)
+        if (removed.all { it in 'ぁ'..'ん' } && added.all { it in 'ぁ'..'ん' }) {
+            return removed.length != added.length
+        }
+        if (before[start] in '一'..'鿿' && before[start + 1] in 'ぁ'..'ん' &&
+            after[start] in 'ぁ'..'ん'
+        ) return false
+        return true
     }
 
     // A single substitution may cause a noun or a katakana fragment to
