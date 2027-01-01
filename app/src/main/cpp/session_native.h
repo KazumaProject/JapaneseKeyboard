@@ -173,6 +173,7 @@ struct SessionSolveRichResult {
     std::vector<int32_t> correction_masks;
     std::vector<uint8_t> tail_incomplete;
     std::vector<uint8_t> has_proper_noun_person;
+    std::vector<uint16_t> initial_particle_discounts;
     std::vector<uint8_t> sys_ngram_matched;
     // Per-candidate dictionary category ordinals (flat; empty when no classified dict active)
     std::vector<int32_t> cand_cat_offsets; // size = count + 1 (or empty if no categories)
@@ -213,6 +214,7 @@ struct SessionSolveRichResult {
         correction_masks.clear();
         tail_incomplete.clear();
         has_proper_noun_person.clear();
+        initial_particle_discounts.clear();
         sys_ngram_matched.clear();
         cand_cat_offsets.clear();
         cand_cat_ids.clear();

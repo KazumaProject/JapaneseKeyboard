@@ -1643,6 +1643,7 @@ class FindPath(
                     rightId = lastRealNodeFromPath(element)?.r ?: element.next?.node?.r,
                     fullLength = length,
                     hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
+                    initialParticleDiscount = initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
                 )
                 resultFinal.add(candidate)
                 if (isTailPred) tailPredCount++ else nonPredCount++
@@ -2216,6 +2217,7 @@ class FindPath(
                     rightId = realNodes.lastOrNull()?.r ?: firstReal?.r,
                     fullLength = length,
                     hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
+                    initialParticleDiscount = initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
                 )
             )
             if (seedPaths != null && seedPaths.size < MAX_HOMOPHONE_SEED_PATHS && realNodes.size >= 2) {
@@ -2649,6 +2651,18 @@ class FindPath(
         curr: Node,
         connectionMatrix: ConnectionMatrix.CostTable,
     ): Int = connectionMatrix.pathEdgeCost(prev, curr, posClassTableProvider)
+
+    // Use the actual winning path, including fallback and injected homophone paths.
+    // Recomputing from the surface alone would lose the second node's POS and origin.
+    private fun initialParticleDiscount(
+        first: Node?,
+        second: Node?,
+        connectionMatrix: ConnectionMatrix.CostTable,
+    ): Int {
+        if (first == null || second == null || second.tango == "EOS") return 0
+        val raw = connectionMatrix.cost(first.r.toInt(), second.l.toInt())
+        return raw - getEdgeCost(first, second, connectionMatrix)
+    }
 
     private fun getStringFromNode(node: Node): String {
         var tempNode = node
@@ -3163,6 +3177,7 @@ class FindPath(
                     rightId = lastRealNodeFromPath(element)?.r ?: element.next?.node?.r,
                     fullLength = length,
                     hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
+                    initialParticleDiscount = initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
                 )
                 resultFinal.add(candidate)
                 if (isTailPred) tailPredCount++ else nonPredCount++
@@ -3651,6 +3666,7 @@ class FindPath(
                         rightId = lastRealNodeFromNode(node.first)?.r ?: node.first.next?.r,
                         fullLength = length,
                         hasProperNounPerson = hasProperNounPersonFromNode(node.first, posClassTableProvider()),
+                        initialParticleDiscount = initialParticleDiscount(node.first.next, node.first.next?.next, connectionMatrix),
                     )
                     resultFinal.add(candidate)
                 }
@@ -4201,6 +4217,7 @@ class FindPath(
                         rightId = tailNode?.r ?: firstReal?.r,
                         fullLength = length,
                         hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
+                        initialParticleDiscount = initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
                     )
                 )
                 if (!isTailPred) nonPredCount++
@@ -4864,6 +4881,7 @@ class FindPath(
                 rightId = reversed.last().r,
                 fullLength = length,
                 hasProperNounPerson = hasProperNounPerson(reversed, posClassTableProvider()),
+                initialParticleDiscount = initialParticleDiscount(reversed.getOrNull(0), reversed.getOrNull(1), connectionMatrix),
             ),
             segments = segments,
             bunsetsuPositions = splits,
@@ -5182,6 +5200,7 @@ class FindPath(
                 rightId = replacedNodes.last().r,
                 fullLength = length,
                 hasProperNounPerson = hasProperNounPerson(replacedNodes, posClassTableProvider()),
+                initialParticleDiscount = initialParticleDiscount(replacedNodes.getOrNull(0), replacedNodes.getOrNull(1), connectionMatrix),
             )
             produced.add(
                 ScoredSwap(

@@ -73,6 +73,18 @@ object ViterbiCorrectionVerifier {
         val suggestionOnly: Boolean = false,
     )
 
+    // The initial particle discount ranks alternative segmentations of one reading.
+    // Compare different readings on their unadjusted connection costs instead.
+    private fun Candidate.forVerification(): Candidate {
+        if (initialParticleDiscount == 0) return this
+        return copy(
+            score = (score.toLong() + initialParticleDiscount).toCost(),
+            initialParticleDiscount = 0,
+        )
+    }
+
+    private fun Long.toCost(): Int = coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+
     fun verifyAndSelect(
         originalInput: String,
         originalNormalized: String,
@@ -82,7 +94,7 @@ object ViterbiCorrectionVerifier {
     ): List<VerifiedCandidate> {
         if (evaluatedReadings.isEmpty()) return emptyList()
 
-        val originalBest = bestFullCandidate(originalConverted)
+        val originalBest = bestFullCandidate(originalConverted)?.forVerification()
         val rawOriginalScore = originalBest?.score ?: FALLBACK_ORIGINAL_SCORE
         val layer2ResolvedYomi = originalBest?.yomi
         val layer2EditCount = if (
@@ -115,7 +127,7 @@ object ViterbiCorrectionVerifier {
         val bestNonSoftScore = evaluatedReadings
             .asSequence()
             .filter { !it.readingCandidate.viaSoftRescue }
-            .mapNotNull { bestFullCandidate(it.convertedCandidates)?.score }
+            .mapNotNull { bestFullCandidate(it.convertedCandidates)?.forVerification()?.score }
             .minOrNull() ?: Int.MAX_VALUE
         val softBaselineScore = minOf(originalScore, bestNonSoftScore)
 
@@ -130,8 +142,9 @@ object ViterbiCorrectionVerifier {
             if (layer2EditCount > 0 && rc.reading == layer2ResolvedYomi) {
                 continue
             }
-            val fullConverted = eval.convertedCandidates.filter { candidate ->
-                candidate.type != CANDIDATE_TYPE_PARTIAL && candidate.string.isNotBlank()
+            val fullConverted = eval.convertedCandidates.mapNotNull { candidate ->
+                if (candidate.type == CANDIDATE_TYPE_PARTIAL || candidate.string.isBlank()) null
+                else candidate.forVerification()
             }
             val topConverted = fullConverted.firstOrNull() ?: continue
             val correctedScore = topConverted.score
@@ -153,7 +166,7 @@ object ViterbiCorrectionVerifier {
                 !isMultiEditSpatialFix &&
                 (!isStructuralEdit || !isConfidentPrimary || rc.confidence < 0.85f)
             val effectiveOrigScore = if (useFairLayer2Baseline) fairLayer2Score else originalScore
-            val costImprovement = effectiveOrigScore - correctedScore
+            val costImprovement = (effectiveOrigScore.toLong() - correctedScore).toCost()
             val origPerChar = effectiveOrigScore / origLen
             val corrPerChar = correctedScore / corrLen
             val isShortWord = origLen <= 6
@@ -172,7 +185,7 @@ object ViterbiCorrectionVerifier {
                 // mid-typing prefixes (blocks clean compound/prefix hijacks like ぎゅうたん→きゅうたん).
                 rc.viaSoftRescue -> !rc.touchesTrailingEdge &&
                     !isShortWord &&
-                    (softBaselineScore - correctedScore) >= config.softRescueMinImprovement
+                    (softBaselineScore.toLong() - correctedScore) >= config.softRescueMinImprovement
 
                 // Case 1: Stray ASCII romaji residue was cleanly resolved to hiragana
                 resolvedAsciiResidue -> true
@@ -294,10 +307,10 @@ object ViterbiCorrectionVerifier {
                 // (or resolves ASCII) and stays close to the top surface — never emit worse runner-ups.
                 if (surfaceIdx > 0) {
                     val beatsOriginal = resolvedAsciiResidue || surface.score < originalScore
-                    val closeToTop = (surface.score - topConverted.score) <= SECONDARY_SURFACE_MAX_GAP
+                    val closeToTop = (surface.score.toLong() - topConverted.score) <= SECONDARY_SURFACE_MAX_GAP
                     if (!beatsOriginal || !closeToTop) continue
                 }
-                val rankScore = surface.score - neuralBonus - spatialBonus + asciiPenalty + branchPenalty
+                val rankScore = (surface.score.toLong() - neuralBonus - spatialBonus + asciiPenalty + branchPenalty).toCost()
                 accepted.add(
                     VerifiedCandidate(
                         candidate = Candidate(
@@ -309,7 +322,7 @@ object ViterbiCorrectionVerifier {
                         ),
                         readingCandidate = rc,
                         viterbiScore = surface.score,
-                        costImprovement = originalScore - surface.score,
+                        costImprovement = (originalScore.toLong() - surface.score).toCost(),
                         combinedRankScore = rankScore,
                     )
                 )

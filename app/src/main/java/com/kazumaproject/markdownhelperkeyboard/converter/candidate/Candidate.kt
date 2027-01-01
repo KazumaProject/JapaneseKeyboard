@@ -42,6 +42,8 @@ data class Candidate(
     val fullLength: Int = -1,
     /** True when any real node along the conversion path carries `PosClassFlags.PROPER_NOUN_PERSON`. */
     val hasProperNounPerson: Boolean = false,
+    /** Initial connection cost removed during path search. Retained across copies for typo verification. */
+    val initialParticleDiscount: Int = 0,
 ) {
     /**
      * Exact reading length without 8-bit `UByte` wraparound on 256+ char inputs.

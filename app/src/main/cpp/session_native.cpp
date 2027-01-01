@@ -5592,6 +5592,7 @@ void NativeConversionSession::solveRich(
     out.correction_masks.clear();
     out.tail_incomplete.clear();
     out.has_proper_noun_person.clear();
+    out.initial_particle_discounts.clear();
     out.sys_ngram_matched.clear();
     out.cand_cat_offsets.clear();
     out.cand_cat_ids.clear();
@@ -5704,6 +5705,15 @@ void NativeConversionSession::solveRich(
         out.surface_offsets.push_back(static_cast<int32_t>(out.surface_u16.size()));
         out.yomi_offsets.push_back(static_cast<int32_t>(out.yomi_u16.size()));
         out.costs.push_back(total_cost);
+        // Only the first internal edge can receive this discount. The original
+        // connection cost is at most UINT16_MAX, and the discount never exceeds it.
+        uint16_t initial_discount = 0;
+        if (path_nodes.size() >= 2) {
+            const int32_t a = path_nodes[0], b = path_nodes[1];
+            const int32_t raw = conn_->costFast(node_r_[a], node_l_[b], local_conn_cache_.data(), kConnCacheMask);
+            initial_discount = static_cast<uint16_t>(raw - pathEdgeCost(a, b));
+        }
+        out.initial_particle_discounts.push_back(initial_discount);
         out.left_ids.push_back(path_nodes.empty() ? 0 : node_l_[path_nodes.front()]);
         out.right_ids.push_back(path_nodes.empty() ? 0 : node_r_[path_nodes.back()]);
         out.source_masks.push_back(src_mask);

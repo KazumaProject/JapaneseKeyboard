@@ -1631,12 +1631,14 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
                 : 0;
             // Bit 0: tailIncomplete, Bit 1: systemNgramMatched (bit 0 of sys_flags),
             // Bit 2: standaloneUnigramMatched (bit 1 of sys_flags), Bit 3: best1StrictUnique (candidate 0),
-            // Bit 4: hasProperNounPerson
+            // Bit 4: hasProperNounPerson, bits 8..23: initial particle discount.
             const jint sys_hit_bits = (static_cast<jint>(sys_flags & 3u) << 1);
             const jint strict_unique_bit = (i == 0 && res.best1_strict_unique) ? 8 : 0;
             const jint person_bit = (i < static_cast<jsize>(res.has_proper_noun_person.size()) &&
                 res.has_proper_noun_person[static_cast<size_t>(i)] != 0) ? 16 : 0;
-            meta[static_cast<size_t>(i) * 5u + 4u] = tail_inc_bit | sys_hit_bits | strict_unique_bit | person_bit;
+            const jint discount = static_cast<jint>(res.initial_particle_discounts[static_cast<size_t>(i)]);
+            meta[static_cast<size_t>(i) * 5u + 4u] =
+                tail_inc_bit | sys_hit_bits | strict_unique_bit | person_bit | (discount << 8);
         }
         if (count > 0) {
             env->SetIntArrayRegion(j_meta, 0, count * 5, meta.data());
