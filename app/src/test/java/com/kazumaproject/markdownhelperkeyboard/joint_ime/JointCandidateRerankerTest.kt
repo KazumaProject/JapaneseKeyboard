@@ -2157,6 +2157,73 @@ class JointCandidateRerankerTest {
     }
 
     @Test
+    fun adaptiveInlineTrieBudgetAndSingleKanjiSkeletonGuardWork() {
+        assertEquals(64, JointCandidatePoolBuilder.inlineTrieCharBudgetFor(8))
+        assertEquals(64, JointCandidatePoolBuilder.inlineTrieCharBudgetFor(18))
+        assertEquals(96, JointCandidatePoolBuilder.inlineTrieCharBudgetFor(19))
+        assertEquals(96, JointCandidatePoolBuilder.inlineTrieCharBudgetFor(32))
+        assertEquals(128, JointCandidatePoolBuilder.inlineTrieCharBudgetFor(33))
+        assertEquals(128, JointCandidatePoolBuilder.inlineTrieCharBudgetFor(72))
+
+        // Standalone single-kanji equivalents fold identically.
+        assertEquals(
+            JointCandidatePoolBuilder.orthographySkeleton("すること"),
+            JointCandidatePoolBuilder.orthographySkeleton("する事"),
+        )
+        assertEquals(
+            JointCandidatePoolBuilder.orthographySkeleton("できるもの"),
+            JointCandidatePoolBuilder.orthographySkeleton("できる物"),
+        )
+        assertEquals(
+            JointCandidatePoolBuilder.orthographySkeleton("復讐するため"),
+            JointCandidatePoolBuilder.orthographySkeleton("復讐する為"),
+        )
+        // Kanji compounds must NOT be mangled by single-kanji rules.
+        assertTrue(JointCandidatePoolBuilder.orthographySkeleton("事実がある") != JointCandidatePoolBuilder.orthographySkeleton("こと実がある"))
+        assertTrue(JointCandidatePoolBuilder.orthographySkeleton("物語を読む") != JointCandidatePoolBuilder.orthographySkeleton("もの語を読む"))
+        assertTrue(JointCandidatePoolBuilder.orthographySkeleton("時間がない") != JointCandidatePoolBuilder.orthographySkeleton("とき間がない"))
+        // Expanded multi-char orthography equivalences.
+        assertEquals(
+            JointCandidatePoolBuilder.orthographySkeleton("共に歩む"),
+            JointCandidatePoolBuilder.orthographySkeleton("ともに歩む"),
+        )
+        assertEquals(
+            JointCandidatePoolBuilder.orthographySkeleton("暫くお待ちください"),
+            JointCandidatePoolBuilder.orthographySkeleton("しばらくお待ち下さい"),
+        )
+        assertEquals(
+            JointCandidatePoolBuilder.orthographySkeleton("全ての項目"),
+            JointCandidatePoolBuilder.orthographySkeleton("すべての項目"),
+        )
+
+        // Rank #1's close orthography twin stays admitted under maxPoolSize=12, while non-Rank-1 clones are deferred.
+        val twinTestCands = listOf(
+            cand("この案で進行致します。", 3000, yomi = "このあんでしんこういたします", length = 13),
+            cand("この案で進行いたします。", 3400, yomi = "このあんでしんこういたします", length = 13),
+            cand("この案で信仰いたします。", 3500, yomi = "このあんでしんこういたします", length = 13),
+            cand("この案で信仰致します。", 3600, yomi = "このあんでしんこういたします", length = 13),
+            cand("この案で深耕いたします。", 3700, yomi = "このあんでしんこういたします", length = 13),
+            cand("この案で新興いたします。", 3800, yomi = "このあんでしんこういたします", length = 13),
+            cand("この案で振興いたします。", 3900, yomi = "このあんでしんこういたします", length = 13),
+            cand("この案で親交いたします。", 4000, yomi = "このあんでしんこういたします", length = 13),
+            cand("この案で進攻いたします。", 4100, yomi = "このあんでしんこういたします", length = 13),
+            cand("この案で進航いたします。", 4200, yomi = "このあんでしんこういたします", length = 13),
+            cand("この案で震航いたします。", 4300, yomi = "このあんでしんこういたします", length = 13),
+            cand("この案で心行いたします。", 4400, yomi = "このあんでしんこういたします", length = 13),
+            cand("この案で真校いたします。", 4500, yomi = "このあんでしんこういたします", length = 13),
+        )
+        val twinPool = JointCandidatePoolBuilder.buildPool(
+            rawInput = "このあんでしんこういたします",
+            layerACandidates = twinTestCands,
+            maxPoolSize = 12,
+        )
+        val twinSurfs = twinPool.map { it.surface }
+        assertTrue("Rank #1 twin 'この案で進行いたします。' must stay in pool: $twinSurfs", "この案で進行いたします。" in twinSurfs)
+        assertTrue("Non-Rank-1 clone 'この案で信仰致します。' must be deferred behind distinct hypotheses: $twinSurfs", "この案で信仰致します。" !in twinSurfs)
+        assertTrue("Distinct hypothesis 'この案で真校いたします。' must enter pool: $twinSurfs", "この案で真校いたします。" in twinSurfs)
+    }
+
+    @Test
     fun beamDecoderForwardsExpectedRevisionForCooperativeCancellation() = runBlocking {
         val observedRevisions = ArrayList<Long>()
         val observedTimeouts = ArrayList<Long>()

@@ -54,6 +54,7 @@ data class KanaKanjiQueryRequest(
     val spatialPriors: List<SpatialCharPrior?>? = null,
     val expectedRevision: Long = 0L,
     val learningStrength: LearningStrength = LearningStrength.HIGH,
+    val hasLeftContext: Boolean = false,
 )
 
 data class KanaKanjiQueryResult(
@@ -345,6 +346,7 @@ class KanaKanjiConversionSession(
                 spatialPriors = request.spatialPriors,
                 chunkLatticeCollector = latticeCollector,
                 expectedRevision = request.expectedRevision,
+                hasLeftContext = request.hasLeftContext,
             ).asQueryResult(segmentCollector, capturedLattice)
         } else {
             KanaKanjiQueryResult(
@@ -368,6 +370,7 @@ class KanaKanjiConversionSession(
                     spatialPriors = request.spatialPriors,
                     chunkLatticeCollector = latticeCollector,
                     expectedRevision = request.expectedRevision,
+                    hasLeftContext = request.hasLeftContext,
                 ),
                 candidateSegmentsByString = segmentCollector.orEmpty(),
                 chunkLattice = capturedLattice,
@@ -404,6 +407,7 @@ class KanaKanjiConversionSession(
                 spatialPriors = request.spatialPriors,
                 chunkLatticeCollector = latticeCollector,
                 expectedRevision = request.expectedRevision,
+                hasLeftContext = request.hasLeftContext,
             ).asQueryResult(segmentCollector, capturedLattice)
         } else {
             KanaKanjiQueryResult(
@@ -427,6 +431,7 @@ class KanaKanjiConversionSession(
                     spatialPriors = request.spatialPriors,
                     chunkLatticeCollector = latticeCollector,
                     expectedRevision = request.expectedRevision,
+                    hasLeftContext = request.hasLeftContext,
                 ),
                 candidateSegmentsByString = segmentCollector.orEmpty(),
                 chunkLattice = capturedLattice,
@@ -462,6 +467,7 @@ class KanaKanjiConversionSession(
                 spatialPriors = request.spatialPriors,
                 chunkLatticeCollector = latticeCollector,
                 expectedRevision = request.expectedRevision,
+                hasLeftContext = request.hasLeftContext,
             ).asQueryResult(segmentCollector, capturedLattice)
         } else {
             KanaKanjiQueryResult(
@@ -484,6 +490,7 @@ class KanaKanjiConversionSession(
                     spatialPriors = request.spatialPriors,
                     chunkLatticeCollector = latticeCollector,
                     expectedRevision = request.expectedRevision,
+                    hasLeftContext = request.hasLeftContext,
                 ),
                 candidateSegmentsByString = segmentCollector.orEmpty(),
                 chunkLattice = capturedLattice,

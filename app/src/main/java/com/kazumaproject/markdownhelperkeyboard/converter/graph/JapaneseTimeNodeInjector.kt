@@ -32,6 +32,8 @@ internal object JapaneseTimeNodeInjector {
     private const val POS_TIME_HOUR_RIGHT: Short = 1851
     private const val POS_TIME_COMPOUND_LEFT: Short = 1851
     private const val POS_TIME_COMPOUND_RIGHT: Short = 1851
+    // Standalone minutes end in the counter 分, so suffixes like 後 attach to a counter.
+    private const val POS_MINUTE_COUNTER_RIGHT: Short = 2011
 
     // Word costs calibrated with POS 1851 (~1066 BOS/EOS edge cost -> total ~5866..7466).
     private const val COST_COMPOUND_TIME: Int = 4800
@@ -215,7 +217,8 @@ internal object JapaneseTimeNodeInjector {
             val bucket = graph.computeIfAbsent(end) { mutableListOf() }
             for (idx in bucket.indices) {
                 val existing = bucket[idx]
-                if (existing.sPos == start && existing.tango == tango) {
+                // A corrected 十二分 (じゅうにぶん) is distinct from the exact minute reading.
+                if (existing.sPos == start && existing.tango == tango && existing.correctionMask == 0) {
                     if (existing.score <= cost) return
                     bucket[idx] = existing.copy(
                         l = leftId,
@@ -404,7 +407,7 @@ internal object JapaneseTimeNodeInjector {
                             tango = m.kanji,
                             yomi = m.reading,
                             leftId = POS_TIME_COMPOUND_LEFT,
-                            rightId = POS_TIME_COMPOUND_RIGHT,
+                            rightId = POS_MINUTE_COUNTER_RIGHT,
                             cost = COST_MINUTE,
                             attrs = compoundAttr,
                         )
