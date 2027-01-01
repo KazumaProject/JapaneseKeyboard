@@ -41,6 +41,8 @@ data class RerankCandidateInput(
      * inside [JointCandidateFusion.fuseAndRank], keeping the best evaluation per surface.
      */
     val alternateHypotheses: List<RerankCandidateInput> = emptyList(),
+    /** The verifier kept this edit for manual selection only. */
+    val suggestionOnly: Boolean = false,
 )
 
 /**

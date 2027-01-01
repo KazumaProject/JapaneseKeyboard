@@ -169,6 +169,13 @@ class CandidateRerankerCacheKeyTest {
             candidates = listOf(openCandidate, withAlternate),
         )
         assertNotEquals(keySame, keyWithAlt)
+        val suggestionOnly = withAlternate.copy(
+            alternateHypotheses = listOf(withAlternate.alternateHypotheses.single().copy(suggestionOnly = true)),
+        )
+        assertNotEquals(
+            keyWithAlt,
+            CandidateRerankerProvider.buildRerankCacheKey("", "", "かく", "standard", listOf(openCandidate, suggestionOnly)),
+        )
 
         // Cache hit must restore the EXACT winning hypothesis Candidate (yomi / type / mask),
         // not overwrite it with the primary candidate sharing the same surface (Suite D D2-033).

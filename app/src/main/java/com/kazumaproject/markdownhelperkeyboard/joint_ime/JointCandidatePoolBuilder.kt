@@ -745,6 +745,7 @@ object JointCandidatePoolBuilder {
             isUserOrLearnedExact = false,
             isStandaloneUnigram = false,
             sourceBucket = CandidatePoolBucket.LAYER_B_NEURAL,
+            suggestionOnly = vc.suggestionOnly,
         )
     }
 

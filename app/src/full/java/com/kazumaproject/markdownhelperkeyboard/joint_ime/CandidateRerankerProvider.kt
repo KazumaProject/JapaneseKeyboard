@@ -335,6 +335,7 @@ object CandidateRerankerProvider {
                 append(c.candidate.type).append('\u001D')
                 append(c.candidate.correctionMask).append('\u001D')
                 append(c.sourceBucket.ordinal)
+                if (c.suggestionOnly) append('s')
             }
             for (c in candidates) {
                 appendCandidateFeatures(c)

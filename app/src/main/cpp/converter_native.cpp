@@ -1191,7 +1191,8 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
             if (scratch.filter_state.has_top1 &&
                 path_tmp.size() >= 2 &&
                 !standalone_hit &&
-                !isAllUserOrLearned(scratch.filter_state.node_buf) &&
+                // A personal segment can change the verdict for the same surface.
+                (elem.source_mask & (nbest_filter::kSrcUser | nbest_filter::kSrcLearned)) == 0 &&
                 scratch.rejected_path_ids.count(elem.output_path_id) != 0) {
                 continue;
             }

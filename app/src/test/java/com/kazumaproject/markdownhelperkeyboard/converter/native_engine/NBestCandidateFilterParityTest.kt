@@ -1,18 +1,30 @@
 package com.kazumaproject.markdownhelperkeyboard.converter.native_engine
 
+import android.content.Context
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
 import com.kazumaproject.markdownhelperkeyboard.converter.TestEngineFactory
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTableReader
 import com.kazumaproject.markdownhelperkeyboard.converter.ngram.CompositeSystemNgramDictionary
 import com.kazumaproject.markdownhelperkeyboard.converter.ngram.PackedSystemNgramDictionary
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.Int8BilinearLexicalEdgeScorer
 import com.kazumaproject.markdownhelperkeyboard.converter.session.CandidateQueryMode
 import com.kazumaproject.markdownhelperkeyboard.converter.session.ConversionBackend
 import com.kazumaproject.markdownhelperkeyboard.converter.session.KanaKanjiConversionSession
 import com.kazumaproject.markdownhelperkeyboard.converter.session.KanaKanjiQueryRequest
+import com.kazumaproject.markdownhelperkeyboard.database.AppDatabase
+import com.kazumaproject.markdownhelperkeyboard.learning.database.LearnEntity
+import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
+import com.kazumaproject.markdownhelperkeyboard.system_user_dictionary.SystemUserDictionaryBuilder
+import com.kazumaproject.markdownhelperkeyboard.system_user_dictionary.SystemUserDictionaryFileManager
+import com.kazumaproject.markdownhelperkeyboard.system_user_dictionary.database.SystemUserDictionaryEntry
+import com.kazumaproject.markdownhelperkeyboard.user_dictionary.PosMapper
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWord
 import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWordDao
 import com.sun.management.ThreadMXBean
@@ -154,6 +166,99 @@ class NBestCandidateFilterParityTest {
                     )
                 }
             }
+        }
+    }
+
+    @Test
+    fun rejectedSystemSurfaceDoesNotHidePersonalVerbInLongerPath() = runBlocking {
+        val nativeAvailable = ConverterNativeBridge.isAvailable
+        val localEngine = TestEngineFactory.create(posClassTable = posClassTable)
+        localEngine.configureLexicalEdgeScorer(
+            Int8BilinearLexicalEdgeScorer.fromFile(
+                assetsDir.resolve("../../full/assets/lattice/lex_bigram_int8.bin"),
+            ),
+        )
+        val verb = UserWord(word = "觀る", reading = "みる", posIndex = 1, posScore = 4000)
+        val verbId = PosMapper.getContextIdForPos(verb.posIndex)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val user = UserDictionaryRepository(db.userWordDao())
+            user.insertStrict(verb)
+            user.warmConversionSnapshot()
+            val learned = LearnRepository(db.learnDao())
+            learned.insertStrict(
+                LearnEntity(verb.reading, verb.word, verb.posScore, verbId, verbId, isManualScore = true),
+            )
+            learned.warmAllBucketsSnapshot()
+            val systemFiles = SystemUserDictionaryFileManager(context)
+            SystemUserDictionaryBuilder(systemFiles).build(
+                listOf(
+                    SystemUserDictionaryEntry(
+                        yomi = verb.reading, tango = verb.word, score = verb.posScore,
+                        leftId = verbId.toInt(), rightId = verbId.toInt(),
+                    ),
+                ),
+            )
+            val baseRequest = KanaKanjiQueryRequest(
+                input = "えいがをみる",
+                mode = CandidateQueryMode.NO_TAB_DEFAULT,
+                bunsetsuSeparation = false,
+                n = 20,
+                userDictionaryRepository = emptyUserDict,
+                learnRepository = null,
+                omissionSearchEnabled = true,
+                typoCorrectionJapaneseFlickEnabled = true,
+                typoCorrectionQwertyEnglishEnabled = false,
+                typoCorrectionOffsetScore = 3000,
+                omissionSearchOffsetScore = 1900,
+                beamWidth = 20,
+            )
+            // The cheaper system path is rejected first. Only the final verb is personal.
+            suspend fun checkPaths(label: String, resident: Boolean, kotlin: Boolean) {
+                ConverterNativeBridge.disableResidentSessionForTest = !resident
+                ConverterNativeBridge.forceKotlinFallbackForTest = kotlin
+                ConverterNativeBridge.disableNativeBunsetsuForTest = kotlin
+                suspend fun origins(req: KanaKanjiQueryRequest) =
+                    KanaKanjiConversionSession(localEngine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                        val result = session.query(req)
+                        assertEquals(label, resident, session.lastResidentExactHit())
+                        result.candidates.filter { it.string == "映画を觀る" }.map { it.dictionaryOrigins }
+                    }
+                for (bunsetsu in listOf(false, true)) {
+                    val request = baseRequest.copy(bunsetsuSeparation = bunsetsu)
+                    val case = "$label bunsetsu=$bunsetsu"
+                    assertTrue(case, origins(request).isEmpty())
+                    assertEquals(
+                        case,
+                        listOf(setOf(CandidateDictionaryOrigin.USER_DICTIONARY)),
+                        origins(request.copy(userDictionaryRepository = user)),
+                    )
+                    assertEquals(
+                        case,
+                        listOf(setOf(CandidateDictionaryOrigin.LEARNED_DICTIONARY)),
+                        origins(request.copy(learnRepository = learned)),
+                    )
+                    localEngine.loadSystemUserDictionaryFromFiles(context)
+                    try {
+                        assertEquals(
+                            "$case system user",
+                            listOf(setOf(CandidateDictionaryOrigin.USER_DICTIONARY)),
+                            origins(request),
+                        )
+                    } finally {
+                        localEngine.releaseSystemUserDictionary()
+                    }
+                }
+            }
+            checkPaths("Kotlin", resident = false, kotlin = true)
+            if (nativeAvailable) {
+                checkPaths("converter_native", resident = false, kotlin = false)
+                checkPaths("session_native", resident = true, kotlin = false)
+            }
+        } finally {
+            SystemUserDictionaryFileManager(context).clearAll()
+            db.close()
         }
     }
 
