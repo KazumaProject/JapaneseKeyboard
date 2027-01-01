@@ -40,6 +40,7 @@ constexpr int32_t kFlagTailPred = 1 << 2;
 constexpr int32_t kFlagIsBridge = 1 << 3;
 constexpr int32_t kFlagStandaloneMatch = 1 << 4;
 constexpr int32_t kFlagUnknown = 1 << 22;
+constexpr int32_t kFlagSystem = 1 << 23;
 
 inline bool hasArmDotProd() {
 #if !CONV_CAN_RUNTIME_DOTPROD
@@ -814,6 +815,21 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
     const int32_t num_positions = in.length + 2; // 0 .. length + 1
     const bool use_lex = (in.lex != nullptr && in.lex->isReady());
 
+    const auto pathEdgeCost = [&](int32_t prev, int32_t curr) {
+        const int32_t rid = in.node_r[prev], lid = in.node_l[curr];
+        const int32_t edge = in.conn->cost(rid, lid);
+        if (in.node_spos[prev] != 0 || rid == 0 || in.node_len[curr] < 2 ||
+            in.node_l[prev] != rid || in.node_r[curr] != lid || !in.pos_class_table ||
+            !in.node_corr_mask || in.node_corr_mask[prev] || in.node_corr_mask[curr] ||
+            (in.node_flags[prev] & in.node_flags[curr] & kFlagSystem) == 0) {
+            return edge;
+        }
+        const int32_t adjusted = initialParticleEdgeCost(*in.conn, *in.pos_class_table, rid, lid, edge);
+        if (adjusted == edge || nbest_filter::detail::isPureHiragana(
+                in.tango_utf16 + in.tango_offsets[curr], in.tango_lens[curr])) return edge;
+        return adjusted;
+    };
+
     // Initialize outputs
     out.node_f.assign(in.node_f_in, in.node_f_in + in.num_nodes);
     out.node_prev.assign(in.node_prev_in, in.node_prev_in + in.num_nodes);
@@ -882,7 +898,7 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
                 const int32_t prev_count = cur_counts[prev_pos];
                 for (int32_t p = 0; p < prev_count; ++p) {
                     const int32_t prev_id = active_nodes[prev_start + p];
-                    const int32_t edge_cost = in.conn->cost(static_cast<int32_t>(in.node_r[prev_id]), node_l);
+                    const int32_t edge_cost = pathEdgeCost(prev_id, node_id);
                     const int32_t lex_cost = (curr_lex_id >= 0 && out.node_last_lex[prev_id] >= 0)
                         ? in.lex->edgeCost(out.node_last_lex[prev_id], curr_lex_id)
                         : 0;
@@ -1314,7 +1330,7 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
                     continue;
                 }
             }
-            const int32_t edge_cost = in.conn->cost(static_cast<int32_t>(in.node_r[prev_id]), curr_l);
+            const int32_t edge_cost = pathEdgeCost(prev_id, curr_id);
             const int32_t lex_cost = (curr_lex_id >= 0 && out.node_last_lex[prev_id] >= 0)
                 ? in.lex->edgeCost(out.node_last_lex[prev_id], curr_lex_id)
                 : 0;

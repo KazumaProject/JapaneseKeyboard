@@ -610,6 +610,25 @@ class NBestCandidateFilterCorpusRegressionTest {
     }
 
     @Test
+    fun initialParticleAndPredicateKeepTheirLeadAcrossSegmentationModesAndRetyping() {
+        for (bunsetsu in listOf(false, true)) {
+            for (n in listOf(4, 20)) {
+                KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                    for (reading in listOf("は", "はま", "はまて", "はま", "はまて")) {
+                        val candidates = queryCandidates(reading, n = n, bunsetsu = bunsetsu, session = session)
+                        if (reading != "はまて") continue
+                        val surfaces = candidates.map { it.string }
+                        val detail = "bunsetsu=$bunsetsu n=$n $surfaces"
+                        assertEquals(detail, "は待て", surfaces.first())
+                        assertEquals(detail, ConversionCorrection.NONE, candidates.first().correctionMask)
+                        assertTrue(detail, "浜手" in surfaces)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun corpusDim8_generalizedContextMidTypingPrefixAndArabicSuffix() {
         val session = KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION)
         try {

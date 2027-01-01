@@ -76,6 +76,10 @@ class NBestCandidateFilterParityTest {
         assumeTrue("Host libconverter_native must be available", ConverterNativeBridge.isAvailable)
 
         val inputs = listOf(
+            "はまて",
+            "がいたい",
+            "をためす",
+            "はいる",
             "りょういきです",
             "はながさく",
             "わすれてしまいました",

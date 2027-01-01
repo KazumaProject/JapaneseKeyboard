@@ -462,7 +462,7 @@ internal object ChunkLatticeExtractor {
                         } else {
                             0
                         }
-                        val c = pf + connectionMatrix.cost(prev.r.toInt(), node.l.toInt()) + lexC + node.adjustedScore
+                        val c = pf + connectionMatrix.pathEdgeCost(prev, node) { posClassTable } + lexC + node.adjustedScore
                         if (c < best) {
                             best = c
                             bestPrevLastLex = prevLastLex
@@ -528,6 +528,7 @@ internal object ChunkLatticeExtractor {
                     continue
                 }
                 val candWithLex = buildChunkCandidate(
+                    posClassTable = posClassTable,
                     head = cur,
                     connectionMatrix = connectionMatrix,
                     lexicalEdgeScorer = lexicalEdgeScorer,
@@ -562,7 +563,7 @@ internal object ChunkLatticeExtractor {
                     } else {
                         0
                     }
-                    val stepCost = connectionMatrix.cost(prev.r.toInt(), node.l.toInt()) + lexC + node.adjustedScore
+                    val stepCost = connectionMatrix.pathEdgeCost(prev, node) { posClassTable } + lexC + node.adjustedScore
                     pq.add(LocalState(node = prev, f = pf, g = cur.g + stepCost, next = cur, seq = seq++))
                 }
             }
@@ -617,6 +618,7 @@ internal object ChunkLatticeExtractor {
     }
 
     private fun buildChunkCandidate(
+        posClassTable: PosClassTable?,
         head: LocalState,
         connectionMatrix: ConnectionMatrix.CostTable,
         lexicalEdgeScorer: LexicalEdgeScorer,
@@ -649,7 +651,7 @@ internal object ChunkLatticeExtractor {
                 }
             }
             if (prevNode != null) {
-                internalCost += connectionMatrix.cost(prevNode.r.toInt(), n.l.toInt())
+                internalCost += connectionMatrix.pathEdgeCost(prevNode, n) { posClassTable }
                 if (useLex && runningLex >= 0 && wLex >= 0) {
                     internalCost += lexicalEdgeScorer.edgeCost(runningLex, wLex)
                 }
