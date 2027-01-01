@@ -713,7 +713,7 @@ class JointCandidateRerankerTest {
         val correction = cand("新しい例があります", 11974, reading, reading.length)
         val edit = ReadingCandidate(
             reading = reading, confidence = 0.66691786f, maxKeepProbAtEdits = 0.11823735f,
-            isPrimary = false, viaTwoAxis = false, viaBranch = true, editCount = 1,
+            isPrimary = true, viaTwoAxis = false, viaBranch = false, editCount = 1,
         )
 
         fun verify(
@@ -734,6 +734,7 @@ class JointCandidateRerankerTest {
         }
 
         verify(manual = false)
+        verify(hypothesis = edit.copy(isPrimary = false, viaBranch = true))
         verify(first = original.copy(score = boundary))
         verify(first = original.copy(hasProperNounPerson = true))
         verify(first = original.copy(standaloneUnigramMatched = true))

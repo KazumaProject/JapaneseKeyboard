@@ -100,16 +100,7 @@ object KanaTypoCandidateMerger {
             KanaTypoUserProtection.isProtectedCandidate(firstCandidate) ||
                 (firstCandidate.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
             )
-        // Keep the original conversion (including its segments) when a secondary
-        // suggestion is already selectable for the same reading and input range.
-        val effectiveCorrections = correctionCandidates.filterNot { correction ->
-            correction.string == firstOriginal || (
-                correction.score >= SCORE_SECONDARY_CORRECTION_BASE && withoutExistingCorrection.any {
-                    it.string == correction.string && it.yomi == correction.yomi &&
-                        it.effectiveLength == correction.effectiveLength
-                }
-            )
-        }
+        val effectiveCorrections = correctionCandidates.filterNot { it.string == firstOriginal }
         if (effectiveCorrections.isEmpty()) return withoutExistingCorrection
 
         val primaryCorrections = if (firstIsProtected) {
@@ -136,9 +127,20 @@ object KanaTypoCandidateMerger {
             addAll(primaryCorrections)
             if (withoutExistingCorrection.isNotEmpty()) {
                 add(withoutExistingCorrection.first())
-                addAll(secondaryCorrections)
+                // A duplicate deep in the dictionary list may fall past the display cap.
+                // Move its original object, including segments and commit behavior, to
+                // the verified suggestion slot instead of discarding both alternatives.
+                val promoted = HashSet<Int>()
+                for (correction in secondaryCorrections) {
+                    val existing = withoutExistingCorrection.indexOfFirst {
+                        it.string == correction.string && it.yomi == correction.yomi &&
+                            it.effectiveLength == correction.effectiveLength
+                    }
+                    if (existing < 0) add(correction)
+                    else if (promoted.add(existing)) add(withoutExistingCorrection[existing])
+                }
                 for (i in 1 until withoutExistingCorrection.size) {
-                    add(withoutExistingCorrection[i])
+                    if (i !in promoted) add(withoutExistingCorrection[i])
                 }
             } else {
                 addAll(secondaryCorrections)

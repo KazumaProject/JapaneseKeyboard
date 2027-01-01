@@ -439,14 +439,16 @@ object ViterbiCorrectionVerifier {
         // ungrammatical inflection by splitting it into unrelated words. Only lift the
         // guard when the decoder and the normalized path costs agree on an interior
         // repair. Leave short inputs, names, exact words and completions protected.
-        if (uncertain && extra in -1..0 && edit.editCount == 1 && !edit.touchesTrailingEdge &&
+        if (uncertain && edit.isPrimary && !edit.viaBranch &&
+            extra in -1..0 && edit.editCount == 1 && !edit.touchesTrailingEdge &&
             input.length > 6 && original.correctionMask == 0 &&
             !original.standaloneUnigramMatched && !original.hasProperNounPerson &&
             !KanaTypoUserProtection.isProtectedCandidate(original) &&
             edit.maxKeepProbAtEdits <= 0.22f &&
-            original.score / input.length > config.healthyReadingMaxPerCharCost &&
             verified.viterbiScore / edit.reading.length <= config.healthyReadingMaxPerCharCost &&
-            verified.costImprovement >= config.healthyReadingMinUncertainImprovement
+            verified.costImprovement >= config.healthyReadingMinUncertainImprovement &&
+            (original.score / input.length > config.healthyReadingMaxPerCharCost ||
+                isKanaEndingRepair(original.string, verified.candidate.string, input, edit.reading))
         ) return false
         if (extra == -1) return edit.editCount == 1 && uncertain
         if (extra !in 0..1 || edit.editCount != 1 + extra) return false
@@ -456,6 +458,22 @@ object ViterbiCorrectionVerifier {
         if (KanaFlickLayout.baseOf(input[index]) == KanaFlickLayout.baseOf(edit.reading[index])) return false
         val interior = extra == 1 || (!edit.touchesTrailingEdge && !original.tailIncompleteSignal)
         return uncertain || (interior && original.score / yomi.length <= config.healthyReadingMaxPerCharCost)
+    }
+
+    // Whole-sentence averages can hide a broken inflection in a long input.
+    // Require the same written stem and suffix around a single changed kana.
+    private fun isKanaEndingRepair(
+        before: String, after: String, input: String, corrected: String,
+    ): Boolean {
+        if (input.length != corrected.length || before.length != after.length) return false
+        val i = before.indices.firstOrNull { before[it] != after[it] } ?: return false
+        if (i == 0 || i == before.lastIndex || before[i - 1] !in '\u4E00'..'\u9FFF' ||
+            before[i] !in 'ぁ'..'ん' || after[i] !in 'ぁ'..'ん' || before[i + 1] !in 'ぁ'..'ん'
+        ) return false
+        if (!before.regionMatches(i + 1, after, i + 1, before.lastIndex - i)) return false
+        val offset = input.indices.firstOrNull { input[it] != corrected[it] } ?: return false
+        return input[offset] == before[i] && corrected[offset] == after[i] &&
+            input.regionMatches(offset + 1, corrected, offset + 1, input.lastIndex - offset)
     }
 
     /**
