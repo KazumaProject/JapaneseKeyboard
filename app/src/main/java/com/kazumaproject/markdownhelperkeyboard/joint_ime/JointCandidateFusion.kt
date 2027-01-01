@@ -411,6 +411,8 @@ object JointCandidateFusion {
                 (config.explicitStyleMaxViterbiDeltaUnits * 1000f).toLong()
     }
 
+    private const val SYNTHETIC_KANA_ECHO_SCORE: Int = 6000
+
     private val EXPLICIT_STYLE_POOL_TYPES: Set<Byte> = setOf(
         CANDIDATE_TYPE_CONVERSION,
         CANDIDATE_TYPE_EXACT_DICTIONARY,
