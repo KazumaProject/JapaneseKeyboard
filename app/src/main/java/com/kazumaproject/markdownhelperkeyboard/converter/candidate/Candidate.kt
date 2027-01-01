@@ -40,6 +40,8 @@ data class Candidate(
      * Defaults to `-1` for legacy callers so existing `UByte` constructors stay binary-compatible.
      */
     val fullLength: Int = -1,
+    /** True when any real node along the conversion path carries `PosClassFlags.PROPER_NOUN_PERSON`. */
+    val hasProperNounPerson: Boolean = false,
 ) {
     /**
      * Exact reading length without 8-bit `UByte` wraparound on 256+ char inputs.

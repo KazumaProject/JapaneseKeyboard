@@ -7,6 +7,8 @@
 
 namespace converter_native {
 
+class NativePosClassTable;
+
 /**
  * Exact C++17 port of Mozc's compressed Connector (`ConnectionMatrix.CompactCostTable`)
  * and dense `ShortArrayCostTable`. Zero quantization, bit-exact with Kotlin.
@@ -329,6 +331,12 @@ struct LatticeInput {
     const NativeMozcSegmenter* mozc_segmenter = nullptr;
     int32_t mozc_boundary_mode = 0;
     bool disable_early_standalone_break = false;
+    bool has_left_context = false;
+    const NativePosClassTable* pos_class_table = nullptr;
+    const uint16_t* input_utf16 = nullptr;
+    int32_t input_len = 0;
+    const int32_t* node_raw_score = nullptr;
+    const int32_t* node_corr_mask = nullptr;
 };
 
 struct LatticeOutput {

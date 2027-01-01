@@ -720,6 +720,11 @@ object AppModule {
         } else {
             null
         }
+        val posClassTable = if (bundledMozcDictionaryActive) {
+            dictionaryBinaryReader.loadBundledPosClassTable()
+        } else {
+            null
+        }
 
         kanaKanjiEngine.buildEngine(
             graphBuilder = graphBuilder,
@@ -784,6 +789,7 @@ object AppModule {
             engineEngine = englishEngine,
             mozcSegmenter = mozcSegmenter,
             mozcNodeAttributeTable = mozcNodeAttributeTable,
+            posClassTable = posClassTable,
             mozcDictionaryActive = bundledMozcDictionaryActive &&
                 mozcSegmenter != null &&
                 mozcNodeAttributeTable != null,

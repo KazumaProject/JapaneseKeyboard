@@ -3589,7 +3589,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 candidateRerankerInstance ?: if (serviceDestroyed) {
                     CandidateReranker.NO_OP
                 } else {
-                    CandidateRerankerProvider.create(applicationContext).also {
+                    val engineForPos = kanaKanjiEngine
+                    CandidateRerankerProvider.create(applicationContext) {
+                        engineForPos.posClassTableForCurrentDictionary()
+                    }.also {
                         candidateRerankerInstance = it
                     }
                 }
@@ -29289,6 +29292,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 minNBestOverride = deepTargetK,
                 collectChunkLatticeOverride = displayInput.length >= ChunkLatticeExtractor.MIN_INPUT_LENGTH,
                 expectedRevision = deepExpectedRevision,
+                hasLeftContextOverride = JointCandidateFusion.hasMidSentenceLeftContext(lc),
             )
         }
         if (nazunaDeepConversionRequestToken != startToken || inputString.value != displayInput) return
@@ -29329,9 +29333,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             hasExternalContext = JointCandidateFusion.hasEffectiveExternalContext(lc, rc),
             maxTrieCharBudget = JointCandidatePoolBuilder.DEEP_TRIE_CHAR_BUDGET,
         )
-        val reranked = if (deepPool.size > 1) {
+        val rerankOutcome = if (deepPool.size > 1) {
             try {
-                candidateReranker.rerankWithPrecomputedScores(
+                candidateReranker.rerankOutcomeWithPrecomputedScores(
                     leftContext = lc,
                     rightContext = rc,
                     rawInput = displayInput,
@@ -29339,6 +29343,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     candidates = deepPool,
                     precomputedLmScores = beamResult.finalStepLmScores,
                     expectedRevision = deepExpectedRevision,
+                    precomputedTokenLogProbs = beamResult.finalStepTokenLogProbs,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -29350,13 +29355,15 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
         val bigramBonuses = resolveBigramContextBonusesIfEnabled(displayInput)
         val mergedDisplayedRaw = when {
-            !reranked.isNullOrEmpty() -> JointCandidatePoolBuilder.finalizeRerankedCandidates(
-                reading = displayInput,
-                rerankedPool = reranked,
-                originalCandidates = existingDisplayed.ifEmpty { baseCandidates },
-                hasRightContext = rc.isNotBlank(),
-                bigramContextBonuses = bigramBonuses,
-            )
+            rerankOutcome != null && rerankOutcome.candidates.isNotEmpty() ->
+                JointCandidatePoolBuilder.finalizeRerankedCandidates(
+                    reading = displayInput,
+                    rerankedPool = rerankOutcome.candidates,
+                    originalCandidates = existingDisplayed.ifEmpty { baseCandidates },
+                    hasRightContext = rc.isNotBlank(),
+                    bigramContextBonuses = bigramBonuses,
+                    excludedSurfaces = rerankOutcome.prunedSurfaces,
+                )
             beamCandidates.isNotEmpty() -> JointCandidatePoolBuilder.finalizeRerankedCandidates(
                 reading = displayInput,
                 rerankedPool = beamCandidates,
@@ -29366,10 +29373,14 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             )
             else -> return
         }
-        val mergedDisplayedBeforeNg = applySavedCandidateOrderOverrideIfEnabled(
-            input = displayInput,
-            candidates = mergedDisplayedRaw,
-            candidateSegmentsByString = deepQuery.candidateSegmentsByString,
+        val mergedDisplayedBeforeNg = com.kazumaproject.markdownhelperkeyboard.converter.candidate.WholeSentenceDisplayLimitPolicy.apply(
+            reading = displayInput,
+            candidates = applySavedCandidateOrderOverrideIfEnabled(
+                input = displayInput,
+                candidates = mergedDisplayedRaw,
+                candidateSegmentsByString = deepQuery.candidateSegmentsByString,
+            ),
+            lmGateApplied = rerankOutcome != null && rerankOutcome.candidates.isNotEmpty(),
         )
         val ngWords = if (isNgWordEnable == true) ngWordsList.value else emptyList()
         val mergedDisplayed = if (ngWords.isEmpty()) {
@@ -31074,7 +31085,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 ioScope.launch { candidateReranker.syncEnabled(true) }
             }
         }
-        val inlineRerankPool = if (
+        val inlineRerankOutcome = if (
             rerankerEligibleForInput &&
             !isZeroContextShortClean &&
             candidateReranker.isReady
@@ -31122,12 +31133,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 beamCandidates = inlineBeamResult.candidates,
                 learningStrength = learningStrength,
                 hasExternalContext = hasEffectiveContext,
-                maxTrieCharBudget = JointCandidatePoolBuilder.INLINE_TRIE_CHAR_BUDGET,
+                maxTrieCharBudget = JointCandidatePoolBuilder.inlineTrieCharBudgetFor(insertString.length),
             )
             if (basePool.size > 1) {
-                candidateReranker.getCachedRerank(lc, rc, insertString, rerankerStyle, basePool)
+                candidateReranker.getCachedRerankOutcome(lc, rc, insertString, rerankerStyle, basePool)
                     ?: try {
-                        candidateReranker.rerankWithPrecomputedScores(
+                        candidateReranker.rerankOutcomeWithPrecomputedScores(
                             leftContext = lc,
                             rightContext = rc,
                             rawInput = insertString,
@@ -31135,6 +31146,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             candidates = basePool,
                             precomputedLmScores = inlineBeamResult.finalStepLmScores,
                             expectedRevision = expectedRevision,
+                            precomputedTokenLogProbs = inlineBeamResult.finalStepTokenLogProbs,
                         )
                     } catch (e: CancellationException) {
                         throw e
@@ -31150,43 +31162,53 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         if (!shouldApplyCandidateResult(insertString, token)) {
             return null
         }
-        val bigramBonuses = if (inlineRerankPool != null) {
+        val bigramBonuses = if (inlineRerankOutcome != null) {
             resolveBigramContextBonusesIfEnabled(insertString)
         } else {
             emptyMap()
         }
-        val finalDisplayedCandidates = if (inlineRerankPool != null) {
-            applySavedCandidateOrderOverrideIfEnabled(
-                input = insertString,
-                candidates = JointCandidatePoolBuilder.finalizeRerankedCandidates(
-                    reading = insertString,
-                    rerankedPool = inlineRerankPool,
-                    originalCandidates = baseDisplayedCandidates,
-                    hasRightContext = rc.isNotBlank(),
-                    bigramContextBonuses = bigramBonuses,
-                ),
-            )
-        } else if (!shouldPreMergeCorrections && !resolvedCorrections.isNullOrEmpty()) {
-            KanaTypoCandidateMerger.mergeWithOriginal(baseDisplayedCandidates, resolvedCorrections)
-        } else {
-            baseDisplayedCandidates
-        }
-        val finalFullCandidates = if (inlineRerankPool != null) {
-            applySavedCandidateOrderOverrideIfEnabled(
-                input = insertString,
-                candidates = JointCandidatePoolBuilder.finalizeRerankedCandidates(
-                    reading = insertString,
-                    rerankedPool = inlineRerankPool,
-                    originalCandidates = baseFullCandidates,
-                    hasRightContext = rc.isNotBlank(),
-                    bigramContextBonuses = bigramBonuses,
-                ),
-            )
-        } else if (!shouldPreMergeCorrections && !resolvedCorrections.isNullOrEmpty()) {
-            KanaTypoCandidateMerger.mergeWithOriginal(baseFullCandidates, resolvedCorrections)
-        } else {
-            baseFullCandidates
-        }
+        val finalDisplayedCandidates = com.kazumaproject.markdownhelperkeyboard.converter.candidate.WholeSentenceDisplayLimitPolicy.apply(
+            reading = insertString,
+            candidates = if (inlineRerankOutcome != null) {
+                applySavedCandidateOrderOverrideIfEnabled(
+                    input = insertString,
+                    candidates = JointCandidatePoolBuilder.finalizeRerankedCandidates(
+                        reading = insertString,
+                        rerankedPool = inlineRerankOutcome.candidates,
+                        originalCandidates = baseDisplayedCandidates,
+                        hasRightContext = rc.isNotBlank(),
+                        bigramContextBonuses = bigramBonuses,
+                        excludedSurfaces = inlineRerankOutcome.prunedSurfaces,
+                    ),
+                )
+            } else if (!shouldPreMergeCorrections && !resolvedCorrections.isNullOrEmpty()) {
+                KanaTypoCandidateMerger.mergeWithOriginal(baseDisplayedCandidates, resolvedCorrections)
+            } else {
+                baseDisplayedCandidates
+            },
+            lmGateApplied = inlineRerankOutcome != null,
+        )
+        val finalFullCandidates = com.kazumaproject.markdownhelperkeyboard.converter.candidate.WholeSentenceDisplayLimitPolicy.apply(
+            reading = insertString,
+            candidates = if (inlineRerankOutcome != null) {
+                applySavedCandidateOrderOverrideIfEnabled(
+                    input = insertString,
+                    candidates = JointCandidatePoolBuilder.finalizeRerankedCandidates(
+                        reading = insertString,
+                        rerankedPool = inlineRerankOutcome.candidates,
+                        originalCandidates = baseFullCandidates,
+                        hasRightContext = rc.isNotBlank(),
+                        bigramContextBonuses = bigramBonuses,
+                        excludedSurfaces = inlineRerankOutcome.prunedSurfaces,
+                    ),
+                )
+            } else if (!shouldPreMergeCorrections && !resolvedCorrections.isNullOrEmpty()) {
+                KanaTypoCandidateMerger.mergeWithOriginal(baseFullCandidates, resolvedCorrections)
+            } else {
+                baseFullCandidates
+            },
+            lmGateApplied = inlineRerankOutcome != null,
+        )
         if (!shouldApplyCandidateResult(insertString, token)) {
             return null
         }
@@ -43030,6 +43052,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             spatialPriors = flickSpatialPriors,
             expectedRevision = expectedRevision.takeIf { it > 0L }
                 ?: currentConversionCancelRevision(),
+            hasLeftContext = JointCandidateFusion.hasMidSentenceLeftContext(rerankerAnchorContext?.first.orEmpty()),
         )
         val preview = withContext(kanaKanjiConversionDispatcher) {
             val t0 = System.nanoTime()
@@ -44298,6 +44321,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         minNBestOverride: Int = 0,
         collectChunkLatticeOverride: Boolean = false,
         expectedRevision: Long = 0L,
+        hasLeftContextOverride: Boolean? = null,
     ): KanaKanjiQueryResult {
         val coreEngineReady = kanaKanjiEngineReady.isCompleted &&
             systemUserDictionaryLoadJob?.isActive != true
@@ -44369,6 +44393,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             spatialPriors = flickSpatialPriors,
             expectedRevision = expectedRevision.takeIf { it > 0L }
                 ?: currentConversionCancelRevision(),
+            hasLeftContext = hasLeftContextOverride
+                ?: JointCandidateFusion.hasMidSentenceLeftContext(rerankerAnchorContext?.first.orEmpty()),
         )
         val sessionQueryStartNs = System.nanoTime()
         val (session, result) = withActiveKanaKanjiConversionSession(

@@ -40,6 +40,9 @@ struct ScoreResult {
     std::vector<float> scores;
     double elapsed_ms = 0.0;
     bool timed_out = false;
+    std::vector<std::vector<int32_t>> token_utf16_ends;
+    std::vector<std::vector<float>> token_log_probs;
+    std::vector<int32_t> hoisted_utf16_ends;
 };
 
 class FimReranker {
@@ -88,7 +91,8 @@ public:
         double timeout_ms = 0.0,
         const std::string & style = "",
         const std::atomic<int64_t> * cancel_revision = nullptr,
-        int64_t expected_revision = 0);
+        int64_t expected_revision = 0,
+        bool collect_token_logprobs = false);
 
     /// Tokenize text using the loaded GGUF vocabulary (add_special=false, parse_special=true).
     std::vector<int32_t> tokenize(const std::string & text) const;
@@ -139,7 +143,9 @@ private:
         bool allow_hoist_common_prefix,
         RerankerAbortState & abort_state,
         bool has_cancel_check,
-        std::vector<float> & out_scores);
+        std::vector<float> & out_scores,
+        std::vector<std::vector<float>> * out_token_logprobs = nullptr,
+        size_t * out_hoisted_count = nullptr);
 
     llama_model * model_ = nullptr;
     llama_context * ctx_ = nullptr;

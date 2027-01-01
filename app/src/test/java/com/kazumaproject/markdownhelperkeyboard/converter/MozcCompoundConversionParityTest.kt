@@ -156,6 +156,7 @@ internal object TestEngineFactory {
             com.kazumaproject.markdownhelperkeyboard.converter.ngram.EmptySystemNgramDictionary
         },
         ngramRuleScorerProvider: (() -> com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.NgramRuleScorer)? = null,
+        posClassTable: com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable? = null,
     ): KanaKanjiEngine {
         val englishEngine = mock<EnglishEngine>()
         whenever(englishEngine.getCandidates(any(), any())).thenReturn(emptyList<Candidate>())
@@ -264,6 +265,7 @@ internal object TestEngineFactory {
                 engineEngine = englishEngine,
                 mozcSegmenter = segmenter,
                 mozcNodeAttributeTable = nodeAttributeTable,
+                posClassTable = posClassTable,
                 mozcDictionaryActive = true,
             )
         }

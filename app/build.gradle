@@ -1487,9 +1487,12 @@ tasks.register("generateMozcSegmenterData") {
     def segmenterManifest = new File(outputDir, "segmenter_manifest.json")
     def nodeAttributeDat = new File(outputDir, "node_attribute_by_lid.dat")
     def nodeAttributeManifest = new File(outputDir, "node_attribute_manifest.json")
+    def posClassTableDat = new File(outputDir, "pos_class_table.dat")
+    def posClassTableManifest = new File(outputDir, "pos_class_table_manifest.json")
+    def connectionIdZip = file("src/main/assets/connectionId.dat.zip")
 
-    inputs.files(boundaryDef, segmenterDef, specialPosDef, idDef)
-    outputs.files(segmenterDat, segmenterManifest, nodeAttributeDat, nodeAttributeManifest)
+    inputs.files(boundaryDef, segmenterDef, specialPosDef, idDef, connectionIdZip)
+    outputs.files(segmenterDat, segmenterManifest, nodeAttributeDat, nodeAttributeManifest, posClassTableDat, posClassTableManifest)
 
     doLast {
         outputDir.mkdirs()
@@ -1726,6 +1729,182 @@ tasks.register("generateMozcSegmenterData") {
             starts_with_particle_count: startsWithParticleLids.size(),
             starts_with_particle_lids: startsWithParticleLids,
         ])) + "\n"
+
+        // --- Separate POS/conjugation class + baselineInCost table (`pos_class_table.dat`) ---
+        // Keeps `node_attribute_by_lid.dat` untouched for 100% MozcSegmenter compatibility.
+        def writeUInt64 = { ByteArrayOutputStream out, long value ->
+            for (int shift = 0; shift < 64; shift += 8) {
+                out.write((int) ((value >>> shift) & 0xFFL))
+            }
+        }
+        def isKatakanaChar = { char ch -> ch >= (char) 0x30A1 && ch <= (char) 0x30F6 }
+        def posFlags = new long[idFeatureCount]
+        def teSet = ["て", "で", "ても", "でも"] as Set
+        def taTeParticleSet = ["て", "で", "ても", "でも", "たり", "だり", "たら", "だら", "ちゃ", "じゃ", "って", "つつ"] as Set
+        def taTeVerbNonIndepSet = ["ちゃう", "じゃう", "ちまう", "じまう", "てる", "でる", "とく", "どく", "てく", "とる", "どる", "く"] as Set
+        def imperativeSet = ["命令ｅ", "命令ｙｏ", "命令ｒｏ"] as Set
+        def nounExcludedP1 = ["接尾", "非自立", "数"] as Set
+        def symbolGenPunctP1 = ["一般", "句点", "読点"] as Set
+        def copulaP4 = ["特殊・デス", "特殊・ダ"] as Set
+        def tePartP6 = ["て", "で"] as Set
+        def particleCount = 0
+        def alienFuncCount = 0
+        for (int id = 0; id < idFeatureCount; id++) {
+            def p = featuresById[id].split(",", -1)
+            def p0 = p.length > 0 ? p[0] : "*"
+            def p1 = p.length > 1 ? p[1] : "*"
+            def p2 = p.length > 2 ? p[2] : "*"
+            def p4 = p.length > 4 ? p[4] : "*"
+            def p5 = p.length > 5 ? p[5] : "*"
+            def p6 = p.length > 6 ? p[6] : "*"
+            long f = 0L
+            if (p0 == "助詞") {
+                f |= (1L << 0) | (1L << 2)
+                particleCount++
+            }
+            if (p0 == "助動詞") {
+                f |= (1L << 1) | (1L << 2)
+            }
+            if (p0 == "名詞") {
+                if (!(p1 in nounExcludedP1)) {
+                    f |= (1L << 3)
+                }
+                if (p1 == "固有名詞") {
+                    if (p2 == "人名") f |= (1L << 4)
+                    else f |= (1L << 5)
+                }
+                if (p1 == "接尾") {
+                    f |= (1L << 6)
+                    if (p2 == "一般") f |= (1L << 7)
+                    else if (p2 == "助数詞") f |= (1L << 8)
+                    else if (p2 == "地域") f |= (1L << 9)
+                    else if (p2 == "人名") f |= (1L << 10)
+                }
+                if (p1 == "数") {
+                    f |= (1L << 12)
+                    if (p2 == "アラビア数字") f |= (1L << 13)
+                }
+            }
+            if (p1 == "非自立") f |= (1L << 11)
+            if (p0 == "動詞") {
+                f |= (1L << 14)
+                if (p1 == "自立") f |= (1L << 15)
+                if (p1 == "接尾") {
+                    f |= (1L << 16)
+                    if (p6 == "れる") f |= (1L << 39)
+                }
+                if (p4 == "一段" && p5 == "連用形") f |= (1L << 38)
+                if ((p4 == "五段・カ行イ音便" || p4 == "五段・カ行促音便") && p5 == "連用タ接続") f |= (1L << 40)
+                if (p4 == "五段・ワ行促音便" && p5 == "連用形") f |= (1L << 41)
+            }
+            if (p0 == "形容詞") {
+                f |= (1L << 17)
+                if (p1 == "接尾") f |= (1L << 18)
+            }
+            if (p0 == "接頭詞") {
+                f |= (1L << 19)
+                if (p1 == "名詞接続") f |= (1L << 20)
+                if (p1 == "動詞接続") f |= (1L << 21)
+            }
+            if (p0 == "記号" && (p1 in symbolGenPunctP1)) f |= (1L << 22)
+            if (p0 == "フィラー") f |= (1L << 23)
+            if (p0 == "接続詞") f |= (1L << 24)
+            if (p5 == "連用タ接続") f |= (1L << 25)
+            if (p5 == "未然ウ接続") f |= (1L << 26)
+            if (p5 == "ガル接続") f |= (1L << 27)
+            if (p5 in imperativeSet) f |= (1L << 28)
+            if (p5 == "連用形") f |= (1L << 29)
+            if (p5 == "連用テ接続") f |= (1L << 30)
+            if (p5 == "基本形") f |= (1L << 31)
+            if (p0 == "助動詞" && (p4 in copulaP4)) f |= (1L << 32)
+            if (p0 == "助動詞" && p4 == "特殊・タ") f |= (1L << 33)
+            if (p0 == "助詞" && p1 == "格助詞") f |= (1L << 34)
+            if (p0 == "助詞" && p1 == "接続助詞" && (p6 in tePartP6)) f |= (1L << 35)
+            if (p0 == "助詞" && p1 == "接続助詞" && (p6 in teSet)) f |= (1L << 42)
+            if (p0 == "助詞" || p0 == "助動詞") {
+                boolean hasKataP6 = false
+                for (int ci = 0; ci < p6.length(); ci++) {
+                    if (isKatakanaChar(p6.charAt(ci))) {
+                        hasKataP6 = true
+                        break
+                    }
+                }
+                if (hasKataP6 || p6 == "之" || p4.startsWith("文語・") || (p4 == "下二・タ行" && p6 == "つ")) {
+                    f |= (1L << 36)
+                    alienFuncCount++
+                }
+            }
+            if (p4 == "特殊・タ" ||
+                (p0 == "助詞" && (p1 == "接続助詞" || p1 == "副助詞") && (p6 in taTeParticleSet)) ||
+                (p0 == "動詞" && p1 == "非自立" && (p6 in taTeVerbNonIndepSet))) {
+                f |= (1L << 37)
+            }
+            posFlags[id] = f
+        }
+
+        // Compute baselineInCost[lid] = 10th-smallest positive incoming conn(rid, lid) for rid=1..N-1.
+        byte[] connRawBytes
+        new java.util.zip.ZipFile(connectionIdZip).withCloseable { zf ->
+            def entries = zf.entries()
+            if (!entries.hasMoreElements()) {
+                throw new GradleException("connectionId.dat.zip is empty")
+            }
+            def entry = entries.nextElement()
+            zf.getInputStream(entry).withCloseable { ins ->
+                connRawBytes = ins.bytes
+            }
+        }
+        long expectedConnBytes = (long) idFeatureCount * (long) idFeatureCount * 2L
+        if (connRawBytes.length != expectedConnBytes) {
+            throw new GradleException("connectionId.dat.zip size mismatch: ${connRawBytes.length} != ${expectedConnBytes}")
+        }
+        def connBuf = java.nio.ByteBuffer.wrap(connRawBytes).order(java.nio.ByteOrder.BIG_ENDIAN).asShortBuffer()
+        def sanityBosNoun = connBuf.get(0 * idFeatureCount + 1851) as int
+        def sanityNounDesu = connBuf.get(1851 * idFeatureCount + 172) as int
+        if (sanityBosNoun != 1066 || sanityNounDesu != 2240) {
+            throw new GradleException("Unexpected connectionId layout: bos->1851=${sanityBosNoun}, 1851->172=${sanityNounDesu}")
+        }
+        final int baselineRank = 10
+        def baselineInCost = new short[idFeatureCount]
+        def colCosts = new int[idFeatureCount - 1]
+        for (int lid = 0; lid < idFeatureCount; lid++) {
+            int nz = 0
+            for (int rid = 1; rid < idFeatureCount; rid++) {
+                int c = connBuf.get(rid * idFeatureCount + lid) as int
+                if (c > 0) {
+                    colCosts[nz++] = c
+                }
+            }
+            if (nz > 0) {
+                java.util.Arrays.sort(colCosts, 0, nz)
+                int pick = Math.min(baselineRank, nz) - 1
+                baselineInCost[lid] = (short) colCosts[pick]
+            } else {
+                baselineInCost[lid] = (short) 0
+            }
+        }
+
+        def posClassOut = new ByteArrayOutputStream(12 + idFeatureCount * 10)
+        posClassOut.write("MPCT".getBytes("US-ASCII"))
+        writeUInt32(posClassOut, 1)
+        writeUInt32(posClassOut, idFeatureCount)
+        for (int id = 0; id < idFeatureCount; id++) {
+            writeUInt64(posClassOut, posFlags[id])
+        }
+        for (int id = 0; id < idFeatureCount; id++) {
+            writeUInt16(posClassOut, ((int) baselineInCost[id]) & 0xFFFF)
+        }
+        posClassTableDat.bytes = posClassOut.toByteArray()
+
+        posClassTableManifest.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([
+            format: "pos_class_table",
+            version: 1,
+            source: ["id.def", "connectionId.dat.zip"],
+            num_pos_ids: idFeatureCount,
+            particle_count: particleCount,
+            alien_func_count: alienFuncCount,
+            baseline_percentile_rank: baselineRank,
+        ])) + "\n"
     }
 }
 
@@ -1819,9 +1998,11 @@ tasks.register("verifyMozcSegmenterData") {
     def segmenterManifest = new File(outputDir, "segmenter_manifest.json")
     def nodeAttributeDat = new File(outputDir, "node_attribute_by_lid.dat")
     def nodeAttributeManifest = new File(outputDir, "node_attribute_manifest.json")
+    def posClassTableDat = new File(outputDir, "pos_class_table.dat")
+    def posClassTableManifest = new File(outputDir, "pos_class_table_manifest.json")
     def verifyStamp = layout.buildDirectory.file("intermediates/mozcSegmenter/verify.stamp")
 
-    inputs.files(segmenterDat, segmenterManifest, nodeAttributeDat, nodeAttributeManifest)
+    inputs.files(segmenterDat, segmenterManifest, nodeAttributeDat, nodeAttributeManifest, posClassTableDat, posClassTableManifest)
     outputs.file(verifyStamp)
 
     doLast {
@@ -1878,6 +2059,26 @@ tasks.register("verifyMozcSegmenterData") {
         def attributeManifest = new groovy.json.JsonSlurper().parse(nodeAttributeManifest)
         if ((attributeManifest.starts_with_particle_count as int) <= 0) {
             throw new GradleException("node_attribute_manifest.json has no STARTS_WITH_PARTICLE IDs")
+        }
+
+        byte[] pctBytes = posClassTableDat.bytes
+        if (pctBytes.length < 12) {
+            throw new GradleException("Truncated pos_class_table.dat")
+        }
+        def pctBuf = java.nio.ByteBuffer.wrap(pctBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        def pctMagic = new String(pctBytes, 0, 4, "US-ASCII")
+        long pctVersion = ((long) pctBuf.getInt(4)) & 0xFFFFFFFFL
+        long pctNumIds = ((long) pctBuf.getInt(8)) & 0xFFFFFFFFL
+        if (pctMagic != "MPCT") throw new GradleException("Invalid pos_class_table.dat magic: ${pctMagic}")
+        if (pctVersion != 1L) throw new GradleException("Invalid pos_class_table.dat version: ${pctVersion}")
+        if (pctNumIds <= 0L) throw new GradleException("pos_class_table.dat must not be empty")
+        long expectedPctSize = 12L + pctNumIds * 10L
+        if ((long) pctBytes.length != expectedPctSize) {
+            throw new GradleException("pos_class_table.dat size mismatch: ${pctBytes.length} != ${expectedPctSize}")
+        }
+        def pctManifest = new groovy.json.JsonSlurper().parse(posClassTableManifest)
+        if ((pctManifest.num_pos_ids as long) != pctNumIds || (pctManifest.version as long) != pctVersion) {
+            throw new GradleException("pos_class_table_manifest.json does not match pos_class_table.dat")
         }
 
         def stampFile = verifyStamp.get().asFile

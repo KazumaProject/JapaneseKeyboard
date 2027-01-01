@@ -59,6 +59,27 @@ class AiRuntimeProseLmScorer internal constructor(
             style: String,
             expectedRevision: Long,
         ): ImeRerankerEngine.NativeScoreOutput?
+        fun scoreWithTokenSpans(
+            handle: Long,
+            leftContext: String,
+            rightContext: String,
+            reading: String,
+            candidates: Array<String>,
+            lengthPenalty: Float,
+            timeoutMs: Double,
+            style: String,
+            expectedRevision: Long,
+        ): ImeRerankerEngine.NativeScoreOutput? = score(
+            handle = handle,
+            leftContext = leftContext,
+            rightContext = rightContext,
+            reading = reading,
+            candidates = candidates,
+            lengthPenalty = lengthPenalty,
+            timeoutMs = timeoutMs,
+            style = style,
+            expectedRevision = expectedRevision,
+        )
         fun unload(handle: Long)
     }
 
@@ -82,6 +103,28 @@ class AiRuntimeProseLmScorer internal constructor(
             style: String,
             expectedRevision: Long,
         ): ImeRerankerEngine.NativeScoreOutput? = ImeRerankerEngine.score(
+            handle = handle,
+            leftContext = leftContext,
+            rightContext = rightContext,
+            reading = reading,
+            candidates = candidates,
+            lengthPenalty = lengthPenalty,
+            timeoutMs = timeoutMs,
+            style = style,
+            expectedRevision = expectedRevision,
+        )
+
+        override fun scoreWithTokenSpans(
+            handle: Long,
+            leftContext: String,
+            rightContext: String,
+            reading: String,
+            candidates: Array<String>,
+            lengthPenalty: Float,
+            timeoutMs: Double,
+            style: String,
+            expectedRevision: Long,
+        ): ImeRerankerEngine.NativeScoreOutput? = ImeRerankerEngine.scoreWithTokenSpans(
             handle = handle,
             leftContext = leftContext,
             rightContext = rightContext,
@@ -332,7 +375,7 @@ class AiRuntimeProseLmScorer internal constructor(
         val h = handle.get()
         if (h == 0L || candidates.isEmpty()) return null
         return withContext(nazunaDispatcher) {
-            val out = nativeBridge.score(
+            val out = nativeBridge.scoreWithTokenSpans(
                 handle = h,
                 leftContext = leftContext,
                 rightContext = rightContext,
@@ -347,6 +390,19 @@ class AiRuntimeProseLmScorer internal constructor(
                 scores = out.scores,
                 elapsedMs = out.elapsedMs,
                 timedOut = out.timedOut,
+                tokenLogProbs = if (out.tokenLogProbs.isEmpty()) {
+                    emptyList()
+                } else {
+                    out.tokenLogProbs.map { span ->
+                        span?.let {
+                            CandidateTokenLogProbs(
+                                utf16Ends = it.utf16Ends,
+                                logProbs = it.logProbs,
+                                hoistedUtf16End = it.hoistedUtf16End,
+                            )
+                        }
+                    }
+                },
             )
         }
     }
