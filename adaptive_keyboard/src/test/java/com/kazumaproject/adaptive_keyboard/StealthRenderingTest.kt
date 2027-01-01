@@ -21,6 +21,7 @@ import com.kazumaproject.adaptive_keyboard.view.BaseAdaptiveKeyboardView
 import com.kazumaproject.core.domain.listener.QWERTYKeyListener
 import com.kazumaproject.core.domain.qwerty.QWERTYKey
 import com.kazumaproject.core.domain.skin.KeyboardSkinId
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -51,19 +52,20 @@ class StealthRenderingTest {
     private fun View.snapshot() =
         Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { draw(Canvas(it)) }
 
-    private fun BaseAdaptiveKeyboardView.press(x: Float, y: Float): Bitmap {
+    private fun View.touch(action: Int, x: Float, y: Float) {
         val now = SystemClock.uptimeMillis()
-        fun send(action: Int) {
-            val event = MotionEvent.obtain(now, now, action, x * width, y * height, 0)
-            try {
-                assertTrue(dispatchTouchEvent(event))
-            } finally {
-                event.recycle()
-            }
+        val event = MotionEvent.obtain(now, now, action, x * width, y * height, 0)
+        try {
+            assertTrue(dispatchTouchEvent(event))
+        } finally {
+            event.recycle()
         }
-        send(MotionEvent.ACTION_DOWN)
+    }
+
+    private fun BaseAdaptiveKeyboardView.press(x: Float, y: Float): Bitmap {
+        touch(MotionEvent.ACTION_DOWN, x, y)
         val pressed = snapshot()
-        send(MotionEvent.ACTION_UP)
+        touch(MotionEvent.ACTION_UP, x, y)
         return pressed
     }
 
@@ -172,9 +174,7 @@ class StealthRenderingTest {
         assertNotEquals(grid.getPixel(sampleX, 20), pressed.getPixel(sampleX, 20))
     }
 
-    private fun AdaptiveQwertyView.assertTapAtLabel(profile: AdaptiveProfile, label: String) {
-        romajiMode = false
-        layout(0, 0, 1080, 578)
+    private fun BaseAdaptiveKeyboardView.labelCenter(profile: AdaptiveProfile, label: String): FloatArray {
         applyState(profile, stealth)
         // The software canvas is translated to each visible key center before drawing its label.
         val center = FloatArray(2)
@@ -186,6 +186,45 @@ class StealthRenderingTest {
             }
         })
         assertTrue("Missing label $label", center[0] > 0f && center[1] > 0f)
+        return center
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-420dpi")
+    fun freelyDroppingTaOnMaKeepsMaCenteredAndTappableWithAndWithoutGuides() {
+        val view = AdaptiveTenKeyView(context)
+        view.layout(0, 0, 1080, 578)
+        val profile = view.profile(AdaptiveGripTag.RIGHT)
+        val editor = AdaptiveLayoutEditorView(context).apply {
+            layout(0, 0, view.width, view.height)
+            swapOnDropEnabled = false
+            bind(profile, stealth)
+            snapshot()
+        }
+        val ta = requireNotNull(profile.keyById("ta"))
+        val ma = requireNotNull(profile.keyById("ma"))
+        editor.touch(MotionEvent.ACTION_DOWN, ta.x, ta.y)
+        editor.touch(MotionEvent.ACTION_MOVE, ma.x, ma.y)
+        editor.touch(MotionEvent.ACTION_UP, ma.x, ma.y)
+        val edited = editor.currentProfile()
+        val taps = StringBuilder()
+        view.setOnSpatialTouchListener { taps.append(it.committedChar) }
+        for (guide in listOf(false, true)) {
+            view.keyAppearance = view.keyAppearance.copy(showFlickGuide = guide)
+            val slot = view.labelCenter(profile, "た")
+            val center = view.labelCenter(edited, "ま")
+            assertArrayEquals("ま should occupy the former た slot", slot, center, 0.01f)
+            view.press(center[0] / view.width, center[1] / view.height)
+        }
+        assertEquals("まま", taps.toString())
+    }
+
+    private fun AdaptiveQwertyView.assertTapAtLabel(swapped: AdaptiveProfile, label: String) {
+        romajiMode = false
+        layout(0, 0, 1080, 578)
+        val original = labelCenter(profile(swapped.gripTag), label)
+        val center = labelCenter(swapped, label)
+        assertArrayEquals("Swapping Space moved $label", original, center, 0.01f)
         val released = mutableListOf<QWERTYKey>()
         setOnQWERTYKeyListener(object : QWERTYKeyListener {
             override fun onPressedQWERTYKey(qwertyKey: QWERTYKey) = Unit
@@ -207,6 +246,21 @@ class StealthRenderingTest {
         view.assertTapAtLabel(view.profile(AdaptiveGripTag.RIGHT).swap("space", "g"), "f")
         view.assertTapAtLabel(view.profile(AdaptiveGripTag.LEFT).swap("space", "n"), "b")
         view.assertTapAtLabel(view.profile(AdaptiveGripTag.RIGHT).swap("space", "a"), "s")
+    }
+
+    @Test
+    @Config(qualifiers = "w914dp-h411dp-land-420dpi")
+    fun shortLandscapeKeyboardKeepsTheHomeRowLabelsTappable() {
+        val view = AdaptiveQwertyView(context)
+        view.romajiMode = false
+        view.layout(0, 0, 2400, 315)
+        val taps = StringBuilder()
+        view.setOnSpatialTouchListener { taps.append(it.committedChar) }
+        for ((grip, label) in listOf(AdaptiveGripTag.RIGHT to "a", AdaptiveGripTag.LEFT to "l")) {
+            val center = view.labelCenter(view.profile(grip), label)
+            view.press(center[0] / view.width, center[1] / view.height)
+        }
+        assertEquals("al", taps.toString())
     }
 
     @Test
