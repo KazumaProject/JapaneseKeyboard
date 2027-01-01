@@ -1123,7 +1123,6 @@ object JointCandidateFusion {
 
         // Match the complete differing word. Preserve the spelling of names that
         // differ only in part of a kanji compound.
-        fun isKanji(ch: Char) = ch in '\u4E00'..'\u9FFF' || ch == '々'
         var start = 1
         while (start < limit && x[start] == y[start]) start++
         if (start == limit) return false
