@@ -1550,6 +1550,42 @@ class JointCandidateRerankerTest {
     }
 
     @Test
+    fun aSharedPhraseProvidesContextOnlyForAnEnclosedKanjiWord() {
+        val reading = "わたしのなまえはさとうです"
+        val first = "私の名前は砂糖です"
+        val other = "私の名前は佐藤です"
+        fun rank(
+            input: String,
+            a: String,
+            b: String,
+            type: Byte = CANDIDATE_TYPE_CONVERSION,
+            lm: Float = -30.593f,
+        ): List<String> {
+            val pool = JointCandidatePoolBuilder.buildPool(
+                input,
+                listOf(cand(a, 17430, input, input.length, type), cand(b, 17713, input, input.length)),
+            )
+            return JointCandidateFusion.fuseAndRank(
+                candidates = pool,
+                lmScores = floatArrayOf(-31.784f, lm),
+            )!!.map { it.input.surface }
+        }
+
+        // Live candidate costs and the bundled model scores measured on the host.
+        assertEquals(listOf(other, first), rank(reading, first, other))
+        assertEquals(first, rank(reading, first, other, CANDIDATE_TYPE_USER_DICTIONARY).first())
+        assertEquals(first, rank(reading, first, other, lm = -31.1f).first())
+        assertEquals("砂糖です", rank("さとうです", "砂糖です", "佐藤です").first())
+        assertEquals("私の名前は砂糖", rank("わたしのなまえはさとう", "私の名前は砂糖", "私の名前は佐藤").first())
+        assertEquals(first, rank(reading, first, "わたしの名前は佐藤です").first())
+        assertEquals(first, rank(reading, first, "私の名前はさとうです").first())
+        assertEquals(
+            "私の名前は斎藤です",
+            rank("わたしのなまえはさいとうです", "私の名前は斎藤です", "私の名前は斉藤です").first(),
+        )
+    }
+
+    @Test
     fun watashiWaNakanoDesuResistsCrossBackendQ4KRoundingVariance() {
         // Real Layer A+Lex Viterbi costs for `わたしはなかのです`:
         // `私は中野です` (vit=13153) vs awkward splice `私は仲のです` (vit=15216, dVit=2.063).
