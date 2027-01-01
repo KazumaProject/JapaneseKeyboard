@@ -100,7 +100,7 @@ internal fun renderSplitKeyboardPresentation(
             setSideKeySpaceDrawable(space)
             setSideKeyPreviousState(p.smallKey != SplitKeyboardPresentation.SmallKey.NUMBER)
         }
-        TenKeyQWERTYMode.TenKeyQWERTY, TenKeyQWERTYMode.TenKeyQWERTYRomaji -> binding.qwertyViewFloating.apply {
+        TenKeyQWERTYMode.TenKeyQWERTY, TenKeyQWERTYMode.TenKeyQWERTYRomaji, TenKeyQWERTYMode.TenKeyQWERTYModeless -> binding.qwertyViewFloating.apply {
             val useJapaneseLabels = p.japanese || useJapaneseKeyLabelsInEnglish
             setSpaceKeyText(if (p.japanese) { if (p.composing) "変換" else "空白" } else if (useJapaneseLabels) "空白" else "space")
             setReturnKeyText(if (p.composing && !p.useEditorEnterWhileComposing) { if (useJapaneseLabels) "確定" else "done" } else enterLabel)

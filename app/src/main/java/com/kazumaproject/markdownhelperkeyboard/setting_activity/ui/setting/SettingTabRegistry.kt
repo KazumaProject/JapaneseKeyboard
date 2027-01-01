@@ -35,6 +35,7 @@ object SettingTabRegistry {
     const val TAB_QWERTY = "qwerty"
     const val TAB_QWERTY_ENGLISH = "qwerty_english"
     const val TAB_QWERTY_ROMAJI = "qwerty_romaji"
+    const val TAB_QWERTY_MODELESS = "qwerty_modeless"
     const val TAB_SUMIRE = "sumire"
     const val TAB_SPLIT = "split_keyboard"
     const val TAB_CUSTOM = "custom"
@@ -182,6 +183,13 @@ object SettingTabRegistry {
                 xmlRes = R.xml.pref_qwerty_romaji,
                 destinationId = R.id.qwertyRomajiPreferenceFragment,
                 fragmentFactory = { QwertyRomajiPreferenceFragment() },
+            ),
+            SettingTabSpec(
+                key = TAB_QWERTY_MODELESS,
+                title = { it.getString(R.string.qwerty_modeless_category_title) },
+                xmlRes = R.xml.pref_qwerty_modeless,
+                destinationId = R.id.qwertyModelessPreferenceFragment,
+                fragmentFactory = { QwertyModelessPreferenceFragment() },
             ),
             SettingTabSpec(
                 key = TAB_SUMIRE,

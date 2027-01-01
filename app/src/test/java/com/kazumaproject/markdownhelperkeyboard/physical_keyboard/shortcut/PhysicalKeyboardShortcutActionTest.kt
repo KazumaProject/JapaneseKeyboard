@@ -33,4 +33,13 @@ class PhysicalKeyboardShortcutActionTest {
                 PhysicalKeyboardShortcutAction.CYCLE_INPUT_MODE
         )
     }
+
+    @Test
+    fun fromId_toggleModelessIsDispatchableInAnyAndComposition() {
+        val action = PhysicalKeyboardShortcutAction.fromId("toggle_modeless")
+        assertTrue(action == PhysicalKeyboardShortcutAction.TOGGLE_MODELESS)
+        assertTrue(action!!.isAllowedIn(PhysicalKeyboardShortcutContext.ANY))
+        assertTrue(action.isAllowedIn(PhysicalKeyboardShortcutContext.COMPOSITION))
+        assertFalse(action.isAllowedIn(PhysicalKeyboardShortcutContext.CONVERSION))
+    }
 }

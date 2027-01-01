@@ -189,6 +189,7 @@ internal class KeyboardPreviewCarousel(
         KeyboardType.SUMIRE -> R.string.keyboard_preview_sumire
         KeyboardType.QWERTY -> R.string.keyboard_preview_qwerty
         KeyboardType.ROMAJI -> R.string.keyboard_preview_romaji
+        KeyboardType.QWERTY_MODELESS -> R.string.keyboard_preview_qwerty_modeless
         KeyboardType.ADAPTIVE_QWERTY -> R.string.keyboard_preview_fit_qwerty
         KeyboardType.CUSTOM -> R.string.keyboard_preview_custom
         KeyboardType.SPLIT -> R.string.keyboard_preview_split
@@ -198,7 +199,7 @@ internal class KeyboardPreviewCarousel(
     private fun description(target: KeyboardPreviewTarget, preview: KeyboardPreviewView): String {
         if (preview.visualType != target.type) return context.getString(R.string.keyboard_preview_showing_layout,
             context.getKeyboardDisplayName(preview.visualType))
-        if (target.type !in listOf(KeyboardType.QWERTY, KeyboardType.ROMAJI, KeyboardType.ADAPTIVE_QWERTY, KeyboardType.SPLIT, KeyboardType.MORSE, KeyboardType.VOICE)) {
+        if (target.type !in listOf(KeyboardType.QWERTY, KeyboardType.ROMAJI, KeyboardType.QWERTY_MODELESS, KeyboardType.ADAPTIVE_QWERTY, KeyboardType.SPLIT, KeyboardType.MORSE, KeyboardType.VOICE)) {
             if (preview.previewInputMode == InputMode.ModeEnglish) return context.getString(R.string.keyboard_preview_english_mode)
             if (preview.previewInputMode == InputMode.ModeNumber) return context.getString(R.string.keyboard_preview_number_mode)
         }
@@ -233,13 +234,14 @@ internal class KeyboardPreviewCarousel(
                 text = description(target, source) +
                     (if (source.resolvedLayout?.keys?.any { (it.keyType == KeyType.TWO_STEP_FLICK || it.keyType == KeyType.STICKY_TWO_STEP_FLICK) } == true)
                         "\n\n" + context.getString(R.string.keyboard_preview_two_step) else "") +
-                    (if (target.type == KeyboardType.QWERTY || target.type == KeyboardType.ROMAJI) {
+                    (if (target.type == KeyboardType.QWERTY || target.type == KeyboardType.ROMAJI || target.type == KeyboardType.QWERTY_MODELESS) {
                         fun state(on: Boolean) = context.getString(if (on) R.string.keyboard_preview_enabled else R.string.keyboard_preview_disabled)
                         "\n\n" + context.getString(R.string.keyboard_preview_qwerty_help,
                             state(AppPreference.qwerty_show_number_buttons == true), state(AppPreference.qwerty_show_cursor_buttons == true),
                             state(AppPreference.qwerty_glide_input_preference))
                     } else "") +
                     (if (target.type == KeyboardType.ROMAJI) "\n\n" + context.getString(R.string.keyboard_preview_romaji_help) else "") +
+                    (if (target.type == KeyboardType.QWERTY_MODELESS) "\n\n" + context.getString(R.string.keyboard_preview_qwerty_modeless_help) else "") +
                     "\n\n" + context.getString(R.string.keyboard_preview_details_note)
                 setPadding(0, dp(16), 0, dp(16))
             })

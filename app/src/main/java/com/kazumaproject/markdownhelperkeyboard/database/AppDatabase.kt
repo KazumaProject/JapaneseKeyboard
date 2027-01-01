@@ -57,6 +57,8 @@ import com.kazumaproject.markdownhelperkeyboard.user_dictionary.database.UserWor
 import com.kazumaproject.markdownhelperkeyboard.user_template.database.UserTemplate
 import com.kazumaproject.markdownhelperkeyboard.user_template.database.UserTemplateDao
 import com.kazumaproject.markdownhelperkeyboard.zeroquery.custom.CustomZeroQueryDao
+import com.kazumaproject.markdownhelperkeyboard.romaji_english_boundary.database.RomajiEnglishBoundaryRule
+import com.kazumaproject.markdownhelperkeyboard.romaji_english_boundary.database.RomajiEnglishBoundaryRuleDao
 import com.kazumaproject.markdownhelperkeyboard.zeroquery.custom.CustomZeroQueryEntry
 
 @Database(
@@ -90,8 +92,9 @@ import com.kazumaproject.markdownhelperkeyboard.zeroquery.custom.CustomZeroQuery
         SumireSpecialKeyPlacementOverrideEntity::class,
         CustomZeroQueryEntry::class,
         TextMacro::class,
+        RomajiEnglishBoundaryRule::class,
     ],
-    version = 58,
+    version = 59,
     exportSchema = false
 )
 @TypeConverters(
@@ -122,8 +125,31 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun sumireSpecialKeyPlacementOverrideDao(): SumireSpecialKeyPlacementOverrideDao
     abstract fun customZeroQueryDao(): CustomZeroQueryDao
     abstract fun textMacroDao(): TextMacroDao
+    abstract fun romajiEnglishBoundaryRuleDao(): RomajiEnglishBoundaryRuleDao
 
     companion object {
+        val MIGRATION_58_59 = object : Migration(58, 59) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `romaji_english_boundary_rule` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `word` TEXT NOT NULL,
+                        `targetLang` TEXT NOT NULL,
+                        `strength` TEXT NOT NULL,
+                        `scope` TEXT NOT NULL,
+                        `softDelta` REAL NOT NULL,
+                        `canonicalDisplay` TEXT NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_romaji_english_boundary_rule_word` ON `romaji_english_boundary_rule` (`word`)"
+                )
+            }
+        }
+
         val MIGRATION_57_58 = object : Migration(57, 58) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

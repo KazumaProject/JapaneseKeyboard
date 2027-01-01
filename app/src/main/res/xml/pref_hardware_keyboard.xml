@@ -12,6 +12,17 @@
             android:title="@string/physical_keyboard_input_mode_title"
             app:useSimpleSummaryProvider="true" />
 
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="physical_keyboard_modeless_preference"
+            android:summary="@string/physical_keyboard_modeless_summary"
+            android:title="@string/physical_keyboard_modeless_title" />
+
+        <Preference
+            android:key="physical_keyboard_boundary_rules_preference"
+            android:summary="@string/romaji_english_boundary_rules_summary"
+            android:title="@string/romaji_english_boundary_rules_title" />
+
         <ListPreference
             android:defaultValue="bottom"
             android:entries="@array/physical_toolbar_style_entries"

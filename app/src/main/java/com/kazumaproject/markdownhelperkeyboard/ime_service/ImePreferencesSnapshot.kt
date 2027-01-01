@@ -252,6 +252,10 @@ data class ImePreferencesSnapshot(
     val reconversionEnabled: Boolean,
     val conversionKeySwipePreference: Boolean,
     val physicalKeyboardInputMode: String,
+    val physicalKeyboardModelessPreference: Boolean = false,
+    val qwertyModelessCanonicalCasingPreference: Boolean = true,
+    val qwertyModelessTop2CandidatesPreference: Boolean = true,
+    val qwertyModelessSpaceBehaviorPreference: String = "smart_space",
     val switchQWERTYPassword: Boolean,
     val landscapeForceQwertyPreference: Boolean,
     val landscapeForceQwertyRomajiPreference: Boolean,
@@ -689,6 +693,10 @@ data class ImePreferencesSnapshot(
                 conversionKeySwipePreference =
                     appPreference.conversion_key_swipe_cursor_move_preference,
                 physicalKeyboardInputMode = appPreference.physical_keyboard_input_mode_preference,
+                physicalKeyboardModelessPreference = appPreference.physical_keyboard_modeless_preference,
+                qwertyModelessCanonicalCasingPreference = appPreference.qwerty_modeless_canonical_casing_preference,
+                qwertyModelessTop2CandidatesPreference = appPreference.qwerty_modeless_top2_candidates_preference,
+                qwertyModelessSpaceBehaviorPreference = appPreference.qwerty_modeless_space_behavior_preference,
                 switchQWERTYPassword = appPreference.switch_qwerty_password ?: false,
                 landscapeForceQwertyPreference =
                     appPreference.landscape_force_qwerty_preference,

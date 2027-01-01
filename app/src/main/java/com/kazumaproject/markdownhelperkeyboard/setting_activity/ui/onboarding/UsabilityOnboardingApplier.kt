@@ -92,7 +92,7 @@ internal class UsabilityOnboardingApplier(
         val primaryHeightTarget = when (currentKeyboards.firstOrNull()) {
             KeyboardType.ADAPTIVE_TENKEY -> KeyboardSurfaceSizeTarget.ADAPTIVE_TENKEY
             KeyboardType.ADAPTIVE_QWERTY -> KeyboardSurfaceSizeTarget.ADAPTIVE_QWERTY
-            KeyboardType.QWERTY -> KeyboardSurfaceSizeTarget.QWERTY
+            KeyboardType.QWERTY, KeyboardType.QWERTY_MODELESS -> KeyboardSurfaceSizeTarget.QWERTY
             KeyboardType.ROMAJI -> KeyboardSurfaceSizeTarget.ROMAJI
             KeyboardType.SUMIRE -> KeyboardSurfaceSizeTarget.SUMIRE
             KeyboardType.GOJUON -> KeyboardSurfaceSizeTarget.GOJUON

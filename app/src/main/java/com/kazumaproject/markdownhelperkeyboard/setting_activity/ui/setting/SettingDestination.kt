@@ -127,6 +127,8 @@ object SettingDestinations {
         "candidate_indicator_style_settings",
         "candidate_order_override_preference",
         "ng_word_preference",
+        "romaji_english_boundary_rules_preference",
+        "physical_keyboard_boundary_rules_preference",
         "physical_keyboard_shortcut_setting_preference",
         "sumire_special_key_editor_preference",
         "flick_sensitivity_studio_preference",
@@ -640,6 +642,8 @@ object SettingDestinations {
         "n_gram_rule_preference",
         "candidate_order_override_preference",
         "ng_word_preference",
+        "romaji_english_boundary_rules_preference",
+        "physical_keyboard_boundary_rules_preference",
         "learn_dictionary_strength_preference",
         "incognito_mode_detection_preference",
         "show_learned_candidates_in_incognito_preference",
@@ -1145,6 +1149,7 @@ object SettingDestinations {
             "setting_route_qwerty_preferences" -> R.id.qwertyPreferenceFragment
             "setting_route_qwerty_english_preferences" -> R.id.qwertyEnglishPreferenceFragment
             "setting_route_qwerty_romaji_preferences" -> R.id.qwertyRomajiPreferenceFragment
+            "setting_route_qwerty_modeless_preferences" -> R.id.qwertyModelessPreferenceFragment
             "setting_route_sumire_preferences" -> R.id.sumirePreferenceFragment
             "setting_route_custom_keyboard_preferences" -> R.id.customKeyboardPreferenceFragment
             "setting_route_tablet_preferences" -> R.id.tabletPreferenceFragment

@@ -328,4 +328,9 @@
         <item>@string/committed_preedit_enter_behavior_commit</item>
         <item>@string/committed_preedit_enter_behavior_swipe</item>
     </string-array>
+
+    <string-array name="qwerty_modeless_space_behavior_entries">
+        <item>@string/qwerty_modeless_space_behavior_smart_space</item>
+        <item>@string/qwerty_modeless_space_behavior_convert</item>
+    </string-array>
 </resources>

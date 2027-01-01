@@ -20,6 +20,8 @@ add_library(converter_native SHARED
     session_native.cpp
     system_ngram_native.cpp
     zero_query_category.cpp
+    romaji_english_boundary_native.cpp
+    romaji_english_boundary_jni.cpp
     converter_jni.cpp
 )
 

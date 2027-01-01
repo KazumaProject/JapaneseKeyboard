@@ -267,15 +267,20 @@ internal class KeyboardPreviewView(
         previewInputMode = when (bodyType) {
             KeyboardType.QWERTY -> if (numberProxy) InputMode.ModeNumber else InputMode.ModeEnglish
             KeyboardType.ROMAJI -> target.inputMode ?: if (AppPreference.qwerty_romaji_initial_input_mode_preference == "english") InputMode.ModeEnglish else InputMode.ModeJapanese
+            KeyboardType.QWERTY_MODELESS -> InputMode.ModeJapanese
             else -> inputMode
         }
-        val sizeTarget = KeyboardSurfaceSizeTarget.entries.firstOrNull { it.name == bodyType.name }
-            ?: KeyboardSurfaceSizeTarget.TENKEY
+        val sizeTarget = if (bodyType == KeyboardType.QWERTY_MODELESS) {
+            KeyboardSurfaceSizeTarget.QWERTY
+        } else {
+            KeyboardSurfaceSizeTarget.entries.firstOrNull { it.name == bodyType.name }
+                ?: KeyboardSurfaceSizeTarget.TENKEY
+        }
         val baseSize = forcedSize ?: sizeOverride ?: KeyboardSurfaceSizePreferences(prefs).read(
             sizeTarget, landscape)
         val size = baseSize.copy(widthPercent = widthOverride ?: baseSize.widthPercent, positionEnd = alignEndOverride ?: baseSize.positionEnd)
         val geometry = if (forcedSize != null) KeyboardGeometryPreference() else geometryOverride ?: KeyboardGeometryPreferences(prefs).read(when (bodyType) {
-            KeyboardType.QWERTY, KeyboardType.ROMAJI -> GeometryKeyboard.QWERTY
+            KeyboardType.QWERTY, KeyboardType.ROMAJI, KeyboardType.QWERTY_MODELESS -> GeometryKeyboard.QWERTY
             KeyboardType.SUMIRE -> GeometryKeyboard.SUMIRE
             else -> GeometryKeyboard.TENKEY
         }, landscape)
@@ -304,11 +309,12 @@ internal class KeyboardPreviewView(
                 setSideKeyEnterDrawable(ContextCompat.getDrawable(ctx, com.kazumaproject.core.R.drawable.baseline_keyboard_return_24))
             }
             KeyboardType.GOJUON -> binding.inflateGojuonView().apply { style.apply(this); ModeKeySizing.applyGojuon(this); currentInputMode.set(inputMode); resetLayout() }
-            KeyboardType.QWERTY, KeyboardType.ROMAJI -> binding.inflateQwertyView().apply {
+            KeyboardType.QWERTY, KeyboardType.ROMAJI, KeyboardType.QWERTY_MODELESS -> binding.inflateQwertyView().apply {
                 style.apply(this)
                 KeyboardKeyPresentation.qwerty(this)
                 qwertyNumberRowOverride?.let(::updateNumberKeyState)
-                val japanese = bodyType == KeyboardType.ROMAJI && previewInputMode != InputMode.ModeEnglish
+                val japanese = (bodyType == KeyboardType.ROMAJI && previewInputMode != InputMode.ModeEnglish) ||
+                    bodyType == KeyboardType.QWERTY_MODELESS
                 val useJapaneseLabels = japanese || AppPreference.qwerty_english_japanese_key_labels_preference
                 if (japanese) setRomajiKeyboard(EditorEnterPolicy.label(EditorEnterAction.Enter, true))
                 else resetQWERTYKeyboard(EditorEnterPolicy.label(EditorEnterAction.Enter, useJapaneseLabels))

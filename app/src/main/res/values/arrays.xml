@@ -520,4 +520,14 @@
         <item>24</item>
         <item>32</item>
     </string-array>
+
+    <string-array name="qwerty_modeless_space_behavior_entries">
+        <item>@string/qwerty_modeless_space_behavior_smart_space</item>
+        <item>@string/qwerty_modeless_space_behavior_convert</item>
+    </string-array>
+
+    <string-array name="qwerty_modeless_space_behavior_values">
+        <item>smart_space</item>
+        <item>convert</item>
+    </string-array>
 </resources>

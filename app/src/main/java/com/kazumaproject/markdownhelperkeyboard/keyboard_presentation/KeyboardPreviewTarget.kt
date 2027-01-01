@@ -72,6 +72,7 @@ internal fun keyboardSettingsDestination(type: KeyboardType): Int = when (type) 
     KeyboardType.SUMIRE -> R.id.sumirePreferenceFragment
     KeyboardType.QWERTY -> R.id.qwertyEnglishPreferenceFragment
     KeyboardType.ROMAJI -> R.id.qwertyRomajiPreferenceFragment
+    KeyboardType.QWERTY_MODELESS -> R.id.qwertyModelessPreferenceFragment
     KeyboardType.ADAPTIVE_QWERTY -> R.id.fitQwertyPreferenceFragment
     KeyboardType.CUSTOM -> R.id.customKeyboardPreferenceFragment
     KeyboardType.SPLIT -> R.id.splitKeyboardPreferenceFragment

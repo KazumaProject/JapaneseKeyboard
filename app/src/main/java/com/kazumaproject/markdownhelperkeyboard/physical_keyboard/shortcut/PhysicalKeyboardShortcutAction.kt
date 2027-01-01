@@ -19,6 +19,7 @@ enum class PhysicalKeyboardShortcutAction(
         setOf(PhysicalKeyboardShortcutContext.ANY, PhysicalKeyboardShortcutContext.COMPOSITION)
     ),
     CYCLE_INPUT_MODE("cycle_input_mode", R.string.physical_keyboard_shortcut_action_cycle_input_mode, setOf(PhysicalKeyboardShortcutContext.ANY, PhysicalKeyboardShortcutContext.COMPOSITION)),
+    TOGGLE_MODELESS("toggle_modeless", R.string.physical_keyboard_shortcut_action_toggle_modeless, setOf(PhysicalKeyboardShortcutContext.ANY, PhysicalKeyboardShortcutContext.COMPOSITION)),
     CONVERT("convert", R.string.physical_keyboard_shortcut_action_convert, setOf(PhysicalKeyboardShortcutContext.COMPOSITION)),
     COMMIT(
         "commit",

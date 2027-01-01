@@ -47,5 +47,6 @@
     <string name="settings_keyboard_tenkey">Kana (12 keys)</string>
     <string name="settings_keyboard_qwerty">QWERTY (English)</string>
     <string name="settings_keyboard_romaji">QWERTY (Romaji)</string>
+    <string name="settings_keyboard_qwerty_modeless">QWERTY (Modeless)</string>
     <string name="settings_keyboard_sumire">Sumire input</string>
 </resources>

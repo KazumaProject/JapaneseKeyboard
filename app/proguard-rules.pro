@@ -73,3 +73,6 @@
 
 # Pure-C++ ARM NEON JNI engine used by the offline KanaTypoCorrector.
 -keep class com.kazumaproject.markdownhelperkeyboard.kana_typo.KanaTypoNativeEngine { *; }
+
+# Pure-C++ JNI engine used by the offline modeless Romaji/English boundary detector.
+-keep class com.kazumaproject.markdownhelperkeyboard.romaji_english_boundary.RomajiEnglishBoundaryNative { *; }

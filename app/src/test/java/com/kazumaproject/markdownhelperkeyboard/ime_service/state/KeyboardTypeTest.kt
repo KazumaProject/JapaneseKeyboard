@@ -13,5 +13,6 @@ class KeyboardTypeTest {
         assertTrue(KeyboardType.CUSTOM.isTenKeyFamily)
         assertFalse(KeyboardType.QWERTY.isTenKeyFamily)
         assertFalse(KeyboardType.ROMAJI.isTenKeyFamily)
+        assertFalse(KeyboardType.QWERTY_MODELESS.isTenKeyFamily)
     }
 }

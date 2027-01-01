@@ -1,7 +1,7 @@
 package com.kazumaproject.markdownhelperkeyboard.ime_service.state
 
 enum class KeyboardType {
-    TENKEY, ADAPTIVE_TENKEY, GOJUON, SUMIRE, QWERTY, ROMAJI, ADAPTIVE_QWERTY, CUSTOM, SPLIT, MORSE, VOICE
+    TENKEY, ADAPTIVE_TENKEY, GOJUON, SUMIRE, QWERTY, ROMAJI, QWERTY_MODELESS, ADAPTIVE_QWERTY, CUSTOM, SPLIT, MORSE, VOICE
 }
 
 val KeyboardType.isTenKeyFamily: Boolean
@@ -15,6 +15,7 @@ val KeyboardType.isTenKeyFamily: Boolean
 
         KeyboardType.QWERTY,
         KeyboardType.ROMAJI,
+        KeyboardType.QWERTY_MODELESS,
         KeyboardType.ADAPTIVE_QWERTY,
         KeyboardType.SPLIT,
         KeyboardType.VOICE -> false

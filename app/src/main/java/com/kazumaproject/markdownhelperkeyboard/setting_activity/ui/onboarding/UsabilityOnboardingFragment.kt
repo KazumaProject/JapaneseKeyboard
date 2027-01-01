@@ -1016,6 +1016,7 @@ class UsabilityOnboardingFragment : Fragment() {
         KeyboardType.ADAPTIVE_TENKEY -> R.string.onboarding_kb_fit_tenkey_desc
         KeyboardType.QWERTY -> R.string.onboarding_kb_qwerty_desc
         KeyboardType.ROMAJI -> R.string.onboarding_kb_romaji_desc
+        KeyboardType.QWERTY_MODELESS -> R.string.onboarding_kb_qwerty_modeless_desc
         KeyboardType.ADAPTIVE_QWERTY -> R.string.onboarding_kb_fit_qwerty_desc
         KeyboardType.SUMIRE -> R.string.onboarding_kb_sumire_desc
         KeyboardType.GOJUON -> R.string.onboarding_kb_gojuon_desc

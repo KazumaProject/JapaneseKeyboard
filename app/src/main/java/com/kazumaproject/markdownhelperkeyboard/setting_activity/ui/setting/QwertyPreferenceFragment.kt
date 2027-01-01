@@ -217,3 +217,17 @@ class QwertyEnglishPreferenceFragment : QwertyPreferenceFragment() {
 class QwertyRomajiPreferenceFragment : QwertyPreferenceFragment() {
     override val preferenceResource: Int = R.xml.pref_qwerty_romaji
 }
+
+@AndroidEntryPoint
+class QwertyModelessPreferenceFragment : QwertyPreferenceFragment() {
+    override val preferenceResource: Int = R.xml.pref_qwerty_modeless
+
+    override fun onPreferencesReady(savedInstanceState: Bundle?, rootKey: String?) {
+        super.onPreferencesReady(savedInstanceState, rootKey)
+        findPreference<Preference>("romaji_english_boundary_rules_preference")
+            ?.setOnPreferenceClickListener {
+                navigateSafely(R.id.romajiEnglishBoundaryRuleFragment)
+                true
+            }
+    }
+}

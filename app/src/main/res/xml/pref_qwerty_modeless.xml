@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory android:title="@string/qwerty_modeless_category_title">
+        <Preference
+            android:key="romaji_english_boundary_rules_preference"
+            android:summary="@string/romaji_english_boundary_rules_summary"
+            android:title="@string/romaji_english_boundary_rules_title" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="qwerty_modeless_canonical_casing_preference"
+            android:summary="@string/qwerty_modeless_canonical_casing_summary"
+            android:title="@string/qwerty_modeless_canonical_casing_title" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="true"
+            android:key="qwerty_modeless_top2_candidates_preference"
+            android:summary="@string/qwerty_modeless_top2_candidates_summary"
+            android:title="@string/qwerty_modeless_top2_candidates_title" />
+
+        <ListPreference
+            android:defaultValue="smart_space"
+            android:entries="@array/qwerty_modeless_space_behavior_entries"
+            android:entryValues="@array/qwerty_modeless_space_behavior_values"
+            android:key="qwerty_modeless_space_behavior_preference"
+            android:title="@string/qwerty_modeless_space_behavior_title"
+            app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/qwerty_modeless_shared_category_title">
+        <Preference
+            android:key="qwerty_gap_preference"
+            android:summary="@string/qwerty_gap_summary"
+            android:title="@string/qwerty_gap_title" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="qwerty_romaji_zenkaku_space_preference"
+            android:summary="@string/qwerty_romaji_zenkaku_space_preference_summary"
+            android:title="@string/qwerty_romaji_zenkaku_space_preference_title" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="qwerty_romaji_hankaku_number_preference"
+            android:summary="@string/qwerty_romaji_hankaku_number_preference_summary"
+            android:title="@string/qwerty_romaji_hankaku_number_preference_title" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="qwerty_romaji_hankaku_symbol_preference"
+            android:summary="@string/qwerty_romaji_hankaku_symbol_preference_summary"
+            android:title="@string/qwerty_romaji_hankaku_symbol_preference_title" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="qwerty_show_keymap_symbols_romaji_preference"
+            android:summaryOff="@string/qwerty_keymap_preference_summary_off"
+            android:summaryOn="@string/qwerty_keymap_preference_summary_on"
+            android:title="@string/qwerty_keymap_symbol_preference" />
+
+        <SwitchPreferenceCompat
+            android:defaultValue="false"
+            android:key="qwerty_romaji_space_flick_preference"
+            android:summary="@string/qwerty_romaji_space_flick_summary"
+            android:title="@string/space_flick_preference_title" />
+    </PreferenceCategory>
+</PreferenceScreen>

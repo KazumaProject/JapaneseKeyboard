@@ -32,7 +32,7 @@ enum class KeyboardLayoutEditTarget {
 
     companion object {
         fun from(mode: TenKeyQWERTYMode, customNumberLayout: Boolean = false): KeyboardLayoutEditTarget = when (mode) {
-            TenKeyQWERTYMode.TenKeyQWERTY -> QwertyFamily
+            TenKeyQWERTYMode.TenKeyQWERTY, TenKeyQWERTYMode.TenKeyQWERTYModeless -> QwertyFamily
             TenKeyQWERTYMode.TenKeyQWERTYRomaji -> Romaji
             TenKeyQWERTYMode.AdaptiveTenKey -> AdaptiveTenKey
             TenKeyQWERTYMode.AdaptiveQwerty -> AdaptiveQwerty

@@ -1013,6 +1013,18 @@ object AppPreference {
     private val PHYSICAL_KEYBOARD_INPUT_MODE_PREFERENCE =
         Pair("physical_keyboard_input_mode_preference", "romaji")
 
+    private val PHYSICAL_KEYBOARD_MODELESS_PREFERENCE =
+        Pair("physical_keyboard_modeless_preference", false)
+
+    private val QWERTY_MODELESS_CANONICAL_CASING_PREFERENCE =
+        Pair("qwerty_modeless_canonical_casing_preference", true)
+
+    private val QWERTY_MODELESS_TOP2_CANDIDATES_PREFERENCE =
+        Pair("qwerty_modeless_top2_candidates_preference", true)
+
+    private val QWERTY_MODELESS_SPACE_BEHAVIOR_PREFERENCE =
+        Pair("qwerty_modeless_space_behavior_preference", "smart_space")
+
     private val ROMAJI_MAP_DATA_VERSION = Pair("romaji_map_data_version", 0)
 
     private val QWERTY_ROMAJI_SHIFT_CONVERSION_PREFERENCE =
@@ -5087,6 +5099,42 @@ object AppPreference {
         ) ?: PHYSICAL_KEYBOARD_INPUT_MODE_PREFERENCE.second
         set(value) = preferences.edit {
             it.putString(PHYSICAL_KEYBOARD_INPUT_MODE_PREFERENCE.first, value)
+        }
+
+    var physical_keyboard_modeless_preference: Boolean
+        get() = preferences.getBoolean(
+            PHYSICAL_KEYBOARD_MODELESS_PREFERENCE.first,
+            PHYSICAL_KEYBOARD_MODELESS_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(PHYSICAL_KEYBOARD_MODELESS_PREFERENCE.first, value)
+        }
+
+    var qwerty_modeless_canonical_casing_preference: Boolean
+        get() = preferences.getBoolean(
+            QWERTY_MODELESS_CANONICAL_CASING_PREFERENCE.first,
+            QWERTY_MODELESS_CANONICAL_CASING_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(QWERTY_MODELESS_CANONICAL_CASING_PREFERENCE.first, value)
+        }
+
+    var qwerty_modeless_top2_candidates_preference: Boolean
+        get() = preferences.getBoolean(
+            QWERTY_MODELESS_TOP2_CANDIDATES_PREFERENCE.first,
+            QWERTY_MODELESS_TOP2_CANDIDATES_PREFERENCE.second
+        )
+        set(value) = preferences.edit {
+            it.putBoolean(QWERTY_MODELESS_TOP2_CANDIDATES_PREFERENCE.first, value)
+        }
+
+    var qwerty_modeless_space_behavior_preference: String
+        get() = preferences.getString(
+            QWERTY_MODELESS_SPACE_BEHAVIOR_PREFERENCE.first,
+            QWERTY_MODELESS_SPACE_BEHAVIOR_PREFERENCE.second
+        ) ?: QWERTY_MODELESS_SPACE_BEHAVIOR_PREFERENCE.second
+        set(value) = preferences.edit {
+            it.putString(QWERTY_MODELESS_SPACE_BEHAVIOR_PREFERENCE.first, value)
         }
 
     var romaji_map_data_version: Int

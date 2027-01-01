@@ -199,6 +199,7 @@ fun Context.getKeyboardDisplayName(keyboardType: KeyboardType): String = getStri
     KeyboardType.GOJUON -> R.string.keyboard_type_gojuon
     KeyboardType.QWERTY -> R.string.settings_keyboard_qwerty
     KeyboardType.ROMAJI -> R.string.settings_keyboard_romaji
+    KeyboardType.QWERTY_MODELESS -> R.string.settings_keyboard_qwerty_modeless
     KeyboardType.ADAPTIVE_QWERTY -> R.string.fit_qwerty_title
     KeyboardType.SUMIRE -> R.string.settings_keyboard_sumire
     KeyboardType.CUSTOM -> R.string.category_custom_keyboard_title

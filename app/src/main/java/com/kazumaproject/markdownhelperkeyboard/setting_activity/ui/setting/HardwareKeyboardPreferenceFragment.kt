@@ -32,6 +32,7 @@ class HardwareKeyboardPreferenceFragment : AsyncPreferenceFragment() {
         }
 
     override fun onPreferencesReady(savedInstanceState: Bundle?, rootKey: String?) {
+        setupModelessPreferences()
         setupShortcutPreference()
         val style = findPreference<ListPreference>(PhysicalToolbarSettings.STYLE_KEY)
         val mode = findPreference<SwitchPreferenceCompat>(PhysicalToolbarSettings.MODE_KEY)
@@ -72,6 +73,28 @@ class HardwareKeyboardPreferenceFragment : AsyncPreferenceFragment() {
                 }
                 true
             }
+        }
+    }
+
+    private fun setupModelessPreferences() {
+        val inputModePref = findPreference<ListPreference>("physical_keyboard_input_mode_preference")
+        val modelessToggle = findPreference<SwitchPreferenceCompat>("physical_keyboard_modeless_preference")
+        val rulesPref = findPreference<Preference>("physical_keyboard_boundary_rules_preference")
+
+        fun updateModelessEnabled(modeValue: String?) {
+            val isRomaji = modeValue != "kana"
+            modelessToggle?.isEnabled = isRomaji
+            rulesPref?.isEnabled = isRomaji
+        }
+
+        updateModelessEnabled(inputModePref?.value)
+        inputModePref?.setOnPreferenceChangeListener { _, newValue ->
+            updateModelessEnabled(newValue as? String)
+            true
+        }
+        rulesPref?.setOnPreferenceClickListener {
+            navigateSafely(R.id.romajiEnglishBoundaryRuleFragment)
+            true
         }
     }
 

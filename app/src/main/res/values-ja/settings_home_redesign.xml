@@ -47,5 +47,6 @@
     <string name="settings_keyboard_tenkey">かな（12キー）</string>
     <string name="settings_keyboard_qwerty">QWERTY（英字）</string>
     <string name="settings_keyboard_romaji">QWERTY（ローマ字）</string>
+    <string name="settings_keyboard_qwerty_modeless">QWERTY（モードレス）</string>
     <string name="settings_keyboard_sumire">スミレ入力</string>
 </resources>

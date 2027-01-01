@@ -87,6 +87,7 @@ import com.kazumaproject.markdownhelperkeyboard.ng_word.database.NgWordDao
 import com.kazumaproject.markdownhelperkeyboard.ngram_rule.NgramRuleScorerManager
 import com.kazumaproject.markdownhelperkeyboard.ngram_rule.database.NgramRuleDao
 import com.kazumaproject.markdownhelperkeyboard.physical_keyboard.shortcut.database.PhysicalKeyboardShortcutDao
+import com.kazumaproject.markdownhelperkeyboard.romaji_english_boundary.database.RomajiEnglishBoundaryRuleDao
 import com.kazumaproject.markdownhelperkeyboard.repository.RomajiMapRepository
 import com.kazumaproject.markdownhelperkeyboard.setting_activity.AppPreference
 import com.kazumaproject.markdownhelperkeyboard.short_cut.database.ShortcutDao
@@ -179,6 +180,7 @@ object AppModule {
             AppDatabase.MIGRATION_55_56,
             AppDatabase.MIGRATION_56_57,
             AppDatabase.MIGRATION_57_58,
+            AppDatabase.MIGRATION_58_59,
         )
         .build()
 
@@ -209,6 +211,11 @@ object AppModule {
     @Singleton
     @Provides
     fun providesTextMacroDao(db: AppDatabase): TextMacroDao = db.textMacroDao()
+
+    @Singleton
+    @Provides
+    fun providesRomajiEnglishBoundaryRuleDao(db: AppDatabase): RomajiEnglishBoundaryRuleDao =
+        db.romajiEnglishBoundaryRuleDao()
 
     @Singleton
     @Provides

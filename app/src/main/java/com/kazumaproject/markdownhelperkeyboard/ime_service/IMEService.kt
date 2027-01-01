@@ -483,6 +483,13 @@ import com.kazumaproject.markdownhelperkeyboard.physical_keyboard.shortcut.Physi
 import com.kazumaproject.markdownhelperkeyboard.physical_keyboard.shortcut.PhysicalKeyboardShortcutContext
 import com.kazumaproject.markdownhelperkeyboard.physical_keyboard.shortcut.PhysicalShortcutMatcher
 import com.kazumaproject.markdownhelperkeyboard.physical_keyboard.shortcut.database.PhysicalKeyboardShortcutItem
+import com.kazumaproject.markdownhelperkeyboard.romaji_english_boundary.BoundaryDynamicRule
+import com.kazumaproject.markdownhelperkeyboard.romaji_english_boundary.BoundarySpanLang
+import com.kazumaproject.markdownhelperkeyboard.romaji_english_boundary.ModelessQwertyCandidateCoordinator
+import com.kazumaproject.markdownhelperkeyboard.romaji_english_boundary.ModelessQwertyCompositionSession
+import com.kazumaproject.markdownhelperkeyboard.romaji_english_boundary.RomajiEnglishBoundaryEngine
+import com.kazumaproject.markdownhelperkeyboard.romaji_english_boundary.RomajiEnglishBoundaryRuleRepository
+import com.kazumaproject.markdownhelperkeyboard.romaji_english_boundary.database.RomajiEnglishBoundaryRule
 import com.kazumaproject.markdownhelperkeyboard.repository.CandidateOrderOverrideRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.ClickedSymbolRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.ClipboardHistoryRepository
@@ -635,6 +642,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         data class CustomPrompt(
             val template: GemmaPromptTemplate
         ) : CandidateLongPressAction()
+
+        data class RegisterBoundaryRuleEn(val word: String) : CandidateLongPressAction()
+        data class RegisterBoundaryRuleRo(val word: String) : CandidateLongPressAction()
 
         object Close : CandidateLongPressAction()
     }
@@ -799,6 +809,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
     @Inject
     lateinit var physicalKeyboardShortcutRepository: PhysicalKeyboardShortcutRepository
+
+    @Inject
+    lateinit var romajiEnglishBoundaryRuleRepository: RomajiEnglishBoundaryRuleRepository
 
     @Inject
     lateinit var clipboardUtil: ClipboardUtil
@@ -3849,6 +3862,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         preservePreEditOnNextSelectionUpdate = null
         romajiConverter?.clear()
         pendingLiteralRomajiAppend = null
+        modelessSession.clear()
+        modelessSessionLeftContext = ""
         composingRomajiTracker.clear()
         clearFunctionKeyConversionSource()
         latestBunsetsuConversionSnapshot = null
@@ -4874,6 +4889,18 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
     private var physicalKeyboardInputMode: PhysicalKeyboardInputMode =
         PhysicalKeyboardInputMode.ROMAJI
+    private var physicalKeyboardModelessPreference: Boolean = false
+    private var qwertyModelessCanonicalCasingPreference: Boolean = true
+    private var qwertyModelessTop2CandidatesPreference: Boolean = true
+    private var qwertyModelessSpaceBehaviorPreference: String = "smart_space"
+    private val romajiEnglishBoundaryEngine = RomajiEnglishBoundaryEngine()
+    private val modelessSession = ModelessQwertyCompositionSession()
+    private var modelessSessionLeftContext: String = ""
+    private val boundaryLifecycleLock = Any()
+    @Volatile
+    private var boundaryDestroyed: Boolean = false
+    private var boundaryEngineWarmupJob: Job? = null
+    private var boundaryRulesJob: Job? = null
     private var physicalKeyboardShortcuts: List<PhysicalKeyboardShortcutItem> = emptyList()
 
     private var isDefaultRomajiHenkanMap = false
@@ -5329,6 +5356,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         KeyboardType.GOJUON -> TenKeyQWERTYMode.Gojuon
         KeyboardType.QWERTY -> TenKeyQWERTYMode.TenKeyQWERTY
         KeyboardType.ROMAJI -> TenKeyQWERTYMode.TenKeyQWERTYRomaji
+        KeyboardType.QWERTY_MODELESS -> TenKeyQWERTYMode.TenKeyQWERTYModeless
         KeyboardType.SUMIRE -> TenKeyQWERTYMode.Sumire
         KeyboardType.CUSTOM -> TenKeyQWERTYMode.Custom
         KeyboardType.VOICE -> TenKeyQWERTYMode.Voice
@@ -5499,6 +5527,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         selection.type == KeyboardType.ROMAJI &&
                                 defaultInputModeFor(currentInputType) == InputMode.ModeJapanese ->
                             initialRomajiInputMode()
+                        selection.type == KeyboardType.QWERTY_MODELESS ->
+                            InputMode.ModeJapanese
                         else -> defaultInputModeFor(currentInputType)
                     }
                     val initialMode = when {
@@ -5518,7 +5548,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         keyboardTrialTarget?.customDirectMode ?: resolveInitialCustomKeyboardDirectMode(it)
                     } ?: false
                     val state = SplitInputState(slot, selection, binding, adapter, initialMode,
-                        initialInputMode, (selection.type == KeyboardType.ROMAJI || selection.type == KeyboardType.ADAPTIVE_QWERTY) &&
+                        initialInputMode, (selection.type == KeyboardType.ROMAJI || selection.type == KeyboardType.QWERTY_MODELESS || selection.type == KeyboardType.ADAPTIVE_QWERTY) &&
                             initialInputMode == InputMode.ModeJapanese,
                         customMode = initialInputMode.toSumireKeyboardInputMode(),
                         customRomaji = initialCustomRomaji,
@@ -6095,6 +6125,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     override fun onCreate() {
         super.onCreate()
         observeRomajiMaps()
+        startBoundaryEngineAndRules()
         localFontScope.launch {
             runCatching { localFontRepository.loadIfNeeded() }
                 .onFailure { Timber.w(it, "Unable to restore the saved local keyboard font") }
@@ -7447,7 +7478,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             syncSplitPresentation()
         } else if (
             (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY ||
-                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) &&
+                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
+                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless) &&
             currentInputModeForSession != InputMode.ModeJapanese
         ) {
             val (_, returnLabel) = currentQwertySpaceAndEnterLabels(japanese = false)
@@ -8140,6 +8172,21 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         conversionKeySwipePreference = preferences.conversionKeySwipePreference
         physicalKeyboardInputMode =
             PhysicalKeyboardInputMode.fromPreferenceValue(preferences.physicalKeyboardInputMode)
+        val previousPhysicalModeless = physicalKeyboardModelessPreference
+        physicalKeyboardModelessPreference = preferences.physicalKeyboardModelessPreference
+        qwertyModelessCanonicalCasingPreference = preferences.qwertyModelessCanonicalCasingPreference
+        qwertyModelessTop2CandidatesPreference = preferences.qwertyModelessTop2CandidatesPreference
+        qwertyModelessSpaceBehaviorPreference = preferences.qwertyModelessSpaceBehaviorPreference
+        if (previousPhysicalModeless != physicalKeyboardModelessPreference &&
+            hasHardwareKeyboardConnected == true
+        ) {
+            val modeText = currentPhysicalModeIndicatorText()
+            floatingDockView?.setText(modeText)
+            floatingPhysicalToolbarView?.render(
+                PhysicalToolbarSettings.read(runtimeInputSharedPreferences),
+                modeText,
+            )
+        }
         _keyboardFloatingMode.update { preferences.isKeyboardFloatingMode }
         switchQWERTYPassword = preferences.switchQWERTYPassword
         landscapeForceQwertyPreference = preferences.landscapeForceQwertyPreference
@@ -10748,6 +10795,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         com.kazumaproject.markdownhelperkeyboard.keyboard_presentation.KeyboardLayoutInflation.clear(this)
         kanaKanjiEngineLoadJob?.cancel()
         kanaKanjiEngineLoadJob = null
+        synchronized(boundaryLifecycleLock) {
+            boundaryDestroyed = true
+        }
+        boundaryEngineWarmupJob?.cancel()
+        boundaryEngineWarmupJob = null
+        boundaryRulesJob?.cancel()
+        boundaryRulesJob = null
+        modelessSession.clear()
+        modelessSessionLeftContext = ""
+        romajiEnglishBoundaryEngine.close()
         kanaKanjiEngineActivationJob?.cancel()
         kanaKanjiEngineActivationJob = null
         dictionaryOverrideApplyJob?.cancel()
@@ -11714,10 +11771,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         modeSwitchAwaitingCursorPosition = false
         floatingModeSwitchWindow?.dismiss()
         ensurePhysicalKeyboardPopupWindows()
-        val modeText = when (currentInputModeForSession) {
-            InputMode.ModeJapanese -> "あ"
-            InputMode.ModeEnglish, InputMode.ModeNumber -> "A"
-        }
+        val modeText = currentPhysicalModeIndicatorText()
         toolbar.render(settings, modeText)
         toolbar.measure(
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
@@ -11858,7 +11912,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val prefs = getKeyboardSizePreferences(mode)
         val screenWidth = resources.displayMetrics.widthPixels
         val usesQwertySize =
-            mode == TenKeyQWERTYMode.TenKeyQWERTY || mode == TenKeyQWERTYMode.TenKeyQWERTYRomaji
+            mode == TenKeyQWERTYMode.TenKeyQWERTY ||
+                mode == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
+                mode == TenKeyQWERTYMode.TenKeyQWERTYModeless
         val widthPref = if (usesQwertySize) prefs.qwertyWidthPref else prefs.widthPref
         return if (widthPref == 100) {
             ViewGroup.LayoutParams.MATCH_PARENT
@@ -11877,7 +11933,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val prefs = getKeyboardSizePreferences(mode)
         val availableWidth = resolveFloatingKeyboardAvailableWidthPx()
         val usesQwertySize =
-            mode == TenKeyQWERTYMode.TenKeyQWERTY || mode == TenKeyQWERTYMode.TenKeyQWERTYRomaji
+            mode == TenKeyQWERTYMode.TenKeyQWERTY ||
+                mode == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
+                mode == TenKeyQWERTYMode.TenKeyQWERTYModeless
         val widthPref = if (usesQwertySize) {
             prefs.qwertyWidthPref
         } else {
@@ -13099,6 +13157,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji -> {
                 if (currentQwertyRomajiModeForSession) VoiceInputLanguage.DEFAULT_TAG else englishTag
             }
+            qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless -> VoiceInputLanguage.DEFAULT_TAG
             else -> {
                 when (currentTenkeyInputMode(mainView)) {
                     InputMode.ModeJapanese -> VoiceInputLanguage.DEFAULT_TAG
@@ -15198,6 +15257,331 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     }
 
     // Observe once per service. Recreating the input view must not reset a pending consonant.
+    private fun startBoundaryEngineAndRules() {
+        synchronized(boundaryLifecycleLock) {
+            if (boundaryDestroyed) return
+            if (boundaryEngineWarmupJob == null) {
+                boundaryEngineWarmupJob = ioScope.launch {
+                    val bytes = runCatching {
+                        assets.open(RomajiEnglishBoundaryEngine.DEFAULT_ASSET_PATH).use { it.readBytes() }
+                    }.getOrNull() ?: return@launch
+                    val shouldLoad = synchronized(boundaryLifecycleLock) { !boundaryDestroyed }
+                    if (!shouldLoad) return@launch
+                    romajiEnglishBoundaryEngine.loadFromBytes(bytes)
+                    val stillAlive = synchronized(boundaryLifecycleLock) { !boundaryDestroyed }
+                    if (!stillAlive) {
+                        romajiEnglishBoundaryEngine.close()
+                    }
+                }
+            }
+            if (boundaryRulesJob == null && ::romajiEnglishBoundaryRuleRepository.isInitialized) {
+                boundaryRulesJob = ioScope.launch {
+                    romajiEnglishBoundaryRuleRepository.getAllNativeRulesFlow().collect { rules ->
+                        val alive = synchronized(boundaryLifecycleLock) { !boundaryDestroyed }
+                        if (!alive) return@collect
+                        romajiEnglishBoundaryEngine.setDynamicRules(rules)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isSoftwareModelessQwertyActive(): Boolean =
+        qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless
+
+    private fun isPhysicalModelessActive(): Boolean =
+        hasHardwareKeyboardConnected == true &&
+            physicalKeyboardInputMode == PhysicalKeyboardInputMode.ROMAJI &&
+            physicalKeyboardModelessPreference &&
+            currentInputModeForSession == InputMode.ModeJapanese
+
+    private fun isAnyModelessBoundaryActive(): Boolean =
+        isSoftwareModelessQwertyActive() || isPhysicalModelessActive()
+
+    private fun currentPhysicalModeIndicatorText(): String = when {
+        isPhysicalModelessActive() -> "あA"
+        currentInputModeForSession == InputMode.ModeJapanese -> "あ"
+        else -> "A"
+    }
+
+    private fun convertModelessRomajiSpan(romaji: String, flushTrailingN: Boolean): String {
+        if (romaji.isEmpty()) return ""
+        val converter = romajiConverter
+        val converted = if (converter != null) {
+            if (isDefaultRomajiHenkanMap) {
+                converter.convertQWERTYZenkaku(romaji)
+            } else {
+                customRomajiScreenConverter?.convert(romaji) ?: converter.convertQWERTYZenkaku(romaji)
+            }
+        } else {
+            customRomajiScreenConverter?.convert(romaji) ?: romaji
+        }
+        return if (flushTrailingN) {
+            if (isDefaultRomajiHenkanMap && converter != null) {
+                converter.flushZenkaku(converted).first
+            } else if (!isDefaultRomajiHenkanMap && customRomajiScreenConverter != null) {
+                customRomajiScreenConverter?.flush(converted) ?: converted
+            } else if (converted.endsWith('n') || converted.endsWith('ｎ')) {
+                converted.dropLast(1) + 'ん'
+            } else {
+                converted
+            }
+        } else {
+            converted
+        }
+    }
+
+    private fun captureLeftContextForModeless(): String {
+        val raw = runCatching {
+            currentInputConnection?.getTextBeforeCursor(16, 0)?.toString().orEmpty()
+        }.getOrDefault("")
+        return if (raw.length > 16) raw.takeLast(16) else raw
+    }
+
+    private fun applyModelessCharInput(ch: Char, beforeInput: String): Boolean {
+        if (beforeInput.isEmpty() && stringInTail.get().isEmpty()) {
+            modelessSessionLeftContext = captureLeftContextForModeless()
+        }
+        val outcome = modelessSession.appendChar(
+            ch = ch,
+            leftContext = modelessSessionLeftContext,
+            engine = romajiEnglishBoundaryEngine,
+            romajiToKana = ::convertModelessRomajiSpan,
+            canonicalCasingEnabled = qwertyModelessCanonicalCasingPreference,
+            halfWidthNumber = qwertyRomajiHankakuNumberPreference == true,
+            halfWidthSymbol = qwertyRomajiHankakuSymbolPreference == true,
+            currentInput = beforeInput,
+            currentTail = stringInTail.get(),
+        )
+        val nextInput = outcome.renderedPrefix
+        preeditState.transition(nextInput = nextInput) {
+            composingRomajiTracker.recordTransition(
+                beforeInput = beforeInput,
+                afterInput = nextInput,
+                rawAppended = ch.toString(),
+                tail = stringInTail.get(),
+            )
+        }
+        return true
+    }
+
+    private fun tryHandleModelessDelete(insertString: String): Boolean {
+        if (!isAnyModelessBoundaryActive() || isHenkan.get()) return false
+        if (!modelessSession.isActive()) return false
+        if (!modelessSession.syncCheck(insertString, stringInTail.get())) return false
+        val outcome = modelessSession.deleteLastChar(
+            leftContext = modelessSessionLeftContext,
+            engine = romajiEnglishBoundaryEngine,
+            romajiToKana = ::convertModelessRomajiSpan,
+            canonicalCasingEnabled = qwertyModelessCanonicalCasingPreference,
+            halfWidthNumber = qwertyRomajiHankakuNumberPreference == true,
+            halfWidthSymbol = qwertyRomajiHankakuSymbolPreference == true,
+        ) ?: return false
+        val nextInput = outcome.renderedPrefix
+        if (nextInput.isEmpty() && stringInTail.get().isEmpty()) {
+            clearPreeditAndConversionState()
+            resetFlagsDeleteKey()
+        } else {
+            preeditState.transition(nextInput = nextInput) {
+                composingRomajiTracker.onEdit(insertString, nextInput, stringInTail.get())
+            }
+            resetFlagsDeleteKey()
+        }
+        return true
+    }
+
+    private fun tryHandleModelessSmartSpace(insertString: String): Boolean {
+        if (!isAnyModelessBoundaryActive() || isHenkan.get() || insertString.isEmpty()) return false
+        if (stringInTail.get().isNotEmpty()) return false
+        if (qwertyModelessSpaceBehaviorPreference != "smart_space") return false
+        if (!modelessSession.syncCheck(insertString, stringInTail.get())) return false
+        val res = modelessSession.lastResult ?: return false
+        if (!modelessSession.isHighConfidencePureEnglish(engine = romajiEnglishBoundaryEngine)) return false
+        val finalized = ModelessQwertyCompositionSession.renderSpans(
+            raw = modelessSession.rawPrefix,
+            spans = res.top1Spans,
+            engine = romajiEnglishBoundaryEngine,
+            romajiToKana = ::convertModelessRomajiSpan,
+            canonicalCasingEnabled = qwertyModelessCanonicalCasingPreference,
+            halfWidthNumber = qwertyRomajiHankakuNumberPreference == true,
+            halfWidthSymbol = qwertyRomajiHankakuSymbolPreference == true,
+            finalizeTrailingSpan = true,
+        )
+        clearPreeditAndConversionState()
+        currentInputConnection?.commitText("$finalized ", 1)
+        return true
+    }
+
+    private fun togglePhysicalModelessMode(): Boolean {
+        if (physicalKeyboardInputMode != PhysicalKeyboardInputMode.ROMAJI) return true
+        if (inputString.value.isNotEmpty() || stringInTail.get().isNotEmpty() || isHenkan.get() || isBunsetsuCursorMoveSessionActive()) {
+            finishActiveComposingAndClearPreedit()
+        }
+        val nextEnabled = !physicalKeyboardModelessPreference
+        physicalKeyboardModelessPreference = nextEnabled
+        if (::appPreference.isInitialized) {
+            appPreference.physical_keyboard_modeless_preference = nextEnabled
+        }
+        if (nextEnabled && currentInputModeForSession != InputMode.ModeJapanese) {
+            setCurrentInputModeForSession(InputMode.ModeJapanese)
+        }
+        val modeText = currentPhysicalModeIndicatorText()
+        floatingDockView?.setText(modeText)
+        showFloatingModeSwitchView(modeText)
+        return true
+    }
+
+    private fun tryStartPhysicalModelessComposingAfterCommit(keyCode: Int, e: KeyEvent): Boolean {
+        if (!isPhysicalModelessActive()) return false
+        val rawCharStr = rawPhysicalRomajiChar(keyCode, e)
+        if (rawCharStr.length != 1 || !ModelessQwertyCompositionSession.isAsciiPrintable(rawCharStr)) {
+            return false
+        }
+        val ch = rawCharStr[0]
+        if (tryAutoCloseOpeningBracket(rawCharStr)) {
+            clearStaleCommitSelectionSuppression()
+            return true
+        }
+        if (dispatchDirectTextIfNeeded(rawCharStr)) {
+            clearStaleCommitSelectionSuppression()
+            return true
+        }
+        applyModelessCharInput(ch, "")
+        applyRawComposingFallback(inputString.value)
+        return true
+    }
+
+    private fun registerBoundaryRuleFromCandidate(word: String, targetLang: String) {
+        if (!::romajiEnglishBoundaryRuleRepository.isInitialized) return
+        val normalized = RomajiEnglishBoundaryRuleRepository.normalizeWordKey(word) ?: return
+        ioScope.launch {
+            val saved = romajiEnglishBoundaryRuleRepository.upsertRule(
+                word = normalized,
+                targetLang = targetLang,
+                strength = RomajiEnglishBoundaryRule.STRENGTH_HARD,
+                scope = RomajiEnglishBoundaryRule.SCOPE_SEGMENT_BOUNDARY,
+            )
+            if (!saved) return@launch
+            val rules = romajiEnglishBoundaryRuleRepository.getAll().map(RomajiEnglishBoundaryRule::toNativeRule)
+            val alive = synchronized(boundaryLifecycleLock) { !boundaryDestroyed }
+            if (!alive) return@launch
+            romajiEnglishBoundaryEngine.setDynamicRules(rules)
+            withContext(Dispatchers.Main.immediate) {
+                val badge = getString(
+                    if (targetLang == RomajiEnglishBoundaryRule.TARGET_RO) {
+                        R.string.romaji_english_boundary_rule_badge_ro
+                    } else {
+                        R.string.romaji_english_boundary_rule_badge_en
+                    },
+                )
+                Toast.makeText(
+                    this@IMEService,
+                    getString(R.string.romaji_english_boundary_rule_saved, normalized, badge),
+                    Toast.LENGTH_SHORT,
+                ).show()
+                val currentInput = inputString.value
+                if (modelessSession.isActive() && modelessSession.syncCheck(currentInput, stringInTail.get())) {
+                    val outcome = modelessSession.resegmentCurrent(
+                        leftContext = modelessSessionLeftContext,
+                        engine = romajiEnglishBoundaryEngine,
+                        romajiToKana = ::convertModelessRomajiSpan,
+                        canonicalCasingEnabled = qwertyModelessCanonicalCasingPreference,
+                        halfWidthNumber = qwertyRomajiHankakuNumberPreference == true,
+                        halfWidthSymbol = qwertyRomajiHankakuSymbolPreference == true,
+                    )
+                    if (outcome != null) {
+                        preeditState.transition(nextInput = outcome.renderedPrefix) {
+                            composingRomajiTracker.onEdit(
+                                currentInput,
+                                outcome.renderedPrefix,
+                                stringInTail.get(),
+                            )
+                        }
+                        requestCandidateRefresh(CandidateShowFlag.Updating, outcome.renderedPrefix)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun resolveModelessCandidatesIfActive(
+        input: String,
+        fallbackCandidates: List<Candidate>,
+    ): List<Candidate> {
+        if (!isAnyModelessBoundaryActive() || input.isEmpty()) return fallbackCandidates
+        val res = modelessSession.lastResult ?: return fallbackCandidates
+        if (!modelessSession.syncCheck(input, stringInTail.get())) return fallbackCandidates
+        val rawSnapshot = modelessSession.rawPrefix
+        val startRevision = editorMutationRevision.current()
+        val hasEn = res.top1Spans.any { it.lang == BoundarySpanLang.EN }
+        val hasRo = res.top1Spans.any { it.lang == BoundarySpanLang.RO }
+        // Pure RO without Top-2 alternative keeps the full existing Sumire candidate ranking intact.
+        if (!hasEn && hasRo && (!qwertyModelessTop2CandidatesPreference || !res.hasTop2)) {
+            return fallbackCandidates
+        }
+        val ngWords = if (isNgWordEnable == true) ngWordsList.value else emptyList()
+        val combined = ModelessQwertyCandidateCoordinator.buildCandidates(
+            rawPrefix = rawSnapshot,
+            segmentResult = res,
+            engine = romajiEnglishBoundaryEngine,
+            romajiToKana = ::convertModelessRomajiSpan,
+            canonicalCasingEnabled = qwertyModelessCanonicalCasingPreference,
+            includeTop2 = qwertyModelessTop2CandidatesPreference,
+            halfWidthNumber = qwertyRomajiHankakuNumberPreference == true,
+            halfWidthSymbol = qwertyRomajiHankakuSymbolPreference == true,
+            convertJapanese = { kana ->
+                if (!hasEn && kana == convertModelessRomajiSpan(rawSnapshot, true)) {
+                    fallbackCandidates
+                } else if (::kanaKanjiEngine.isInitialized && kana.isNotEmpty()) {
+                    try {
+                        kanaKanjiEngine.getCandidatesWithoutPrediction(
+                            input = kana,
+                            n = 4,
+                            userDictionaryRepository = userDictionaryRepository,
+                            learnRepository = learnedRepositoryForSuggestion(),
+                            typoCorrectionOffsetScore = enableTypoCorrectionJapaneseFlickKeyboardOffsetScorePreference
+                                ?: 1000,
+                            omissionSearchOffsetScore = omissionSearchOffsetScorePreference ?: 1000,
+                            expectedRevision = startRevision,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                } else {
+                    emptyList()
+                }
+            },
+            lookupEnglish = { word ->
+                if (::englishEngine.isInitialized) {
+                    try {
+                        englishEngine.getCandidates(
+                            input = word,
+                            enableTypoCorrection = false,
+                            enablePrediction = true,
+                            blockForGrammar = false,
+                        ).take(6)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                } else {
+                    emptyList()
+                }
+            },
+            isBlocked = { surface -> NgWordMatcher.matchesAny(input, surface, ngWords) },
+        )
+        if (!isAnyModelessBoundaryActive() ||
+            editorMutationRevision.current() != startRevision ||
+            modelessSession.rawPrefix != rawSnapshot
+        ) {
+            return fallbackCandidates
+        }
+        return combined.ifEmpty { fallbackCandidates }
+    }
+
     private fun observeRomajiMaps() = ioScope.launch(Dispatchers.Main.immediate) {
         romajiMapRepository.getAllMaps()
             .catch { error ->
@@ -15659,6 +16043,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             PhysicalKeyboardShortcutAction.SWITCH_TO_ENGLISH -> switchToEnglishModeFloating(mainView)
             PhysicalKeyboardShortcutAction.CYCLE_INPUT_MODE -> toggleJapaneseEnglishMode(mainView)
+            PhysicalKeyboardShortcutAction.TOGGLE_MODELESS -> togglePhysicalModelessMode()
             PhysicalKeyboardShortcutAction.CONVERT -> handleJapaneseSpaceFloating(
                 mainView,
                 insertString,
@@ -15999,6 +16384,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             currentHighlightIndex = RecyclerView.NO_POSITION
             return true
         }
+        if (tryHandleModelessDelete(insertString)) {
+            return true
+        }
         deleteStringCommon(insertString)
         resetFlagsDeleteKey()
         event?.let { e ->
@@ -16081,6 +16469,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         when (currentInputModeForSession) {
             InputMode.ModeJapanese -> {
                 if (insertString.isNotEmpty()) {
+                    if (tryHandleModelessSmartSpace(insertString)) {
+                        return true
+                    }
                     if (physicalKeyboardEnable.replayCache.firstOrNull() != true) {
                         handleSpaceKeyClickInQWERTY(
                             insertString = insertString,
@@ -16380,6 +16771,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         currentHighlightIndex = RecyclerView.NO_POSITION
                     }
                     romajiConverter?.clear()
+                    if (tryStartPhysicalModelessComposingAfterCommit(keyCode, e)) {
+                        return true
+                    }
                     val newInput = if (physicalKeyboardInputMode == PhysicalKeyboardInputMode.KANA) {
                         PhysicalKanaMapper.resolve(
                             keyCode = keyCode,
@@ -16458,6 +16852,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                     clearEditHistoryIfPresent()
                     romajiConverter?.clear()
+                    if (tryStartPhysicalModelessComposingAfterCommit(keyCode, e)) {
+                        return true
+                    }
                     val newInput = if (physicalKeyboardInputMode == PhysicalKeyboardInputMode.KANA) {
                         PhysicalKanaMapper.resolve(
                             keyCode = keyCode,
@@ -16504,6 +16901,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     updateSuggestionsForFloatingCandidate(emptyList())
                     currentHighlightIndex = RecyclerView.NO_POSITION
                     romajiConverter?.clear()
+                    if (tryStartPhysicalModelessComposingAfterCommit(keyCode, e)) {
+                        return true
+                    }
                     val newInput = if (physicalKeyboardInputMode == PhysicalKeyboardInputMode.KANA) {
                         PhysicalKanaMapper.resolve(
                             keyCode = keyCode,
@@ -16557,6 +16957,19 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     return true
                 }
                 return super.onKeyDown(keyCode, e)
+            }
+
+            if (isPhysicalModelessActive()) {
+                val rawCharStr = rawPhysicalRomajiChar(keyCode, e)
+                if (rawCharStr.length == 1 && ModelessQwertyCompositionSession.isAsciiPrintable(rawCharStr)) {
+                    val ch = rawCharStr[0]
+                    clearEditHistoryIfPresent()
+                    if (!dispatchDirectTextIfNeeded(rawCharStr)) {
+                        applyModelessCharInput(ch, effectiveInsertString)
+                        return true
+                    }
+                    return true
+                }
             }
 
             val letterConverted = handlePhysicalRomajiOrUnicodeKey(keyCode, e)
@@ -16706,7 +17119,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         customKeyboardMode = KeyboardInputMode.HIRAGANA
         updateKeyboardLayout()
         val inputMode = InputMode.ModeJapanese
-        val showInputModeText = "あ"
+        val showInputModeText = if (physicalKeyboardInputMode == PhysicalKeyboardInputMode.ROMAJI && physicalKeyboardModelessPreference) "あA" else "あ"
         Timber.d("switchToHiraganaMode: $inputMode $showInputModeText")
         floatingDockView?.setText(showInputModeText)
         setCurrentInputModeForSession(inputMode)
@@ -17406,7 +17819,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             floatingKeyboardBinding?.let { floatingView ->
                 if (!floatingWasAlreadyShowing &&
                     (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY ||
-                        qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji)
+                        qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
+                        qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless)
                 ) {
                     mirrorMainQwertyStateToFloating(mainView, floatingView)
                 }
@@ -17424,7 +17838,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             // QWERTY 内部状態を通常 QWERTY 側へ引き継ぐ。
             floatingKeyboardBinding?.let { floatingView ->
                 if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY ||
-                    qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji
+                    qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
+                    qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless
                 ) {
                     mirrorFloatingQwertyStateToMain(mainView, floatingView)
                 }
@@ -17552,7 +17967,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 TenKeyQWERTYMode.Morse -> surface.morseView ?: mainView?.let(::ensureMainMorseView)
                 TenKeyQWERTYMode.Voice -> surface.voiceView ?: mainView?.let(::ensureMainVoiceView)
                 TenKeyQWERTYMode.Gojuon -> surface.gojuonView ?: mainView?.let(::ensureMainGojuonView)
-                TenKeyQWERTYMode.TenKeyQWERTY, TenKeyQWERTYMode.TenKeyQWERTYRomaji ->
+                TenKeyQWERTYMode.TenKeyQWERTY, TenKeyQWERTYMode.TenKeyQWERTYRomaji, TenKeyQWERTYMode.TenKeyQWERTYModeless ->
                     surface.qwertyView ?: mainView?.let(::ensureMainQwertyView)
                 else -> surface.customLayout ?: mainView?.let(::ensureMainCustomLayout)
             }
@@ -17648,6 +18063,12 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 qwertyTarget?.setRomajiEnglishSwitchKeyVisibility(
                     qwertyShowSwitchRomajiEnglishPreference == true
                 )
+                qwertyTarget?.isVisible = true
+            }
+
+            TenKeyQWERTYMode.TenKeyQWERTYModeless -> {
+                val qwertyTarget = target as? QWERTYKeyboardView
+                qwertyTarget?.setRomajiEnglishSwitchKeyVisibility(false)
                 qwertyTarget?.isVisible = true
             }
 
@@ -18785,7 +19206,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 ensureFloatingQwertyConfigured(floatingView.qwertyViewFloating, mainView)
             }
 
-            TenKeyQWERTYMode.TenKeyQWERTYRomaji -> {
+            TenKeyQWERTYMode.TenKeyQWERTYRomaji,
+            TenKeyQWERTYMode.TenKeyQWERTYModeless -> {
                 // setRomajiKeyboard() は内部状態を初期化してしまうため呼ばない。
                 // 状態同期は toggle ON/OFF 時 (applyFloatingModeState) に行う。
                 ensureFloatingQwertyConfigured(floatingView.qwertyViewFloating, mainView)
@@ -19041,7 +19463,9 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val prefs = getKeyboardSizePreferences(mode)
         val density = resources.displayMetrics.density
         val usesQwertySize =
-            mode == TenKeyQWERTYMode.TenKeyQWERTY || mode == TenKeyQWERTYMode.TenKeyQWERTYRomaji
+            mode == TenKeyQWERTYMode.TenKeyQWERTY ||
+                mode == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
+                mode == TenKeyQWERTYMode.TenKeyQWERTYModeless
         val heightPref = if (usesQwertySize) prefs.qwertyHeightPref else prefs.heightPref
         val minimumHeight = if (mode == TenKeyQWERTYMode.Morse) MorsePreferences(this).settings().minimumHeightDp else 60
         val baseHeightPx = (heightPref.coerceIn(minimumHeight, 420) * density).toInt()
@@ -21720,7 +22144,17 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     ) {
         val isLearnedCandidate = candidate.type == CANDIDATE_TYPE_LEARNED_DICTIONARY ||
             com.kazumaproject.markdownhelperkeyboard.converter.candidate.CandidateDictionaryOrigin.LEARNED_DICTIONARY in candidate.dictionaryOrigins
+        val boundaryRuleWord = if (isAnyModelessBoundaryActive()) {
+            modelessSession.primaryAsciiRuleCandidate()?.first
+                ?: candidate.string.trim().takeIf { RomajiEnglishBoundaryRuleRepository.normalizeWordKey(it) != null }
+        } else {
+            null
+        }
         val actions = buildList {
+            if (boundaryRuleWord != null) {
+                add(CandidateLongPressAction.RegisterBoundaryRuleEn(boundaryRuleWord))
+                add(CandidateLongPressAction.RegisterBoundaryRuleRo(boundaryRuleWord))
+            }
             if (isLearnedCandidate) {
                 add(CandidateLongPressAction.ForgetLearnedEntry)
             }
@@ -21743,6 +22177,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 CandidateLongPressAction.HideWord -> getString(R.string.candidate_action_hide_word)
                 CandidateLongPressAction.Translate -> getString(R.string.candidate_action_translate)
                 is CandidateLongPressAction.CustomPrompt -> action.template.title
+                is CandidateLongPressAction.RegisterBoundaryRuleEn ->
+                    getString(R.string.candidate_action_register_boundary_en, action.word)
+                is CandidateLongPressAction.RegisterBoundaryRuleRo ->
+                    getString(R.string.candidate_action_register_boundary_ro, action.word)
                 CandidateLongPressAction.Close -> getString(R.string.candidate_action_close)
             }
         }
@@ -21840,6 +22278,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     template = selectedAction.template,
                     candidate = candidate,
                     candidatePosition = candidatePosition
+                )
+
+                is CandidateLongPressAction.RegisterBoundaryRuleEn -> registerBoundaryRuleFromCandidate(
+                    word = selectedAction.word,
+                    targetLang = RomajiEnglishBoundaryRule.TARGET_EN,
+                )
+
+                is CandidateLongPressAction.RegisterBoundaryRuleRo -> registerBoundaryRuleFromCandidate(
+                    word = selectedAction.word,
+                    targetLang = RomajiEnglishBoundaryRule.TARGET_RO,
                 )
 
                 CandidateLongPressAction.Close, null -> Unit
@@ -22847,6 +23295,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 clearQwertySwitchNumberKeyReturnSource()
                             }
 
+                            KeyboardType.QWERTY_MODELESS -> {
+                                setCurrentInputModeForSession(InputMode.ModeJapanese)
+                                clearQwertySwitchNumberKeyReturnSource()
+                            }
+
                             KeyboardType.QWERTY -> {
                                 setCurrentInputModeForSession(InputMode.ModeEnglish)
                                 clearQwertySwitchNumberKeyReturnSource()
@@ -23811,6 +24264,36 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     }
                 }
 
+                KeyboardType.QWERTY_MODELESS -> {
+                    if (qwertyMode.value != TenKeyQWERTYMode.Number) {
+                        clearQwertySwitchNumberKeyReturnSource()
+                        _tenKeyQWERTYMode.update { TenKeyQWERTYMode.TenKeyQWERTYModeless }
+                        setCurrentInputModeForSession(InputMode.ModeJapanese)
+                        setCurrentQwertyRomajiModeForSession(true)
+                        val qwerty = ensureMainQwertyView(this)
+                        qwerty.isVisible = true
+                        keyboardViewOrNull?.isVisible = false
+                        customLayoutDefaultOrNull?.isVisible = false
+                        val qwertyEnterKeyText = editorEnterLabel(japanese = true)
+                        qwerty.setRomajiKeyboard(qwertyEnterKeyText)
+                        qwerty.setRomajiEnglishSwitchKeyVisibility(false)
+                        if (isKeyboardFloatingMode == true && splitController == null) {
+                            floatingKeyboardBinding?.qwertyViewFloating?.let { floatingQwerty ->
+                                floatingQwerty.setRomajiKeyboard(qwertyEnterKeyText)
+                                floatingQwerty.setRomajiEnglishSwitchKeyVisibility(false)
+                            }
+                        }
+                    } else {
+                        customKeyboardMode = KeyboardInputMode.HIRAGANA
+                        val customView = ensureMainCustomLayout(this)
+                        customView.isVisible = true
+                        setCurrentInputModeForSession(InputMode.ModeNumber)
+                        setNumberLayoutTo(customView)
+                        qwertyViewOrNull?.isVisible = false
+                        keyboardViewOrNull?.isVisible = false
+                    }
+                }
+
                 KeyboardType.SUMIRE -> {
                     if (fitSumireSelected) qwertyNumberOpenedFromTenkeyTwoStateNumberKey = false
                     Timber.d("showKeyboard keyboard: $currentInputModeForSession [$customKeyboardMode]")
@@ -23957,6 +24440,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             TenKeyQWERTYMode.Gojuon -> {}
             TenKeyQWERTYMode.TenKeyQWERTY -> {}
             TenKeyQWERTYMode.TenKeyQWERTYRomaji -> {}
+            TenKeyQWERTYMode.TenKeyQWERTYModeless -> {}
             TenKeyQWERTYMode.Sumire -> {
                 Timber.d("updateKeyboardLayout: $isFlickOnlyMode $sumireInputKeyType")
                 renderDynamicKeysOnActiveSurface()
@@ -24047,6 +24531,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             TenKeyQWERTYMode.Default -> {}
             TenKeyQWERTYMode.TenKeyQWERTY -> {}
             TenKeyQWERTYMode.TenKeyQWERTYRomaji -> {}
+            TenKeyQWERTYMode.TenKeyQWERTYModeless -> {}
             TenKeyQWERTYMode.Sumire -> {
                 when (customKeyboardMode) {
                     KeyboardInputMode.HIRAGANA -> {
@@ -29804,7 +30289,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         }
                     }
                     setSumireKeyboardSwitchNumberAndKatakanaKey(1)
-                    if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji && currentInputModeForSession == InputMode.ModeJapanese) {
+                    if ((qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
+                            qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless) &&
+                        currentInputModeForSession == InputMode.ModeJapanese
+                    ) {
                         updateQwertyOnActiveSurface {
                             setSpaceKeyText("変換")
                             setReturnKeyText(if (useEditorEnter) editorEnterLabel(japanese = true) else "確定")
@@ -29866,7 +30354,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                             if (getActiveKeyboardSurface()?.customLayout?.isVisible == true) {
                                 resetSumireKeyboardDakutenMode()
                             }
-                            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji && currentInputModeForSession == InputMode.ModeJapanese) {
+                            if ((qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless) && currentInputModeForSession == InputMode.ModeJapanese) {
                                 updateQwertyOnActiveSurface {
                                     setSpaceKeyText("空白")
                                     val qwertyEnterKeyText =
@@ -30189,7 +30677,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                         )
                     }
 
-                    TenKeyQWERTYMode.TenKeyQWERTYRomaji -> {
+                    TenKeyQWERTYMode.TenKeyQWERTYRomaji, TenKeyQWERTYMode.TenKeyQWERTYModeless -> {
                         suggestionAdapter?.updateState(
                             TenKeyQWERTYMode.TenKeyQWERTY, emptyList()
                         )
@@ -31398,6 +31886,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun resolveKanaTypoMode(): KanaTypoMode {
         val isQwertyRomaji =
             qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
+                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless ||
                 (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY && currentQwertyRomajiModeForSession) ||
                 (qwertyMode.value == TenKeyQWERTYMode.AdaptiveQwerty && currentQwertyRomajiModeForSession) ||
                 (qwertyMode.value == TenKeyQWERTYMode.Custom && isCustomLayoutRomajiMode) ||
@@ -32058,7 +32547,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
     private fun geometryKeyboardForMode(mode: TenKeyQWERTYMode): GeometryKeyboard? = when (mode) {
         TenKeyQWERTYMode.Default -> GeometryKeyboard.TENKEY
         TenKeyQWERTYMode.Sumire -> if (fitSumireSelected) null else GeometryKeyboard.SUMIRE
-        TenKeyQWERTYMode.TenKeyQWERTY, TenKeyQWERTYMode.TenKeyQWERTYRomaji -> GeometryKeyboard.QWERTY
+        TenKeyQWERTYMode.TenKeyQWERTY, TenKeyQWERTYMode.TenKeyQWERTYRomaji, TenKeyQWERTYMode.TenKeyQWERTYModeless -> GeometryKeyboard.QWERTY
         else -> null
     }
 
@@ -32170,7 +32659,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         // 2. ピクセル値の計算
         val baseHeightPx = when {
             qwertyMode.value == TenKeyQWERTYMode.Morse -> (prefs.heightPref.coerceIn(MorsePreferences(this).settings().minimumHeightDp, 420) * density).toInt()
-            qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji -> {
+            qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless -> {
                 val clampedHeight = if (isPortrait) {
                     prefs.qwertyHeightPref.coerceIn(100, 420)
                 } else if (isFloating) {
@@ -32217,6 +32706,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val usesQwertyDimensions =
             qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY ||
                 qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
+                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless ||
                 qwertyMode.value == TenKeyQWERTYMode.AdaptiveQwerty
         val activeWidthPercent = if (usesQwertyDimensions) prefs.qwertyWidthPref else prefs.widthPref
         val userStartMarginPx = if (usesQwertyDimensions) {
@@ -32322,7 +32812,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             else -> applicationContext.dpToPx(candidateStripHeightDp) + bunsetsuBarHeightPx
         }
         val finalBottomMargin =
-            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) {
+            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless) {
                 prefs.qwertyBottomMargin
             } else {
                 prefs.bottomMargin
@@ -32420,7 +32910,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         )
 
         val positionIsEnd =
-            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) {
+            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless) {
                 prefs.qwertyPositionIsEnd
             } else {
                 prefs.positionIsEnd
@@ -32781,7 +33271,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 (height * density).toInt()
             }
 
-            qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji -> {
+            qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless -> {
                 val clampedHeight = qwertyHeightPref.coerceIn(60, 420)
                 (clampedHeight * density).toInt()
             }
@@ -32839,7 +33329,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val containerOuterWidth = resolveImeContainerOuterWidthPx()
         val usesQwertyOriginal =
             qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY ||
-                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji
+                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
+                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless
         val originalHorizontalBounds = ImeWindowSafeInsetsPolicy.resolveHorizontalBounds(
             containerOuterWidthPx = containerOuterWidth,
             insets = currentImeWindowSafeInsets(),
@@ -32852,7 +33343,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         val finalKeyboardWidth = originalHorizontalBounds.finalKeyboardWidth
 
         val gravity =
-            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) {
+            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless) {
                 if (qwertyPositionPref) {
                     Gravity.BOTTOM or Gravity.END
                 } else {
@@ -32867,7 +33358,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             }
 
         val finalBottomMargin =
-            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji) {
+            if (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTY || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji || qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless) {
                 qwertyKeyboardMarginBottomPref
             } else {
                 keyboardBottomMargin
@@ -32990,7 +33481,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                 applyCandidateExpandedSurfaceBackground(floatingKeyboardLayoutBinding.candidatesRowView)
                 val activeFloatingKeyboardView = when (qwertyMode.value) {
                     TenKeyQWERTYMode.TenKeyQWERTY,
-                    TenKeyQWERTYMode.TenKeyQWERTYRomaji -> floatingKeyboardLayoutBinding.qwertyViewFloating
+                    TenKeyQWERTYMode.TenKeyQWERTYRomaji,
+                    TenKeyQWERTYMode.TenKeyQWERTYModeless -> floatingKeyboardLayoutBinding.qwertyViewFloating
 
                     TenKeyQWERTYMode.Custom,
                     TenKeyQWERTYMode.Sumire,
@@ -34153,7 +34645,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             TenKeyQWERTYMode.Custom,
             TenKeyQWERTYMode.Number,
             TenKeyQWERTYMode.TenKeyQWERTY,
-            TenKeyQWERTYMode.TenKeyQWERTYRomaji -> true
+            TenKeyQWERTYMode.TenKeyQWERTYRomaji,
+            TenKeyQWERTYMode.TenKeyQWERTYModeless -> true
         }
     }
 
@@ -35076,7 +35569,11 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             input = input,
             candidates = orderedCandidates,
         )
-        return result.copy(candidates = withTrackedEnglish)
+        val withModelessBoundary = resolveModelessCandidatesIfActive(
+            input = input,
+            fallbackCandidates = withTrackedEnglish,
+        )
+        return result.copy(candidates = withModelessBoundary)
     }
 
     internal suspend fun loadCandidatesForBunsetsuSegment(
@@ -39405,6 +39902,16 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                                 }
                             }
                             if (currentInputModeForSession == InputMode.ModeJapanese) {
+                                if (isSoftwareModelessQwertyActive() && tap != null &&
+                                    ModelessQwertyCompositionSession.isAsciiPrintable(tap.toString())
+                                ) {
+                                    if (!tryAutoCloseOpeningBracket(tap.toString())) {
+                                        applyModelessCharInput(tap, inputForAppend)
+                                    }
+                                    isContinuousTapInputEnabled.set(true)
+                                    lastFlickConvertedNextHiragana.set(true)
+                                    return
+                                }
                                 if (inputForAppend.isNotEmpty()) {
                                     Timber.d("QWERTY romaji not empty: $isRomajiShiftPressed $qwertyRomajiShiftConversionPreference")
                                     if (qwertyRomajiShiftConversionPreference == true) {
@@ -44094,9 +44601,13 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         } else {
             ordered
         }
-        return injectTrackedRomajiEnglishCandidates(
+        val withTrackedEnglish = injectTrackedRomajiEnglishCandidates(
             input = input,
             candidates = withDualHitGlide,
+        )
+        return resolveModelessCandidatesIfActive(
+            input = input,
+            fallbackCandidates = withTrackedEnglish,
         )
     }
 
@@ -45243,8 +45754,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
                     val recordUndo = isConfiguredDeleteUndoAvailable()
                     val beforeLiterals = if (recordUndo) customRomajiLiterals.snapshot() else null
                     val beforeRomajiSpans = if (recordUndo) composingRomajiTracker.snapshot() else null
-                    deleteStringCommon(insertString, fromQwertyDeleteKey = fromQwertyDeleteKey)
-                    resetFlagsDeleteKey()
+                    if (!tryHandleModelessDelete(insertString)) {
+                        deleteStringCommon(insertString, fromQwertyDeleteKey = fromQwertyDeleteKey)
+                        resetFlagsDeleteKey()
+                    }
                     if (recordUndo) {
                         createCompositionHistoryEntry(
                             insertString,
@@ -45326,6 +45839,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         if (insertString.isNotBlank()) {
+            if (currentInputModeForSession == InputMode.ModeJapanese && tryHandleModelessSmartSpace(insertString)) {
+                resetFlagsKeySpace()
+                return
+            }
             mainView.apply {
                 when (currentTenkeyInputMode(this)) {
                     InputMode.ModeJapanese -> if (suggestions.isNotEmpty() || shouldUseBunsetsuCursorMoveSession() || shouldBypassBunsetsuForVoiceOrKanjiSurface(insertString)) {
@@ -45441,6 +45958,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         }
 
         if (insertString.isNotBlank()) {
+            if (currentInputModeForSession == InputMode.ModeJapanese && tryHandleModelessSmartSpace(insertString)) {
+                resetFlagsKeySpace()
+                return
+            }
             mainView.apply {
                 when (currentInputModeForSession) {
                     InputMode.ModeJapanese -> {
@@ -46457,7 +46978,8 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
             setFloatingKanaEnterDrawable(floatingView, enterDrawable)
         }
         val qwertyIsJapanese =
-            qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji &&
+            (qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYRomaji ||
+                qwertyMode.value == TenKeyQWERTYMode.TenKeyQWERTYModeless) &&
                 currentInputModeForSession == InputMode.ModeJapanese
         val qwertyLabel = if (!hasComposing || useEditorEnter) {
             editorEnterLabel(japanese = qwertyIsJapanese)
@@ -47586,6 +48108,10 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
 
             KeyboardType.ROMAJI -> {
                 setCurrentInputModeForSession(initialRomajiInputMode())
+            }
+
+            KeyboardType.QWERTY_MODELESS -> {
+                setCurrentInputModeForSession(InputMode.ModeJapanese)
             }
 
             KeyboardType.QWERTY -> {
