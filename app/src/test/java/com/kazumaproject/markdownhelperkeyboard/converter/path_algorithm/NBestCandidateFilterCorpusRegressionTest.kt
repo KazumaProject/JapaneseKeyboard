@@ -144,6 +144,21 @@ class NBestCandidateFilterCorpusRegressionTest {
         }
     }
 
+    @Test
+    fun highCostKatakanaContentSplitsDoNotBackfillRejectedSuffixSplits() {
+        for (kotlinOnly in listOf(false, true)) {
+            ConverterNativeBridge.forceKotlinFallbackForTest = kotlinOnly
+            ConverterNativeBridge.disableNativeBunsetsuForTest = kotlinOnly
+            ConverterNativeBridge.disableResidentSessionForTest = kotlinOnly
+            for (n in listOf(4, 16)) {
+                val surfaces = queryCandidates("あせんやく", n = n, bunsetsu = true).map { it.string }
+                assertEquals("アセンヤク", surfaces.first())
+                assertTrue(surfaces.toString(), surfaces.containsAll(listOf("アセン役", "アセン薬")))
+                assertFalse(surfaces.toString(), surfaces.any { it in setOf("亜先約", "亜仙薬", "アセン焼く") })
+            }
+        }
+    }
+
     private fun isPureHiragana(s: String): Boolean =
         s.isNotEmpty() && s.all { it in '\u3041'..'\u3096' }
 

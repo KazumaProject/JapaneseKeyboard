@@ -1028,9 +1028,17 @@ internal object NBestCandidateFilter {
         if (posClassTable != null && hasShatteredTopNode && (!state.topHasIdiom || knownKanaWord) &&
             dc >= F2_MIN_DC && drawFull >= F2_MIN_DRAW_FULL
         ) {
+            // A katakana word may split into a noun and a kanji-led noun or verb.
+            // Preserve alternatives that keep either external connection of the word.
+            val katakanaSplit = state.topIsPureKata && m == 2 && candMask == 0 &&
+                nodes[0].l.toInt() != state.topSpans[0].l && lastNode.r.toInt() != state.topSpans[0].r &&
+                (bosFlags and PosClassFlags.CONTENT_NOUN) != 0L &&
+                (lastFlagsL and (PosClassFlags.CONTENT_NOUN or PosClassFlags.VERB_INDEPENDENT)) != 0L &&
+                (lastFlagsL and PosClassFlags.PROPER_NOUN_OTHER) == 0L &&
+                lastNode.tango.isNotEmpty() && lastNode.tango[0] in '\u4E00'..'\u9FFF'
             for (t in 0 until topCount) {
                 if (state.topSpanInsideCount[t] >= 2 &&
-                    state.topSpanHasGenSuffix[t] &&
+                    (state.topSpanHasGenSuffix[t] || katakanaSplit) &&
                     (state.topSpans[t].flagsL and PosClassFlags.PROPER_NOUN_PERSON) == 0L
                 ) {
                     return Verdict.BAD_CANDIDATE
