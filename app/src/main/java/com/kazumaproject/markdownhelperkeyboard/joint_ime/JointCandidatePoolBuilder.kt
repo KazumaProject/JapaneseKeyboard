@@ -746,6 +746,7 @@ object JointCandidatePoolBuilder {
             isStandaloneUnigram = false,
             sourceBucket = CandidatePoolBucket.LAYER_B_NEURAL,
             suggestionOnly = vc.suggestionOnly,
+            protectLexicalEnding = vc.protectLexicalEnding,
         )
     }
 

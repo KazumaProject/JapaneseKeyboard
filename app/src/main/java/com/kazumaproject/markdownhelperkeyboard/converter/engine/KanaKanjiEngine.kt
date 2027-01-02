@@ -1,5 +1,6 @@
 package com.kazumaproject.markdownhelperkeyboard.converter.engine
 
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.NBestCandidateCollector
 import android.content.Context
 import android.os.Build
@@ -3464,6 +3465,7 @@ class KanaKanjiEngine {
         }
 
         return assemblePostLatticeList(
+            hasLeftContext = hasLeftContext,
             variant = EntrypointVariant.ORIGINAL,
             input = input,
             nBestCandidates = resultNBestFinalDeferred,
@@ -3744,6 +3746,7 @@ class KanaKanjiEngine {
         }
 
         return assemblePostLatticeBunsetsu(
+            hasLeftContext = hasLeftContext,
             variant = EntrypointVariant.ORIGINAL,
             input = input,
             nBestResult = resultNBestFinalDeferred,
@@ -4024,6 +4027,7 @@ class KanaKanjiEngine {
         }
 
         return assemblePostLatticeBunsetsu(
+            hasLeftContext = hasLeftContext,
             variant = EntrypointVariant.PREDICTION,
             input = input,
             nBestResult = resultNBestFinalDeferred,
@@ -4285,6 +4289,7 @@ class KanaKanjiEngine {
         }
 
         return assemblePostLatticeList(
+            hasLeftContext = hasLeftContext,
             variant = EntrypointVariant.PREDICTION,
             input = input,
             nBestCandidates = resultNBestFinalDeferred,
@@ -4712,6 +4717,7 @@ class KanaKanjiEngine {
         }
 
         return assemblePostLatticeList(
+            hasLeftContext = hasLeftContext,
             variant = EntrypointVariant.WITHOUT_PREDICTION,
             input = input,
             nBestCandidates = resultNBestFinalDeferred,
@@ -4975,6 +4981,7 @@ class KanaKanjiEngine {
         }
 
         return assemblePostLatticeBunsetsu(
+            hasLeftContext = hasLeftContext,
             variant = EntrypointVariant.WITHOUT_PREDICTION,
             input = input,
             nBestResult = resultNBestFinalDeferred,
@@ -5374,6 +5381,7 @@ class KanaKanjiEngine {
     }
 
     private fun assemblePostLatticeCore(
+        hasLeftContext: Boolean,
         variant: EntrypointVariant,
         bunsetsu: Boolean,
         input: String,
@@ -5750,6 +5758,9 @@ class KanaKanjiEngine {
             } else {
                 assembled.sortWith(STANDALONE_SCORE_STRING_COMPARATOR)
             }
+            if (!hasLeftContext) {
+                preferIntactVerbHead(assembled, input, systemNgramMatchedCandidates)
+            }
         }
 
         val englishReadingDeferred = if (nativeGroups != null) {
@@ -5804,7 +5815,54 @@ class KanaKanjiEngine {
         return Triple(assembled, primaryCount, nativeGroups)
     }
 
+    // Both lattice backends can admit a case particle + verb in place of an
+    // initial kana verb. When the rest of the phrase has spelling alternatives,
+    // keep those intact readings together before the competing segmentation.
+    // Only reorder adjacent system conversions, without changing search costs.
+    private fun preferIntactVerbHead(
+        candidates: MutableList<Candidate>,
+        input: String,
+        ngramMatches: Set<String>,
+    ) {
+        if (candidates.size < 3) return
+        val table = posClassTableForCurrentDictionary() ?: return
+        val first = candidates.first()
+        val firstFlags = table.flagsFor(first.leftId?.toInt() ?: return)
+        if (firstFlags and PosClassFlags.VERB_INDEPENDENT == 0L) return
+        fun eligible(c: Candidate) = c.type == CANDIDATE_TYPE_CONVERSION && c.correctionMask == 0 &&
+            c.yomi == input && c.effectiveLength == input.length && c.dictionaryOrigins.isEmpty() &&
+            !c.standaloneUnigramMatched && c.string !in ngramMatches && c.rightId == first.rightId
+        if (!eligible(first)) return
+        val head = first.string.takeWhile { it in 'ぁ'..'ゖ' }
+        if (head.isEmpty() || head.length == first.string.length || !input.startsWith(head)) return
+        val tail = first.string.substring(head.length)
+        var index = 1
+        while (index < candidates.lastIndex) {
+            val split = candidates[index]
+            if (!eligible(split)) return
+            if (split.leftId == first.leftId && split.string.startsWith(head)) {
+                index++
+                continue
+            }
+            val flags = table.flagsFor(split.leftId?.toInt() ?: return)
+            if (flags and PosClassFlags.CASE_PARTICLE == 0L || !split.string.endsWith(tail)) return
+            val boundary = split.string.commonPrefixWith(head).length
+            if (boundary !in 1 until head.length || boundary >= split.string.length ||
+                split.string[boundary] !in '一'..'鿿'
+            ) return
+            var end = index
+            while (end < candidates.lastIndex) {
+                val next = candidates[end + 1]
+                if (!eligible(next) || next.leftId != first.leftId || !next.string.startsWith(head)) break
+                candidates[end++] = next
+            }
+            candidates[end] = split
+            return
+        }
+    }
+
     private fun assemblePostLatticeList(
+        hasLeftContext: Boolean,
         variant: EntrypointVariant,
         input: String,
         nBestCandidates: List<Candidate>,
@@ -5815,6 +5873,7 @@ class KanaKanjiEngine {
         conversionContext: kotlin.coroutines.CoroutineContext,
     ): List<Candidate> {
         val (assembled, primaryCount, nativeGroups) = assemblePostLatticeCore(
+            hasLeftContext = hasLeftContext,
             variant = variant,
             candidateSegmentCollector = candidateSegmentCollector,
             bunsetsu = false,
@@ -5848,6 +5907,7 @@ class KanaKanjiEngine {
     }
 
     private fun assemblePostLatticeBunsetsu(
+        hasLeftContext: Boolean,
         variant: EntrypointVariant,
         input: String,
         nBestResult: BunsetsuCandidateResult,
@@ -5858,6 +5918,7 @@ class KanaKanjiEngine {
         conversionContext: kotlin.coroutines.CoroutineContext,
     ): BunsetsuCandidateResult {
         val (assembled, primaryCount, nativeGroups) = assemblePostLatticeCore(
+            hasLeftContext = hasLeftContext,
             variant = variant,
             candidateSegmentCollector = candidateSegmentCollector,
             bunsetsu = true,

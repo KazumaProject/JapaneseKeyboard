@@ -163,6 +163,31 @@ class KanaTypoCorrectorTest {
     }
 
     @Test
+    fun weakTouchExtensionMustImproveOnTheRepairItExtends() {
+        val input = "かみををかう"
+        val primary = ReadingCandidate(
+            reading = "かみをかう", confidence = 0.91f, maxKeepProbAtEdits = 0.08f,
+            isPrimary = true, viaTwoAxis = false, viaBranch = false, editCount = 1,
+            lengthDelta = -1, hasDeleteEdit = true,
+        )
+        val extended = primary.copy(
+            reading = "きみをかう", confidence = 0.21f, maxKeepProbAtEdits = 0.99f,
+            isPrimary = false, viaBranch = true, viaSpatialRescue = true, editCount = 2,
+        )
+        fun surface(value: String, cost: Int) =
+            Candidate(value, CANDIDATE_TYPE_CONVERSION, input.length.toUByte(), cost)
+        fun verify(extraCost: Int) = ViterbiCorrectionVerifier.verifyAndSelect(
+            input, input, listOf(surface("紙をを買う", 14500)),
+            listOf(
+                ViterbiCorrectionVerifier.EvaluatedReading(extended, listOf(surface("黄身を買う", extraCost))),
+                ViterbiCorrectionVerifier.EvaluatedReading(primary, listOf(surface("紙を買う", 6200))),
+            ),
+        ).map { it.readingCandidate.reading }
+        assertEquals(listOf(primary.reading), verify(6800))
+        assertEquals(extended.reading, verify(4800).first())
+    }
+
+    @Test
     fun viterbiVerifierRejectsCostWorseningSpuriousEditsOnCleanText() {
         val spuriousBranch = ReadingCandidate(
             reading = "かれがくるまてまつ",

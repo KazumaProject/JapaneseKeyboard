@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
@@ -290,5 +291,49 @@ class SpatialTouchFusionTest {
             "Expected しゅうまつはうちでのんびりします in topK, got ${topK2.candidates.map { it.reading }}",
             topK2.candidates.any { it.reading == "しゅうまつはうちでのんびりします" },
         )
+    }
+
+    @Test
+    fun cacheSeparatesTouchesWhenTheSameReadingHasDifferentDecodes() {
+        val buf = SpatialTouchBuffer()
+        fun priors(dx: Float, dy: Float, neighbor: Char? = null, probability: Float = 0f): List<SpatialCharPrior?> {
+            buf.clear()
+            buf.record(SpatialTouchEstimator.estimateFlick12Key(
+                dx, dy, 100f, 'か', 'き', 'く', 'け', 'こ', 'か', neighbor, probability, timestampMs = 10L,
+            ))
+            return requireNotNull(buf.buildPriorsForReading("かえる", KanaTypoMode.FLICK, nowMs = 100L))
+        }
+        fun checkPair(a: List<SpatialCharPrior?>, b: List<SpatialCharPrior?>, replace: Char, keep: Float, alt: Float) {
+            val tags = arrayOf("\$KEEP", "\$REPLACE_$replace")
+            fun decode(p: List<SpatialCharPrior?>) = KanaTypoDecoder.decodePass(
+                chars = listOf("か", "え", "る"), inputText = "かえる", mode = KanaTypoMode.FLICK,
+                logits = Array(4) { if (it == 1) floatArrayOf(keep, alt) else floatArrayOf(5f, -5f) },
+                idToTag = tags, config = KanaTypoDecodeConfig.v4FlickPreset(),
+                spatialPriors = p, isV4BosFormat = true,
+            ).candidates.map { it.reading }
+            assertNotEquals(decode(a), decode(b))
+            assertNotEquals(buf.spatialCacheSignature(a), buf.spatialCacheSignature(b))
+        }
+        // Same probability bucket, same leading alternative with a different runner-up,
+        // and the same neighboring key with a different likelihood ratio, respectively.
+        checkPair(priors(0f, 26f), priors(0f, 29f), 'こ', 5f, -4f)
+        checkPair(priors(0f, 39f), priors(-48f, 50f), 'き', 3f, 0.1f)
+        checkPair(priors(0f, 0f, 'な', 0.235f), priors(23.8f, 0f, 'な', 0.248f), 'な', 2.8f, 0f)
+    }
+
+    @Test
+    fun spatialCacheSignatureKeepsCleanCenterTapsEquivalentDespiteJitter() {
+        val buf = SpatialTouchBuffer()
+        buf.record(SpatialTouchEstimator.estimateFlick12Key(0f, 0f, 100f, 'あ', 'い', 'う', 'え', 'お', 'あ', timestampMs = 10L))
+        buf.record(SpatialTouchEstimator.estimateFlick12Key(2f, -1f, 100f, 'か', 'き', 'く', 'け', 'こ', 'か', timestampMs = 40L))
+        val pCenterA = buf.buildPriorsForReading("あか", KanaTypoMode.FLICK, nowMs = 100L)!!
+        buf.clear()
+        buf.record(SpatialTouchEstimator.estimateFlick12Key(11f, -9f, 100f, 'あ', 'い', 'う', 'え', 'お', 'あ', timestampMs = 210L))
+        buf.record(SpatialTouchEstimator.estimateFlick12Key(-12f, 8f, 100f, 'か', 'き', 'く', 'け', 'こ', 'か', timestampMs = 240L))
+        val pCenterB = buf.buildPriorsForReading("あか", KanaTypoMode.FLICK, nowMs = 300L)!!
+
+        assertNotEquals(pCenterA[0]!!.committedProb, pCenterB[0]!!.committedProb)
+        assertEquals("0C1C", buf.spatialCacheSignature(pCenterA))
+        assertEquals(buf.spatialCacheSignature(pCenterA), buf.spatialCacheSignature(pCenterB))
     }
 }

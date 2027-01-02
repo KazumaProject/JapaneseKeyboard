@@ -1058,6 +1058,11 @@ class JointCandidateRerankerTest {
 
     @Test
     fun dictionaryBackedSecondaryStructuralEditsStayManualAcrossSpellingsWithoutBlockingRepairs() {
+        val lexicon = object : LexicalEdgeScorer by LexicalEdgeScorer.NO_OP {
+            override val isReady = true
+            private val words = listOf("歴史家", "新聞", "部", "二十歳")
+            override fun lookupId(surface: String) = words.indexOf(surface)
+        }
         fun verifyAndRerank(
             input: String,
             originalSurface: String,
@@ -1066,6 +1071,8 @@ class JointCandidateRerankerTest {
             correctedSpellings: List<Pair<String, Int>>,
             confidence: Float = 0.96f,
             lexicalMask: Long = 0L,
+            interiorDelete: Boolean = false,
+            withSwap: Boolean = false,
         ): Pair<List<ViterbiCorrectionVerifier.VerifiedCandidate>, List<String>> {
             val original = cand(originalSurface, originalCost, input, input.length).copy(
                 lexicalKanaDeletionMask = lexicalMask,
@@ -1078,11 +1085,11 @@ class JointCandidateRerankerTest {
                 isPrimary = true,
                 viaTwoAxis = false,
                 viaBranch = false,
-                editCount = 1,
+                editCount = if (withSwap) 2 else 1,
                 lengthDelta = delta,
                 hasDeleteEdit = delta < 0,
-                hasSwapEdit = delta == 0,
-                touchesTrailingEdge = true,
+                hasSwapEdit = withSwap || delta == 0,
+                touchesTrailingEdge = !interiorDelete,
             )
             val converted = correctedSpellings.map { (surf, cost) ->
                 cand(surf, cost, correctedReading, correctedReading.length)
@@ -1092,6 +1099,7 @@ class JointCandidateRerankerTest {
                 input,
                 listOf(original),
                 listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, converted)),
+                lexicalScorer = lexicon,
             )
             val pool = JointCandidatePoolBuilder.buildPool(input, listOf(original), verified)
             val lmScores = FloatArray(pool.size) { idx ->
@@ -1104,6 +1112,59 @@ class JointCandidateRerankerTest {
             )!!.map { it.input.surface }
             return verified to fused
         }
+
+        // With no repeated tap, removing a dictionary-backed word ending must
+        // improve more than the cost saved by shortening the input.
+        for ((mask, newCost, manual) in listOf(
+            Triple(0b111L, 10300, true),
+            Triple(0b011L, 10300, false),
+            Triple(0b111L, 8000, false),
+        )) {
+            val (choices, order) = verifyAndRerank(
+                "しんぶんぶはありません", "新聞部はありません", 14000,
+                "しんぶんはありません", listOf("新聞はありません" to newCost),
+                lexicalMask = mask, interiorDelete = true, withSwap = true,
+            )
+            assertEquals(manual, choices.single().protectLexicalEnding)
+            if (manual) assertEquals("新聞部はありません", order.first())
+        }
+
+        val (single, ordered) = verifyAndRerank(
+            "れきしかのさんぽ", "歴史家の散歩", 13453,
+            "れきしのさんぽ", listOf("歴史の散歩" to 10282),
+            confidence = 0.89f, lexicalMask = 0b110111, interiorDelete = true,
+        )
+        assertTrue(single.single().protectLexicalEnding)
+        assertEquals("歴史家の散歩", ordered.first())
+
+        // The lexical mask includes productive suffixes. Their presence
+        // alone is not evidence that a newly combined noun is attested.
+        val (unattested, _) = verifyAndRerank(
+            "はたちかのたいさく", "二十歳化の対策", 15100,
+            "はたちのたいさく", listOf("二十歳の対策" to 11543),
+            lexicalMask = 0b1101111, interiorDelete = true,
+        )
+        assertFalse(unattested.single().protectLexicalEnding)
+
+        // A lexical deletion that already loses to the incumbent must not
+        // relax the naturalness gate for unrelated competing spellings.
+        val raw = "れきしかのさんぽ"
+        val base = listOf(
+            cand("歴史家の散歩", 13753, raw, raw.length),
+            cand("歴史科の散歩", 14823, raw, raw.length),
+        )
+        val pool = JointCandidatePoolBuilder.buildPool(raw, base, single)
+        val scores = FloatArray(pool.size) { idx ->
+            when (pool[idx].surface) {
+                "歴史家の散歩" -> -14.93f
+                "歴史の散歩" -> -13.95f
+                else -> -23.61f
+            }
+        }
+        val result = JointCandidateFusion.fuseAndRankWithPruning(pool, scores)!!
+        assertEquals("歴史家の散歩", result.ranked.first().input.surface)
+        assertTrue("歴史科の散歩" in result.prunedSurfaces)
+        assertTrue(result.ranked.any { it.input.surface == "歴史の散歩" })
 
         // Case-marked noun (`名詞＋格助詞`) stays protected across all spellings in either order.
         for (spellings in listOf(

@@ -735,6 +735,34 @@ class NBestCandidateFilterCorpusRegressionTest {
     }
 
     @Test
+    fun intactVerbSpellingsPrecedeCompetingInitialCaseParticleSplitsAcrossBunsetsu() {
+        val cases = listOf(
+            Triple("からかっちゃはなしができねえ", "からかっちゃ話が出来ねえ", "から買っちゃ話ができねえ"),
+            Triple("からかいはじめた", "からかいはじめた", "から買い始めた"),
+        )
+        val pos = checkNotNull(engine.posClassTableForCurrentDictionary())
+        for (bunsetsu in listOf(false, true)) {
+            KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                for ((input, intactAlternative, particleSplit) in cases) {
+                    val shown = queryCandidates(input, n = 20, bunsetsu = bunsetsu, session = session)
+                        .filter { it.effectiveLength == input.length }
+                    val detail = "bunsetsu=$bunsetsu $input " + shown.map { it.commitText to it.leftId }
+                    val firstFlags = pos.flagsFor(checkNotNull(shown.first().leftId).toInt())
+                    val intactIndex = shown.indexOfFirst { it.commitText == intactAlternative }
+                    val splitIndex = shown.indexOfFirst { it.commitText == particleSplit }
+                    assertTrue(detail, (firstFlags and PosClassFlags.VERB_INDEPENDENT) != 0L)
+                    assertTrue(detail, intactIndex > 0)
+                    assertTrue(detail, splitIndex > intactIndex)
+                    val intactFlags = pos.flagsFor(checkNotNull(shown[intactIndex].leftId).toInt())
+                    val splitFlags = pos.flagsFor(checkNotNull(shown[splitIndex].leftId).toInt())
+                    assertTrue(detail, (intactFlags and PosClassFlags.VERB_INDEPENDENT) != 0L)
+                    assertTrue(detail, (splitFlags and PosClassFlags.CASE_PARTICLE) != 0L)
+                }
+            }
+        }
+    }
+
+    @Test
     fun aNonCaseParticleDoesNotDisplaceAnIntactVerbDuringRetyping() {
         for (bunsetsu in listOf(false, true)) {
             KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->

@@ -62,23 +62,27 @@ class SpatialTouchBuffer(
         }
     }
 
-    /**
-     * Compact signature of ambiguous positions so `IMEService` cache never conflates a clean center tap
-     * with a boundary-ambiguous tap on the exact same string.
-     */
+    // The decoder thresholds both alternative probabilities and their ratios to the
+    // committed key. Preserve iteration order too, since ties can fill the branch cap.
     fun spatialCacheSignature(priors: List<SpatialCharPrior?>?): String {
-        if (priors == null) return ""
-        val sb = StringBuilder()
-        for (i in priors.indices) {
-            val p = priors[i] ?: continue
-            if (p.alternatives.isNotEmpty()) {
-                val top = p.alternatives.entries.maxByOrNull { it.value } ?: continue
-                sb.append(i).append(':').append(top.key).append('@').append((top.value * 10).toInt()).append(';')
-            } else if (p.isCleanCenter) {
-                sb.append(i).append('C')
+        if (priors.isNullOrEmpty()) return ""
+        return buildString {
+            priors.forEachIndexed { i, prior ->
+                if (prior == null) return@forEachIndexed
+                if (prior.alternatives.isEmpty()) {
+                    // Without alternatives only the clean-center guard affects decoding.
+                    if (prior.isCleanCenter) append(i).append('C')
+                    return@forEachIndexed
+                }
+                append(i).append(if (prior.isCleanCenter) '#' else ':')
+                append(prior.committedProb.toBits())
+                for ((key, probability) in prior.alternatives) {
+                    append(',').append(key.length).append('=').append(key)
+                    append('@').append(probability.toBits())
+                }
+                append(';')
             }
         }
-        return sb.toString()
     }
 
     private fun pruneLocked(nowMs: Long) {

@@ -5,7 +5,9 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import com.kazumaproject.markdownhelperkeyboard.converter.graph.KanaFlickLayout
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.LexicalEdgeScorer
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidateFusion.CASE_PARTICLES
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.LexicalEdgeScorerProvider
 
 /**
  * Model-agnostic hybrid verifier that validates Top-K neural reading candidates using
@@ -72,6 +74,7 @@ object ViterbiCorrectionVerifier {
         val costImprovement: Int,
         val combinedRankScore: Int,
         val suggestionOnly: Boolean = false,
+        val protectLexicalEnding: Boolean = false,
     )
 
     // The initial particle discount ranks alternative segmentations of one reading.
@@ -92,6 +95,7 @@ object ViterbiCorrectionVerifier {
         originalConverted: List<Candidate>,
         evaluatedReadings: List<EvaluatedReading>,
         config: Config = Config(),
+        lexicalScorer: LexicalEdgeScorer = LexicalEdgeScorerProvider.getOrNoOp(),
     ): List<VerifiedCandidate> {
         if (evaluatedReadings.isEmpty()) return emptyList()
 
@@ -202,8 +206,19 @@ object ViterbiCorrectionVerifier {
 
                 // Physical touch-boundary spatial rescue (`viaSpatialRescue`): if neural prob was low,
                 // require a clear Viterbi margin (`>= 1200`) to confirm the border-crossed fix safely.
-                rc.viaSpatialRescue && rc.confidence < 0.45f ->
-                    costImprovement >= 1200
+                rc.viaSpatialRescue && rc.confidence < 0.45f -> {
+                    // An extra touch substitution must earn its own margin. Otherwise it
+                    // inherits the gain from an unrelated, already successful repair.
+                    val parent = if (rc.editCount > 1) comparableReadings.firstOrNull {
+                        val other = it.readingCandidate
+                        other.isPrimary && other.editCount == rc.editCount - 1 &&
+                            other.reading.length == rc.reading.length &&
+                            countPositionalDiffs(other.reading, rc.reading) == 1
+                    } else null
+                    val parentScore = parent?.convertedCandidates?.firstOrNull()?.score
+                    val baseline = minOf(effectiveOrigScore, parentScore ?: effectiveOrigScore)
+                    baseline.toLong() - correctedScore >= 1200
+                }
 
                 // Protect clean leading words (`きしから` -> `れきしから`) from medium-confidence
                 // `<BOS>+$APPEND` hallucination when the original reading already parses cleanly.
@@ -350,6 +365,8 @@ object ViterbiCorrectionVerifier {
         // different spelling nor a lower-ranked edit may bypass that decision.
         val preserveBest = !originalHasAscii && originalBest != null &&
             shouldPreserveReading(originalNormalized, originalBest, accepted.first(), config)
+        val protectBestEnding = !originalHasAscii && originalBest != null &&
+            dropsLexicalEnding(originalNormalized, originalBest, accepted.first(), config, lexicalScorer)
         // Assess a structural edit using its best spelling. A weaker spelling may
         // change the shared stem, masking an edit confined to the final particles.
         val allowTrailingRepair = singleReading && originalBest != null &&
@@ -447,7 +464,10 @@ object ViterbiCorrectionVerifier {
                                 config,
                             )
                     })
-                val baseScore = if (placeAtSecondary) {
+                val protectEnding = protectBestEnding || (rc.reading != bestReading &&
+                    !originalHasAscii && originalBest != null &&
+                    dropsLexicalEnding(originalNormalized, originalBest, item, config, lexicalScorer))
+                val baseScore = if (placeAtSecondary || protectEnding) {
                     KanaTypoCandidateMerger.SCORE_SECONDARY_CORRECTION_BASE
                 } else {
                     KanaTypoCandidateMerger.SCORE_PRIMARY_CORRECTION_BASE
@@ -456,6 +476,7 @@ object ViterbiCorrectionVerifier {
                     item.copy(
                         candidate = item.candidate.copy(score = baseScore + selected.size),
                         suggestionOnly = rerankSuggestionOnly,
+                        protectLexicalEnding = protectEnding,
                     )
                 )
                 if (selected.size >= config.maxCorrectionCandidates) break
@@ -798,6 +819,54 @@ object ViterbiCorrectionVerifier {
         }
         for (i in 0 until proposedEnd) if (proposed[i] !in '一'..'鿿') return false
         return true
+    }
+
+    // A swap and a deletion can net out to the same single deletion as a
+    // primary edit. Compare the resulting readings before considering the edit
+    // trace. The lexical mask is indexed by surface position, not kana offset.
+    private fun dropsLexicalEnding(
+        input: String,
+        original: Candidate,
+        verified: VerifiedCandidate,
+        config: Config,
+        lexicon: LexicalEdgeScorer,
+    ): Boolean {
+        val edit = verified.readingCandidate
+        val corrected = edit.reading
+        if (!edit.hasDeleteEdit || edit.viaSpatialRescue || edit.viaSoftRescue ||
+            original.correctionMask != 0 || original.yomi != input || original.tailIncompleteSignal ||
+            input.length != corrected.length + 1 || input.isEmpty() ||
+            original.score / input.length - config.minPerCharDeleteImprovement > config.healthyReadingMaxPerCharCost ||
+            verified.costImprovement.toLong() - config.healthyReadingMaxPerCharCost >=
+                config.healthyReadingMinUncertainImprovement
+        ) return false
+        val literal = original.string
+        val proposed = verified.candidate.string
+        if (literal.length != proposed.length + 1) return false
+        val pos = literal.commonPrefixWith(proposed).length
+        if (pos !in 1 until proposed.length || pos >= Long.SIZE_BITS ||
+            literal[pos] !in '一'..'鿿' || literal[pos + 1] !in 'ぁ'..'ん' ||
+            (literal[pos - 1] !in '一'..'鿿' && literal[pos - 1] !in 'ァ'..'ー') ||
+            !literal.regionMatches(pos + 1, proposed, pos, proposed.length - pos)
+        ) return false
+        val pair = 3L shl (pos - 1)
+        if (original.lexicalKanaDeletionMask and pair != pair) return false
+        val at = input.commonPrefixWith(corrected).length
+        if (at >= corrected.length ||
+            !input.regionMatches(at + 1, corrected, at, corrected.length - at) ||
+            isBounceOrSokuonDelete(input, corrected) || !lexicon.isReady
+        ) return false
+
+        // The mask also covers productive suffixes. Two adjacent marked
+        // characters are not proof of a word. Require vocabulary evidence for
+        // the compound, or for both a multi-character stem and a bound noun.
+        var start = pos - 1
+        while (start > 0 && original.lexicalKanaDeletionMask and (1L shl (start - 1)) != 0L &&
+            (literal[start - 1] in '一'..'鿿' || literal[start - 1] in 'ァ'..'ー')
+        ) start--
+        return lexicon.lookupId(literal.substring(start, pos + 1)) >= 0 ||
+            (pos - start >= 2 && lexicon.lookupId(literal.substring(start, pos)) >= 0 &&
+                lexicon.lookupId(literal.substring(pos, pos + 1)) >= 0)
     }
 
     // A more frequent spelling can win both dictionary and language-model scores even
