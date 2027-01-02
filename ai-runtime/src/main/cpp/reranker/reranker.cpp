@@ -2073,6 +2073,10 @@ bool FimReranker::score_token_sequences(
             p_lcp_inout = 0;
             return;
         }
+        // llama.cpp fills the earliest free cells. After dropping sibling paths, a
+        // token kept beyond a gap would be read *after* newly appended tokens by
+        // CPU attention. Its finite-precision reduction then depends on old batches.
+        p_lcp_inout = std::min(p_lcp_inout, cached_spines_[static_cast<size_t>(keep_sp)].contiguous_prefix);
         if (keep_sp == 0) {
             bool ok = true;
             for (int32_t sp = 1; sp < kMaxCachedSpines; ++sp) {
@@ -2260,6 +2264,8 @@ bool FimReranker::score_token_sequences(
                 prefix_tokens.begin() + static_cast<std::ptrdiff_t>(pref_pos),
                 prefix_tokens.begin() + static_cast<std::ptrdiff_t>(next_pos));
             spine0.rows.resize(static_cast<size_t>(next_pos));
+            spine0.contiguous_prefix = next_pos;
+            spine0.packed_cache = true;
             guard.safe_seq0_prefix = next_pos;
             if (next_pos == p_len) {
                 const float * root_logits = llama_get_logits_ith(ctx_, chunk - 1);
@@ -2399,7 +2405,7 @@ bool FimReranker::score_token_sequences(
         std::vector<int32_t> copy_src_spine(static_cast<size_t>(num_seqs), best_pref_sp);
         int32_t uncached_cand_nodes = static_cast<int32_t>(nodes.size() - 1);
 
-        auto walk_spine_on_trie = [&](int32_t sp) {
+        auto walk_spine_on_trie = [&](int32_t sp, bool require_contiguous = false) {
             const auto & stoks = cached_spines_[static_cast<size_t>(sp)].tokens;
             int32_t cur = 0;
             int32_t pos = p_len;
@@ -2412,7 +2418,11 @@ bool FimReranker::score_token_sequences(
                         break;
                     }
                 }
-                if (matched_child < 0) {
+                // A single retained path may only skip leading trie nodes in
+                // decode order. Otherwise the next batch would inherit a gap.
+                if (matched_child < 0 || (require_contiguous &&
+                    (pos >= cached_spines_[static_cast<size_t>(sp)].contiguous_prefix ||
+                     matched_child != pos - p_len + 1))) {
                     break;
                 }
                 if (nodes[static_cast<size_t>(matched_child)].cached_pos < 0) {
@@ -2497,7 +2507,7 @@ bool FimReranker::score_token_sequences(
         // Otherwise growing from two to three spines releases slot 2 during work cleanup.
         const int32_t work_seq_base = std::max(n_live, std::min(num_seqs, kMaxCachedSpines));
         const bool use_disjoint_multi_spine =
-            uses_multiple_spines &&
+            uses_multiple_spines && cached_spines_[0].packed_cache &&
             (uncached_cand_nodes <= single_pass_batch_cap) &&
             (work_seq_base + num_seqs <= n_seq_max_ctx) &&
             (live_kv_cells_upper + uncached_cand_nodes <= n_ctx);
@@ -2508,8 +2518,7 @@ bool FimReranker::score_token_sequences(
 
         if (!use_disjoint_multi_spine) {
             // Collapse multi-spine cache down to single spine at seq_id=0 (preserving best_pref_sp).
-            const bool had_extra_spines = (n_live > 1) || (best_pref_sp != 0);
-            if (had_extra_spines) {
+            if (n_live > 0) {
                 collapse_to_single_spine(best_pref_sp, p_lcp);
                 best_pref_sp = 0;
                 prefix_exact_hit = (p_lcp == p_len) && (find_cached_row(0, p_len - 1) != nullptr);
@@ -2526,7 +2535,7 @@ bool FimReranker::score_token_sequences(
                 if (prefix_exact_hit) {
                     nodes[0].cached_spine = 0;
                     nodes[0].cached_pos = p_len - 1;
-                    walk_spine_on_trie(0);
+                    walk_spine_on_trie(0, /*require_contiguous=*/true);
                 }
                 if (prefix_exact_hit && uncached_cand_nodes == 0) {
                     for (const auto & node : nodes) {
@@ -2873,6 +2882,22 @@ bool FimReranker::score_token_sequences(
                         dst_sp.tokens.push_back(nodes[static_cast<size_t>(u)].token);
                     }
                     dst_sp.rows.resize(full_len);
+
+                    if (base_sid == 0) {
+                        // The prefix and leading trie nodes are contiguous even
+                        // when later branches will be evicted during promotion.
+                        dst_sp.packed_cache = new_n_live == num_seqs;
+                        dst_sp.contiguous_prefix = p_len;
+                        for (size_t j = 0; j < chain.size() && chain[j] == static_cast<int32_t>(j + 1); ++j) {
+                            ++dst_sp.contiguous_prefix;
+                        }
+                    } else {
+                        // New branches followed the previous packed cache. Only
+                        // their inherited positions are known to start at zero.
+                        const auto src = static_cast<size_t>(copy_src_spine[static_cast<size_t>(src_s)]);
+                        dst_sp.contiguous_prefix = std::min(
+                            cached_spines_[src].contiguous_prefix, copy_len[static_cast<size_t>(src_s)]);
+                    }
 
                     int32_t shared_lcp = 0;
                     if (slot == 0) {

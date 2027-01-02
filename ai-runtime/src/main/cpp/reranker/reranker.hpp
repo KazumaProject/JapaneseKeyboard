@@ -128,6 +128,10 @@ private:
         std::vector<int32_t> tokens;
         std::vector<CachedLogitRow> rows;
         int32_t shared_prefix_len_with_spine0 = 0;
+        // Positions [0, contiguous_prefix) occupy the same physical KV indices.
+        int32_t contiguous_prefix = 0;
+        // All retained sequences together occupy consecutive cells from zero.
+        bool packed_cache = false;
     };
 
     void ensure_threadpool();

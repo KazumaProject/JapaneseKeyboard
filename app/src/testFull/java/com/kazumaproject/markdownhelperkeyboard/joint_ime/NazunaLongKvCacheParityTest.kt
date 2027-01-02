@@ -2,6 +2,7 @@ package com.kazumaproject.markdownhelperkeyboard.joint_ime
 
 import com.kazumaproject.ai.ImeRerankerEngine
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -387,49 +388,25 @@ class NazunaLongKvCacheParityTest {
             assertNotNull(coldLarge)
             assertTrue(!coldLarge!!.timedOut)
 
-            var maxDiffCold = 0f
-            for (i in largeBatch.indices) {
-                val dc = abs(warmLarge.scores[i] - coldLarge.scores[i])
-                if (dc > maxDiffCold) maxDiffCold = dc
-            }
-            val warmOrder = largeBatch.indices.sortedByDescending { warmLarge.scores[it] }
-            val coldOrder = largeBatch.indices.sortedByDescending { coldLarge.scores[it] }
-            // Repeat on the SAME scorer: root_row + seq0 KV are already hot, must match warmLarge bit-for-bit!
+            // Dropping earlier branches must not move suffix KV cells ahead of
+            // the cached prefix in attention order. Even a small score change can
+            // select a different candidate for the next beam step.
+            assertArrayEquals("Promoted spine changed scores", coldLarge.scores, warmLarge.scores, 0f)
+            assertEquals(coldLarge.tokenLogProbs, warmLarge.tokenLogProbs)
             val warmRepeat = scorer.scoreCandidates("今日は朝から", "", "large24", largeBatch, "standard", 5000L)!!
-            var maxRepeatDiff = 0f
-            for (i in largeBatch.indices) {
-                val diff = abs(warmLarge.scores[i] - warmRepeat.scores[i])
-                if (diff > maxRepeatDiff) maxRepeatDiff = diff
-            }
-            assertTrue("Repeat must match bit-for-bit: maxRepeatDiff=$maxRepeatDiff", maxRepeatDiff < 0.001f)
-            assertEquals("Top-5 ranking must match cold reference", coldOrder.take(5), warmOrder.take(5))
-            // Non-contiguous KV cell reuse after spine-1 promotion changes FP16/F32 attention sum
-            // order by ~1e-7..6e-4, which can flip Q8_K activation rounding boundaries across 6 layers
-            // by <= ~0.7 nats over an 8-token tail without perturbing rankings.
-            assertTrue(
-                "Multi-spine collapse into subtree chunking drifted too far from cold: maxDiffCold=$maxDiffCold",
-                maxDiffCold < 1.0f,
-            )
+            assertTrue(!warmRepeat.timedOut)
+            assertArrayEquals("Repeated scores changed", coldLarge.scores, warmRepeat.scores, 0f)
 
             // 3. Also test exact-cached-row spine-1 hit (diverging prefix <= 6 tokens, within
-            //    kMaxExtraSpineLogitRows=8) -> 0-token prefix prefill + repeated transitions without leak.
+            //    kMaxExtraSpineLogitRows=8) across another branch switch.
             assertNotNull(scorer.scoreCandidates("今日は朝から", "", "seed_short", shortSeed, "standard", 5000L))
             val shortSharedFromSpine1 = "機械を使って"
             val shortLargeBatch = largeDisjointTails.map { shortSharedFromSpine1 + it }
             val warmShortLarge = scorer.scoreCandidates("今日は朝から", "", "short_large24", shortLargeBatch, "standard", 5000L)!!
             val coldShortLarge = coldScorer.scoreCandidates("今日は朝から", "", "short_large24", shortLargeBatch, "standard", 5000L)!!
-            var maxShortDiff = 0f
-            for (i in shortLargeBatch.indices) {
-                val diff = abs(warmShortLarge.scores[i] - coldShortLarge.scores[i])
-                if (diff > maxShortDiff) maxShortDiff = diff
-            }
-            val warmShortOrder = shortLargeBatch.indices.sortedByDescending { warmShortLarge.scores[it] }
-            val coldShortOrder = shortLargeBatch.indices.sortedByDescending { coldShortLarge.scores[it] }
-            assertEquals("Short spine-1 Top-5 ranking must match cold reference", coldShortOrder.take(5), warmShortOrder.take(5))
-            assertTrue(
-                "Exact-row spine-1 collapse into subtree chunking drifted too far: maxShortDiff=$maxShortDiff",
-                maxShortDiff < 0.5f,
-            )
+            assertTrue(!warmShortLarge.timedOut && !coldShortLarge.timedOut)
+            assertArrayEquals("Short prefix changed scores", coldShortLarge.scores, warmShortLarge.scores, 0f)
+            assertEquals(coldShortLarge.tokenLogProbs, warmShortLarge.tokenLogProbs)
         } finally {
             scorer.close()
             coldScorer.close()
