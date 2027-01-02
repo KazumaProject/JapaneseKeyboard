@@ -1017,6 +1017,10 @@ class JointCandidateRerankerTest {
             "まいにちたくん", "毎日たくん", 12962, "まいにちたくさん", "毎日たくさん", 8873,
             0.931f, 0.004f, auto = true, lexicalMask = 31L,
         )
+        check(
+            "しごとがおわたっ", "仕事顔わたっ", 15769, "しごとがおわった", "仕事が終わった", 10006,
+            0.99201727f, 0.0036698584f, auto = true, lexicalMask = 59L,
+        )
         // Editing only the last grammatical units or converting a complete
         // katakana token to a kana ending can rewrite an unfinished phrase.
         check(

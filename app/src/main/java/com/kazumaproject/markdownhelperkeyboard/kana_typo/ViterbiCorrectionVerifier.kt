@@ -364,10 +364,7 @@ object ViterbiCorrectionVerifier {
                     !rc.viaBranch &&
                     rc.confidence >= 0.95f &&
                     item.costImprovement >= 1800
-                val isHighConfTrailingSwap = rc.hasSwapEdit &&
-                    !rc.viaBranch &&
-                    rc.confidence >= 0.98f &&
-                    item.costImprovement >= 2800
+                val isHighConfTrailingSwap = isStrongSwap(item)
                 val isHighConfBlockTransposition = rc.lengthDelta == 0 &&
                     rc.hasDeleteEdit &&
                     !rc.viaBranch &&
@@ -527,6 +524,10 @@ object ViterbiCorrectionVerifier {
             (start until end).all { proposed[it] in 'ぁ'..'ん' }
     }
 
+    private fun isStrongSwap(item: VerifiedCandidate): Boolean =
+        item.readingCandidate.hasSwapEdit && !item.readingCandidate.viaBranch &&
+            item.readingCandidate.confidence >= 0.98f && item.costImprovement >= 2800
+
     // Decide once for the best reading, before ranking its spellings. An
     // alternative spelling must not bypass protection of the typed ending.
     private fun wouldRewriteExistingEnding(
@@ -547,6 +548,13 @@ object ViterbiCorrectionVerifier {
             if (healthy && uncertain && literal.all { it in '一'..'鿿' } &&
                 literal.firstOrNull() != proposed.firstOrNull()
             ) return true
+            // A dangling sokuon can be the first half of an inflection.
+            // A strongly supported final-pair swap that moves it before the
+            // last kana does not split a completed ending.
+            if (!healthy && isStrongSwap(verified) && input.endsWith('っ') && literal.endsWith('っ') &&
+                edit.reading.getOrNull(input.length - 2) == 'っ' &&
+                canRepairTrailingStructure(input, original, verified, config)
+            ) return false
             // Do not split a kana word outside the transposed pair to
             // introduce another isolated kanji between kana.
             val shared = literal.commonPrefixWith(proposed).length
