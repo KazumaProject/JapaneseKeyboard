@@ -71,6 +71,11 @@ internal inline fun ConnectionMatrix.CostTable.pathEdgeCost(
     // Do not reward a boundary if the predicate connects at least as
     // naturally directly to BOS as it does to this particle.
     if (edge >= cost(0, lid)) return edge
+    // The dictionary form of an adjective can also modify the next word.
+    // Without an input boundary here, do not prefer the predicate reading.
+    if (adjective && graph.isNotEmpty() &&
+        graph[curr.sPos + curr.len + 1]?.firstOrNull()?.mozcNodeType != MozcNodeType.EOS
+    ) return edge
     if (command && hasCompetingInitialWord(graph, prev, curr, table)) return edge
     val excess = edge - table.baselineInCostFor(lid).coerceAtLeast(0)
     if (excess <= 0) return edge
@@ -2546,7 +2551,8 @@ class FindPath(
         val nodeIds = scratch.nodeIds
         val currentNodeId = if (element.nodeId >= 0) element.nodeId else nodeIds.getValue(currentNode)
         val suffixCount = scratch.requiredSuffixNodeCount
-        val nextNode1Id = if (suffixCount >= 1) {
+        // A cached terminal adjective edge cannot be reused inside a longer input.
+        val nextNode1Id = if (suffixCount >= 1 || element.next?.node?.mozcNodeType == MozcNodeType.EOS) {
             element.next?.nodeId ?: -1
         } else {
             -1
