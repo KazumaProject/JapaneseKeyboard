@@ -202,8 +202,19 @@ object ViterbiCorrectionVerifier {
 
                 // Physical touch-boundary spatial rescue (`viaSpatialRescue`): if neural prob was low,
                 // require a clear Viterbi margin (`>= 1200`) to confirm the border-crossed fix safely.
-                rc.viaSpatialRescue && rc.confidence < 0.45f ->
-                    costImprovement >= 1200
+                rc.viaSpatialRescue && rc.confidence < 0.45f -> {
+                    // An extra touch substitution must earn its own margin. Otherwise it
+                    // inherits the gain from an unrelated, already successful repair.
+                    val parent = if (rc.editCount > 1) comparableReadings.firstOrNull {
+                        val other = it.readingCandidate
+                        other.isPrimary && other.editCount == rc.editCount - 1 &&
+                            other.reading.length == rc.reading.length &&
+                            countPositionalDiffs(other.reading, rc.reading) == 1
+                    } else null
+                    val parentScore = parent?.convertedCandidates?.firstOrNull()?.score
+                    val baseline = minOf(effectiveOrigScore, parentScore ?: effectiveOrigScore)
+                    baseline.toLong() - correctedScore >= 1200
+                }
 
                 // Protect clean leading words (`きしから` -> `れきしから`) from medium-confidence
                 // `<BOS>+$APPEND` hallucination when the original reading already parses cleanly.
