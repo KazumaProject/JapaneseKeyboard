@@ -72,6 +72,7 @@ object ViterbiCorrectionVerifier {
         val costImprovement: Int,
         val combinedRankScore: Int,
         val suggestionOnly: Boolean = false,
+        val protectLexicalEnding: Boolean = false,
     )
 
     // The initial particle discount ranks alternative segmentations of one reading.
@@ -361,6 +362,8 @@ object ViterbiCorrectionVerifier {
         // different spelling nor a lower-ranked edit may bypass that decision.
         val preserveBest = !originalHasAscii && originalBest != null &&
             shouldPreserveReading(originalNormalized, originalBest, accepted.first(), config)
+        val protectBestEnding = !originalHasAscii && originalBest != null &&
+            dropsLexicalEnding(originalNormalized, originalBest, accepted.first(), config)
         // Assess a structural edit using its best spelling. A weaker spelling may
         // change the shared stem, masking an edit confined to the final particles.
         val allowTrailingRepair = singleReading && originalBest != null &&
@@ -458,7 +461,10 @@ object ViterbiCorrectionVerifier {
                                 config,
                             )
                     })
-                val baseScore = if (placeAtSecondary) {
+                val protectEnding = protectBestEnding || (rc.reading != bestReading &&
+                    !originalHasAscii && originalBest != null &&
+                    dropsLexicalEnding(originalNormalized, originalBest, item, config))
+                val baseScore = if (placeAtSecondary || protectEnding) {
                     KanaTypoCandidateMerger.SCORE_SECONDARY_CORRECTION_BASE
                 } else {
                     KanaTypoCandidateMerger.SCORE_PRIMARY_CORRECTION_BASE
@@ -467,6 +473,7 @@ object ViterbiCorrectionVerifier {
                     item.copy(
                         candidate = item.candidate.copy(score = baseScore + selected.size),
                         suggestionOnly = rerankSuggestionOnly,
+                        protectLexicalEnding = protectEnding,
                     )
                 )
                 if (selected.size >= config.maxCorrectionCandidates) break
@@ -811,8 +818,6 @@ object ViterbiCorrectionVerifier {
         return true
     }
 
-    // A more frequent spelling can win both dictionary and language-model scores even
-    // when the original reading is valid. Keep the edit available for explicit selection.
     // A swap and a deletion can net out to the same single deletion as a
     // primary edit. Compare the resulting readings before considering the edit
     // trace. The lexical mask is indexed by surface position, not kana offset.
@@ -822,8 +827,11 @@ object ViterbiCorrectionVerifier {
         verified: VerifiedCandidate,
         config: Config,
     ): Boolean {
-        val corrected = verified.readingCandidate.reading
-        if (input.length != corrected.length + 1 || input.isEmpty() ||
+        val edit = verified.readingCandidate
+        val corrected = edit.reading
+        if (!edit.hasDeleteEdit || edit.viaSpatialRescue || edit.viaSoftRescue ||
+            original.correctionMask != 0 || original.yomi != input || original.tailIncompleteSignal ||
+            input.length != corrected.length + 1 || input.isEmpty() ||
             original.score / input.length - config.minPerCharDeleteImprovement > config.healthyReadingMaxPerCharCost ||
             verified.costImprovement.toLong() - config.healthyReadingMaxPerCharCost >=
                 config.healthyReadingMinUncertainImprovement
@@ -845,6 +853,8 @@ object ViterbiCorrectionVerifier {
             !isBounceOrSokuonDelete(input, corrected)
     }
 
+    // A more frequent spelling can win both dictionary and language-model scores even
+    // when the original reading is valid. Keep the edit available for explicit selection.
     private fun shouldPreserveReading(
         input: String,
         original: Candidate,
@@ -854,9 +864,6 @@ object ViterbiCorrectionVerifier {
         val edit = verified.readingCandidate
         val yomi = original.yomi ?: return false
         if (edit.viaSpatialRescue || edit.viaSoftRescue) return false
-        if (edit.hasDeleteEdit && original.correctionMask == 0 && yomi == input &&
-            !original.tailIncompleteSignal && dropsLexicalEnding(input, original, verified, config)
-        ) return true
         if (edit.touchesTrailingEdge && edit.isPrimary && !edit.viaBranch &&
             edit.editCount == 1 && original.correctionMask == 0 && yomi == input &&
             !original.tailIncompleteSignal && input.length > 6 &&

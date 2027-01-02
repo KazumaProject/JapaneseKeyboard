@@ -43,6 +43,8 @@ data class RerankCandidateInput(
     val alternateHypotheses: List<RerankCandidateInput> = emptyList(),
     /** The verifier kept this edit for manual selection only. */
     val suggestionOnly: Boolean = false,
+    /** This edit contributes to scoring but cannot displace the intact word. */
+    val protectLexicalEnding: Boolean = false,
 )
 
 /**

@@ -1119,7 +1119,7 @@ class JointCandidateRerankerTest {
                 "しんぶんはありません", listOf("新聞はありません" to newCost),
                 lexicalMask = mask, interiorDelete = true, withSwap = true,
             )
-            assertEquals(manual, choices.single().suggestionOnly)
+            assertEquals(manual, choices.single().protectLexicalEnding)
             if (manual) assertEquals("新聞部はありません", order.first())
         }
 
@@ -1128,8 +1128,28 @@ class JointCandidateRerankerTest {
             "れきしのさんぽ", listOf("歴史の散歩" to 10282),
             confidence = 0.89f, lexicalMask = 0b110111, interiorDelete = true,
         )
-        assertTrue(single.single().suggestionOnly)
+        assertTrue(single.single().protectLexicalEnding)
         assertEquals("歴史家の散歩", ordered.first())
+
+        // A lexical deletion that already loses to the incumbent must not
+        // relax the naturalness gate for unrelated competing spellings.
+        val raw = "れきしかのさんぽ"
+        val base = listOf(
+            cand("歴史家の散歩", 13753, raw, raw.length),
+            cand("歴史科の散歩", 14823, raw, raw.length),
+        )
+        val pool = JointCandidatePoolBuilder.buildPool(raw, base, single)
+        val scores = FloatArray(pool.size) { idx ->
+            when (pool[idx].surface) {
+                "歴史家の散歩" -> -14.93f
+                "歴史の散歩" -> -13.95f
+                else -> -23.61f
+            }
+        }
+        val result = JointCandidateFusion.fuseAndRankWithPruning(pool, scores)!!
+        assertEquals("歴史家の散歩", result.ranked.first().input.surface)
+        assertTrue("歴史科の散歩" in result.prunedSurfaces)
+        assertTrue(result.ranked.any { it.input.surface == "歴史の散歩" })
 
         // Case-marked noun (`名詞＋格助詞`) stays protected across all spellings in either order.
         for (spellings in listOf(

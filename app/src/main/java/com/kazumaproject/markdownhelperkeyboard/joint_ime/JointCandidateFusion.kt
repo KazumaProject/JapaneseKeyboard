@@ -735,11 +735,12 @@ object JointCandidateFusion {
             // Manual corrections do not set the score baseline for automatic
             // selection or pruning. Remember which also meet the usual evidence
             // threshold, including corrections with a dictionary equivalent.
-            if (c.suggestionOnly && !isAltOfCleanIncumbent && (canRescueByLm || canRescueStrongLayerB)) {
+            val manualOnly = c.suggestionOnly || (c.protectLexicalEnding && !incumbentIsClean)
+            if (manualOnly && !isAltOfCleanIncumbent && (canRescueByLm || canRescueStrongLayerB)) {
                 if (manualSurfaces == null) manualSurfaces = HashSet()
                 manualSurfaces.add(c.surface)
             }
-            val suppress = isAltOfCleanIncumbent || c.suggestionOnly || (
+            val suppress = isAltOfCleanIncumbent || manualOnly || (
                 requiresRescue &&
                     !isPinnedExact(c) &&
                     !canRescueByLm &&
@@ -916,6 +917,9 @@ object JointCandidateFusion {
                 var blockedStandardKanjiVariant = false
                 for (candidateIdx in 0 until incIdx) {
                     val challenger = unProtected[candidateIdx]
+                    // Keep the same LM and Viterbi baselines for lower choices.
+                    // Veto only promotion over the intact dictionary reading.
+                    if (challenger.input.protectLexicalEnding) continue
                     val word = challenger.input.candidate
                     if (hasParticleSpellingPair && challenger.channel == EditChannel.CLEAN &&
                         challenger.input.reading == incumbent.reading && challenger.input.predictedExtraChars == 0 &&
