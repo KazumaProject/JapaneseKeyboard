@@ -689,6 +689,25 @@ class NBestCandidateFilterCorpusRegressionTest {
     }
 
     @Test
+    fun aCaseParticleCannotReplaceTheStartOfAnIntactKanjiVerbWithoutContext() {
+        val cases = listOf(
+            Triple("でそろいます", "出揃います", "で揃います"),
+            Triple("でむかえの", "出迎えの", "で迎えの"),
+        )
+        for (bunsetsu in listOf(false, true)) {
+            KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                for ((input, expected, split) in cases) {
+                    val shown = queryCandidates(input, n = 20, bunsetsu = bunsetsu, session = session)
+                        .filter { it.effectiveLength == input.length }.map { it.commitText }
+                    val detail = "bunsetsu=$bunsetsu $input $shown"
+                    assertTrue(detail, shown.first().startsWith(expected))
+                    assertFalse(detail, shown.any { it.startsWith(split) })
+                }
+            }
+        }
+    }
+
+    @Test
     fun dictionaryVerbAndPostpositionWithPurchaseVerbRemainSelectable() {
         for (bunsetsu in listOf(false, true)) {
             KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->

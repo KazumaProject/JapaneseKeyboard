@@ -806,14 +806,15 @@ internal object NBestCandidateFilter {
                             if (!state.hasLeftContext && m >= 2 && (fl and PosClassFlags.PARTICLE) != 0L &&
                                 (t0f and PosClassFlags.PARTICLE) == 0L
                             ) {
-                                // A conversion may start inside a clause. A competing case particle
-                                // and verb must rejoin the original verb at the same boundary with
-                                // the same inflection. Keep its cost and all subsequent checks.
+                                // With no left context, only reinterpret an all-kana verb. An
+                                // initial kanji often spans the proposed particle boundary. Keep
+                                // that stem intact even if the rest can inflect the same way.
                                 val verb = nodes[1]
                                 val extraPrefix = (prefPen - state.topPrefPen).coerceAtLeast(0)
                                 val samePredicateBoundary = topCount > 0 && candMask == 0 &&
                                     dc - extraPrefix < EDGE_SPIKE_MIN_DC && (fl and PosClassFlags.CASE_PARTICLE) != 0L &&
                                     (t0f and PosClassFlags.VERB_INDEPENDENT) != 0L &&
+                                    state.topSpans[0].isPureHira &&
                                     verb.sPos + verb.len == state.topSpans[0].ePos &&
                                     verb.r.toInt() == state.topSpans[0].r &&
                                     (posClassTable.flagsFor(verb.l.toInt()) and PosClassFlags.VERB_INDEPENDENT) != 0L &&
@@ -1048,6 +1049,16 @@ internal object NBestCandidateFilter {
         if (posClassTable != null && hasShatteredTopNode && (!state.topHasIdiom || knownKanaWord) &&
             dc >= F2_MIN_DC && drawFull >= F2_MIN_DRAW_FULL
         ) {
+            // A kanji noun compound can also be a single word. Require a complete
+            // noun with the original left connection, not a one-character fragment
+            // or a lone final kana. Apply the single-word budget in addition to the
+            // ordinary syntax and joint cost checks below.
+            val stem = nodes[0]
+            val nounCompound = knownKanaWord && state.topIsPureKata && m == 2 && candMask == 0 &&
+                dc <= SAME_STRUCT_CAP_BASE && (bosFlags and PosClassFlags.CONTENT_NOUN) != 0L &&
+                stem.l.toInt() == state.topSpans[0].l && stem.tango.length >= 2 &&
+                lastNode.len >= 2 && lastNode.tango.isNotEmpty() &&
+                stem.tango.all { it in '\u4E00'..'\u9FFF' } && lastNode.tango.all { it in '\u4E00'..'\u9FFF' }
             // A katakana word may split into a noun and a kanji-led noun or verb.
             // Preserve alternatives that keep either external connection of the word.
             val katakanaSplit = knownKanaWord && state.topIsPureKata && m == 2 && candMask == 0 &&
@@ -1058,7 +1069,7 @@ internal object NBestCandidateFilter {
                 lastNode.tango.isNotEmpty() && lastNode.tango[0] in '\u4E00'..'\u9FFF'
             for (t in 0 until topCount) {
                 if (state.topSpanInsideCount[t] >= 2 &&
-                    (state.topSpanHasGenSuffix[t] || katakanaSplit) &&
+                    ((state.topSpanHasGenSuffix[t] && !nounCompound) || katakanaSplit) &&
                     (state.topSpans[t].flagsL and PosClassFlags.PROPER_NOUN_PERSON) == 0L
                 ) {
                     return Verdict.BAD_CANDIDATE
