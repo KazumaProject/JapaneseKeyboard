@@ -11,6 +11,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactSystemD
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionAggressiveness
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassFlags
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTableReader
 import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
@@ -682,6 +683,31 @@ class NBestCandidateFilterCorpusRegressionTest {
                         val detail = "bunsetsu=$bunsetsu $reading " + candidates.map { it.commitText }
                         assertEquals(detail, expected, candidates.first().commitText)
                         assertEquals(0, candidates.first().initialParticleDiscount)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aCaseParticleCannotReplaceTheStartOfAnIntactKanjiVerbWithoutContext() {
+        val cases = listOf(
+            Triple("でそろいます", "出揃います", "で揃います"),
+            Triple("でむかえの", "出迎えの", "で迎えの"),
+        )
+        for (bunsetsu in listOf(false, true)) {
+            KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                for ((input, expected, split) in cases) {
+                    val shown = queryCandidates(input, n = 20, bunsetsu = bunsetsu, session = session)
+                        .filter { it.effectiveLength == input.length }
+                    val detail = "bunsetsu=$bunsetsu $input " + shown.map { it.commitText to it.leftId }
+                    assertTrue(detail, shown.first().commitText.startsWith(expected))
+                    val pos = checkNotNull(engine.posClassTableForCurrentDictionary())
+                    for (alternative in shown.filter { it.commitText.startsWith(split) }) {
+                        // An initial conjunction can have the same spelling as a particle.
+                        val flags = pos.flagsFor(checkNotNull(alternative.leftId).toInt())
+                        assertEquals(detail, 0L, flags and PosClassFlags.PARTICLE)
+                        assertTrue(detail, bunsetsu && (flags and PosClassFlags.CONJUNCTION) != 0L)
                     }
                 }
             }

@@ -352,6 +352,30 @@ class NBestCandidateFilterTest {
     }
 
     @Test
+    fun aNounCompoundStillNeedsACompleteStemAndACompetitiveSingleWordCost() {
+        val table = buildTable()
+        val conn = buildConn(mapOf((ID_NOUN to ID_NOUN_SUFFIX_GEN) to 1800))
+        fun verdict(kana: String, stem: String, suffix: String, tailLength: Int, cost: Int): Verdict {
+            val input = kana.map { it - 0x60 }.joinToString("")
+            val top = listOf(node(kana, 0, input.length, ID_NOUN))
+            val state = stateWithTop1(top, 2000, input, conn, table)
+            val cut = input.length - tailLength
+            val parts = listOf(
+                node(stem, 0, cut, ID_NOUN),
+                node(suffix, cut, tailLength, ID_NOUN_SUFFIX_GEN),
+            )
+            return NBestCandidateFilter.evaluateCandidate(state, parts, cost, conn, null, table, input, false)
+        }
+
+        assertEquals(Verdict.GOOD, verdict("カンコウセン", "観光", "船", 2, 5200))
+        assertEquals(Verdict.BAD_CANDIDATE, verdict("カンコウセン", "観光", "船", 2, 6000))
+        assertEquals(Verdict.BAD_CANDIDATE, verdict("カンコウセン", "カンコウ", "船", 2, 5200))
+        assertEquals(Verdict.BAD_CANDIDATE, verdict("カンコウセン", "観光", "セン", 2, 5200))
+        assertEquals(Verdict.BAD_CANDIDATE, verdict("カンセン", "艦", "船", 2, 5200))
+        assertEquals(Verdict.BAD_CANDIDATE, verdict("カンコウヒ", "観光", "費", 1, 5200))
+    }
+
+    @Test
     fun normalizedEdgeSpike_allowsHighBaselinePosAndDropsTrueSpike() {
         val table = buildTable()
         val conn = buildConn(

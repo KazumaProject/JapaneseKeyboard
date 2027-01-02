@@ -729,7 +729,8 @@ inline Verdict evaluateCandidate(
                             const int32_t extra_prefix = std::max(0, pref_pen - st.top_pref_pen);
                             const bool same_predicate_boundary = top_count > 0 && cand_mask == 0 &&
                                 dc - extra_prefix < detail::kEdgeSpikeMinDc && (fl & kCaseParticle) != 0ULL &&
-                                (t0f & kVerbIndependent) != 0ULL && verb.e_pos == st.top_spans[0].e_pos &&
+                                (t0f & kVerbIndependent) != 0ULL && st.top_spans[0].is_pure_hira &&
+                                verb.e_pos == st.top_spans[0].e_pos &&
                                 verb.r == st.top_spans[0].r && (pos_table->flagsFor(verb.l) & kVerbIndependent) != 0ULL &&
                                 verb.tango && verb.tango_len >= 2 &&
                                 verb.tango[0] >= 0x4E00u && verb.tango[0] <= 0x9FFFu;
@@ -931,6 +932,20 @@ inline Verdict evaluateCandidate(
         (st.top_is_pure_kata || st.top_spans[0].is_pure_hira);
     if (pos_table && has_shattered_top_node && (!st.top_has_idiom || known_kana_word) &&
         dc >= detail::kF2MinDc && draw_full >= detail::kF2MinDrawFull) {
+        // Keep noun compounds inside the single-word cost budget. The ordinary
+        // syntax and joint cost checks still apply below.
+        const auto& stem = nodes[0];
+        const auto all_kanji = [](const auto& node) noexcept {
+            if (!node.tango || node.tango_len <= 0) return false;
+            for (int32_t i = 0; i < node.tango_len; ++i) {
+                if (node.tango[i] < 0x4E00u || node.tango[i] > 0x9FFFu) return false;
+            }
+            return true;
+        };
+        const bool noun_compound = known_kana_word && st.top_is_pure_kata && m == 2 && cand_mask == 0 &&
+            dc <= detail::kSameStructCapBase && (bos_flags & kContentNoun) != 0ULL &&
+            stem.l == st.top_spans[0].l && stem.tango_len >= 2 &&
+            last_node.e_pos - last_node.s_pos >= 2 && all_kanji(stem) && all_kanji(last_node);
         // Mirror the noun + kanji content word check in NBestCandidateFilter.kt.
         const bool katakana_split = known_kana_word && st.top_is_pure_kata && m == 2 && cand_mask == 0 &&
             nodes[0].l != st.top_spans[0].l && last_node.r != st.top_spans[0].r &&
@@ -941,7 +956,7 @@ inline Verdict evaluateCandidate(
             last_node.tango[0] >= 0x4E00u && last_node.tango[0] <= 0x9FFFu;
         for (size_t t = 0; t < top_count; ++t) {
             if (st.top_span_inside_count[t] >= 2 &&
-                (st.top_span_has_gen_suffix[t] != 0u || katakana_split) &&
+                ((st.top_span_has_gen_suffix[t] != 0u && !noun_compound) || katakana_split) &&
                 (st.top_spans[t].flags_l & kProperNounPerson) == 0ULL) {
                 return Verdict::kBadCandidate;
             }
