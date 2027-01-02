@@ -627,6 +627,8 @@ private:
     std::shared_ptr<const std::array<std::vector<CompiledEndingChain>, 32>> compiled_ending_chains_;
     int32_t mozc_boundary_mode_ = 0;
     int32_t suffix_applied_len_ = -1;
+    // Upper bound on positions whose initial adjective edge can depend on EOS.
+    int32_t initial_adjective_limit_ = 0;
     int32_t ephemeral_tail_len_ = -1;
     int32_t ephemeral_tail_node_start_ = 0;
     int32_t ephemeral_tail_tango_start_ = 0;

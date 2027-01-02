@@ -81,6 +81,7 @@ class NBestCandidateFilterParityTest {
             "がよい",
             "もうける",
             "もうなれと",
+            "はいいち",
             "からかう",
             "からかうのはいい",
             "みせからかう",

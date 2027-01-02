@@ -745,6 +745,25 @@ class NBestCandidateFilterCorpusRegressionTest {
     }
 
     @Test
+    fun initialAdjectiveDiscountTracksTheEndOfInputDuringRetyping() {
+        for (bunsetsu in listOf(false, true)) {
+            KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                for (reading in listOf("はいい", "はいいち", "はいい", "はいいち")) {
+                    val candidates = queryCandidates(reading, n = 20, bunsetsu = bunsetsu, session = session)
+                    val detail = "bunsetsu=$bunsetsu $reading " + candidates.map { it.commitText }
+                    if (reading == "はいい") {
+                        assertEquals(detail, "は良い", candidates.first().commitText)
+                        assertTrue(detail, candidates.first().initialParticleDiscount > 0)
+                    } else {
+                        assertTrue(detail, candidates.none { it.initialParticleDiscount > 0 })
+                        assertTrue(detail, candidates.any { it.commitText == "はい位置" })
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun initialCaseParticleAndAdjectiveKeepTheirLeadAndTheHomophoneRemainsSelectable() {
         for (bunsetsu in listOf(false, true)) {
             for (n in listOf(4, 20)) {

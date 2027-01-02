@@ -832,6 +832,9 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
         const int32_t adjusted = initialParticleEdgeCost(*in.conn, *in.pos_class_table, rid, lid, edge);
         if (adjusted == edge || nbest_filter::detail::isPureHiragana(
                 in.tango_utf16 + in.tango_offsets[curr], in.tango_lens[curr])) return edge;
+        if (in.pos_class_table->flagsFor(lid) & pos_flags::kAdjective) {
+            return in.node_spos[curr] + in.node_len[curr] == in.length ? adjusted : edge;
+        }
         if (in.pos_class_table->flagsFor(lid) & pos_flags::kConjImperative) {
             const auto* costs = in.node_raw_score ? in.node_raw_score : in.node_adj_score;
             const int32_t start = in.node_spos[curr];
