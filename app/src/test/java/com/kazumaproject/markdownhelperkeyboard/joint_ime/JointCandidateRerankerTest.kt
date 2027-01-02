@@ -1058,6 +1058,11 @@ class JointCandidateRerankerTest {
 
     @Test
     fun dictionaryBackedSecondaryStructuralEditsStayManualAcrossSpellingsWithoutBlockingRepairs() {
+        val lexicon = object : LexicalEdgeScorer by LexicalEdgeScorer.NO_OP {
+            override val isReady = true
+            private val words = listOf("歴史家", "新聞", "部", "二十歳")
+            override fun lookupId(surface: String) = words.indexOf(surface)
+        }
         fun verifyAndRerank(
             input: String,
             originalSurface: String,
@@ -1094,6 +1099,7 @@ class JointCandidateRerankerTest {
                 input,
                 listOf(original),
                 listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, converted)),
+                lexicalScorer = lexicon,
             )
             val pool = JointCandidatePoolBuilder.buildPool(input, listOf(original), verified)
             val lmScores = FloatArray(pool.size) { idx ->
@@ -1130,6 +1136,15 @@ class JointCandidateRerankerTest {
         )
         assertTrue(single.single().protectLexicalEnding)
         assertEquals("歴史家の散歩", ordered.first())
+
+        // The lexical mask includes productive suffixes. Their presence
+        // alone is not evidence that a newly combined noun is attested.
+        val (unattested, _) = verifyAndRerank(
+            "はたちかのたいさく", "二十歳化の対策", 15100,
+            "はたちのたいさく", listOf("二十歳の対策" to 11543),
+            lexicalMask = 0b1101111, interiorDelete = true,
+        )
+        assertFalse(unattested.single().protectLexicalEnding)
 
         // A lexical deletion that already loses to the incumbent must not
         // relax the naturalness gate for unrelated competing spellings.

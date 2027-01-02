@@ -5,7 +5,9 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 import com.kazumaproject.markdownhelperkeyboard.converter.graph.KanaFlickLayout
+import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.LexicalEdgeScorer
 import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidateFusion.CASE_PARTICLES
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.LexicalEdgeScorerProvider
 
 /**
  * Model-agnostic hybrid verifier that validates Top-K neural reading candidates using
@@ -93,6 +95,7 @@ object ViterbiCorrectionVerifier {
         originalConverted: List<Candidate>,
         evaluatedReadings: List<EvaluatedReading>,
         config: Config = Config(),
+        lexicalScorer: LexicalEdgeScorer = LexicalEdgeScorerProvider.getOrNoOp(),
     ): List<VerifiedCandidate> {
         if (evaluatedReadings.isEmpty()) return emptyList()
 
@@ -363,7 +366,7 @@ object ViterbiCorrectionVerifier {
         val preserveBest = !originalHasAscii && originalBest != null &&
             shouldPreserveReading(originalNormalized, originalBest, accepted.first(), config)
         val protectBestEnding = !originalHasAscii && originalBest != null &&
-            dropsLexicalEnding(originalNormalized, originalBest, accepted.first(), config)
+            dropsLexicalEnding(originalNormalized, originalBest, accepted.first(), config, lexicalScorer)
         // Assess a structural edit using its best spelling. A weaker spelling may
         // change the shared stem, masking an edit confined to the final particles.
         val allowTrailingRepair = singleReading && originalBest != null &&
@@ -463,7 +466,7 @@ object ViterbiCorrectionVerifier {
                     })
                 val protectEnding = protectBestEnding || (rc.reading != bestReading &&
                     !originalHasAscii && originalBest != null &&
-                    dropsLexicalEnding(originalNormalized, originalBest, item, config))
+                    dropsLexicalEnding(originalNormalized, originalBest, item, config, lexicalScorer))
                 val baseScore = if (placeAtSecondary || protectEnding) {
                     KanaTypoCandidateMerger.SCORE_SECONDARY_CORRECTION_BASE
                 } else {
@@ -826,6 +829,7 @@ object ViterbiCorrectionVerifier {
         original: Candidate,
         verified: VerifiedCandidate,
         config: Config,
+        lexicon: LexicalEdgeScorer,
     ): Boolean {
         val edit = verified.readingCandidate
         val corrected = edit.reading
@@ -848,9 +852,21 @@ object ViterbiCorrectionVerifier {
         val pair = 3L shl (pos - 1)
         if (original.lexicalKanaDeletionMask and pair != pair) return false
         val at = input.commonPrefixWith(corrected).length
-        return at < corrected.length &&
-            input.regionMatches(at + 1, corrected, at, corrected.length - at) &&
-            !isBounceOrSokuonDelete(input, corrected)
+        if (at >= corrected.length ||
+            !input.regionMatches(at + 1, corrected, at, corrected.length - at) ||
+            isBounceOrSokuonDelete(input, corrected) || !lexicon.isReady
+        ) return false
+
+        // The mask also covers productive suffixes. Two adjacent marked
+        // characters are not proof of a word. Require vocabulary evidence for
+        // the compound, or for both a multi-character stem and a bound noun.
+        var start = pos - 1
+        while (start > 0 && original.lexicalKanaDeletionMask and (1L shl (start - 1)) != 0L &&
+            (literal[start - 1] in '一'..'鿿' || literal[start - 1] in 'ァ'..'ー')
+        ) start--
+        return lexicon.lookupId(literal.substring(start, pos + 1)) >= 0 ||
+            (pos - start >= 2 && lexicon.lookupId(literal.substring(start, pos)) >= 0 &&
+                lexicon.lookupId(literal.substring(pos, pos + 1)) >= 0)
     }
 
     // A more frequent spelling can win both dictionary and language-model scores even
