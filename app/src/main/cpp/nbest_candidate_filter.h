@@ -650,6 +650,7 @@ inline Verdict evaluateCandidate(
     int32_t bos_cost = 0;
     int32_t int_raw = 0;
     int32_t int_syn = 0;
+    int32_t predicate_prefix_penalty = 0;
     int32_t pref_pen = 0;
     int32_t suff_pen = 0;
 
@@ -725,13 +726,15 @@ inline Verdict evaluateCandidate(
                         if (!st.has_left_context && m >= 2 && (fl & kParticle) != 0ULL && (t0f & kParticle) == 0ULL) {
                             // Mirror the competing case particle + verb check in NBestCandidateFilter.
                             const auto& verb = nodes[1];
+                            const int32_t extra_prefix = std::max(0, pref_pen - st.top_pref_pen);
                             const bool same_predicate_boundary = top_count > 0 && cand_mask == 0 &&
-                                dc < detail::kEdgeSpikeMinDc && (fl & kCaseParticle) != 0ULL &&
+                                dc - extra_prefix < detail::kEdgeSpikeMinDc && (fl & kCaseParticle) != 0ULL &&
                                 (t0f & kVerbIndependent) != 0ULL && verb.e_pos == st.top_spans[0].e_pos &&
                                 verb.r == st.top_spans[0].r && (pos_table->flagsFor(verb.l) & kVerbIndependent) != 0ULL &&
                                 verb.tango && verb.tango_len >= 2 &&
                                 verb.tango[0] >= 0x4E00u && verb.tango[0] <= 0x9FFFu;
                             if (!same_predicate_boundary) return Verdict::kBadCandidate;
+                            predicate_prefix_penalty = extra_prefix;
                         }
                         const uint64_t hard_suffix = kVerbSuffix | kAdjectiveSuffix | kCounterSuffix | kPersonSuffix | kRegionSuffix;
                         if ((fl & hard_suffix) != 0ULL && (t0f & hard_suffix) == 0ULL) {
@@ -858,7 +861,8 @@ inline Verdict evaluateCandidate(
     const uint64_t bos_flags = pos_table ? pos_table->flagsFor(nodes[0].l) : 0ULL;
     const bool bos_is_func_continuation = st.has_left_context && pos_table != nullptr &&
         (bos_flags & (kParticle | kAuxiliaryVerb)) != 0ULL;
-    const int32_t bos_pref_discount = bos_is_func_continuation ? std::max(0, pref_pen - st.top_pref_pen) : 0;
+    const int32_t bos_pref_discount = bos_is_func_continuation
+        ? std::max(0, pref_pen - st.top_pref_pen) : predicate_prefix_penalty;
     const FilterNode& last_node = nodes[m - 1];
     const uint64_t last_flags_l = pos_table ? pos_table->flagsFor(last_node.l) : 0ULL;
     const uint64_t last_flags_r = pos_table ? pos_table->flagsFor(last_node.r) : 0ULL;
