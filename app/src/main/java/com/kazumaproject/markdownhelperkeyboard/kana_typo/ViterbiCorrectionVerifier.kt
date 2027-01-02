@@ -345,6 +345,7 @@ object ViterbiCorrectionVerifier {
         accepted.sortBy { it.combinedRankScore }
         val bestReading = accepted.first().readingCandidate.reading
         val singleReading = accepted.all { it.readingCandidate.reading == bestReading }
+        val secondaryProtectedByReading = HashMap<String, Boolean>()
         // If even the best edit loses to the typed reading, neither a
         // different spelling nor a lower-ranked edit may bypass that decision.
         val preserveBest = !originalHasAscii && originalBest != null &&
@@ -388,7 +389,9 @@ object ViterbiCorrectionVerifier {
                     rc.confidence >= PENULTIMATE_CONFIDENCE &&
                     originalNormalized.length >= 6 &&
                     originalNormalized.lastOrNull() == rc.reading.lastOrNull() &&
-                    (rc.reading.endsWith("ます") || rc.reading.endsWith("です") || rc.reading.endsWith("さい")) &&
+                    (hasPoliteEnding(rc.reading) ||
+                        (singleReading && originalBest != null &&
+                            restoresInflectedTail(originalNormalized, originalBest, accepted.first()))) &&
                     item.costImprovement >= 2000
                 val origLenNorm = originalNormalized.length.coerceAtLeast(1)
                 val corrLenNorm = rc.reading.length.coerceAtLeast(1)
@@ -434,6 +437,16 @@ object ViterbiCorrectionVerifier {
                         !isHighConfTrailingDakutenFix &&
                         !isHighConfPenultimateStructuralFix &&
                         !isConfidentTrailingCompletion)
+                val rerankSuggestionOnly = suggestionOnly || (placeAtSecondary &&
+                    secondaryProtectedByReading.getOrPut(rc.reading) {
+                        !originalHasAscii && originalBest != null &&
+                            protectsSecondaryReading(
+                                originalNormalized,
+                                originalBest,
+                                if (singleReading) accepted else accepted.filter { it.readingCandidate.reading == rc.reading },
+                                config,
+                            )
+                    })
                 val baseScore = if (placeAtSecondary) {
                     KanaTypoCandidateMerger.SCORE_SECONDARY_CORRECTION_BASE
                 } else {
@@ -442,7 +455,7 @@ object ViterbiCorrectionVerifier {
                 selected.add(
                     item.copy(
                         candidate = item.candidate.copy(score = baseScore + selected.size),
-                        suggestionOnly = suggestionOnly,
+                        suggestionOnly = rerankSuggestionOnly,
                     )
                 )
                 if (selected.size >= config.maxCorrectionCandidates) break
@@ -453,6 +466,53 @@ object ViterbiCorrectionVerifier {
 
     // Case, coordinate and topic markers between nominal units.
     private const val NOMINAL_CONNECTORS = CASE_PARTICLES + "とやのはも"
+
+    // Propagate lexical protection across all spellings of a secondary structural
+    // edit so downstream LM reranking keeps intact dictionary-backed words first.
+    private fun protectsSecondaryReading(
+        input: String,
+        original: Candidate,
+        spellings: List<VerifiedCandidate>,
+        config: Config,
+    ): Boolean {
+        val top = spellings.first()
+        val edit = top.readingCandidate
+        val delta = edit.reading.length - input.length
+        val isStructural = edit.hasSwapEdit || delta != 0
+        if (!isStructural) return shouldPreserveReading(input, original, top, config)
+        if (spellings.any { shouldPreserveReading(input, original, it, config) }) return true
+        if (edit.viaSpatialRescue || edit.viaSoftRescue ||
+            original.correctionMask != 0 || original.tailIncompleteSignal || original.yomi != input
+        ) return false
+        if (original.standaloneUnigramMatched) return !isBounceOrSokuonDelete(input, edit.reading)
+
+        val literal = original.string
+        val healthy = original.score / input.length <= config.healthyReadingMaxPerCharCost
+        if (delta == -1 && !isBounceOrSokuonDelete(input, edit.reading)) {
+            val nearHealthy = original.score / input.length - config.minPerCharDeleteImprovement <=
+                config.healthyReadingMaxPerCharCost
+            val weakGain = top.costImprovement.toLong() - config.healthyReadingMaxPerCharCost <
+                config.healthyReadingMinUncertainImprovement
+            return nearHealthy && weakGain && spellings.any { item ->
+                val proposed = item.candidate.string
+                val start = literal.commonPrefixWith(proposed).length
+                start <= proposed.length && literal.length == proposed.length + 1 &&
+                    start < Long.SIZE_BITS && (original.lexicalKanaDeletionMask and (1L shl start)) != 0L &&
+                    literal.regionMatches(start + 1, proposed, start, proposed.length - start)
+            }
+        }
+        val i = input.commonPrefixWith(edit.reading).length
+        val markedNoun = delta == 1 && i == input.lastIndex && input.last() in CASE_PARTICLES &&
+            literal.length >= 2 && literal.last() == input.last() &&
+            literal[literal.lastIndex - 1] in '一'..'鿿'
+        if (markedNoun && (spellings.any { replacesKanjiWithKana(literal, it.candidate.string) } ||
+                (healthy && top.costImprovement < config.healthyReadingMinUncertainImprovement))
+        ) return true
+        val start = literal.commonPrefixWith(top.candidate.string).length
+        return healthy && start < minOf(literal.lastIndex, Long.SIZE_BITS) &&
+            (original.lexicalKanaDeletionMask and (1L shl start)) != 0L &&
+            replacesKanjiWithKana(literal, top.candidate.string)
+    }
 
     // An insertion or transposition can make a rarer word more frequent
     // without fixing any typo. On an exact, complete path require evidence
@@ -584,6 +644,37 @@ object ViterbiCorrectionVerifier {
         val end = proposed.length - suffix
         return end > start && literal.regionMatches(start + 1, proposed, end, suffix) &&
             (start until end).all { proposed[it] in 'ぁ'..'ん' }
+    }
+
+    private fun hasPoliteEnding(text: String): Boolean =
+        text.endsWith("ます") || text.endsWith("です") || text.endsWith("さい")
+
+    // A missing kana in an auxiliary can make the decoder attach a short
+    // katakana noun to the preceding word. Require a typed final particle,
+    // an unchanged stem and a single internal insertion. A kana ending
+    // already matching the input can be the start of the next word.
+    private fun restoresInflectedTail(input: String, original: Candidate, best: VerifiedCandidate): Boolean {
+        val edit = best.readingCandidate
+        if (!edit.isPrimary || edit.editCount != 1 || edit.lengthDelta != 1 ||
+            !edit.touchesTrailingEdge || edit.hasSwapEdit || edit.hasDeleteEdit ||
+            edit.viaSoftRescue || edit.viaSpatialRescue || edit.viaTwoAxis ||
+            original.yomi != input || original.correctionMask != 0 ||
+            original.standaloneUnigramMatched || original.hasProperNounPerson ||
+            KanaTypoUserProtection.isProtectedCandidate(original)
+        ) return false
+        val corrected = edit.reading
+        if (input.last() !in "かねよなわぞさ" || corrected.length != input.length + 1 ||
+            !corrected.startsWith(input.dropLast(1)) || !hasPoliteEnding(corrected.dropLast(1))
+        ) return false
+        val surface = original.string
+        val stem = surface.indexOfLast { it !in 'ァ'..'ヶ' }
+        if (stem < 0 || surface.length - stem != 3) return false
+        val replacement = best.candidate.string
+        return replacement.length == surface.length + 1 &&
+            surface.regionMatches(0, replacement, 0, stem + 1) &&
+            replacement.endsWith(corrected.takeLast(3)) &&
+            surface[stem + 1] - ('ァ' - 'ぁ') == input[input.lastIndex - 1] &&
+            surface.last() - ('ァ' - 'ぁ') == input.last()
     }
 
     private fun isStrongSwap(item: VerifiedCandidate): Boolean =
