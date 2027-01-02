@@ -349,6 +349,11 @@ object ViterbiCorrectionVerifier {
         // different spelling nor a lower-ranked edit may bypass that decision.
         val preserveBest = !originalHasAscii && originalBest != null &&
             shouldPreserveReading(originalNormalized, originalBest, accepted.first(), config)
+        // Assess a structural edit using its best spelling. A weaker spelling may
+        // change the shared stem, masking an edit confined to the final particles.
+        val allowTrailingRepair = singleReading && originalBest != null &&
+            accepted.first().readingCandidate.touchesTrailingEdge &&
+            !rewritesOnlyKanaEnding(originalBest, accepted.first().candidate.string)
         val seen = LinkedHashSet<String>()
         val selected = ArrayList<VerifiedCandidate>(config.maxCorrectionCandidates)
         for (item in accepted) {
@@ -418,8 +423,8 @@ object ViterbiCorrectionVerifier {
                 val suggestionOnly = preserveBest || (rc.reading != bestReading &&
                     !originalHasAscii && originalBest != null &&
                     shouldPreserveReading(originalNormalized, originalBest, item, config))
-                val supportedStructuralEdit = rc.touchesTrailingEdge && singleReading &&
-                    originalBest != null && canRepairTrailingStructure(originalNormalized, originalBest, item, config)
+                val supportedStructuralEdit = allowTrailingRepair && rc.touchesTrailingEdge &&
+                    canRepairTrailingStructure(originalNormalized, originalBest, item, config)
                 val placeAtSecondary = suggestionOnly || rc.viaSoftRescue ||
                     isUncertainBranchLowMargin ||
                     (rc.touchesTrailingEdge &&
@@ -484,6 +489,29 @@ object ViterbiCorrectionVerifier {
                     literal[literal.lastIndex - 1] in '一'..'鿿'
                 !markedNoun || !replacesKanjiWithKana(literal, verified.candidate.string)
             }
+            else -> false
+        }
+    }
+
+    // An unfinished clause and a typo can have the same high-confidence
+    // edit. Two uncovered kana may be a particle and the first character
+    // of the next word. A short katakana term can also be a partial word.
+    // Neither is strong evidence for inserting or transposing a kana to
+    // obtain a more common grammatical ending.
+    private fun rewritesOnlyKanaEnding(original: Candidate, proposed: String): Boolean {
+        val literal = original.string
+        val lexical = original.lexicalKanaDeletionMask
+        if (lexical == 0L || literal.length !in 3..Long.SIZE_BITS) return false
+        val start = literal.commonPrefixWith(proposed).length
+        if (start == 0 || start >= proposed.length || start >= literal.length ||
+            (start until proposed.length).any { proposed[it] !in 'ぁ'..'ん' }
+        ) return false
+        val tail = lexical ushr (literal.length - 2) and 3L
+        return when (tail) {
+            0L -> start == literal.lastIndex && literal.last() in 'ぁ'..'ん' &&
+                literal[start - 1] in 'ぁ'..'ん'
+            3L -> start == literal.length - 2 && literal[start - 1] !in 'ァ'..'ー' &&
+                literal[start] in 'ァ'..'ー' && literal.last() in 'ァ'..'ー'
             else -> false
         }
     }
