@@ -1073,6 +1073,20 @@ class JointCandidateRerankerTest {
             0.981672f, 0.00360829f, floatArrayOf(-20.08f, -13.71f), primary = true,
             existing = cand("時間がありません", 11798, "じかんがありません", 9, mask = ConversionCorrection.JAPANESE_FLICK),
         )
+        // Punctuation is preserved by both readings and is outside the
+        // inflection. Include the case where a second keystroke adds it.
+        for (ending in listOf("。", "！", "？", "。」")) {
+            checkRanking(
+                cand("時間が足りません$ending", 11936, "じかんがたりません$ending", 9 + ending.length),
+                cand("時間がありません$ending", 7154, "じかんがありません$ending", 9 + ending.length),
+                0.9580547f, 0.00813173f, floatArrayOf(-20.08f, -13.71f), primary = true,
+            )
+            checkRanking(
+                cand("新しい例がいります$ending", 16132, "あたらしいれいがいります$ending", 12 + ending.length),
+                cand("新しい例があります$ending", 12121, "あたらしいれいがあります$ending", 12 + ending.length),
+                0.5316745f, 0.09274549f, floatArrayOf(-21.05f, -15.57f),
+            )
+        }
         checkRanking(
             cand("時間が足ります", 11276, "じかんがたります", 7, mask = ConversionCorrection.TAIL_PREDICTION),
             cand("時間があります", 6381, "じかんがあります", 8),

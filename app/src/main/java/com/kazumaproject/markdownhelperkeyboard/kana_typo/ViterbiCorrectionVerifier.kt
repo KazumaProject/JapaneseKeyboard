@@ -501,6 +501,22 @@ object ViterbiCorrectionVerifier {
 
     // A more frequent spelling can win both dictionary and language-model scores even
     // when the original reading is valid. Keep the edit available for explicit selection.
+    // Both candidates already share the suffix verbatim. Sentence punctuation
+    // after a kana ending is not part of that ending. An internal boundary or
+    // punctuation alone cannot establish an inflection.
+    private fun kanaEndingLength(text: String, stem: Int): Int {
+        var end = text.length
+        while (end > stem + 1) {
+            when (text[end - 1].category) {
+                CharCategory.OTHER_PUNCTUATION, CharCategory.END_PUNCTUATION,
+                CharCategory.FINAL_QUOTE_PUNCTUATION -> end--
+                else -> break
+            }
+        }
+        for (i in stem + 1 until end) if (text[i] !in 'ぁ'..'ん') return 0
+        return end - stem - 1
+    }
+
     private fun shouldPreserveReading(
         input: String,
         original: Candidate,
@@ -572,7 +588,7 @@ object ViterbiCorrectionVerifier {
                     // A repeated tap or a large independent gain can still
                     // justify automatic repair of a fragmented input.
                     if (!repeat && previous in 'ぁ'..'ん' && next in 'ぁ'..'ん' &&
-                        literal.substring(start + 1).all { it in 'ぁ'..'ん' } &&
+                        kanaEndingLength(literal, start) > 0 &&
                         netGain < 2L * config.healthyReadingMinUncertainImprovement
                     ) return true
                     // Repeated readings in a compound can represent distinct
@@ -616,9 +632,8 @@ object ViterbiCorrectionVerifier {
         // Two predicates can share an ending yet express different things.
         // A two-axis edit has low KEEP by construction, so require evidence
         // from the dictionary before using it to override an inflection.
-        val suffix = literal.lastIndex - start
-        if (start == 0 || suffix == 0 || to !in 'ぁ'..'ん' ||
-            !literal.substring(start + 1).all { it in 'ぁ'..'ん' }) return false
+        val suffix = kanaEndingLength(literal, start)
+        if (start == 0 || suffix == 0 || to !in 'ぁ'..'ん') return false
         if (edit.viaTwoAxis) {
             // A particle following a loanword isn't part of a verb stem.
             return original.hasProperNounPerson || (!strong && literal[start - 1] !in 'ァ'..'ー')
