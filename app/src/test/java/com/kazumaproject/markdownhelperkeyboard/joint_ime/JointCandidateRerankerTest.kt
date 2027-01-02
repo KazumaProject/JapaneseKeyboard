@@ -1066,6 +1066,8 @@ class JointCandidateRerankerTest {
             correctedSpellings: List<Pair<String, Int>>,
             confidence: Float = 0.96f,
             lexicalMask: Long = 0L,
+            interiorDelete: Boolean = false,
+            withSwap: Boolean = false,
         ): Pair<List<ViterbiCorrectionVerifier.VerifiedCandidate>, List<String>> {
             val original = cand(originalSurface, originalCost, input, input.length).copy(
                 lexicalKanaDeletionMask = lexicalMask,
@@ -1078,11 +1080,11 @@ class JointCandidateRerankerTest {
                 isPrimary = true,
                 viaTwoAxis = false,
                 viaBranch = false,
-                editCount = 1,
+                editCount = if (withSwap) 2 else 1,
                 lengthDelta = delta,
                 hasDeleteEdit = delta < 0,
-                hasSwapEdit = delta == 0,
-                touchesTrailingEdge = true,
+                hasSwapEdit = withSwap || delta == 0,
+                touchesTrailingEdge = !interiorDelete,
             )
             val converted = correctedSpellings.map { (surf, cost) ->
                 cand(surf, cost, correctedReading, correctedReading.length)
@@ -1104,6 +1106,30 @@ class JointCandidateRerankerTest {
             )!!.map { it.input.surface }
             return verified to fused
         }
+
+        // With no repeated tap, removing a dictionary-backed word ending must
+        // improve more than the cost saved by shortening the input.
+        for ((mask, newCost, manual) in listOf(
+            Triple(0b111L, 10300, true),
+            Triple(0b011L, 10300, false),
+            Triple(0b111L, 8000, false),
+        )) {
+            val (choices, order) = verifyAndRerank(
+                "しんぶんぶはありません", "新聞部はありません", 14000,
+                "しんぶんはありません", listOf("新聞はありません" to newCost),
+                lexicalMask = mask, interiorDelete = true, withSwap = true,
+            )
+            assertEquals(manual, choices.single().suggestionOnly)
+            if (manual) assertEquals("新聞部はありません", order.first())
+        }
+
+        val (single, ordered) = verifyAndRerank(
+            "れきしかのさんぽ", "歴史家の散歩", 13453,
+            "れきしのさんぽ", listOf("歴史の散歩" to 10282),
+            confidence = 0.89f, lexicalMask = 0b110111, interiorDelete = true,
+        )
+        assertTrue(single.single().suggestionOnly)
+        assertEquals("歴史家の散歩", ordered.first())
 
         // Case-marked noun (`名詞＋格助詞`) stays protected across all spellings in either order.
         for (spellings in listOf(

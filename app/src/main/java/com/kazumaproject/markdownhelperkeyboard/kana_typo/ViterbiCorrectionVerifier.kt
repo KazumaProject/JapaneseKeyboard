@@ -813,6 +813,38 @@ object ViterbiCorrectionVerifier {
 
     // A more frequent spelling can win both dictionary and language-model scores even
     // when the original reading is valid. Keep the edit available for explicit selection.
+    // A swap and a deletion can net out to the same single deletion as a
+    // primary edit. Compare the resulting readings before considering the edit
+    // trace. The lexical mask is indexed by surface position, not kana offset.
+    private fun dropsLexicalEnding(
+        input: String,
+        original: Candidate,
+        verified: VerifiedCandidate,
+        config: Config,
+    ): Boolean {
+        val corrected = verified.readingCandidate.reading
+        if (input.length != corrected.length + 1 || input.isEmpty() ||
+            original.score / input.length - config.minPerCharDeleteImprovement > config.healthyReadingMaxPerCharCost ||
+            verified.costImprovement.toLong() - config.healthyReadingMaxPerCharCost >=
+                config.healthyReadingMinUncertainImprovement
+        ) return false
+        val literal = original.string
+        val proposed = verified.candidate.string
+        if (literal.length != proposed.length + 1) return false
+        val pos = literal.commonPrefixWith(proposed).length
+        if (pos !in 1 until proposed.length || pos >= Long.SIZE_BITS ||
+            literal[pos] !in '一'..'鿿' || literal[pos + 1] !in 'ぁ'..'ん' ||
+            (literal[pos - 1] !in '一'..'鿿' && literal[pos - 1] !in 'ァ'..'ー') ||
+            !literal.regionMatches(pos + 1, proposed, pos, proposed.length - pos)
+        ) return false
+        val pair = 3L shl (pos - 1)
+        if (original.lexicalKanaDeletionMask and pair != pair) return false
+        val at = input.commonPrefixWith(corrected).length
+        return at < corrected.length &&
+            input.regionMatches(at + 1, corrected, at, corrected.length - at) &&
+            !isBounceOrSokuonDelete(input, corrected)
+    }
+
     private fun shouldPreserveReading(
         input: String,
         original: Candidate,
@@ -822,6 +854,9 @@ object ViterbiCorrectionVerifier {
         val edit = verified.readingCandidate
         val yomi = original.yomi ?: return false
         if (edit.viaSpatialRescue || edit.viaSoftRescue) return false
+        if (edit.hasDeleteEdit && original.correctionMask == 0 && yomi == input &&
+            !original.tailIncompleteSignal && dropsLexicalEnding(input, original, verified, config)
+        ) return true
         if (edit.touchesTrailingEdge && edit.isPrimary && !edit.viaBranch &&
             edit.editCount == 1 && original.correctionMask == 0 && yomi == input &&
             !original.tailIncompleteSignal && input.length > 6 &&
