@@ -11,6 +11,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.compact.CompactSystemD
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionAggressiveness
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
+import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassFlags
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTable
 import com.kazumaproject.markdownhelperkeyboard.converter.mozc.PosClassTableReader
 import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
@@ -698,10 +699,16 @@ class NBestCandidateFilterCorpusRegressionTest {
             KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
                 for ((input, expected, split) in cases) {
                     val shown = queryCandidates(input, n = 20, bunsetsu = bunsetsu, session = session)
-                        .filter { it.effectiveLength == input.length }.map { it.commitText }
-                    val detail = "bunsetsu=$bunsetsu $input $shown"
-                    assertTrue(detail, shown.first().startsWith(expected))
-                    assertFalse(detail, shown.any { it.startsWith(split) })
+                        .filter { it.effectiveLength == input.length }
+                    val detail = "bunsetsu=$bunsetsu $input " + shown.map { it.commitText to it.leftId }
+                    assertTrue(detail, shown.first().commitText.startsWith(expected))
+                    val pos = checkNotNull(engine.posClassTableForCurrentDictionary())
+                    for (alternative in shown.filter { it.commitText.startsWith(split) }) {
+                        // An initial conjunction can have the same spelling as a particle.
+                        val flags = pos.flagsFor(checkNotNull(alternative.leftId).toInt())
+                        assertEquals(detail, 0L, flags and PosClassFlags.PARTICLE)
+                        assertTrue(detail, bunsetsu && (flags and PosClassFlags.CONJUNCTION) != 0L)
+                    }
                 }
             }
         }
