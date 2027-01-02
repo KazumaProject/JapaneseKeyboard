@@ -4,11 +4,15 @@
     "versionCode": 1041,
     "date": "2027-01",
     "headline": "What's new in v1.7.216",
-    "summary": "Suggestions now use more of the sentence to distinguish words that sound alike. Flick input is also less likely to change a valid reading.",
+    "summary": "Conversion suggestions now have fewer unnatural word breaks. Full also corrects more flick typing mistakes.",
     "items": [
       {
         "type": "fix",
         "text": "Typing じかんがたりません now favors 時間が足りません over 時間がありません. You can still select the suggested correction."
+      },
+      {
+        "type": "improvement",
+        "text": "In Full, flick correction can catch missed or swapped characters near the end of a phrase. When the original word also fits, the keyboard can keep it first and offer the correction as an alternative."
       },
       {
         "type": "fix",
@@ -17,6 +21,10 @@
       {
         "type": "improvement",
         "text": "With the English reading dictionary enabled, you can choose an English spelling followed by a Japanese particle, such as galleryへ for ぎゃらりーへ."
+      },
+      {
+        "type": "improvement",
+        "text": "Typing がよい now favors が良い while keeping 通い available. You can also choose から買う while keeping からかう as the first suggestion."
       },
       {
         "type": "improvement",
@@ -33,6 +41,14 @@
       {
         "type": "improvement",
         "text": "In Nazuna’s Soft style, readings for numbers followed by a counter are less likely to be mistaken for a particle followed by a noun."
+      },
+      {
+        "type": "fix",
+        "text": "In Full, fixed a problem that could cause Nazuna to rank the same suggestions differently after a previous conversion."
+      },
+      {
+        "type": "improvement",
+        "text": "When the keyboard service shuts down, it releases its list of conversion suggestions sooner."
       }
     ]
   },
