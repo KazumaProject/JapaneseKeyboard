@@ -36,6 +36,31 @@ object WholeSentenceDisplayLimitPolicy {
             return candidates
         }
         val cap = maxWholeSentenceCount.coerceAtLeast(1)
+        // The joint reranker has its own pool and cap. On the dictionary path,
+        // merging a verified correction must not spend an additional dictionary
+        // slot. Reconstruct the order for quota accounting only, including the
+        // ordinary exemptions for literal spellings and numeral pairs.
+        if (!lmGateApplied && candidates.any { it.rankBeforeCorrection > 0 }) {
+            val dictionary = ArrayList<Candidate>(candidates.size)
+            val promoted = ArrayList<Candidate>(2)
+            for (candidate in candidates) {
+                if (candidate.rankBeforeCorrection > 0) promoted.add(candidate)
+                else if (candidate.type != CANDIDATE_TYPE_KANA_TYPO_CORRECTION) dictionary.add(candidate)
+            }
+            for (candidate in promoted.sortedBy { it.rankBeforeCorrection }) {
+                dictionary.add((candidate.rankBeforeCorrection - 1).coerceAtMost(dictionary.size), candidate)
+            }
+            val retained = java.util.IdentityHashMap<Candidate, Boolean>()
+            for (candidate in limit(reading, dictionary, cap)) retained[candidate] = true
+            return candidates.filter {
+                it.rankBeforeCorrection > 0 || it.type == CANDIDATE_TYPE_KANA_TYPO_CORRECTION ||
+                    retained.containsKey(it)
+            }
+        }
+        return limit(reading, candidates, cap)
+    }
+
+    private fun limit(reading: String, candidates: List<Candidate>, cap: Int): List<Candidate> {
         val out = ArrayList<Candidate>(candidates.size)
         val keptNumeralRefs = ArrayList<Candidate>(4)
         var keptCappedCount = 0

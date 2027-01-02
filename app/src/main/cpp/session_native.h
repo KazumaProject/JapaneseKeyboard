@@ -173,6 +173,8 @@ struct SessionSolveRichResult {
     std::vector<int32_t> correction_masks;
     std::vector<uint8_t> tail_incomplete;
     std::vector<uint8_t> has_proper_noun_person;
+    std::vector<uint16_t> initial_particle_discounts;
+    std::vector<uint64_t> lexical_kana_deletion_masks; // one bit per surface UTF-16 offset (0..63)
     std::vector<uint8_t> sys_ngram_matched;
     // Per-candidate dictionary category ordinals (flat; empty when no classified dict active)
     std::vector<int32_t> cand_cat_offsets; // size = count + 1 (or empty if no categories)
@@ -213,6 +215,8 @@ struct SessionSolveRichResult {
         correction_masks.clear();
         tail_incomplete.clear();
         has_proper_noun_person.clear();
+        initial_particle_discounts.clear();
+        lexical_kana_deletion_masks.clear();
         sys_ngram_matched.clear();
         cand_cat_offsets.clear();
         cand_cat_ids.clear();
@@ -243,6 +247,7 @@ struct SessionSolveRichResult {
         shrinkVec(yomi_u16, 16384u);
         shrinkVec(split_positions, 4096u);
         shrinkVec(unique_split_positions, 1024u);
+        shrinkVec(lexical_kana_deletion_masks, 1024u);
         shrinkVec(seg_spos, 4096u);
         shrinkVec(seg_epos, 4096u);
         shrinkVec(seg_lr, 4096u);
@@ -622,6 +627,8 @@ private:
     std::shared_ptr<const std::array<std::vector<CompiledEndingChain>, 32>> compiled_ending_chains_;
     int32_t mozc_boundary_mode_ = 0;
     int32_t suffix_applied_len_ = -1;
+    // Upper bound on positions whose initial adjective edge can depend on EOS.
+    int32_t initial_adjective_limit_ = 0;
     int32_t ephemeral_tail_len_ = -1;
     int32_t ephemeral_tail_node_start_ = 0;
     int32_t ephemeral_tail_tango_start_ = 0;

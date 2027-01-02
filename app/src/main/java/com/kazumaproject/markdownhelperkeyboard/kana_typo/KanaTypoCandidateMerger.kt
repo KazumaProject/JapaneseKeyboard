@@ -100,16 +100,7 @@ object KanaTypoCandidateMerger {
             KanaTypoUserProtection.isProtectedCandidate(firstCandidate) ||
                 (firstCandidate.correctionMask and ConversionCorrection.TAIL_PREDICTION) != 0
             )
-        // Keep the original conversion (including its segments) when a secondary
-        // suggestion is already selectable for the same reading and input range.
-        val effectiveCorrections = correctionCandidates.filterNot { correction ->
-            correction.string == firstOriginal || (
-                correction.score >= SCORE_SECONDARY_CORRECTION_BASE && withoutExistingCorrection.any {
-                    it.string == correction.string && it.yomi == correction.yomi &&
-                        it.effectiveLength == correction.effectiveLength
-                }
-            )
-        }
+        val effectiveCorrections = correctionCandidates.filterNot { it.string == firstOriginal }
         if (effectiveCorrections.isEmpty()) return withoutExistingCorrection
 
         val primaryCorrections = if (firstIsProtected) {
@@ -123,25 +114,28 @@ object KanaTypoCandidateMerger {
             effectiveCorrections.filter { it.score >= SCORE_SECONDARY_CORRECTION_BASE }
         }
 
-        if (secondaryCorrections.isEmpty()) {
-            return buildList(effectiveCorrections.size + withoutExistingCorrection.size) {
-                addAll(effectiveCorrections)
-                addAll(withoutExistingCorrection)
-            }
-        }
-
-        // Place primary (interior) corrections at Rank #1, keep the #1 original candidate above
-        // trailing-edge secondary corrections, then insert secondary corrections right at Rank #2.
+        // A matching dictionary candidate can be below the whole-sentence display
+        // limit. Move it into the verified slot, keeping segmentation and commit
+        // metadata. A different reading, commit action or input range is not a match.
         return buildList(effectiveCorrections.size + withoutExistingCorrection.size) {
-            addAll(primaryCorrections)
-            if (withoutExistingCorrection.isNotEmpty()) {
-                add(withoutExistingCorrection.first())
-                addAll(secondaryCorrections)
-                for (i in 1 until withoutExistingCorrection.size) {
-                    add(withoutExistingCorrection[i])
+            val promoted = HashSet<Int>()
+            fun addVerified(correction: Candidate) {
+                val existing = withoutExistingCorrection.indexOfFirst {
+                    it.string == correction.string && it.yomi == correction.yomi &&
+                        it.effectiveLength == correction.effectiveLength &&
+                        it.commitText == correction.commitText && it.sourceId == correction.sourceId
                 }
-            } else {
-                addAll(secondaryCorrections)
+                if (existing < 0) add(correction)
+                else if (promoted.add(existing)) {
+                    val entry = withoutExistingCorrection[existing]
+                    add(entry.copy(rankBeforeCorrection = existing + 1))
+                }
+            }
+            primaryCorrections.forEach(::addVerified)
+            if (firstCandidate != null) add(firstCandidate)
+            secondaryCorrections.forEach(::addVerified)
+            for (i in 1 until withoutExistingCorrection.size) {
+                if (i !in promoted) add(withoutExistingCorrection[i])
             }
         }
     }

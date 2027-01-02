@@ -12,6 +12,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.engine.KanaKanjiEngine
 import com.kazumaproject.markdownhelperkeyboard.converter.engine.PredictionConfig
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkLattice
 import com.kazumaproject.markdownhelperkeyboard.kana_typo.SpatialCharPrior
+import com.kazumaproject.markdownhelperkeyboard.kana_typo.TypedPredicateBoundary
 import com.kazumaproject.markdownhelperkeyboard.learning.LearningStrength
 import com.kazumaproject.markdownhelperkeyboard.repository.LearnRepository
 import com.kazumaproject.markdownhelperkeyboard.repository.UserDictionaryRepository
@@ -260,6 +261,12 @@ class KanaKanjiConversionSession(
                     ),
                     manualOutputs,
                 )
+                val ordered = if (request.typoCorrectionJapaneseFlickEnabled &&
+                    request.spatialPriors.isNullOrEmpty() && !request.bunsetsuSeparation && result.bunsetsuResult == null &&
+                    request.mode != CandidateQueryMode.EISUKANA
+                ) {
+                    TypedPredicateBoundary.preferLiteral(request.input, composedCandidates, request.typoCorrectionOffsetScore)
+                } else composedCandidates
                 val composedBunsetsu = result.bunsetsuResult?.let { bunsetsuResult ->
                     val bCandidates = if (bunsetsuResult.candidates === result.candidates) {
                         composedCandidates
@@ -286,7 +293,7 @@ class KanaKanjiConversionSession(
                 val composedResult = result.copy(
                     bestNBestCandidate = bestAnnotated,
                     nBestSelectionNs = nBestCollector.selectionNs,
-                    candidates = composedCandidates,
+                    candidates = ordered,
                     bunsetsuResult = composedBunsetsu,
                 )
                 incrementalState?.commitQueryTransaction()

@@ -37,6 +37,14 @@ class PosClassTableTest {
         assertTrue((deFlags and PosClassFlags.CASE_PARTICLE) != 0L)
         assertTrue((deFlags and PosClassFlags.FUNC) != 0L)
 
+        val binding = asset("id.def").readLines().filter {
+            it.substringAfter(' ').startsWith("助詞,係助詞,")
+        }.map { it.substringBefore(' ').toInt() }
+        assertTrue(binding.isNotEmpty())
+        assertEquals(binding.sorted(), (0 until table.size).filter {
+            table.flagsFor(it) and PosClassFlags.BINDING_PARTICLE != 0L
+        })
+
         // ID 178: 助動詞,*,*,*,特殊・デス,基本形,デス
         val desuKataFlags = table.flagsFor(178)
         assertTrue((desuKataFlags and PosClassFlags.AUXILIARY_VERB) != 0L)

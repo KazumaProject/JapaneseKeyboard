@@ -1253,6 +1253,7 @@ void NativeConversionSession::reset() {
     frozen_prefix_utf8_.clear();
     last_decoded_count_ = 0;
     suffix_applied_len_ = -1;
+    initial_adjective_limit_ = 0;
     ephemeral_tail_len_ = -1;
     ephemeral_tail_node_start_ = 0;
     ephemeral_tail_tango_start_ = 0;
@@ -1489,7 +1490,9 @@ void NativeConversionSession::truncateTo(int32_t new_len) {
     }
     // If truncation removed a multi-char match that previously suppressed a 1-char UNKNOWN
     // fallback at s < new_len, restore that UNKNOWN node and refresh Forward DP from s+1..new_len.
-    int32_t earliest_unk_restored = new_len + 1;
+    // Deleting a suffix can turn an attributive adjective back into a predicate.
+    initial_adjective_limit_ = std::min(initial_adjective_limit_, new_len);
+    int32_t earliest_unk_restored = initial_adjective_limit_ == new_len ? new_len : new_len + 1;
     const int32_t check_limit = std::min(new_len, static_cast<int32_t>(fallback_unknown_removed_at_pos_.size()));
     for (int32_t s = 0; s < check_limit; ++s) {
         if (fallback_unknown_removed_at_pos_[static_cast<size_t>(s)] > new_len) {
@@ -2196,7 +2199,8 @@ void NativeConversionSession::appendCharInternal(
 
     last_decoded_count_ = 0;
     bool found_at_cidx = false;
-    int32_t earliest_unk_invalidated = pos;
+    // An initial adjective that was terminal no longer gets the EOS discount.
+    int32_t earliest_unk_invalidated = cidx > 0 && cidx == initial_adjective_limit_ ? cidx : pos;
     auto noteDictMatchAtStart = [&](int32_t s_pos) {
         if (s_pos == cidx) {
             found_at_cidx = true;
@@ -3428,7 +3432,27 @@ inline int32_t NativeConversionSession::pathEdgeCost(int32_t prev, int32_t curr)
     const uint16_t* surface = nullptr;
     int32_t len = 0;
     getTangoSpan(curr, surface, len);
-    return nbest_filter::detail::isPureHiragana(surface, len) ? edge : adjusted;
+    if (nbest_filter::detail::isPureHiragana(surface, len)) return edge;
+    if (pos_class_table_->flagsFor(lid) & pos_flags::kAdjective) {
+        const int32_t end = node_spos_[curr] + node_len_[curr];
+        if (end != static_cast<int32_t>(input_u16_.size())) return edge;
+        initial_adjective_limit_ = end;
+        return adjusted;
+    }
+    if (pos_class_table_->flagsFor(lid) & pos_flags::kConjImperative) {
+        const int32_t start = node_spos_[curr];
+        for (int32_t end = start + 1; end < start + node_len_[curr]; ++end) {
+            for (int32_t j = beam_pos_offsets_[end]; j < beam_pos_offsets_[end + 1]; ++j) {
+                const int32_t id = beam_nodes_[j];
+                if (node_spos_[id] != 0 || node_base_cost_[id] > node_base_cost_[prev] ||
+                    ((node_flags_[id] >> 8) & 0xff) != 1 || node_corr_mask_[id] ||
+                    !independentInitialWord(*pos_class_table_, node_l_[id])) continue;
+                getTangoSpan(id, surface, len);
+                if (nbest_filter::detail::isPureHiragana(surface, len)) return edge;
+            }
+        }
+    }
+    return adjusted;
 }
 
 void NativeConversionSession::runForwardDpAtPosition(int32_t pos) {
@@ -5592,6 +5616,8 @@ void NativeConversionSession::solveRich(
     out.correction_masks.clear();
     out.tail_incomplete.clear();
     out.has_proper_noun_person.clear();
+    out.initial_particle_discounts.clear();
+    out.lexical_kana_deletion_masks.clear();
     out.sys_ngram_matched.clear();
     out.cand_cat_offsets.clear();
     out.cand_cat_ids.clear();
@@ -5667,16 +5693,26 @@ void NativeConversionSession::solveRich(
         int32_t corr_mask = 0;
         int32_t cur_pos = 0;
         uint8_t has_person = 0;
+        uint64_t lexical_mask = 0;
+        const size_t surface_start = out.surface_u16.size();
         for (size_t idx = 0; idx < path_nodes.size(); ++idx) {
             const int32_t nid = path_nodes[idx];
-            if (!has_person && pos_class_table_ != nullptr &&
-                (pos_class_table_->flagsFor(static_cast<int32_t>(node_l_[nid])) &
-                 converter_native::pos_flags::kProperNounPerson) != 0ULL) {
-                has_person = 1;
-            }
+            const uint64_t flags = pos_class_table_ ? pos_class_table_->flagsFor(node_l_[nid]) : 0;
+            if (flags & pos_flags::kProperNounPerson) has_person = 1;
             const uint16_t* tptr = nullptr;
             int32_t tlen = 0;
             getTangoSpan(nid, tptr, tlen);
+            // Use the emitted surface, not the length of the reading consumed by the node.
+            const size_t offset = out.surface_u16.size() - surface_start;
+            const int32_t source = (node_flags_[nid] >> 8) & 0xFF;
+            constexpr uint64_t excluded_suffixes = pos_flags::kNounSuffixGeneral |
+                pos_flags::kCounterSuffix | pos_flags::kRegionSuffix | pos_flags::kPersonSuffix;
+            const bool lexical_suffix = (flags & pos_flags::kNounSuffix) && !(flags & excluded_suffixes);
+            if (offset < 64 && tlen > 0 && !(source & 2) && // exclude UNKNOWN nodes
+                (tlen > 1 || (flags & pos_flags::kNounPrefix) || lexical_suffix)) {
+                const size_t width = std::min<size_t>(tlen, 64 - offset);
+                lexical_mask |= (UINT64_MAX >> (64 - width)) << offset;
+            }
             out.surface_u16.insert(out.surface_u16.end(), tptr, tptr + tlen);
 
             const uint16_t* yptr = node_yomi_in_input_[nid]
@@ -5685,7 +5721,7 @@ void NativeConversionSession::solveRich(
             const int32_t ylen = node_yomi_len_[nid];
             out.yomi_u16.insert(out.yomi_u16.end(), yptr, yptr + ylen);
 
-            src_mask |= ((node_flags_[nid] >> 8) & 0xFF);
+            src_mask |= source;
             corr_mask |= node_corr_mask_[nid];
 
             if (collect_splits && cur_pos > 0 && isIndependentWordNative(node_l_[nid])) {
@@ -5704,6 +5740,16 @@ void NativeConversionSession::solveRich(
         out.surface_offsets.push_back(static_cast<int32_t>(out.surface_u16.size()));
         out.yomi_offsets.push_back(static_cast<int32_t>(out.yomi_u16.size()));
         out.costs.push_back(total_cost);
+        // Only the first internal edge can receive this discount. The original
+        // connection cost is at most UINT16_MAX, and the discount never exceeds it.
+        uint16_t initial_discount = 0;
+        if (path_nodes.size() >= 2) {
+            const int32_t a = path_nodes[0], b = path_nodes[1];
+            const int32_t raw = conn_->costFast(node_r_[a], node_l_[b], local_conn_cache_.data(), kConnCacheMask);
+            initial_discount = static_cast<uint16_t>(raw - pathEdgeCost(a, b));
+        }
+        out.initial_particle_discounts.push_back(initial_discount);
+        out.lexical_kana_deletion_masks.push_back(lexical_mask);
         out.left_ids.push_back(path_nodes.empty() ? 0 : node_l_[path_nodes.front()]);
         out.right_ids.push_back(path_nodes.empty() ? 0 : node_r_[path_nodes.back()]);
         out.source_masks.push_back(src_mask);

@@ -144,6 +144,20 @@ class NBestCandidateFilterCorpusRegressionTest {
         }
     }
 
+    @Test
+    fun highCostKatakanaContentSplitsDoNotBackfillRejectedSuffixSplits() {
+        for (kotlinOnly in listOf(false, true)) {
+            ConverterNativeBridge.forceKotlinFallbackForTest = kotlinOnly
+            ConverterNativeBridge.disableNativeBunsetsuForTest = kotlinOnly
+            ConverterNativeBridge.disableResidentSessionForTest = kotlinOnly
+            for (n in listOf(4, 16)) {
+                val surfaces = queryCandidates("あせんやく", n = n, bunsetsu = true).map { it.string }
+                assertEquals("アセンヤク", surfaces.first())
+                assertFalse(surfaces.toString(), surfaces.any { it in setOf("亜先約", "亜仙薬", "アセン焼く") })
+            }
+        }
+    }
+
     private fun isPureHiragana(s: String): Boolean =
         s.isNotEmpty() && s.all { it in '\u3041'..'\u3096' }
 
@@ -642,6 +656,127 @@ class NBestCandidateFilterCorpusRegressionTest {
                         assertEquals(detail, "は待て", surfaces.first())
                         assertEquals(detail, ConversionCorrection.NONE, candidates.first().correctionMask)
                         assertTrue(detail, "浜手" in surfaces)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun particleSplitsDoNotDisplaceIntactPredicatesOrAdverbs() {
+        val examples = mapOf(
+            "からかうのはいい" to "からかうのはいい",
+            "にぎれって" to "握れって",
+            "でなおせ" to "出直せ",
+            "でやすいです" to "出やすいです",
+            "かみにくいのです" to "噛みにくいのです",
+            "とかくふしぜんな" to "とかく不自然な",
+            "かいたいんだ" to "買いたいんだ",
+        )
+        for (bunsetsu in listOf(false, true)) {
+            KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                for ((reading, expected) in examples) {
+                    for (input in listOf(reading, reading.dropLast(1), reading)) {
+                        val candidates = queryCandidates(input, n = 20, bunsetsu = bunsetsu, session = session)
+                        if (input != reading) continue
+                        val detail = "bunsetsu=$bunsetsu $reading " + candidates.map { it.commitText }
+                        assertEquals(detail, expected, candidates.first().commitText)
+                        assertEquals(0, candidates.first().initialParticleDiscount)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun dictionaryVerbAndPostpositionWithPurchaseVerbRemainSelectable() {
+        for (bunsetsu in listOf(false, true)) {
+            KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                for (q in listOf("からかう", "からかうのはいい", "みせからかう")) {
+                    val shown = queryCandidates(q, n = 20, bunsetsu = bunsetsu, session = session)
+                        .filter { it.effectiveLength == q.length }.map { it.commitText }
+                    val detail = "bunsetsu=$bunsetsu $q $shown"
+                    if (q == "みせからかう") {
+                        assertTrue(detail, "店から買う" in shown)
+                    } else {
+                        val suffix = q.removePrefix("からかう")
+                        assertTrue(detail, "からかう" + suffix in shown)
+                        assertTrue(detail, "から買う" + suffix in shown)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aNonCaseParticleDoesNotDisplaceAnIntactVerbDuringRetyping() {
+        for (bunsetsu in listOf(false, true)) {
+            KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                for (reading in listOf("も", "もう", "もうけ", "もうける", "もうけ", "もうける")) {
+                    val candidates = queryCandidates(reading, n = 20, bunsetsu = bunsetsu, session = session)
+                    if (reading == "もうける") {
+                        assertEquals("設ける", candidates.first().commitText)
+                        assertEquals(0, candidates.first().initialParticleDiscount)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aBindingParticleAndImperativeDoNotSplitAnIntactInitialWord() {
+        val input = "もうなれと"
+        for (bunsetsu in listOf(false, true)) {
+            for (n in listOf(4, 20)) {
+                KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                    for (reading in listOf(input, input.dropLast(1), input)) {
+                        val candidates = queryCandidates(
+                            reading, n = n, bunsetsu = bunsetsu, session = session, omission = true, flick = true,
+                        )
+                        if (reading != input) continue
+                        val detail = "bunsetsu=$bunsetsu n=$n " + candidates.map { it.commitText }
+                        assertTrue(detail, candidates.first().commitText.startsWith("もう"))
+                        assertEquals(detail, 0, candidates.first().initialParticleDiscount)
+                        assertTrue(detail, candidates.any { it.commitText == "もう慣れと" })
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun initialAdjectiveDiscountTracksTheEndOfInputDuringRetyping() {
+        for (bunsetsu in listOf(false, true)) {
+            KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                for (reading in listOf("はいい", "はいいち", "はいい", "はいいち")) {
+                    val candidates = queryCandidates(reading, n = 20, bunsetsu = bunsetsu, session = session)
+                    val detail = "bunsetsu=$bunsetsu $reading " + candidates.map { it.commitText }
+                    if (reading == "はいい") {
+                        assertEquals(detail, "は良い", candidates.first().commitText)
+                        assertTrue(detail, candidates.first().initialParticleDiscount > 0)
+                    } else {
+                        assertTrue(detail, candidates.none { it.initialParticleDiscount > 0 })
+                        assertTrue(detail, candidates.any { it.commitText == "はい位置" })
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun initialCaseParticleAndAdjectiveKeepTheirLeadAndTheHomophoneRemainsSelectable() {
+        for (bunsetsu in listOf(false, true)) {
+            for (n in listOf(4, 20)) {
+                KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                    for (reading in listOf("が", "がよ", "がよい", "がよ", "がよい")) {
+                        val candidates = queryCandidates(reading, n = n, bunsetsu = bunsetsu, session = session)
+                        if (reading != "がよい") continue
+                        val detail = "bunsetsu=$bunsetsu n=$n " + candidates.map { it.string }
+                        assertEquals(detail, "が良い", candidates.first().commitText)
+                        assertEquals(detail, ConversionCorrection.NONE, candidates.first().correctionMask)
+                        assertTrue(detail, candidates.any {
+                            it.string == "通い" && it.commitText == it.string && it.effectiveLength == reading.length
+                        })
                     }
                 }
             }

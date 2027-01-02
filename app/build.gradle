@@ -1819,6 +1819,7 @@ tasks.register("generateMozcSegmenterData") {
             if (p0 == "助動詞" && (p4 in copulaP4)) f |= (1L << 32)
             if (p0 == "助動詞" && p4 == "特殊・タ") f |= (1L << 33)
             if (p0 == "助詞" && p1 == "格助詞") f |= (1L << 34)
+            if (p0 == "助詞" && p1 == "係助詞") f |= (1L << 43)
             if (p0 == "助詞" && p1 == "接続助詞" && (p6 in tePartP6)) f |= (1L << 35)
             if (p0 == "助詞" && p1 == "接続助詞" && (p6 in teSet)) f |= (1L << 42)
             if (p0 == "助詞" || p0 == "助動詞") {

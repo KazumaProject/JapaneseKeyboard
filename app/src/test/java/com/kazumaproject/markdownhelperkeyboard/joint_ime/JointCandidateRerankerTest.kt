@@ -11,6 +11,7 @@ import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_USER_DICTIONARY
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.WholeSentenceDisplayLimitPolicy
 import com.kazumaproject.graph.Node
 import com.kazumaproject.markdownhelperkeyboard.converter.Other.BOS
 import com.kazumaproject.markdownhelperkeyboard.converter.path_algorithm.ChunkCandidate
@@ -704,6 +705,350 @@ class JointCandidateRerankerTest {
     }
 
     @Test
+    fun kanaStyleKeepsTheParticleReadingWithoutHidingTheStandaloneHomophone() {
+        val reading = "がよい"
+        val predicate = cand("が良い", 6955, reading, 3).copy(
+            leftId = 369, rightId = 2429, initialParticleDiscount = 1292,
+        )
+        val homophone = cand("通い", 7528, reading, 3).copy(leftId = 829, rightId = 829)
+        val kana = cand(reading, 8855, reading, 3).copy(leftId = 369, rightId = 2427)
+        fun rank(first: Candidate, alternate: Candidate, context: Boolean = false): List<String> {
+            val pool = JointCandidatePoolBuilder.buildPool(reading, listOf(first, homophone, alternate))
+            val scores = mapOf("が良い" to -18.875443f, "通い" to -12.64958f, reading to -15.040538f)
+            return JointCandidateFusion.fuseAndRank(
+                pool, pool.map { scores.getValue(it.surface) }.toFloatArray(),
+                style = "kana", rawInputLength = reading.length, hasExternalContext = context,
+            )!!.map { it.input.surface }
+        }
+        val order = rank(predicate, kana)
+        assertEquals(reading, order.first())
+        assertEquals(setOf(reading, "が良い", "通い"), order.toSet())
+        assertEquals("通い", rank(predicate.copy(initialParticleDiscount = 0), kana).first())
+        assertEquals("通い", rank(predicate, kana.copy(leftId = null)).first())
+        assertEquals("通い", rank(predicate, kana, context = true).first())
+    }
+
+    @Test
+    fun strongManualCorrectionStaysSelectableImmediatelyAfterTheLiteralWinner() {
+        val input = "じかんがたりません"
+        val original = cand("時間が足りません", 11627, input, input.length)
+        val spelling = cand("時間がたりません", 11700, input, input.length)
+        val reading = "じかんがありません"
+        val other = cand("時間がありません", 6845, reading, input.length)
+        val edit = ReadingCandidate(
+            reading, confidence = 0.981672f, maxKeepProbAtEdits = 0.00360829f,
+            isPrimary = true, viaTwoAxis = false, viaBranch = false, editCount = 1,
+        )
+        val originals = listOf(original, spelling)
+        val verified = ViterbiCorrectionVerifier.verifyAndSelect(
+            input, input, originals,
+            listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, listOf(other))),
+        )
+        assertTrue(verified.single().suggestionOnly)
+        val pool = JointCandidatePoolBuilder.buildPool(input, originals, verified)
+        val lm = mapOf(original.string to -20.08f, spelling.string to -21f, other.string to -13.71f)
+        val order = JointCandidateFusion.fuseAndRank(
+            pool, pool.map { lm.getValue(it.surface) }.toFloatArray(),
+            config = JointCandidateFusion.Config(enableLmNaturalnessGate = false),
+        )!!.map { it.input.surface }
+        assertEquals(listOf(original.string, other.string, spelling.string), order)
+    }
+
+    @Test
+    fun secondaryMatchSurvivesWholeSentenceCapWithoutLosingItsDictionaryMetadata() {
+        val input = "じかんがたりません"
+        val exact = cand("時間が足りません", 11627, input, input.length)
+        val other = cand("時間がたりません", 11700, input, input.length)
+        val alternate = cand(
+            "時間がありません", 11798, "じかんがありません", input.length,
+            mask = ConversionCorrection.JAPANESE_FLICK,
+        )
+        val proposed = alternate.copy(
+            type = CANDIDATE_TYPE_KANA_TYPO_CORRECTION, correctionMask = 0,
+            score = KanaTypoCandidateMerger.SCORE_SECONDARY_CORRECTION_BASE,
+        )
+        val merged = KanaTypoCandidateMerger.mergeWithOriginal(
+            listOf(exact, other, alternate), listOf(proposed),
+        )
+        val promoted = alternate.copy(rankBeforeCorrection = 3)
+        assertEquals(listOf(exact, promoted, other), merged)
+        val primary = proposed.copy(score = KanaTypoCandidateMerger.SCORE_PRIMARY_CORRECTION_BASE)
+        assertEquals(
+            listOf(promoted, exact, other),
+            KanaTypoCandidateMerger.mergeWithOriginal(listOf(exact, other, alternate), listOf(primary)),
+        )
+        assertEquals(
+            listOf(exact, promoted, other),
+            WholeSentenceDisplayLimitPolicy.apply(input, merged, maxWholeSentenceCount = 2),
+        )
+        assertEquals(
+            listOf(exact, promoted),
+            WholeSentenceDisplayLimitPolicy.apply(input, merged, maxWholeSentenceCount = 1),
+        )
+        val alreadyVisible = KanaTypoCandidateMerger.mergeWithOriginal(
+            listOf(exact, alternate, other), listOf(proposed),
+        )
+        assertEquals(
+            listOf(exact, alternate.copy(rankBeforeCorrection = 2)),
+            WholeSentenceDisplayLimitPolicy.apply(input, alreadyVisible, maxWholeSentenceCount = 2),
+        )
+    }
+
+    @Test
+    fun uncertainEditsNeedIndependentEvidenceBeforeReplacingAnExactReading() {
+        val config = ViterbiCorrectionVerifier.Config()
+        val input = "あたらしいれいがいります"
+        val reading = "あたらしいれいがあります"
+        val boundary = config.healthyReadingMaxPerCharCost * input.length
+        val original = cand("新しい例がいります", boundary + input.length, input, input.length)
+        val correction = cand("新しい例があります", 11974, reading, reading.length)
+        val edit = ReadingCandidate(
+            reading = reading, confidence = 0.66691786f, maxKeepProbAtEdits = 0.11823735f,
+            isPrimary = true, viaTwoAxis = false, viaBranch = false, editCount = 1,
+        )
+
+        fun verify(
+            first: Candidate = original,
+            proposed: Candidate = correction,
+            hypothesis: ReadingCandidate = edit,
+            manual: Boolean = true,
+        ) {
+            val verified = ViterbiCorrectionVerifier.verifyAndSelect(
+                input, input, listOf(first),
+                listOf(ViterbiCorrectionVerifier.EvaluatedReading(hypothesis, listOf(proposed))),
+                config,
+            ).single()
+            assertEquals(manual, verified.suggestionOnly)
+            val merged = KanaTypoCandidateMerger.mergeWithOriginal(listOf(first), listOf(verified.candidate))
+            val order = listOf(first.string, proposed.string)
+            assertEquals(if (manual) order else order.reversed(), merged.map { it.string })
+        }
+
+        verify(manual = false)
+        verify(hypothesis = edit.copy(isPrimary = false, viaBranch = true))
+        verify(first = original.copy(score = boundary))
+        verify(first = original.copy(hasProperNounPerson = true))
+        verify(first = original.copy(standaloneUnigramMatched = true))
+        verify(first = original.copy(type = CANDIDATE_TYPE_USER_DICTIONARY))
+        verify(hypothesis = edit.copy(maxKeepProbAtEdits = 0.4f))
+        verify(proposed = correction.copy(score = original.score - config.healthyReadingMinUncertainImprovement + 1))
+        verify(first = original.copy(score = boundary * 2), proposed = correction.copy(score = boundary + input.length))
+    }
+
+    @Test
+    fun twoAxisEvidenceCanRepairTheEndingWithoutReplacingProtectedReadings() {
+        val input = "ばんごはんをつくろます"
+        val reading = "ばんごはんをつくります"
+        val original = cand("晩ごはんを作ろます", 17049, input, input.length)
+        val corrected = cand("晩ごはんを作ります", 13263, reading, input.length)
+        val edit = ReadingCandidate(
+            reading = reading, confidence = 0.74218714f, maxKeepProbAtEdits = 0.00028085f,
+            isPrimary = true, viaTwoAxis = true, viaBranch = false, editCount = 1,
+        )
+        fun first(source: Candidate, target: Candidate = corrected): String {
+            val result = ViterbiCorrectionVerifier.verifyAndSelect(
+                input, input, listOf(source),
+                listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, listOf(target))),
+            ).single()
+            return KanaTypoCandidateMerger.mergeWithOriginal(listOf(source), listOf(result.candidate)).first().string
+        }
+
+        assertEquals(corrected.string, first(original))
+        assertEquals(original.string, first(original.copy(hasProperNounPerson = true)))
+        assertEquals(original.string, first(original.copy(standaloneUnigramMatched = true)))
+        assertEquals(original.string, first(original.copy(type = CANDIDATE_TYPE_USER_DICTIONARY)))
+        val margin = ViterbiCorrectionVerifier.Config().healthyReadingMinUncertainImprovement
+        assertEquals(original.string, first(original, corrected.copy(score = original.score - margin + 1)))
+    }
+
+    @Test
+    fun preserveValidLocalAlternativesAndOnlyRepairCorroboratedEdits() {
+        fun check(
+            input: String, original: String, cost: Int,
+            reading: String, surface: String, correctedCost: Int,
+            confidence: Float, keep: Float, promote: Boolean, containsName: Boolean = false,
+            mask: Long = 0, branch: Boolean = false,
+        ) {
+            val source = cand(original, cost, input, input.length).copy(
+                hasProperNounPerson = containsName, lexicalKanaDeletionMask = mask,
+            )
+            val corrected = cand(surface, correctedCost, reading, input.length)
+            val edit = ReadingCandidate(
+                reading = reading, confidence = confidence, maxKeepProbAtEdits = keep,
+                isPrimary = !branch, viaTwoAxis = false, viaBranch = branch, editCount = 1,
+                lengthDelta = reading.length - input.length, hasDeleteEdit = reading.length < input.length,
+            )
+            val result = ViterbiCorrectionVerifier.verifyAndSelect(
+                input, input, listOf(source),
+                listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, listOf(corrected))),
+            ).single()
+            val merged = KanaTypoCandidateMerger.mergeWithOriginal(listOf(source), listOf(result.candidate))
+            val expected = listOf(original, surface)
+            assertEquals(input, if (promote) expected.reversed() else expected, merged.map { it.commitText })
+        }
+
+        check(
+            "しゅうまつはりょこうにいけよてい", "週末は旅行に池予定", 23434,
+            "しゅうまつはりょこうにいくよてい", "週末は旅行に行く予定", 18921,
+            0.90486693f, 0.014909281f, promote = true,
+        )
+        check(
+            "すりっぱひなど", "スリッパ費など", 12870,
+            "すりっぱなど", "スリッパなど", 8924,
+            0.469f, 0.108f, promote = true, branch = true,
+        )
+        check(
+            "もっていかくべきか", "持ってい書くべきか", 16347,
+            "もっていくべきか", "持っていくべきか", 10319,
+            0.985f, 0.009f, promote = true, mask = 3L shl 4,
+        )
+        check(
+            "ぼうふううけいほうが", "暴風雨警報が", 14910,
+            "ぼうふうけいほうが", "暴風警報が", 9690,
+            0.86890227f, 0.04780036f, promote = false, mask = 31,
+        )
+        check(
+            "ぱすたやにいったんだ", "パスタ屋に行ったんだ", 16707,
+            "ぱすたにいったんだ", "パスタに行ったんだ", 12717,
+            0.72909766f, 0.2287048f, promote = false, mask = 103, branch = true,
+        )
+        check(
+            "しょかにかけてさきます", "初夏にかけて咲きます", 17743,
+            "しょかにかけてきます", "初夏にかけてきます", 13458,
+            0.9060342f, 0.064949125f, promote = false, mask = 987,
+        )
+        check(
+            "きょうはひまだ", "今日は暇だ", 12002,
+            "きょうはまだ", "今日はまだ", 7866,
+            0.62770694f, 0.29783154f, promote = false, mask = 27, branch = true,
+        )
+        check(
+            "げんきんでしか", "現金でしか", 10011,
+            "げんきんですか", "現金ですか", 8113, 0.94281876f, 0.027167723f, promote = false,
+        )
+        check(
+            "ながのけんののすわ", "長野県のの諏訪", 17800,
+            "ながのけんのすわ", "長野県の諏訪", 13088,
+            0.85745835f, 0.11370831f, promote = true, containsName = true,
+        )
+        check(
+            "かのじょはそのこととは", "彼女はそのこととは", 14658,
+            "かのじょはそのことは", "彼女はそのことは", 11958,
+            0.87209797f, 0.09827986f, promote = false,
+        )
+    }
+
+    @Test
+    fun aSecondSpellingCannotBypassProtectionOfTheSameReading() {
+        val input = "あたらしいれいがいります"
+        val original = cand("新しい例がいります", 15985, input, input.length)
+        val reading = "あたらしいれいがあります"
+        val edit = ReadingCandidate(
+            reading = reading, confidence = 0.66691786f, maxKeepProbAtEdits = 0.11823735f,
+            isPrimary = false, viaTwoAxis = false, viaBranch = true, editCount = 1,
+        )
+        val spellings = listOf(
+            cand("新しい例があります", 11974, reading, reading.length),
+            cand("新しいレイがあります", 12558, reading, reading.length),
+        )
+        val choices = ViterbiCorrectionVerifier.verifyAndSelect(
+            input, input, listOf(original),
+            listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, spellings)),
+        )
+        assertEquals(2, choices.size)
+        assertTrue(choices.all { it.suggestionOnly })
+        val merged = KanaTypoCandidateMerger.mergeWithOriginal(listOf(original), choices.map { it.candidate })
+        assertEquals(listOf(original.string) + spellings.map { it.string }, merged.map { it.string })
+    }
+
+    @Test
+    fun aConfidentTrailingRepairMustAccountForEveryTypedKana() {
+        fun check(
+            input: String, before: String, cost: Int, reading: String, after: String, newCost: Int,
+            confidence: Float, keep: Float, auto: Boolean, lexicalMask: Long = 0,
+            alternative: String? = null,
+        ) {
+            val original = cand(before, cost, input, input.length).copy(lexicalKanaDeletionMask = lexicalMask)
+            val corrected = cand(after, newCost, reading, reading.length)
+            val spellings = listOfNotNull(
+                corrected, alternative?.let { cand(it, newCost + 1, reading, reading.length) },
+            )
+            val delta = reading.length - input.length
+            val edit = ReadingCandidate(
+                reading = reading, confidence = confidence, maxKeepProbAtEdits = keep,
+                isPrimary = true, viaTwoAxis = false, viaBranch = false, editCount = 1,
+                lengthDelta = delta, hasDeleteEdit = delta < 0, hasSwapEdit = delta == 0,
+                touchesTrailingEdge = true,
+            )
+            fun merged(source: Candidate): List<String> {
+                val verified = ViterbiCorrectionVerifier.verifyAndSelect(
+                    input, input, listOf(source),
+                    listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, spellings)),
+                )
+                return KanaTypoCandidateMerger.mergeWithOriginal(
+                    listOf(source), verified.map { it.candidate },
+                ).map { it.string }
+            }
+            val manual = listOfNotNull(before, after, alternative)
+            assertEquals(input, if (auto) spellings.map { it.string } + before else manual, merged(original))
+            assertEquals(input, manual, merged(original.copy(standaloneUnigramMatched = true)))
+            assertEquals(input, manual, merged(original.copy(hasProperNounPerson = true)))
+            if (auto && before.last() in '一'..'鿿') {
+                // The identical proposed repair must not displace a completed compound.
+                val bound = original.copy(lexicalKanaDeletionMask = lexicalMask or (1L shl before.lastIndex))
+                assertEquals(input, manual, merged(bound))
+            }
+        }
+
+        check(
+            "おせんやせいつぶ", "汚染野生粒", 17048, "おせんやせいぶつ", "汚染や生物", 12430,
+            0.95980966f, 0.008827747f, auto = true,
+        )
+        check(
+            "これはめずらい", "これはめづらい", 15284, "これはめずらしい", "これは珍しい", 9022,
+            0.9939101f, 0.0022649209f, auto = true,
+        )
+        check(
+            "かみのげんりょうとて", "紙の原料と手", 14389,
+            "かみのげんりょうとして", "紙の原料として", 11604,
+            0.9868121f, 0.008216092f, auto = true,
+        )
+        check(
+            "そんなかんじなんす", "そんな感じなんす", 14850,
+            "そんなかんじなんです", "そんな感じなんです", 10585,
+            0.9357955f, 0.011091961f, auto = false,
+        )
+        check(
+            "まいにちたくん", "毎日たくん", 12962, "まいにちたくさん", "毎日たくさん", 8873,
+            0.931f, 0.004f, auto = true, lexicalMask = 31L,
+        )
+        check(
+            "しごとがおわたっ", "仕事顔わたっ", 15769, "しごとがおわった", "仕事が終わった", 10006,
+            0.99201727f, 0.0036698584f, auto = true, lexicalMask = 59L,
+        )
+        // Editing only the last grammatical units or converting a complete
+        // katakana token to a kana ending can rewrite an unfinished phrase.
+        check(
+            "あめがふってきたのでか", "雨が降ってきたのでか", 19517,
+            "あめがふってきたのですか", "雨が降ってきたのですか", 15222,
+            0.99706036f, 0.0022479398f, auto = false, lexicalMask = 12L,
+            alternative = "雨が降って来たのですか",
+        )
+        check(
+            "としょかんでか", "図書館デカ", 11461, "としょかんですか", "図書館ですか", 8063,
+            0.958f, 0.0295f, auto = false, lexicalMask = 31L,
+        )
+        check(
+            "ないているこを", "泣いている子を", 12072, "ないていることを", "泣いていることを", 9240,
+            0.954716f, 0.011426f, auto = false,
+        )
+        check(
+            "しごとにたえうる", "仕事に耐えうる", 13739, "しごとにたえる", "仕事に耐える", 10906,
+            0.9655536f, 0.01704248f, auto = false,
+        )
+    }
+
+    @Test
     fun singleEditsStaySelectableBehindPlausibleReadingsWithAndWithoutReranking() {
         fun checkRanking(
             original: Candidate,
@@ -738,7 +1083,7 @@ class JointCandidateRerankerTest {
             val expected = listOf(original.string, correction.string)
             val merged = KanaTypoCandidateMerger.mergeWithOriginal(originals, verified.map { it.candidate })
             assertEquals(input, expected, merged.map { it.string })
-            if (existing != null) assertEquals(existing, merged.last())
+            if (existing != null) assertEquals(existing.copy(rankBeforeCorrection = 2), merged.last())
 
             val pool = JointCandidatePoolBuilder.buildPool(input, originals, verified)
             val ranked = JointCandidateFusion.fuseAndRank(pool, scores)!!
@@ -762,6 +1107,20 @@ class JointCandidateRerankerTest {
             0.981672f, 0.00360829f, floatArrayOf(-20.08f, -13.71f), primary = true,
             existing = cand("時間がありません", 11798, "じかんがありません", 9, mask = ConversionCorrection.JAPANESE_FLICK),
         )
+        // Punctuation is preserved by both readings and is outside the
+        // inflection. Include the case where a second keystroke adds it.
+        for (ending in listOf("。", "！", "？", "。」")) {
+            checkRanking(
+                cand("時間が足りません$ending", 11936, "じかんがたりません$ending", 9 + ending.length),
+                cand("時間がありません$ending", 7154, "じかんがありません$ending", 9 + ending.length),
+                0.9580547f, 0.00813173f, floatArrayOf(-20.08f, -13.71f), primary = true,
+            )
+            checkRanking(
+                cand("新しい例がいります$ending", 16132, "あたらしいれいがいります$ending", 12 + ending.length),
+                cand("新しい例があります$ending", 12121, "あたらしいれいがあります$ending", 12 + ending.length),
+                0.5316745f, 0.09274549f, floatArrayOf(-21.05f, -15.57f),
+            )
+        }
         checkRanking(
             cand("時間が足ります", 11276, "じかんがたります", 7, mask = ConversionCorrection.TAIL_PREDICTION),
             cand("時間があります", 6381, "じかんがあります", 8),

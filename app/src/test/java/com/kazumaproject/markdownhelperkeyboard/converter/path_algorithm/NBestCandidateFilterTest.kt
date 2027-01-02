@@ -137,7 +137,11 @@ class NBestCandidateFilterTest {
     @Test
     fun initialParticleSharesOnlyExcessConnectionCostWithAnExactIndependentPredicate() {
         val table = buildTable()
-        val conn = buildConn(mapOf(
+        fun matrix(direct: Int) = buildConn(mapOf(
+            (ID_BOS to ID_ADJ_BASE) to direct,
+            (ID_BOS to ID_NOUN) to direct,
+            (ID_BOS to ID_ADJ_RENYO_TE) to direct,
+            (ID_BOS to ID_PARTICLE) to 800,
             (ID_BOS to ID_CASE_PARTICLE) to 800,
             (ID_CASE_PARTICLE to ID_ADJ_BASE) to 1000,
             (ID_CASE_PARTICLE to ID_NOUN) to 1000,
@@ -146,6 +150,11 @@ class NBestCandidateFilterTest {
         ))
         val particle = node("が", 0, 1, ID_CASE_PARTICLE)
         val predicate = node("痛い", 1, 3, ID_ADJ_BASE)
+        // A direct start no costlier than the particle edge provides no boundary evidence.
+        for (direct in listOf(500, 1000)) {
+            assertEquals(1000, matrix(direct).pathEdgeCost(particle, predicate) { table })
+        }
+        val conn = matrix(1001)
         // Each baseline is 500. The smaller excess (300) is shared by the two edges.
         assertEquals(700, conn.pathEdgeCost(particle, predicate) { table })
         assertEquals(1000, conn.pathEdgeCost(particle, predicate) { null })

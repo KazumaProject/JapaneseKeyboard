@@ -650,6 +650,7 @@ inline Verdict evaluateCandidate(
     int32_t bos_cost = 0;
     int32_t int_raw = 0;
     int32_t int_syn = 0;
+    int32_t predicate_prefix_penalty = 0;
     int32_t pref_pen = 0;
     int32_t suff_pen = 0;
 
@@ -723,7 +724,17 @@ inline Verdict evaluateCandidate(
                     if (i == 0 && !has_any_ul) {
                         const uint64_t t0f = st.top_first_flags;
                         if (!st.has_left_context && m >= 2 && (fl & kParticle) != 0ULL && (t0f & kParticle) == 0ULL) {
-                            return Verdict::kBadCandidate;
+                            // Mirror the competing case particle + verb check in NBestCandidateFilter.
+                            const auto& verb = nodes[1];
+                            const int32_t extra_prefix = std::max(0, pref_pen - st.top_pref_pen);
+                            const bool same_predicate_boundary = top_count > 0 && cand_mask == 0 &&
+                                dc - extra_prefix < detail::kEdgeSpikeMinDc && (fl & kCaseParticle) != 0ULL &&
+                                (t0f & kVerbIndependent) != 0ULL && verb.e_pos == st.top_spans[0].e_pos &&
+                                verb.r == st.top_spans[0].r && (pos_table->flagsFor(verb.l) & kVerbIndependent) != 0ULL &&
+                                verb.tango && verb.tango_len >= 2 &&
+                                verb.tango[0] >= 0x4E00u && verb.tango[0] <= 0x9FFFu;
+                            if (!same_predicate_boundary) return Verdict::kBadCandidate;
+                            predicate_prefix_penalty = extra_prefix;
                         }
                         const uint64_t hard_suffix = kVerbSuffix | kAdjectiveSuffix | kCounterSuffix | kPersonSuffix | kRegionSuffix;
                         if ((fl & hard_suffix) != 0ULL && (t0f & hard_suffix) == 0ULL) {
@@ -850,7 +861,8 @@ inline Verdict evaluateCandidate(
     const uint64_t bos_flags = pos_table ? pos_table->flagsFor(nodes[0].l) : 0ULL;
     const bool bos_is_func_continuation = st.has_left_context && pos_table != nullptr &&
         (bos_flags & (kParticle | kAuxiliaryVerb)) != 0ULL;
-    const int32_t bos_pref_discount = bos_is_func_continuation ? std::max(0, pref_pen - st.top_pref_pen) : 0;
+    const int32_t bos_pref_discount = bos_is_func_continuation
+        ? std::max(0, pref_pen - st.top_pref_pen) : predicate_prefix_penalty;
     const FilterNode& last_node = nodes[m - 1];
     const uint64_t last_flags_l = pos_table ? pos_table->flagsFor(last_node.l) : 0ULL;
     const uint64_t last_flags_r = pos_table ? pos_table->flagsFor(last_node.r) : 0ULL;
@@ -919,9 +931,17 @@ inline Verdict evaluateCandidate(
         (st.top_is_pure_kata || st.top_spans[0].is_pure_hira);
     if (pos_table && has_shattered_top_node && (!st.top_has_idiom || known_kana_word) &&
         dc >= detail::kF2MinDc && draw_full >= detail::kF2MinDrawFull) {
+        // Mirror the noun + kanji content word check in NBestCandidateFilter.kt.
+        const bool katakana_split = known_kana_word && st.top_is_pure_kata && m == 2 && cand_mask == 0 &&
+            nodes[0].l != st.top_spans[0].l && last_node.r != st.top_spans[0].r &&
+            (bos_flags & kContentNoun) != 0ULL &&
+            (last_flags_l & (kContentNoun | kVerbIndependent)) != 0ULL &&
+            (last_flags_l & kProperNounOther) == 0ULL &&
+            last_node.tango && last_node.tango_len > 0 &&
+            last_node.tango[0] >= 0x4E00u && last_node.tango[0] <= 0x9FFFu;
         for (size_t t = 0; t < top_count; ++t) {
             if (st.top_span_inside_count[t] >= 2 &&
-                st.top_span_has_gen_suffix[t] != 0u &&
+                (st.top_span_has_gen_suffix[t] != 0u || katakana_split) &&
                 (st.top_spans[t].flags_l & kProperNounPerson) == 0ULL) {
                 return Verdict::kBadCandidate;
             }

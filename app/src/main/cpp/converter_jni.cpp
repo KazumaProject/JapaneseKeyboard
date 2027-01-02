@@ -1579,6 +1579,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     jintArray j_unique_splits = nullptr;
     jintArray j_cand_cats = nullptr;
     jobjectArray j_chunk_lattice = nullptr;
+    jlongArray j_lexical_masks = nullptr;
     jobjectArray ret = nullptr;
 
     j_surf_u16 = env->NewCharArray(static_cast<jsize>(res.surface_u16.size()));
@@ -1631,12 +1632,14 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
                 : 0;
             // Bit 0: tailIncomplete, Bit 1: systemNgramMatched (bit 0 of sys_flags),
             // Bit 2: standaloneUnigramMatched (bit 1 of sys_flags), Bit 3: best1StrictUnique (candidate 0),
-            // Bit 4: hasProperNounPerson
+            // Bit 4: hasProperNounPerson, bits 8..23: initial particle discount.
             const jint sys_hit_bits = (static_cast<jint>(sys_flags & 3u) << 1);
             const jint strict_unique_bit = (i == 0 && res.best1_strict_unique) ? 8 : 0;
             const jint person_bit = (i < static_cast<jsize>(res.has_proper_noun_person.size()) &&
                 res.has_proper_noun_person[static_cast<size_t>(i)] != 0) ? 16 : 0;
-            meta[static_cast<size_t>(i) * 5u + 4u] = tail_inc_bit | sys_hit_bits | strict_unique_bit | person_bit;
+            const jint discount = static_cast<jint>(res.initial_particle_discounts[static_cast<size_t>(i)]);
+            meta[static_cast<size_t>(i) * 5u + 4u] =
+                tail_inc_bit | sys_hit_bits | strict_unique_bit | person_bit | (discount << 8);
         }
         if (count > 0) {
             env->SetIntArrayRegion(j_meta, 0, count * 5, meta.data());
@@ -1969,7 +1972,17 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     }
 
     if (ok) {
-        ret = env->NewObjectArray(11, obj_cls, nullptr);
+        j_lexical_masks = env->NewLongArray(count);
+        if (!j_lexical_masks || env->ExceptionCheck()) {
+            ok = false;
+        } else if (count > 0) {
+            env->SetLongArrayRegion(j_lexical_masks, 0, count,
+                                    reinterpret_cast<const jlong*>(res.lexical_kana_deletion_masks.data()));
+            if (env->ExceptionCheck()) ok = false;
+        }
+    }
+    if (ok) {
+        ret = env->NewObjectArray(12, obj_cls, nullptr);
         if (!ret || env->ExceptionCheck()) {
             if (ret) {
                 env->DeleteLocalRef(ret);
@@ -1987,6 +2000,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
             env->SetObjectArrayElement(ret, 8, j_unique_splits);
             env->SetObjectArrayElement(ret, 9, j_cand_cats);
             env->SetObjectArrayElement(ret, 10, j_chunk_lattice);
+            env->SetObjectArrayElement(ret, 11, j_lexical_masks);
         }
     }
     if (j_surf_u16) env->DeleteLocalRef(j_surf_u16);
@@ -2000,6 +2014,7 @@ Java_com_kazumaproject_markdownhelperkeyboard_converter_native_1engine_Converter
     if (j_unique_splits) env->DeleteLocalRef(j_unique_splits);
     if (j_cand_cats) env->DeleteLocalRef(j_cand_cats);
     if (j_chunk_lattice) env->DeleteLocalRef(j_chunk_lattice);
+    if (j_lexical_masks) env->DeleteLocalRef(j_lexical_masks);
     if (!g_object_cls) env->DeleteLocalRef(obj_cls);
     res.shrinkIfOversized();
     return ret;

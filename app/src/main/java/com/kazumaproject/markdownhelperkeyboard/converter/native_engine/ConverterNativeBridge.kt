@@ -1508,7 +1508,7 @@ object ConverterNativeBridge {
     data class NativeRichSolveResult(
         val surfaces: Array<String>,
         val yomis: Array<String>,
-        val meta: IntArray, // 5 ints per candidate: cost, (l<<16)|(r&0xFFFF), srcMask, corrMask, flags(bit0=tailInc, bit1=sysNgramHit, bit2=standaloneHit, bit3=best1StrictUnique, bit4=hasProperNounPerson)
+        val meta: IntArray, // 5 ints per candidate: cost, (l<<16)|(r&0xFFFF), srcMask, corrMask, flags(bit0=tailInc, bit1=sysNgramHit, bit2=standaloneHit, bit3=best1StrictUnique, bit4=hasProperNounPerson, bits8..23=initialParticleDiscount)
         val splitsFlat: IntArray?,
         val segBounds: IntArray?,
         val segTangos: Array<String>?,
@@ -1522,6 +1522,8 @@ object ConverterNativeBridge {
         val candCatsFlat: IntArray? = null,
         val chunkLatticePack: Array<Any?>? = null,
         val tailPredActive: Boolean = false,
+        /** Per-candidate lexical protection bits indexed by UTF-16 offset in the surface (0..63). */
+        val lexicalKanaDeletionMasks: LongArray = LongArray(0),
     )
 
     class NativeResidentSession internal constructor(
@@ -2400,6 +2402,7 @@ object ConverterNativeBridge {
                     candCatsFlat = candCatsFlat,
                     chunkLatticePack = chunkLatticePack,
                     tailPredActive = tailPredActive,
+                    lexicalKanaDeletionMasks = raw.getOrNull(11) as? LongArray ?: LongArray(0),
                 )
             }
         }

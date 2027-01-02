@@ -271,7 +271,7 @@ object JointCandidateFusion {
         return trimmed.last() !in WEAK_LEFT_BOUNDARY_CHARS
     }
 
-    private const val CASE_PARTICLES: String = "をがにでへ"
+    internal const val CASE_PARTICLES: String = "をがにでへ"
     private const val EXCLUDED_PREV_CHARS_3A: String = "をがにでへ、。！？「」『』（）・ "
 
     private fun isCopulaDeAt(s: String, idx: Int): Boolean {
@@ -690,6 +690,7 @@ object JointCandidateFusion {
         // with a smaller LM lead.
         val activeIndices = ArrayList<Int>(totalHypotheses)
         val suppressedIndices = ArrayList<Int>()
+        var manualSurfaces: MutableSet<String>? = null
         for (i in 0 until totalHypotheses) {
             val c = hypInputs[i]
             val ch = hypChannels[i]
@@ -730,6 +731,13 @@ object JointCandidateFusion {
                 incumbentIsOmission -> isRewrite(i) && incumbent != null &&
                     c.surface != incumbent.surface && c.reading != incumbent.reading
                 else -> false
+            }
+            // Manual corrections do not set the score baseline for automatic
+            // selection or pruning. Remember which also meet the usual evidence
+            // threshold, including corrections with a dictionary equivalent.
+            if (c.suggestionOnly && !isAltOfCleanIncumbent && (canRescueByLm || canRescueStrongLayerB)) {
+                if (manualSurfaces == null) manualSurfaces = HashSet()
+                manualSurfaces.add(c.surface)
             }
             val suppress = isAltOfCleanIncumbent || c.suggestionOnly || (
                 requiresRescue &&
@@ -891,10 +899,30 @@ object JointCandidateFusion {
                             )
                     }
                 } else null
+                // The kana preference is a spelling choice. Without surrounding
+                // context, keep an exact initial particle + predicate together
+                // when both its written and kana spellings are in the dictionary.
+                val particle = incumbent.candidate.leftId
+                val hasParticleSpellingPair = !hasAnyContext && applyExplicitScriptPrior &&
+                    notationStyle == NotationStyle.KANA && incumbent.candidate.initialParticleDiscount > 0 &&
+                    particle != null && particle > 0 && incumbent.reading.length == rawInputLength &&
+                    unProtected.any { other ->
+                        other.channel == EditChannel.CLEAN && other.input.reading == incumbent.reading &&
+                            other.input.surface == incumbent.reading && other.input.candidate.leftId == particle &&
+                            other.input.candidate.rightId != null && other.input.predictedExtraChars == 0 &&
+                            other.zVit <= config.explicitStyleMaxViterbiDeltaUnits
+                    }
                 var winnerIdx: Int? = null
                 var blockedStandardKanjiVariant = false
                 for (candidateIdx in 0 until incIdx) {
                     val challenger = unProtected[candidateIdx]
+                    val word = challenger.input.candidate
+                    if (hasParticleSpellingPair && challenger.channel == EditChannel.CLEAN &&
+                        challenger.input.reading == incumbent.reading && challenger.input.predictedExtraChars == 0 &&
+                        !challenger.input.isUserOrLearnedExact && !word.hasProperNounPerson &&
+                        word.type == CANDIDATE_TYPE_CONVERSION && word.leftId != null &&
+                        word.leftId != particle && word.leftId == word.rightId && containsKanji(challenger.input.surface)
+                    ) continue
                     // If a higher-scoring clean kanji challenger was held back by the standard
                     // hiragana-incumbent stability guard (e.g. `お勧めの` over `おすすめの`), skip
                     // lower-scoring same-reading non-kanji stylistic variants (`オススメの`) while
@@ -998,8 +1026,19 @@ object JointCandidateFusion {
             addUnique(unProtected)
             addUnique(suppressed)
         }
+        // Move only surviving choices. Preserve the automatic winner, pinned
+        // entries, and all exclusions from the normal naturalness gate.
+        fun placeManualChoices(ranked: List<FusedCandidate>): List<FusedCandidate> {
+            val eligible = manualSurfaces ?: return ranked
+            val fixed = maxOf(1, protectedExact.size)
+            if (ranked.size <= fixed + 1) return ranked
+            val rest = ranked.subList(fixed, ranked.size)
+            val (suggestions, others) = rest.partition { it.input.surface in eligible }
+            if (suggestions.isEmpty()) return ranked
+            return ranked.take(fixed) + suggestions + others
+        }
         if (!config.enableLmNaturalnessGate || combined.size <= 1) {
-            return FusionResult(ranked = combined, prunedSurfaces = emptySet())
+            return FusionResult(ranked = placeManualChoices(combined), prunedSurfaces = emptySet())
         }
         val tokenSpanBySurface = if (config.enableLmCollocationGate && tokenLogProbs.size == candidates.size) {
             HashMap<String, CandidateTokenLogProbs>(candidates.size * 2).apply {
@@ -1103,7 +1142,7 @@ object JointCandidateFusion {
                 if (mayHaveNumeral) keptNumeralRefs.add(item)
             }
         }
-        return FusionResult(ranked = kept, prunedSurfaces = prunedSurfaces)
+        return FusionResult(ranked = placeManualChoices(kept), prunedSurfaces = prunedSurfaces)
     }
 
     /**

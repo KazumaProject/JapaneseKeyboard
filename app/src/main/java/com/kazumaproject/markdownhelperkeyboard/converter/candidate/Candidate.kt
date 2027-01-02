@@ -42,6 +42,12 @@ data class Candidate(
     val fullLength: Int = -1,
     /** True when any real node along the conversion path carries `PosClassFlags.PROPER_NOUN_PERSON`. */
     val hasProperNounPerson: Boolean = false,
+    /** Initial connection cost removed during path search. Retained across copies for typo verification. */
+    val initialParticleDiscount: Int = 0,
+    /** One-based dictionary rank before a verified correction moved this entry. Zero when not promoted. */
+    val rankBeforeCorrection: Int = 0,
+    /** UTF-16 surface positions in a lexical unit or bound affix, for the 64-position flick model. */
+    val lexicalKanaDeletionMask: Long = 0L,
 ) {
     /**
      * Exact reading length without 8-bit `UByte` wraparound on 256+ char inputs.
