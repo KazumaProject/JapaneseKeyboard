@@ -965,10 +965,14 @@ class JointCandidateRerankerTest {
     fun aConfidentTrailingRepairMustAccountForEveryTypedKana() {
         fun check(
             input: String, before: String, cost: Int, reading: String, after: String, newCost: Int,
-            confidence: Float, keep: Float, auto: Boolean,
+            confidence: Float, keep: Float, auto: Boolean, lexicalMask: Long = 0,
+            alternative: String? = null,
         ) {
-            val original = cand(before, cost, input, input.length)
+            val original = cand(before, cost, input, input.length).copy(lexicalKanaDeletionMask = lexicalMask)
             val corrected = cand(after, newCost, reading, reading.length)
+            val spellings = listOfNotNull(
+                corrected, alternative?.let { cand(it, newCost + 1, reading, reading.length) },
+            )
             val delta = reading.length - input.length
             val edit = ReadingCandidate(
                 reading = reading, confidence = confidence, maxKeepProbAtEdits = keep,
@@ -979,14 +983,14 @@ class JointCandidateRerankerTest {
             fun merged(source: Candidate): List<String> {
                 val verified = ViterbiCorrectionVerifier.verifyAndSelect(
                     input, input, listOf(source),
-                    listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, listOf(corrected))),
+                    listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, spellings)),
                 )
                 return KanaTypoCandidateMerger.mergeWithOriginal(
                     listOf(source), verified.map { it.candidate },
                 ).map { it.string }
             }
-            val manual = listOf(before, after)
-            assertEquals(input, if (auto) manual.reversed() else manual, merged(original))
+            val manual = listOfNotNull(before, after, alternative)
+            assertEquals(input, if (auto) spellings.map { it.string } + before else manual, merged(original))
             assertEquals(input, manual, merged(original.copy(standaloneUnigramMatched = true)))
             assertEquals(input, manual, merged(original.copy(hasProperNounPerson = true)))
         }
@@ -1011,7 +1015,23 @@ class JointCandidateRerankerTest {
         )
         check(
             "まいにちたくん", "毎日たくん", 12962, "まいにちたくさん", "毎日たくさん", 8873,
-            0.931f, 0.004f, auto = true,
+            0.931f, 0.004f, auto = true, lexicalMask = 31L,
+        )
+        check(
+            "しごとがおわたっ", "仕事顔わたっ", 15769, "しごとがおわった", "仕事が終わった", 10006,
+            0.99201727f, 0.0036698584f, auto = true, lexicalMask = 59L,
+        )
+        // Editing only the last grammatical units or converting a complete
+        // katakana token to a kana ending can rewrite an unfinished phrase.
+        check(
+            "あめがふってきたのでか", "雨が降ってきたのでか", 19517,
+            "あめがふってきたのですか", "雨が降ってきたのですか", 15222,
+            0.99706036f, 0.0022479398f, auto = false, lexicalMask = 12L,
+            alternative = "雨が降って来たのですか",
+        )
+        check(
+            "としょかんでか", "図書館デカ", 11461, "としょかんですか", "図書館ですか", 8063,
+            0.958f, 0.0295f, auto = false, lexicalMask = 31L,
         )
         check(
             "ないているこを", "泣いている子を", 12072, "ないていることを", "泣いていることを", 9240,

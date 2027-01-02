@@ -815,6 +815,11 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
     const int32_t num_positions = in.length + 2; // 0 .. length + 1
     const bool use_lex = (in.lex != nullptr && in.lex->isReady());
 
+    // Working per-position active node lists (exact mirror of MutableMap<Int, MutableList<Node>>)
+    std::vector<int32_t> cur_offsets(static_cast<size_t>(num_positions + 1));
+    std::vector<int32_t> cur_counts(static_cast<size_t>(num_positions));
+    std::vector<int32_t> active_nodes(static_cast<size_t>(in.num_nodes));
+
     const auto pathEdgeCost = [&](int32_t prev, int32_t curr) {
         const int32_t rid = in.node_r[prev], lid = in.node_l[curr];
         const int32_t edge = in.conn->cost(rid, lid);
@@ -827,6 +832,23 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
         const int32_t adjusted = initialParticleEdgeCost(*in.conn, *in.pos_class_table, rid, lid, edge);
         if (adjusted == edge || nbest_filter::detail::isPureHiragana(
                 in.tango_utf16 + in.tango_offsets[curr], in.tango_lens[curr])) return edge;
+        if (in.pos_class_table->flagsFor(lid) & pos_flags::kAdjective) {
+            return in.node_spos[curr] + in.node_len[curr] == in.length ? adjusted : edge;
+        }
+        if (in.pos_class_table->flagsFor(lid) & pos_flags::kConjImperative) {
+            const auto* costs = in.node_raw_score ? in.node_raw_score : in.node_adj_score;
+            const int32_t start = in.node_spos[curr];
+            for (int32_t end = start + 1; end < start + in.node_len[curr]; ++end) {
+                for (int32_t j = 0; j < cur_counts[end]; ++j) {
+                    const int32_t id = active_nodes[cur_offsets[end] + j];
+                    if (in.node_spos[id] != 0 || costs[id] > costs[prev] ||
+                        !(in.node_flags[id] & kFlagSystem) || in.node_corr_mask[id] ||
+                        !independentInitialWord(*in.pos_class_table, in.node_l[id])) continue;
+                    if (nbest_filter::detail::isPureHiragana(
+                            in.tango_utf16 + in.tango_offsets[id], in.tango_lens[id])) return edge;
+                }
+            }
+        }
         return adjusted;
     };
 
@@ -835,10 +857,6 @@ bool solveViterbiAStar(const LatticeInput& in, LatticeOutput& out) {
     out.node_prev.assign(in.node_prev_in, in.node_prev_in + in.num_nodes);
     out.node_last_lex.assign(in.node_last_lex_in, in.node_last_lex_in + in.num_nodes);
 
-    // Working per-position active node lists (exact mirror of MutableMap<Int, MutableList<Node>>)
-    std::vector<int32_t> cur_offsets(static_cast<size_t>(num_positions + 1));
-    std::vector<int32_t> cur_counts(static_cast<size_t>(num_positions));
-    std::vector<int32_t> active_nodes(static_cast<size_t>(in.num_nodes));
     for (int32_t p = 0; p < num_positions; ++p) {
         cur_offsets[p] = in.pos_offsets[p];
         cur_counts[p] = in.pos_offsets[p + 1] - in.pos_offsets[p];

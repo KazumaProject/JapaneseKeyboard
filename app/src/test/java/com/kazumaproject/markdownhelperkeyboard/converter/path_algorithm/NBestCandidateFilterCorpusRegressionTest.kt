@@ -724,6 +724,46 @@ class NBestCandidateFilterCorpusRegressionTest {
     }
 
     @Test
+    fun aBindingParticleAndImperativeDoNotSplitAnIntactInitialWord() {
+        val input = "もうなれと"
+        for (bunsetsu in listOf(false, true)) {
+            for (n in listOf(4, 20)) {
+                KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                    for (reading in listOf(input, input.dropLast(1), input)) {
+                        val candidates = queryCandidates(
+                            reading, n = n, bunsetsu = bunsetsu, session = session, omission = true, flick = true,
+                        )
+                        if (reading != input) continue
+                        val detail = "bunsetsu=$bunsetsu n=$n " + candidates.map { it.commitText }
+                        assertTrue(detail, candidates.first().commitText.startsWith("もう"))
+                        assertEquals(detail, 0, candidates.first().initialParticleDiscount)
+                        assertTrue(detail, candidates.any { it.commitText == "もう慣れと" })
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun initialAdjectiveDiscountTracksTheEndOfInputDuringRetyping() {
+        for (bunsetsu in listOf(false, true)) {
+            KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                for (reading in listOf("はいい", "はいいち", "はいい", "はいいち")) {
+                    val candidates = queryCandidates(reading, n = 20, bunsetsu = bunsetsu, session = session)
+                    val detail = "bunsetsu=$bunsetsu $reading " + candidates.map { it.commitText }
+                    if (reading == "はいい") {
+                        assertEquals(detail, "は良い", candidates.first().commitText)
+                        assertTrue(detail, candidates.first().initialParticleDiscount > 0)
+                    } else {
+                        assertTrue(detail, candidates.none { it.initialParticleDiscount > 0 })
+                        assertTrue(detail, candidates.any { it.commitText == "はい位置" })
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun initialCaseParticleAndAdjectiveKeepTheirLeadAndTheHomophoneRemainsSelectable() {
         for (bunsetsu in listOf(false, true)) {
             for (n in listOf(4, 20)) {

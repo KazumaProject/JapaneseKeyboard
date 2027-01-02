@@ -42,6 +42,7 @@ import java.util.PriorityQueue
 internal inline fun ConnectionMatrix.CostTable.pathEdgeCost(
     prev: Node,
     curr: Node,
+    graph: Map<Int, List<Node>> = emptyMap(),
     posTable: () -> PosClassTable?,
 ): Int {
     val rid = prev.r.toInt()
@@ -70,10 +71,42 @@ internal inline fun ConnectionMatrix.CostTable.pathEdgeCost(
     // Do not reward a boundary if the predicate connects at least as
     // naturally directly to BOS as it does to this particle.
     if (edge >= cost(0, lid)) return edge
+    // The dictionary form of an adjective can also modify the next word.
+    // Without an input boundary here, do not prefer the predicate reading.
+    if (adjective && graph.isNotEmpty() &&
+        graph[curr.sPos + curr.len + 1]?.firstOrNull()?.mozcNodeType != MozcNodeType.EOS
+    ) return edge
+    if (command && hasCompetingInitialWord(graph, prev, curr, table)) return edge
     val excess = edge - table.baselineInCostFor(lid).coerceAtLeast(0)
     if (excess <= 0) return edge
     val bosExcess = (cost(0, rid) - table.baselineInCostFor(rid)).coerceAtLeast(0)
     return edge - minOf(excess, bosExcess)
+}
+
+// A longer dictionary word can straddle the proposed boundary. Compare
+// lexical costs before adding the BOS penalties this discount is meant to
+// offset. Only earlier, completed buckets are used, so appending or deleting
+// later text cannot change the decision on a reused edge.
+private fun hasCompetingInitialWord(
+    graph: Map<Int, List<Node>>,
+    particle: Node,
+    command: Node,
+    table: PosClassTable,
+): Boolean {
+    for (end in command.sPos + 1 until command.sPos + command.len) {
+        val nodes = graph[end] ?: continue
+        for (node in nodes) {
+            if (node.sPos != 0 || node.score > particle.score ||
+                node.candidateSource != CandidateSource.SYSTEM || node.correctionMask != 0
+            ) continue
+            val flags = table.flagsFor(node.l.toInt())
+            if (flags and (PosClassFlags.FUNC or PosClassFlags.NON_INDEPENDENT or
+                    PosClassFlags.PREFIX or PosClassFlags.NOUN_SUFFIX) == 0L &&
+                NBestCandidateFilter.isPureHiragana(node.tango)
+            ) return true
+        }
+    }
+    return false
 }
 
 class FindPath(
@@ -1653,7 +1686,7 @@ class FindPath(
                     fullLength = length,
                     hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
                     lexicalKanaDeletionMask = lexicalKanaDeletionMask(realNodes, posClassTable),
-                    initialParticleDiscount = initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
+                    initialParticleDiscount = graph.initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
                 )
                 resultFinal.add(candidate)
                 if (isTailPred) tailPredCount++ else nonPredCount++
@@ -1844,7 +1877,7 @@ class FindPath(
                         } else {
                             0
                         }
-                        val localCost = getEdgeCost(prevNode, currentNode, connectionMatrix) +
+                        val localCost = graph.getEdgeCost(prevNode, currentNode, connectionMatrix) +
                             currentNode.adjustedScore + lexCost + ngramRuleScorer.score(
                                 prevNode = prevNode,
                                 currentNode = currentNode,
@@ -2228,7 +2261,7 @@ class FindPath(
                     fullLength = length,
                     hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
                     lexicalKanaDeletionMask = lexicalKanaDeletionMask(realNodes, posClassTable),
-                    initialParticleDiscount = initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
+                    initialParticleDiscount = graph.initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
                 )
             )
             if (seedPaths != null && seedPaths.size < MAX_HOMOPHONE_SEED_PATHS && realNodes.size >= 2) {
@@ -2364,7 +2397,7 @@ class FindPath(
                 val isBridge = useLex && i <= length && currLexId < 0 && lexicalScorer.isBridgeToken(node.tango)
 
                 for (prev in prevNodes) {
-                    val edgeCost = getEdgeCost(prev, node, connectionMatrix)
+                    val edgeCost = graph.getEdgeCost(prev, node, connectionMatrix)
                     val lexCost = if (currLexId >= 0 && prev.lastContentLexId >= 0) {
                         lexicalScorer.edgeCost(prev.lastContentLexId, currLexId)
                     } else {
@@ -2449,7 +2482,7 @@ class FindPath(
                 val prevNodes = getPrevNodes(graph, node, i)
 
                 for (prev in prevNodes) {
-                    val edgeCost = getEdgeCost(prev, node, connectionMatrix)
+                    val edgeCost = graph.getEdgeCost(prev, node, connectionMatrix)
                     val tempCost = prev.f + nodeScore + edgeCost
                     if (tempCost < score) {
                         score = tempCost
@@ -2518,7 +2551,8 @@ class FindPath(
         val nodeIds = scratch.nodeIds
         val currentNodeId = if (element.nodeId >= 0) element.nodeId else nodeIds.getValue(currentNode)
         val suffixCount = scratch.requiredSuffixNodeCount
-        val nextNode1Id = if (suffixCount >= 1) {
+        // A cached terminal adjective edge cannot be reused inside a longer input.
+        val nextNode1Id = if (suffixCount >= 1 || element.next?.node?.mozcNodeType == MozcNodeType.EOS) {
             element.next?.nodeId ?: -1
         } else {
             -1
@@ -2576,7 +2610,7 @@ class FindPath(
             }
             cachedNodes[count] = previousNode
             cachedNodeIds[count] = nodeIds.getValue(previousNode)
-            localCosts[count] = getEdgeCost(previousNode, currentNode, connectionMatrix) +
+            localCosts[count] = graph.getEdgeCost(previousNode, currentNode, connectionMatrix) +
                 currentNode.adjustedScore + lexCost + ngramRuleScorer.score(
                     prevNode = previousNode,
                     currentNode = currentNode,
@@ -2657,15 +2691,15 @@ class FindPath(
         )
     }
 
-    private fun getEdgeCost(
+    private fun Map<Int, List<Node>>.getEdgeCost(
         prev: Node,
         curr: Node,
         connectionMatrix: ConnectionMatrix.CostTable,
-    ): Int = connectionMatrix.pathEdgeCost(prev, curr, posClassTableProvider)
+    ): Int = connectionMatrix.pathEdgeCost(prev, curr, this, posClassTableProvider)
 
     // Use the actual winning path, including fallback and injected homophone paths.
     // Recomputing from the surface alone would lose the second node's POS and origin.
-    private fun initialParticleDiscount(
+    private fun Map<Int, List<Node>>.initialParticleDiscount(
         first: Node?,
         second: Node?,
         connectionMatrix: ConnectionMatrix.CostTable,
@@ -3189,7 +3223,7 @@ class FindPath(
                     fullLength = length,
                     hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
                     lexicalKanaDeletionMask = lexicalKanaDeletionMask(realNodes, posClassTable),
-                    initialParticleDiscount = initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
+                    initialParticleDiscount = graph.initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
                 )
                 resultFinal.add(candidate)
                 if (isTailPred) tailPredCount++ else nonPredCount++
@@ -3520,7 +3554,7 @@ class FindPath(
                         } else {
                             0
                         }
-                        val localCost = getEdgeCost(prevNode, currentNode, connectionMatrix) +
+                        val localCost = graph.getEdgeCost(prevNode, currentNode, connectionMatrix) +
                             currentNode.adjustedScore + lexCost + ngramRuleScorer.score(
                                 prevNode = prevNode,
                                 currentNode = currentNode,
@@ -3679,7 +3713,7 @@ class FindPath(
                         fullLength = length,
                         hasProperNounPerson = hasProperNounPersonFromNode(node.first, posClassTableProvider()),
                         lexicalKanaDeletionMask = lexicalKanaDeletionMaskFromNode(node.first, posClassTableProvider()),
-                        initialParticleDiscount = initialParticleDiscount(node.first.next, node.first.next?.next, connectionMatrix),
+                        initialParticleDiscount = graph.initialParticleDiscount(node.first.next, node.first.next?.next, connectionMatrix),
                     )
                     resultFinal.add(candidate)
                 }
@@ -3701,7 +3735,7 @@ class FindPath(
                 )
 
                 for (prevNode in prevNodes) {
-                    val edgeScore = getEdgeCost(prevNode, node.first, connectionMatrix)
+                    val edgeScore = graph.getEdgeCost(prevNode, node.first, connectionMatrix)
 
                     val ngramAdjustment = ngramRuleScorer.score(
                         prevNode = prevNode,
@@ -4231,7 +4265,7 @@ class FindPath(
                         fullLength = length,
                         hasProperNounPerson = hasProperNounPerson(realNodes, posClassTable),
                         lexicalKanaDeletionMask = lexicalKanaDeletionMask(realNodes, posClassTable),
-                        initialParticleDiscount = initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
+                        initialParticleDiscount = graph.initialParticleDiscount(realNodes.getOrNull(0), realNodes.getOrNull(1), connectionMatrix),
                     )
                 )
                 if (!isTailPred) nonPredCount++
@@ -4936,7 +4970,7 @@ class FindPath(
                 fullLength = length,
                 hasProperNounPerson = hasProperNounPerson(reversed, posClassTableProvider()),
                 lexicalKanaDeletionMask = lexicalKanaDeletionMask(reversed, posClassTableProvider()),
-                initialParticleDiscount = initialParticleDiscount(reversed.getOrNull(0), reversed.getOrNull(1), connectionMatrix),
+                initialParticleDiscount = graph.initialParticleDiscount(reversed.getOrNull(0), reversed.getOrNull(1), connectionMatrix),
             ),
             segments = segments,
             bunsetsuPositions = splits,
@@ -5175,7 +5209,7 @@ class FindPath(
                     k + 3 == m -> eosNode
                     else -> null
                 }
-                totalCost += getEdgeCost(prev, curr, connectionMatrix) +
+                totalCost += graph.getEdgeCost(prev, curr, connectionMatrix) +
                     curr.adjustedScore +
                     ngramRuleScorer.score(
                         prevNode = prev,
@@ -5256,7 +5290,7 @@ class FindPath(
                 fullLength = length,
                 hasProperNounPerson = hasProperNounPerson(replacedNodes, posClassTableProvider()),
                 lexicalKanaDeletionMask = lexicalKanaDeletionMask(replacedNodes, posClassTableProvider()),
-                initialParticleDiscount = initialParticleDiscount(replacedNodes.getOrNull(0), replacedNodes.getOrNull(1), connectionMatrix),
+                initialParticleDiscount = graph.initialParticleDiscount(replacedNodes.getOrNull(0), replacedNodes.getOrNull(1), connectionMatrix),
             )
             produced.add(
                 ScoredSwap(
@@ -5278,9 +5312,9 @@ class FindPath(
                 val endPos = v.sPos + v.len.toInt()
                 val bucket = graph[endPos]
                 if (bucket != null) {
-                    val oldLocal = getEdgeCost(prevNode, v, connectionMatrix) +
+                    val oldLocal = graph.getEdgeCost(prevNode, v, connectionMatrix) +
                         v.adjustedScore +
-                        getEdgeCost(v, nextNode, connectionMatrix)
+                        graph.getEdgeCost(v, nextNode, connectionMatrix)
                     var bestAlt1: Node? = null
                     var bestKey1 = Long.MAX_VALUE
                     var bestAlt2: Node? = null
@@ -5301,9 +5335,9 @@ class FindPath(
                             val rightEdge = nextNode.mozcNodeType == MozcNodeType.EOS
                             if (boundaryChecker.check(alt, nextNode, rightEdge) == MozcBoundaryCheckResult.INVALID) continue
                         }
-                        val newLocal = getEdgeCost(prevNode, alt, connectionMatrix) +
+                        val newLocal = graph.getEdgeCost(prevNode, alt, connectionMatrix) +
                             alt.adjustedScore +
-                            getEdgeCost(alt, nextNode, connectionMatrix)
+                            graph.getEdgeCost(alt, nextNode, connectionMatrix)
                         val delta = newLocal - oldLocal
                         if (delta > MAX_HOMOPHONE_SWAP_DELTA) continue
 
@@ -5349,11 +5383,11 @@ class FindPath(
                     val pairEndPos = v2.sPos + v2.len.toInt()
                     val pairBucket = graph[pairEndPos]
                     if (pairBucket != null) {
-                        val oldPairLocal = getEdgeCost(prevNode, v, connectionMatrix) +
+                        val oldPairLocal = graph.getEdgeCost(prevNode, v, connectionMatrix) +
                             v.adjustedScore +
-                            getEdgeCost(v, v2, connectionMatrix) +
+                            graph.getEdgeCost(v, v2, connectionMatrix) +
                             v2.adjustedScore +
-                            getEdgeCost(v2, nextAfterPair, connectionMatrix)
+                            graph.getEdgeCost(v2, nextAfterPair, connectionMatrix)
                         var bestMerge: Node? = null
                         var bestMergeDelta = Int.MAX_VALUE
                         for (alt in pairBucket) {
@@ -5368,9 +5402,9 @@ class FindPath(
                                 val rightEdge = nextAfterPair.mozcNodeType == MozcNodeType.EOS
                                 if (boundaryChecker.check(alt, nextAfterPair, rightEdge) == MozcBoundaryCheckResult.INVALID) continue
                             }
-                            val newLocal = getEdgeCost(prevNode, alt, connectionMatrix) +
+                            val newLocal = graph.getEdgeCost(prevNode, alt, connectionMatrix) +
                                 alt.adjustedScore +
-                                getEdgeCost(alt, nextAfterPair, connectionMatrix)
+                                graph.getEdgeCost(alt, nextAfterPair, connectionMatrix)
                             val delta = newLocal - oldPairLocal
                             if (delta <= MAX_HOMOPHONE_SWAP_DELTA && delta < bestMergeDelta) {
                                 bestMergeDelta = delta

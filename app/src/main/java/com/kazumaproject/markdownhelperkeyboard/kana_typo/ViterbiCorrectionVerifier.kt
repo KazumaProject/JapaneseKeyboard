@@ -349,6 +349,11 @@ object ViterbiCorrectionVerifier {
         // different spelling nor a lower-ranked edit may bypass that decision.
         val preserveBest = !originalHasAscii && originalBest != null &&
             shouldPreserveReading(originalNormalized, originalBest, accepted.first(), config)
+        // Assess a structural edit using its best spelling. A weaker spelling may
+        // change the shared stem, masking an edit confined to the final particles.
+        val allowTrailingRepair = singleReading && originalBest != null &&
+            accepted.first().readingCandidate.touchesTrailingEdge &&
+            !rewritesOnlyKanaEnding(originalBest, accepted.first().candidate.string)
         val seen = LinkedHashSet<String>()
         val selected = ArrayList<VerifiedCandidate>(config.maxCorrectionCandidates)
         for (item in accepted) {
@@ -359,10 +364,7 @@ object ViterbiCorrectionVerifier {
                     !rc.viaBranch &&
                     rc.confidence >= 0.95f &&
                     item.costImprovement >= 1800
-                val isHighConfTrailingSwap = rc.hasSwapEdit &&
-                    !rc.viaBranch &&
-                    rc.confidence >= 0.98f &&
-                    item.costImprovement >= 2800
+                val isHighConfTrailingSwap = isStrongSwap(item)
                 val isHighConfBlockTransposition = rc.lengthDelta == 0 &&
                     rc.hasDeleteEdit &&
                     !rc.viaBranch &&
@@ -418,8 +420,8 @@ object ViterbiCorrectionVerifier {
                 val suggestionOnly = preserveBest || (rc.reading != bestReading &&
                     !originalHasAscii && originalBest != null &&
                     shouldPreserveReading(originalNormalized, originalBest, item, config))
-                val supportedStructuralEdit = rc.touchesTrailingEdge && singleReading &&
-                    originalBest != null && canRepairTrailingStructure(originalNormalized, originalBest, item, config)
+                val supportedStructuralEdit = allowTrailingRepair && rc.touchesTrailingEdge &&
+                    canRepairTrailingStructure(originalNormalized, originalBest, item, config)
                 val placeAtSecondary = suggestionOnly || rc.viaSoftRescue ||
                     isUncertainBranchLowMargin ||
                     (rc.touchesTrailingEdge &&
@@ -488,6 +490,29 @@ object ViterbiCorrectionVerifier {
         }
     }
 
+    // An unfinished clause and a typo can have the same high-confidence
+    // edit. Two uncovered kana may be a particle and the first character
+    // of the next word. A short katakana term can also be a partial word.
+    // Neither is strong evidence for inserting or transposing a kana to
+    // obtain a more common grammatical ending.
+    private fun rewritesOnlyKanaEnding(original: Candidate, proposed: String): Boolean {
+        val literal = original.string
+        val lexical = original.lexicalKanaDeletionMask
+        if (lexical == 0L || literal.length !in 3..Long.SIZE_BITS) return false
+        val start = literal.commonPrefixWith(proposed).length
+        if (start == 0 || start >= proposed.length || start >= literal.length ||
+            (start until proposed.length).any { proposed[it] !in 'ぁ'..'ん' }
+        ) return false
+        val tail = lexical ushr (literal.length - 2) and 3L
+        return when (tail) {
+            0L -> start == literal.lastIndex && literal.last() in 'ぁ'..'ん' &&
+                literal[start - 1] in 'ぁ'..'ん'
+            3L -> start == literal.length - 2 && literal[start - 1] !in 'ァ'..'ー' &&
+                literal[start] in 'ァ'..'ー' && literal.last() in 'ァ'..'ー'
+            else -> false
+        }
+    }
+
     // An unchanged kana at the cursor may just be a particle. Preserving
     // that kana is insufficient if an entire written stem disappears.
     private fun replacesKanjiWithKana(literal: String, proposed: String): Boolean {
@@ -498,6 +523,10 @@ object ViterbiCorrectionVerifier {
         return end > start && literal.regionMatches(start + 1, proposed, end, suffix) &&
             (start until end).all { proposed[it] in 'ぁ'..'ん' }
     }
+
+    private fun isStrongSwap(item: VerifiedCandidate): Boolean =
+        item.readingCandidate.hasSwapEdit && !item.readingCandidate.viaBranch &&
+            item.readingCandidate.confidence >= 0.98f && item.costImprovement >= 2800
 
     // Decide once for the best reading, before ranking its spellings. An
     // alternative spelling must not bypass protection of the typed ending.
@@ -519,6 +548,13 @@ object ViterbiCorrectionVerifier {
             if (healthy && uncertain && literal.all { it in '一'..'鿿' } &&
                 literal.firstOrNull() != proposed.firstOrNull()
             ) return true
+            // A dangling sokuon can be the first half of an inflection.
+            // A strongly supported final-pair swap that moves it before the
+            // last kana does not split a completed ending.
+            if (!healthy && isStrongSwap(verified) && input.endsWith('っ') && literal.endsWith('っ') &&
+                edit.reading.getOrNull(input.length - 2) == 'っ' &&
+                canRepairTrailingStructure(input, original, verified, config)
+            ) return false
             // Do not split a kana word outside the transposed pair to
             // introduce another isolated kanji between kana.
             val shared = literal.commonPrefixWith(proposed).length
@@ -565,6 +601,50 @@ object ViterbiCorrectionVerifier {
             (prefix until proposed.lastIndex).all { proposed[it] in '一'..'鿿' }
     }
 
+    // An insertion can turn a complete opening word into an unrelated, more
+    // frequent one without changing the rest of the phrase. Require a clear
+    // dictionary gain before doing that automatically.
+    private fun wouldRewriteInitialWord(
+        input: String,
+        original: Candidate,
+        verified: VerifiedCandidate,
+        config: Config,
+    ): Boolean {
+        val edit = verified.readingCandidate
+        if (edit.touchesTrailingEdge || edit.hasDeleteEdit || input.isEmpty() ||
+            original.correctionMask != 0 || original.tailIncompleteSignal ||
+            original.score / input.length > config.healthyReadingMaxPerCharCost
+        ) return false
+
+        val uncertain = !edit.viaTwoAxis && edit.confidence < config.highConfidenceThreshold
+        // Even a confident edit needs at least one character's worth of
+        // improvement. Less certain edits need the usual healthy-reading margin.
+        val requiredGain = if (uncertain) {
+            config.healthyReadingMinUncertainImprovement
+        } else {
+            config.healthyReadingMaxPerCharCost
+        }
+        if (verified.costImprovement >= requiredGain) return false
+
+        val literal = original.string
+        val proposed = verified.candidate.string
+        if (literal.firstOrNull() == proposed.firstOrNull() || edit.reading.startsWith(input)) return false
+        var originalEnd = literal.length
+        var proposedEnd = proposed.length
+        while (originalEnd > 0 && proposedEnd > 0 && literal[originalEnd - 1] == proposed[proposedEnd - 1]) {
+            originalEnd--
+            proposedEnd--
+        }
+        // The common suffix anchors the rest of the phrase. The mask describes
+        // surface positions, so only test the changed kanji on the original path.
+        if (originalEnd == literal.length || originalEnd !in 2..Long.SIZE_BITS || proposedEnd < 2) return false
+        for (i in 0 until originalEnd) {
+            if (literal[i] !in '一'..'鿿' || original.lexicalKanaDeletionMask and (1L shl i) == 0L) return false
+        }
+        for (i in 0 until proposedEnd) if (proposed[i] !in '一'..'鿿') return false
+        return true
+    }
+
     // A more frequent spelling can win both dictionary and language-model scores even
     // when the original reading is valid. Keep the edit available for explicit selection.
     private fun shouldPreserveReading(
@@ -587,9 +667,11 @@ object ViterbiCorrectionVerifier {
             ConversionCorrection.TAIL_PREDICTION -> if (!yomi.startsWith(input)) return false
             else -> return false
         }
-        // Compare only overlapping typed text. A pure completion or an
-        // insertion inside the reading isn't a replacement of a typed kana.
         val extra = edit.reading.length - input.length
+        if (extra == 1 && edit.editCount == 1) {
+            return wouldRewriteInitialWord(input, original, verified, config)
+        }
+        // The remaining cases must replace or delete a typed kana.
         if (extra !in -1..1 || edit.editCount != 1 + maxOf(extra, 0)) return false
         val index = input.commonPrefixWith(edit.reading).length
         if (index >= minOf(input.length, edit.reading.length)) return false

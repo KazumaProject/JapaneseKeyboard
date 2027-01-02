@@ -1253,6 +1253,7 @@ void NativeConversionSession::reset() {
     frozen_prefix_utf8_.clear();
     last_decoded_count_ = 0;
     suffix_applied_len_ = -1;
+    initial_adjective_limit_ = 0;
     ephemeral_tail_len_ = -1;
     ephemeral_tail_node_start_ = 0;
     ephemeral_tail_tango_start_ = 0;
@@ -1489,7 +1490,9 @@ void NativeConversionSession::truncateTo(int32_t new_len) {
     }
     // If truncation removed a multi-char match that previously suppressed a 1-char UNKNOWN
     // fallback at s < new_len, restore that UNKNOWN node and refresh Forward DP from s+1..new_len.
-    int32_t earliest_unk_restored = new_len + 1;
+    // Deleting a suffix can turn an attributive adjective back into a predicate.
+    initial_adjective_limit_ = std::min(initial_adjective_limit_, new_len);
+    int32_t earliest_unk_restored = initial_adjective_limit_ == new_len ? new_len : new_len + 1;
     const int32_t check_limit = std::min(new_len, static_cast<int32_t>(fallback_unknown_removed_at_pos_.size()));
     for (int32_t s = 0; s < check_limit; ++s) {
         if (fallback_unknown_removed_at_pos_[static_cast<size_t>(s)] > new_len) {
@@ -2196,7 +2199,8 @@ void NativeConversionSession::appendCharInternal(
 
     last_decoded_count_ = 0;
     bool found_at_cidx = false;
-    int32_t earliest_unk_invalidated = pos;
+    // An initial adjective that was terminal no longer gets the EOS discount.
+    int32_t earliest_unk_invalidated = cidx > 0 && cidx == initial_adjective_limit_ ? cidx : pos;
     auto noteDictMatchAtStart = [&](int32_t s_pos) {
         if (s_pos == cidx) {
             found_at_cidx = true;
@@ -3428,7 +3432,27 @@ inline int32_t NativeConversionSession::pathEdgeCost(int32_t prev, int32_t curr)
     const uint16_t* surface = nullptr;
     int32_t len = 0;
     getTangoSpan(curr, surface, len);
-    return nbest_filter::detail::isPureHiragana(surface, len) ? edge : adjusted;
+    if (nbest_filter::detail::isPureHiragana(surface, len)) return edge;
+    if (pos_class_table_->flagsFor(lid) & pos_flags::kAdjective) {
+        const int32_t end = node_spos_[curr] + node_len_[curr];
+        if (end != static_cast<int32_t>(input_u16_.size())) return edge;
+        initial_adjective_limit_ = end;
+        return adjusted;
+    }
+    if (pos_class_table_->flagsFor(lid) & pos_flags::kConjImperative) {
+        const int32_t start = node_spos_[curr];
+        for (int32_t end = start + 1; end < start + node_len_[curr]; ++end) {
+            for (int32_t j = beam_pos_offsets_[end]; j < beam_pos_offsets_[end + 1]; ++j) {
+                const int32_t id = beam_nodes_[j];
+                if (node_spos_[id] != 0 || node_base_cost_[id] > node_base_cost_[prev] ||
+                    ((node_flags_[id] >> 8) & 0xff) != 1 || node_corr_mask_[id] ||
+                    !independentInitialWord(*pos_class_table_, node_l_[id])) continue;
+                getTangoSpan(id, surface, len);
+                if (nbest_filter::detail::isPureHiragana(surface, len)) return edge;
+            }
+        }
+    }
+    return adjusted;
 }
 
 void NativeConversionSession::runForwardDpAtPosition(int32_t pos) {
