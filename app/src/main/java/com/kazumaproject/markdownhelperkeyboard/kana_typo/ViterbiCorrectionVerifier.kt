@@ -382,7 +382,7 @@ object ViterbiCorrectionVerifier {
                         )
                 val isHighConfPenultimateStructuralFix = rc.lengthDelta != 0 &&
                     !rc.viaBranch &&
-                    rc.confidence >= 0.95f &&
+                    rc.confidence >= PENULTIMATE_CONFIDENCE &&
                     originalNormalized.length >= 6 &&
                     originalNormalized.lastOrNull() == rc.reading.lastOrNull() &&
                     (rc.reading.endsWith("ます") || rc.reading.endsWith("です") || rc.reading.endsWith("さい")) &&
@@ -395,7 +395,7 @@ object ViterbiCorrectionVerifier {
                     appendedTail == 'た' &&
                     rc.confidence >= 0.94f &&
                     item.costImprovement >= -200
-                val isUltraConfidentPoliteCompletion = rc.confidence >= 0.97f &&
+                val isUltraConfidentPoliteCompletion = rc.confidence >= POLITE_COMPLETION_CONFIDENCE &&
                     item.costImprovement >= 200
                 val isConfidentTrailingCompletion = rc.lengthDelta == 1 &&
                     rc.reading.startsWith(originalNormalized) &&
@@ -499,24 +499,74 @@ object ViterbiCorrectionVerifier {
             (start until end).all { proposed[it] in 'ぁ'..'ん' }
     }
 
-    // A more frequent spelling can win both dictionary and language-model scores even
-    // when the original reading is valid. Keep the edit available for explicit selection.
-    // Both candidates already share the suffix verbatim. Sentence punctuation
-    // after a kana ending is not part of that ending. An internal boundary or
-    // punctuation alone cannot establish an inflection.
-    private fun kanaEndingLength(text: String, stem: Int): Int {
-        var end = text.length
-        while (end > stem + 1) {
-            when (text[end - 1].category) {
-                CharCategory.OTHER_PUNCTUATION, CharCategory.END_PUNCTUATION,
-                CharCategory.FINAL_QUOTE_PUNCTUATION -> end--
-                else -> break
-            }
+    // Decide once for the best reading, before ranking its spellings. An
+    // alternative spelling must not bypass protection of the typed ending.
+    private fun wouldRewriteExistingEnding(
+        input: String,
+        original: Candidate,
+        verified: VerifiedCandidate,
+        config: Config,
+    ): Boolean {
+        val edit = verified.readingCandidate
+        val literal = original.string
+        val proposed = verified.candidate.string
+        val cost = original.score / input.length
+        val healthy = cost <= config.healthyReadingMaxPerCharCost
+        val uncertain = edit.confidence < PENULTIMATE_CONFIDENCE
+        if (edit.hasSwapEdit) {
+            // Swapping the last two taps should not reparse a complete
+            // nominal expression from its first character on weak evidence.
+            if (healthy && uncertain && literal.all { it in '一'..'鿿' } &&
+                literal.firstOrNull() != proposed.firstOrNull()
+            ) return true
+            // Do not split a kana word outside the transposed pair to
+            // introduce another isolated kanji between kana.
+            val shared = literal.commonPrefixWith(proposed).length
+            val lastKanji = proposed.indexOfLast { it in '一'..'鿿' }
+            return lastKanji > shared && lastKanji < proposed.length - 2 &&
+                proposed[lastKanji - 1] in 'ぁ'..'ん' && proposed[lastKanji + 1] in 'ぁ'..'ん' &&
+                literal.indexOfLast { it in '一'..'鿿' } == shared &&
+                TypedPredicateBoundary.kanaEndingLength(literal, shared) >= 3
         }
-        for (i in stem + 1 until end) if (text[i] !in 'ぁ'..'ん') return 0
-        return end - stem - 1
+        val i = input.commonPrefixWith(edit.reading).length
+        if (i == 0 || i != input.lastIndex || edit.reading.length != input.length + 1 ||
+            edit.reading.last() != input.last() || literal.lastOrNull() != input.last() ||
+            proposed.lastOrNull() != input.last()
+        ) return false
+        val prefix = literal.commonPrefixWith(proposed).length
+        if (prefix == 0 || prefix >= literal.length || prefix >= proposed.length) return false
+        // Inserting one kana can silently expand a colloquial contraction.
+        // A fragment with a poor dictionary parse is still eligible for repair.
+        if (prefix == literal.lastIndex && proposed.length == literal.length + 1 &&
+            literal[prefix - 1] in 'ぁ'..'ん' && proposed[prefix] in 'ぁ'..'ん'
+        ) {
+            if (uncertain && cost <= config.healthyReadingMaxPerCharCost + config.minPerCharDeleteImprovement) {
+                return true
+            }
+            // Prefer the existing inflection when consecutive dictionary
+            // units already account for the stem and its okurigana.
+            val stem = literal.indexOfLast { it in '一'..'鿿' }
+            if (stem >= 0 && prefix < Long.SIZE_BITS && prefix - stem >= 3 &&
+                literal[prefix - 1] != 'っ' && edit.confidence < POLITE_COMPLETION_CONFIDENCE &&
+                TypedPredicateBoundary.kanaEndingLength(literal, stem) == literal.lastIndex - stem &&
+                original.lexicalKanaDeletionMask and (1L shl prefix) == 0L &&
+                (stem until prefix).all { original.lexicalKanaDeletionMask and (1L shl it) != 0L }
+            ) return true
+        }
+        if (!healthy) return false
+        if (uncertain && literal[prefix - 1] in CASE_PARTICLES &&
+            replacesKanjiWithKana(literal, proposed)
+        ) return true
+        // Replacing a complete kana ending with a new compound before
+        // a shared particle changes the segmentation as well as the reading.
+        return input.last() in CASE_PARTICLES && literal[prefix - 1] in 'ぁ'..'ん' &&
+            literal.lastIndex - prefix >= 2 && proposed.lastIndex - prefix >= 2 &&
+            (prefix until literal.lastIndex).all { literal[it] in 'ぁ'..'ん' } &&
+            (prefix until proposed.lastIndex).all { proposed[it] in '一'..'鿿' }
     }
 
+    // A more frequent spelling can win both dictionary and language-model scores even
+    // when the original reading is valid. Keep the edit available for explicit selection.
     private fun shouldPreserveReading(
         input: String,
         original: Candidate,
@@ -525,7 +575,13 @@ object ViterbiCorrectionVerifier {
     ): Boolean {
         val edit = verified.readingCandidate
         val yomi = original.yomi ?: return false
-        if (edit.hasSwapEdit || edit.viaSpatialRescue || edit.viaSoftRescue) return false
+        if (edit.viaSpatialRescue || edit.viaSoftRescue) return false
+        if (edit.touchesTrailingEdge && edit.isPrimary && !edit.viaBranch &&
+            edit.editCount == 1 && original.correctionMask == 0 && yomi == input &&
+            !original.tailIncompleteSignal && input.length > 6 &&
+            wouldRewriteExistingEnding(input, original, verified, config)
+        ) return true
+        if (edit.hasSwapEdit) return false
         when (original.correctionMask) {
             0 -> if (yomi != input) return false
             ConversionCorrection.TAIL_PREDICTION -> if (!yomi.startsWith(input)) return false
@@ -543,6 +599,12 @@ object ViterbiCorrectionVerifier {
         val uncertain = !edit.viaTwoAxis && edit.confidence < config.highConfidenceThreshold
         val interior = extra == 1 || (!edit.touchesTrailingEdge && !original.tailIncompleteSignal)
         val plausible = original.score / yomi.length <= config.healthyReadingMaxPerCharCost
+        // A shared punctuation token can carry a high end-of-sentence
+        // cost on both paths. It gives no evidence against the typed stem.
+        if (extra == 0 && original.tailIncompleteSignal &&
+            TypedPredicateBoundary.hasFinalPunctuation(input) &&
+            TypedPredicateBoundary.sameInflection(input, edit.reading, original.string, verified.candidate.string)
+        ) return true
         if (extra >= 0 && !uncertain && (!interior || !plausible)) return false
         if (extra == 1 || original.standaloneUnigramMatched ||
             KanaTypoUserProtection.isProtectedCandidate(original)) return true
@@ -588,7 +650,7 @@ object ViterbiCorrectionVerifier {
                     // A repeated tap or a large independent gain can still
                     // justify automatic repair of a fragmented input.
                     if (!repeat && previous in 'ぁ'..'ん' && next in 'ぁ'..'ん' &&
-                        kanaEndingLength(literal, start) > 0 &&
+                        TypedPredicateBoundary.kanaEndingLength(literal, start) > 0 &&
                         netGain < 2L * config.healthyReadingMinUncertainImprovement
                     ) return true
                     // Repeated readings in a compound can represent distinct
@@ -632,7 +694,7 @@ object ViterbiCorrectionVerifier {
         // Two predicates can share an ending yet express different things.
         // A two-axis edit has low KEEP by construction, so require evidence
         // from the dictionary before using it to override an inflection.
-        val suffix = kanaEndingLength(literal, start)
+        val suffix = TypedPredicateBoundary.kanaEndingLength(literal, start)
         if (start == 0 || suffix == 0 || to !in 'ぁ'..'ん') return false
         if (edit.viaTwoAxis) {
             // A particle following a loanword isn't part of a verb stem.
@@ -697,6 +759,8 @@ object ViterbiCorrectionVerifier {
         return false
     }
 
+    private const val POLITE_COMPLETION_CONFIDENCE = 0.97f
+    private const val PENULTIMATE_CONFIDENCE = 0.95f
     private const val FALLBACK_ORIGINAL_SCORE: Int = 10_000
     private const val SECONDARY_SURFACE_MAX_GAP: Int = 1_500
     private val POLITE_TRAILING_COMPLETION_ENDINGS = setOf('す', 'た', 'い', 'ん', 'る', 'よ', 'か')
