@@ -966,7 +966,7 @@ class JointCandidateRerankerTest {
         fun check(
             input: String, before: String, cost: Int, reading: String, after: String, newCost: Int,
             confidence: Float, keep: Float, auto: Boolean, lexicalMask: Long = 0,
-            alternative: String? = null,
+            alternative: String? = null, literal: String? = null,
         ) {
             val original = cand(before, cost, input, input.length).copy(lexicalKanaDeletionMask = lexicalMask)
             val corrected = cand(after, newCost, reading, reading.length)
@@ -990,7 +990,7 @@ class JointCandidateRerankerTest {
                 ).map { it.string }
             }
             val manual = listOfNotNull(before, after, alternative)
-            assertEquals(input, if (auto) spellings.map { it.string } + before else manual, merged(original))
+            assertEquals(input, if (auto) listOfNotNull(literal) + spellings.map { it.string } + before else manual, merged(original))
             assertEquals(input, manual, merged(original.copy(standaloneUnigramMatched = true)))
             assertEquals(input, manual, merged(original.copy(hasProperNounPerson = true)))
             if (auto && before.last() in '一'..'鿿') {
@@ -1036,7 +1036,11 @@ class JointCandidateRerankerTest {
         )
         check(
             "としょかんでか", "図書館デカ", 11461, "としょかんですか", "図書館ですか", 8063,
-            0.958f, 0.0295f, auto = true, lexicalMask = 31L,
+            0.958f, 0.0295f, auto = true, lexicalMask = 31L, literal = "図書館でか",
+        )
+        check(
+            "つかってもいいでか", "使ってもいいデカ", 14200, "つかってもいいですか", "使ってもいいですか", 8400,
+            0.958f, 0.0295f, auto = true,
         )
         check(
             "としょかんでか", "図書館でか", 11461, "としょかんですか", "図書館ですか", 8063,

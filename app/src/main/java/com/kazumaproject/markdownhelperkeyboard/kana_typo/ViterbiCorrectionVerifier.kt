@@ -662,14 +662,16 @@ object ViterbiCorrectionVerifier {
             original.standaloneUnigramMatched || original.hasProperNounPerson ||
             KanaTypoUserProtection.isProtectedCandidate(original)
         ) return false
-        val corrected = edit.reading
-        if (input.last() !in "かねよなわぞさ" || corrected.length != input.length + 1 ||
+        return isInflectedTail(input, edit.reading, original.string, best.candidate.string)
+    }
+
+    internal fun isInflectedTail(input: String, corrected: String, surface: String, replacement: String): Boolean {
+        if (input.length < 2 || input.last() !in "かねよなわぞさ" || corrected.length != input.length + 1 ||
+            input.last() != corrected.last() ||
             !corrected.startsWith(input.dropLast(1)) || !hasPoliteEnding(corrected.dropLast(1))
         ) return false
-        val surface = original.string
         val stem = surface.indexOfLast { it !in 'ァ'..'ヶ' }
         if (stem < 0 || surface.length - stem != 3) return false
-        val replacement = best.candidate.string
         return replacement.length == surface.length + 1 &&
             surface.regionMatches(0, replacement, 0, stem + 1) &&
             replacement.endsWith(corrected.takeLast(3)) &&

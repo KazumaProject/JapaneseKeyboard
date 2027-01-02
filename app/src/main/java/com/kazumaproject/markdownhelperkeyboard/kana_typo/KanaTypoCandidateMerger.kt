@@ -3,6 +3,8 @@ package com.kazumaproject.markdownhelperkeyboard.kana_typo
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_KANA_TYPO_CORRECTION
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_PARTIAL
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.CANDIDATE_TYPE_CONVERSION
+import com.kazumaproject.markdownhelperkeyboard.joint_ime.JointCandidateFusion.CASE_PARTICLES
 import com.kazumaproject.markdownhelperkeyboard.converter.candidate.ConversionCorrection
 
 /**
@@ -131,6 +133,12 @@ object KanaTypoCandidateMerger {
                     add(entry.copy(rankBeforeCorrection = existing + 1))
                 }
             }
+            // A noun followed by a case marker and a final particle also
+            // admits a literal parse. Preserve that reading ahead of a
+            // proposed insertion, without losing the original spelling.
+            if (firstCandidate != null && primaryCorrections.isNotEmpty()) {
+                literalParticleEnding(firstCandidate, primaryCorrections.first())?.let(::addVerified)
+            }
             primaryCorrections.forEach(::addVerified)
             if (firstCandidate != null) add(firstCandidate)
             secondaryCorrections.forEach(::addVerified)
@@ -138,5 +146,19 @@ object KanaTypoCandidateMerger {
                 if (i !in promoted) add(withoutExistingCorrection[i])
             }
         }
+    }
+
+    private fun literalParticleEnding(original: Candidate, correction: Candidate): Candidate? {
+        val input = original.yomi ?: return null
+        val corrected = correction.yomi ?: return null
+        val text = original.string
+        if (original.type != CANDIDATE_TYPE_CONVERSION || original.effectiveLength != input.length ||
+            original.standaloneUnigramMatched || original.hasProperNounPerson || original.correctionMask != 0 ||
+            original.commitText != text || original.sourceId != null || text.length < 3 || input.length < 6 ||
+            text[text.length - 3] !in '一'..'鿿' || input[input.length - 2] !in CASE_PARTICLES ||
+            !ViterbiCorrectionVerifier.isInflectedTail(input, corrected, text, correction.string)
+        ) return null
+        val surface = text.dropLast(2) + input.takeLast(2)
+        return Candidate(surface, original.type, original.length, original.score, input, original.leftId)
     }
 }
