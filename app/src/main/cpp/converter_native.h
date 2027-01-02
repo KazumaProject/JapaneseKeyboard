@@ -87,6 +87,15 @@ private:
     uint64_t instance_id_ = 0;
 };
 
+// Mirror FindPath.hasCompetingInitialWord. Earlier beam positions are
+// complete before either forward DP or the reverse search visits this edge.
+// A longer lexical entry crossing the particle boundary can make the
+// command interpretation ambiguous even when the connection itself is cheap.
+inline bool independentInitialWord(const NativePosClassTable& table, int32_t lid) {
+    using namespace pos_flags;
+    return (table.flagsFor(lid) & (kFunc | kNonIndependent | kPrefix | kNounSuffix)) == 0;
+}
+
 // Mirror of FindPath.kt pathEdgeCost. Keep both POS baselines and charge only
 // the larger excess for BOS -> particle -> independent finite predicate.
 // Never reduce a nonnegative edge below zero (resident DP lower bound).

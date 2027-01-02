@@ -724,6 +724,27 @@ class NBestCandidateFilterCorpusRegressionTest {
     }
 
     @Test
+    fun aBindingParticleAndImperativeDoNotSplitAnIntactInitialWord() {
+        val input = "もうなれと"
+        for (bunsetsu in listOf(false, true)) {
+            for (n in listOf(4, 20)) {
+                KanaKanjiConversionSession(engine, ConversionBackend.INCREMENTAL_SESSION).use { session ->
+                    for (reading in listOf(input, input.dropLast(1), input)) {
+                        val candidates = queryCandidates(
+                            reading, n = n, bunsetsu = bunsetsu, session = session, omission = true, flick = true,
+                        )
+                        if (reading != input) continue
+                        val detail = "bunsetsu=$bunsetsu n=$n " + candidates.map { it.commitText }
+                        assertTrue(detail, candidates.first().commitText.startsWith("もう"))
+                        assertEquals(detail, 0, candidates.first().initialParticleDiscount)
+                        assertTrue(detail, candidates.any { it.commitText == "もう慣れと" })
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun initialCaseParticleAndAdjectiveKeepTheirLeadAndTheHomophoneRemainsSelectable() {
         for (bunsetsu in listOf(false, true)) {
             for (n in listOf(4, 20)) {
