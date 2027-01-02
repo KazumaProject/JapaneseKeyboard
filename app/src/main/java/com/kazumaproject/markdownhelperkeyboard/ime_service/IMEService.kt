@@ -42223,6 +42223,7 @@ class IMEService : InputMethodService(), LifecycleOwner, InputConnection,
         clearPendingEnglishAutoSpace()
         englishWordDeleteCoordinator.cancel()
         cancelPrelaunchedCoreQuery()
+        customScreenCandidateResult.value = null
         cancelAllNumberKeyboardRenderJobs()
         cachedNumberCustomLayout = null
         teardownKeyboardViews(mainLayoutBinding, floatingKeyboardBinding)

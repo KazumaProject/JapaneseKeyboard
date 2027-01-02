@@ -16,6 +16,7 @@ import com.kazumaproject.Louds.with_term_id.LOUDSWithTermId
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveQwertyView
 import com.kazumaproject.adaptive_keyboard.view.AdaptiveTenKeyView
 import com.kazumaproject.markdownhelperkeyboard.converter.ConnectionMatrix
+import com.kazumaproject.markdownhelperkeyboard.converter.candidate.Candidate
 import com.kazumaproject.markdownhelperkeyboard.converter.native_engine.ConverterNativeBridge
 import com.kazumaproject.markdownhelperkeyboard.databinding.FloatingKeyboardLayoutBinding
 import com.kazumaproject.markdownhelperkeyboard.databinding.MainLayoutBinding
@@ -35,6 +36,7 @@ import com.kazumaproject.morse_keyboard.MorseKeyboardView
 import com.kazumaproject.qwerty_keyboard.ui.QWERTYKeyboardView
 import com.kazumaproject.symbol_keyboard.CustomSymbolKeyboardView
 import com.kazumaproject.tenkey.TenKey
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -142,6 +144,22 @@ class MemoryLeakCleanupRegressionTest {
         assertFalse(ReflectionHelpers.getField<View>(service, "mInputView") === host)
         assertNull(ReflectionHelpers.getField<View?>(service, "keyboardContainer"))
         assertNull(ReflectionHelpers.getField<View?>(service, "feverWindowHost"))
+    }
+
+    @Test
+    fun destroyClearsPendingCandidateResultWhileServiceIsRetained() {
+        val service = IMEService()
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            service, "attachBaseContext", ClassParameter.from(Context::class.java, themedContext),
+        )
+        val result = ReflectionHelpers.getField<MutableStateFlow<Pair<String, List<Candidate>>?>>(
+            service, "customScreenCandidateResult",
+        )
+        result.value = "こうほ" to listOf(Candidate("候補", type = 1, length = 3u, score = 0))
+
+        ReflectionHelpers.callInstanceMethod<Unit>(service, "actionInDestroy")
+
+        assertNull(result.value)
     }
 
     @Test
