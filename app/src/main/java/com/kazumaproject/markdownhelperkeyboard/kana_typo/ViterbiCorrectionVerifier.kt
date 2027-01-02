@@ -353,7 +353,8 @@ object ViterbiCorrectionVerifier {
         // change the shared stem, masking an edit confined to the final particles.
         val allowTrailingRepair = singleReading && originalBest != null &&
             accepted.first().readingCandidate.touchesTrailingEdge &&
-            !rewritesOnlyKanaEnding(originalBest, accepted.first().candidate.string)
+            !rewritesOnlyKanaEnding(originalBest, accepted.first().candidate.string) &&
+            hasRepairEvidence(originalNormalized, originalBest, accepted.first(), config)
         val seen = LinkedHashSet<String>()
         val selected = ArrayList<VerifiedCandidate>(config.maxCorrectionCandidates)
         for (item in accepted) {
@@ -448,6 +449,67 @@ object ViterbiCorrectionVerifier {
             }
         }
         return selected
+    }
+
+    // Case, coordinate and topic markers between nominal units.
+    private const val NOMINAL_CONNECTORS = CASE_PARTICLES + "とやのはも"
+
+    // An insertion or transposition can make a rarer word more frequent
+    // without fixing any typo. On an exact, complete path require evidence
+    // of a broken word boundary as well as the language-model cost gain.
+    // This applies only to extra automatic repairs, never to manual choices.
+    private fun hasRepairEvidence(
+        input: String,
+        original: Candidate,
+        best: VerifiedCandidate,
+        config: Config,
+    ): Boolean {
+        if (original.correctionMask != 0 || original.tailIncompleteSignal || original.yomi != input) {
+            return true
+        }
+        val text = original.string
+        val repaired = best.candidate.string
+        if (text.length !in 2..Long.SIZE_BITS || repaired.isEmpty()) return false
+        val end = text.lastIndex
+        val bits = original.lexicalKanaDeletionMask
+        val bound = bits and (1L shl end) != 0L
+        val common = text.commonPrefixWith(repaired).length
+        if (common == 0 || common >= text.length || common >= repaired.length) return false
+
+        // An unbound final ideograph following a noun and a particle can
+        // be the mis-conversion of part of a grammatical ending. It is not
+        // evidence for replacing one noun with another.
+        if (text.last() in '一'..'鿿') {
+            if (bound) return false
+            if (common == end && end >= 2 && text[end - 1] in NOMINAL_CONNECTORS &&
+                text[end - 2] in '一'..'鿿' && (common until repaired.length).all { repaired[it] in 'ぁ'..'ん' }
+            ) return true
+            // A run of kanji ending in a detached character can hide a
+            // missing boundary. Require a restored particle between nouns.
+            return original.score / input.length > config.healthyReadingMaxPerCharCost &&
+                text.all { it in '一'..'鿿' } && repaired[common] in NOMINAL_CONNECTORS &&
+                common + 1 < repaired.length && (common + 1 until repaired.length).all { repaired[it] in '一'..'鿿' }
+        }
+
+        if (original.score / input.length <= config.healthyReadingMaxPerCharCost) return false
+        if (text.last() == 'っ' && input.last() == 'っ' && isStrongSwap(best)) return true
+
+        // Keep the completed inflection of a converted word. For phonetic
+        // residue accept recovery of a new stem or an internal insertion
+        // preserving the entire written kana word, not a new particle.
+        val start = text.indexOfLast { it !in 'ぁ'..'ん' } + 1
+        if (start > common || text.length - start < 2) return false
+        // A kana stem written exactly as typed is valid on its own. Only
+        // reconsider it if the decoder already changed its spelling.
+        val remaining = text.length - common
+        if (remaining >= 2 && repaired[common] in '一'..'鿿' &&
+            repaired.last() in 'ぁ'..'ん' && text.last() == repaired.last() &&
+            !input.regionMatches(input.length - remaining, text, common, remaining)
+        ) return true
+        return bound && common == end && start < end &&
+            (start until end).all { bits and (1L shl it) != 0L } &&
+            repaired.length == text.length + 1 && repaired[common] in 'ぁ'..'ん' &&
+            repaired.last() == text.last()
     }
 
     // At the cursor a prefix and a typo can be indistinguishable. Consider
