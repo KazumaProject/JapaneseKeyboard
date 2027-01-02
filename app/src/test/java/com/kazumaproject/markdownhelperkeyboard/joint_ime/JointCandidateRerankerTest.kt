@@ -993,6 +993,11 @@ class JointCandidateRerankerTest {
             assertEquals(input, if (auto) spellings.map { it.string } + before else manual, merged(original))
             assertEquals(input, manual, merged(original.copy(standaloneUnigramMatched = true)))
             assertEquals(input, manual, merged(original.copy(hasProperNounPerson = true)))
+            if (auto && before.last() in '一'..'鿿') {
+                // The identical proposed repair must not displace a completed compound.
+                val bound = original.copy(lexicalKanaDeletionMask = lexicalMask or (1L shl before.lastIndex))
+                assertEquals(input, manual, merged(bound))
+            }
         }
 
         check(
