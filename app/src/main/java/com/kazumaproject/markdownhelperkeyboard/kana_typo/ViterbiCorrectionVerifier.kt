@@ -593,6 +593,50 @@ object ViterbiCorrectionVerifier {
             (prefix until proposed.lastIndex).all { proposed[it] in '一'..'鿿' }
     }
 
+    // An insertion can turn a complete opening word into an unrelated, more
+    // frequent one without changing the rest of the phrase. Require a clear
+    // dictionary gain before doing that automatically.
+    private fun wouldRewriteInitialWord(
+        input: String,
+        original: Candidate,
+        verified: VerifiedCandidate,
+        config: Config,
+    ): Boolean {
+        val edit = verified.readingCandidate
+        if (edit.touchesTrailingEdge || edit.hasDeleteEdit || input.isEmpty() ||
+            original.correctionMask != 0 || original.tailIncompleteSignal ||
+            original.score / input.length > config.healthyReadingMaxPerCharCost
+        ) return false
+
+        val uncertain = !edit.viaTwoAxis && edit.confidence < config.highConfidenceThreshold
+        // Even a confident edit needs at least one character's worth of
+        // improvement. Less certain edits need the usual healthy-reading margin.
+        val requiredGain = if (uncertain) {
+            config.healthyReadingMinUncertainImprovement
+        } else {
+            config.healthyReadingMaxPerCharCost
+        }
+        if (verified.costImprovement >= requiredGain) return false
+
+        val literal = original.string
+        val proposed = verified.candidate.string
+        if (literal.firstOrNull() == proposed.firstOrNull() || edit.reading.startsWith(input)) return false
+        var originalEnd = literal.length
+        var proposedEnd = proposed.length
+        while (originalEnd > 0 && proposedEnd > 0 && literal[originalEnd - 1] == proposed[proposedEnd - 1]) {
+            originalEnd--
+            proposedEnd--
+        }
+        // The common suffix anchors the rest of the phrase. The mask describes
+        // surface positions, so only test the changed kanji on the original path.
+        if (originalEnd == literal.length || originalEnd !in 2..Long.SIZE_BITS || proposedEnd < 2) return false
+        for (i in 0 until originalEnd) {
+            if (literal[i] !in '一'..'鿿' || original.lexicalKanaDeletionMask and (1L shl i) == 0L) return false
+        }
+        for (i in 0 until proposedEnd) if (proposed[i] !in '一'..'鿿') return false
+        return true
+    }
+
     // A more frequent spelling can win both dictionary and language-model scores even
     // when the original reading is valid. Keep the edit available for explicit selection.
     private fun shouldPreserveReading(
@@ -615,9 +659,11 @@ object ViterbiCorrectionVerifier {
             ConversionCorrection.TAIL_PREDICTION -> if (!yomi.startsWith(input)) return false
             else -> return false
         }
-        // Compare only overlapping typed text. A pure completion or an
-        // insertion inside the reading isn't a replacement of a typed kana.
         val extra = edit.reading.length - input.length
+        if (extra == 1 && edit.editCount == 1) {
+            return wouldRewriteInitialWord(input, original, verified, config)
+        }
+        // The remaining cases must replace or delete a typed kana.
         if (extra !in -1..1 || edit.editCount != 1 + maxOf(extra, 0)) return false
         val index = input.commonPrefixWith(edit.reading).length
         if (index >= minOf(input.length, edit.reading.length)) return false
