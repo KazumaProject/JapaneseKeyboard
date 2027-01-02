@@ -966,7 +966,7 @@ class JointCandidateRerankerTest {
         fun check(
             input: String, before: String, cost: Int, reading: String, after: String, newCost: Int,
             confidence: Float, keep: Float, auto: Boolean, lexicalMask: Long = 0,
-            alternative: String? = null,
+            alternative: String? = null, literal: String? = null,
         ) {
             val original = cand(before, cost, input, input.length).copy(lexicalKanaDeletionMask = lexicalMask)
             val corrected = cand(after, newCost, reading, reading.length)
@@ -990,7 +990,7 @@ class JointCandidateRerankerTest {
                 ).map { it.string }
             }
             val manual = listOfNotNull(before, after, alternative)
-            assertEquals(input, if (auto) spellings.map { it.string } + before else manual, merged(original))
+            assertEquals(input, if (auto) listOfNotNull(literal) + spellings.map { it.string } + before else manual, merged(original))
             assertEquals(input, manual, merged(original.copy(standaloneUnigramMatched = true)))
             assertEquals(input, manual, merged(original.copy(hasProperNounPerson = true)))
             if (auto && before.last() in '一'..'鿿') {
@@ -1026,8 +1026,8 @@ class JointCandidateRerankerTest {
             "しごとがおわたっ", "仕事顔わたっ", 15769, "しごとがおわった", "仕事が終わった", 10006,
             0.99201727f, 0.0036698584f, auto = true, lexicalMask = 59L,
         )
-        // Editing only the last grammatical units or converting a complete
-        // katakana token to a kana ending can rewrite an unfinished phrase.
+        // A literal kana ending can still be followed by another word.
+        // Distinguish it from a re-segmented auxiliary and final particle.
         check(
             "あめがふってきたのでか", "雨が降ってきたのでか", 19517,
             "あめがふってきたのですか", "雨が降ってきたのですか", 15222,
@@ -1036,7 +1036,15 @@ class JointCandidateRerankerTest {
         )
         check(
             "としょかんでか", "図書館デカ", 11461, "としょかんですか", "図書館ですか", 8063,
-            0.958f, 0.0295f, auto = false, lexicalMask = 31L,
+            0.958f, 0.0295f, auto = true, lexicalMask = 31L, literal = "図書館でか",
+        )
+        check(
+            "つかってもいいでか", "使ってもいいデカ", 14200, "つかってもいいですか", "使ってもいいですか", 8400,
+            0.958f, 0.0295f, auto = true,
+        )
+        check(
+            "としょかんでか", "図書館でか", 11461, "としょかんですか", "図書館ですか", 8063,
+            0.958f, 0.0295f, auto = false, lexicalMask = 7L,
         )
         check(
             "ないているこを", "泣いている子を", 12072, "ないていることを", "泣いていることを", 9240,
@@ -1046,6 +1054,112 @@ class JointCandidateRerankerTest {
             "しごとにたえうる", "仕事に耐えうる", 13739, "しごとにたえる", "仕事に耐える", 10906,
             0.9655536f, 0.01704248f, auto = false,
         )
+    }
+
+    @Test
+    fun dictionaryBackedSecondaryStructuralEditsStayManualAcrossSpellingsWithoutBlockingRepairs() {
+        fun verifyAndRerank(
+            input: String,
+            originalSurface: String,
+            originalCost: Int,
+            correctedReading: String,
+            correctedSpellings: List<Pair<String, Int>>,
+            confidence: Float = 0.96f,
+            lexicalMask: Long = 0L,
+        ): Pair<List<ViterbiCorrectionVerifier.VerifiedCandidate>, List<String>> {
+            val original = cand(originalSurface, originalCost, input, input.length).copy(
+                lexicalKanaDeletionMask = lexicalMask,
+            )
+            val delta = correctedReading.length - input.length
+            val edit = ReadingCandidate(
+                reading = correctedReading,
+                confidence = confidence,
+                maxKeepProbAtEdits = 0.01f,
+                isPrimary = true,
+                viaTwoAxis = false,
+                viaBranch = false,
+                editCount = 1,
+                lengthDelta = delta,
+                hasDeleteEdit = delta < 0,
+                hasSwapEdit = delta == 0,
+                touchesTrailingEdge = true,
+            )
+            val converted = correctedSpellings.map { (surf, cost) ->
+                cand(surf, cost, correctedReading, correctedReading.length)
+            }
+            val verified = ViterbiCorrectionVerifier.verifyAndSelect(
+                input,
+                input,
+                listOf(original),
+                listOf(ViterbiCorrectionVerifier.EvaluatedReading(edit, converted)),
+            )
+            val pool = JointCandidatePoolBuilder.buildPool(input, listOf(original), verified)
+            val lmScores = FloatArray(pool.size) { idx ->
+                if (pool[idx].surface == originalSurface) -22.0f else -12.0f - idx * 0.05f
+            }
+            val fused = JointCandidateFusion.fuseAndRank(
+                candidates = pool,
+                lmScores = lmScores,
+                rawInputLength = input.length,
+            )!!.map { it.input.surface }
+            return verified to fused
+        }
+
+        // Case-marked noun (`名詞＋格助詞`) stays protected across all spellings in either order.
+        for (spellings in listOf(
+            listOf("泣いていることを" to 9240, "泣いている事を" to 9300),
+            listOf("泣いている事を" to 9240, "泣いていることを" to 9300),
+        )) {
+            val (verified, fused) = verifyAndRerank(
+                "ないているこを", "泣いている子を", 12072,
+                "ないていることを", spellings,
+            )
+            assertEquals(2, verified.size)
+            assertTrue(verified.all { it.suggestionOnly })
+            assertEquals("泣いている子を", fused.first())
+        }
+
+        // Dictionary-backed kanji stem replaced by kana and internal lexical deletion stay protected.
+        val (stemV, stemFused) = verifyAndRerank(
+            "よいけっかがでる", "良い結果が出る", 10400,
+            "よいけっかができる", listOf("良い結果ができる" to 8200, "良い結果が出来る" to 8900),
+            lexicalMask = 0b1101111L,
+        )
+        assertTrue(stemV.all { it.suggestionOnly })
+        assertEquals("良い結果が出る", stemFused.first())
+
+        val (delV, delFused) = verifyAndRerank(
+            "しごとにたえうる", "仕事に耐えうる", 13739,
+            "しごとにたえる", listOf("仕事に耐える" to 10906),
+            lexicalMask = 0b1111011L,
+        )
+        assertTrue(delV.single().suggestionOnly)
+        assertEquals("仕事に耐えうる", delFused.first())
+
+        // Secondary typo candidates without intact lexical backing remain promotable by reranking.
+        val (clauseV, clauseFused) = verifyAndRerank(
+            "あめがふってきたのでか", "雨が降ってきたのでか", 19517,
+            "あめがふってきたのですか", listOf("雨が降ってきたのですか" to 15222, "雨が降って来たのですか" to 15223),
+            confidence = 0.997f, lexicalMask = 12L,
+        )
+        assertTrue(clauseV.none { it.suggestionOnly })
+        assertEquals("雨が降ってきたのですか", clauseFused.first())
+
+        val (inflectionV, inflectionFused) = verifyAndRerank(
+            "きのうはむずかしかた", "昨日は難しかた", 18200,
+            "きのうはむずかしかった", listOf("昨日は難しかった" to 10400),
+            confidence = 0.94f, lexicalMask = 0b0011011L,
+        )
+        assertFalse(inflectionV.single().suggestionOnly)
+        assertEquals("昨日は難しかった", inflectionFused.first())
+
+        val (extraKanaV, extraKanaFused) = verifyAndRerank(
+            "しりょうをかくにんしにます", "資料を確認しにます", 18200,
+            "しりょうをかくにんします", listOf("資料を確認します" to 12400),
+            confidence = 0.91f, lexicalMask = 0b110011011L,
+        )
+        assertFalse(extraKanaV.single().suggestionOnly)
+        assertEquals("資料を確認します", extraKanaFused.first())
     }
 
     @Test
